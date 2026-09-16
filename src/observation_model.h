@@ -1,0 +1,38 @@
+#ifndef OBSERVATION_MODEL_H_
+#define OBSERVATION_MODEL_H_
+
+#include "latent_genotype.h"
+
+#include <memory>
+#include <vector>
+
+class Parameters;
+class Sampler;
+
+// The error process linking a sample's latent genotype at a locus (the set
+// of alleles it carries) to what the assay reported there. The transmission
+// process, which gives the latent genotype's probability under a
+// population's allele frequencies, is separate and shared by every
+// observation model.
+class ObservationModel
+{
+   public:
+    virtual ~ObservationModel() = default;
+
+    // log P(observed | latent alleles, sample error rates).
+    virtual float log_likelihood(const std::vector<int> &latent_alleles,
+                                 const std::vector<int> &observed,
+                                 float epsilon_neg, float epsilon_pos) const = 0;
+
+    // Draw a latent genotype of at most `coi` alleles given the observation,
+    // with the log probability of the draw. This is a proposal: the chain
+    // corrects for it in the MH ratio, so it need not match log_likelihood.
+    virtual LatentGenotype sample_latent_genotype(
+        Sampler &sampler, const std::vector<int> &observed, int coi,
+        float epsilon_pos, float epsilon_neg) const = 0;
+};
+
+std::shared_ptr<const ObservationModel> make_observation_model(
+    const Parameters &params);
+
+#endif  // OBSERVATION_MODEL_H_

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include "combination_indices_generator.h"
 #include "genotyping_data.h"
+#include "observation_model.h"
 #include "parameters.h"
 #include "prob_any_missing.h"
 #include "sampler.h"
@@ -21,6 +22,9 @@ class Chain
     GenotypingData genotyping_data;
     Parameters params;
     Sampler sampler;
+    // Error process from latent genotype to observation; stateless, so
+    // shared between copies of the chain.
+    std::shared_ptr<const ObservationModel> observation_model;
     probAnyMissingFunctor probAnyMissing_;
     std::vector<float> prVec_{};
     bool hot = false;
@@ -47,10 +51,6 @@ class Chain
         std::vector<int> const &allele_index_vec,
         std::vector<float> const &allele_frequencies, int coi,
         float relatedness);
-
-    float calc_observation_process(std::vector<int> const &allele_index_vec,
-                                   std::vector<int> const &obs_genotype,
-                                   float epsilon_neg, float epsilon_pos);
 
     float calc_genotype_log_pmf(std::vector<int> const &allele_index_vec,
                                 std::vector<int> const &obs_genotype,

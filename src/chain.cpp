@@ -41,8 +41,8 @@ void Chain::initialize_latent_genotypes()
         {
             auto obs_alleles = genotyping_data.get_observed_alleles(jj, ii);
             std::vector<int> allele_index_vec{};
-            auto lg =
-                sampler.sample_latent_genotype(obs_alleles, m[ii], .2, .2);
+            auto lg = observation_model->sample_latent_genotype(
+                sampler, obs_alleles, m[ii], .2, .2);
 
             latent_genotypes_new.back().push_back(lg.value);
             lg_adj_new.back().push_back(lg.log_prob);
@@ -321,9 +321,9 @@ void Chain::update_m(int iteration)
 
             for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
             {
-                auto lg = sampler.sample_latent_genotype(
-                    genotyping_data.get_observed_alleles(jj, ii), m[ii],
-                    eps_pos[ii], eps_neg[ii]);
+                auto lg = observation_model->sample_latent_genotype(
+                    sampler, genotyping_data.get_observed_alleles(jj, ii),
+                    m[ii], eps_pos[ii], eps_neg[ii]);
                 latent_genotypes_new[jj][ii] = lg.value;
                 lg_adj_new[jj][ii] = lg.log_prob;
                 adj_ratio = adj_ratio + lg_adj_new[jj][ii] - lg_adj_old[jj][ii];
@@ -396,9 +396,9 @@ void Chain::update_eff_coi(int iteration)
 
         for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
         {
-            const auto &lg = sampler.sample_latent_genotype(
-                genotyping_data.get_observed_alleles(jj, i), m[i], eps_pos[i],
-                eps_neg[i]);
+            const auto &lg = observation_model->sample_latent_genotype(
+                sampler, genotyping_data.get_observed_alleles(jj, i), m[i],
+                eps_pos[i], eps_neg[i]);
             latent_genotypes_new[jj][i] = lg.value;
             lg_adj_new[jj][i] = lg.log_prob;
             adj_ratio = adj_ratio + lg_adj_new[jj][i] - lg_adj_old[jj][i];
@@ -541,11 +541,9 @@ void Chain::update_m_r(int iteration)
 
         for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
         {
-            const auto &lg = sampler.sample_latent_genotype(
-                genotyping_data.get_observed_alleles(jj, i), m[i], eps_pos[i],
-                eps_neg[i]);
-            // const auto &lg = sampler.sample_latent_genotype(
-            //     latent_genotypes_old[jj][i], m[i], eps_pos[i], eps_neg[i]);
+            const auto &lg = observation_model->sample_latent_genotype(
+                sampler, genotyping_data.get_observed_alleles(jj, i), m[i],
+                eps_pos[i], eps_neg[i]);
             latent_genotypes_new[jj][i] = lg.value;
             lg_adj_new[jj][i] = lg.log_prob;
             adj_ratio = adj_ratio + lg_adj_new[jj][i] - lg_adj_old[jj][i];
@@ -759,7 +757,7 @@ void Chain::update_z(int iteration)
                 }
                 continue;
             }
-            z_obs_scratch_[j] = calc_observation_process(
+            z_obs_scratch_[j] = observation_model->log_likelihood(
                 latent_genotypes_new[j][i],
                 genotyping_data.get_observed_alleles(j, i), eps_neg[i],
                 eps_pos[i]);
@@ -1617,9 +1615,9 @@ void Chain::update_samples(int iteration)
 
             for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
             {
-                auto lg = sampler.sample_latent_genotype(
-                    genotyping_data.get_observed_alleles(jj, ii), m[ii],
-                    eps_pos[ii], eps_neg[ii]);
+                auto lg = observation_model->sample_latent_genotype(
+                    sampler, genotyping_data.get_observed_alleles(jj, ii),
+                    m[ii], eps_pos[ii], eps_neg[ii]);
                 latent_genotypes_new[jj][ii] = lg.value;
                 lg_adj_new[jj][ii] = lg.log_prob;
                 adj_ratio = adj_ratio + lg_adj_new[jj][ii] - lg_adj_old[jj][ii];
@@ -1783,46 +1781,6 @@ float Chain::calc_transmission_process(
     return out;
 }
 
-float Chain::calc_observation_process(std::vector<int> const &allele_index_vec,
-                                      std::vector<int> const &obs_genotype,
-                                      float epsilon_neg, float epsilon_pos)
-{
-    float res = 0;
-    unsigned int fp = 0;
-    unsigned int tp = 0;
-    unsigned int fn = 0;
-    unsigned int tn = 0;
-
-    unsigned int total_alleles = allele_index_vec.size(); 
-    unsigned int vec_pointer = 0;
-    int j = 0;
-    for (const auto &e : obs_genotype)
-    {
-        auto next_allele_index = -1;
-        if (vec_pointer < total_alleles)
-        {
-            next_allele_index = allele_index_vec[vec_pointer];
-        }
-
-        const auto mask = (j == next_allele_index);
-        fp += (e & 1) & !mask;
-        tp += (e & 1) & mask;
-        fn += !(e & 1) & mask;
-        tn += !(e & 1) & !mask;
-        vec_pointer += mask;
-        
-        ++j;
-    }
-
-    const float norm_factor = 1.0f / obs_genotype.size();
-    res += std::log(1 - (epsilon_neg * params.max_eps_neg * norm_factor)) * tp;
-    res += std::log(epsilon_neg * params.max_eps_neg * norm_factor) * fn;
-    res += std::log(1 - (epsilon_pos * params.max_eps_pos * norm_factor)) * tn;
-    res += std::log(epsilon_pos * params.max_eps_pos * norm_factor) * fp;
-
-    return res;
-};
-
 float Chain::calc_genotype_log_pmf(const std::vector<int> &allele_index_vec,
                                    const std::vector<int> &obs_genotype,
                                    float epsilon_pos, float epsilon_neg,
@@ -1832,8 +1790,8 @@ float Chain::calc_genotype_log_pmf(const std::vector<int> &allele_index_vec,
     float res = 0.0;
     res += calc_transmission_process(allele_index_vec, allele_frequencies, coi,
                                      relatedness);
-    res += calc_observation_process(allele_index_vec, obs_genotype, epsilon_neg,
-                                    epsilon_pos);
+    res += observation_model->log_likelihood(allele_index_vec, obs_genotype,
+                                             epsilon_neg, epsilon_pos);
 
     return res;
 }
@@ -2036,7 +1994,7 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
         const float transmission_prob = calc_transmission_process(
             latent_genotypes_new[locus_idx][sample_idx],
             p[z[sample_idx]][locus_idx], m[sample_idx], r[sample_idx]);
-        const float obs_prob = calc_observation_process(
+        const float obs_prob = observation_model->log_likelihood(
             latent_genotypes_new[locus_idx][sample_idx],
             genotyping_data.get_observed_alleles(locus_idx, sample_idx),
             eps_neg[sample_idx], eps_pos[sample_idx]);
@@ -2525,7 +2483,10 @@ float Chain::get_temp() { return this->temp; }
 
 Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
              std::uint32_t seed)
-    : genotyping_data(genotyping_data), params(params), sampler(seed)
+    : genotyping_data(genotyping_data),
+      params(params),
+      sampler(seed),
+      observation_model(make_observation_model(params))
 
 {
     mean_coi_accept = 0;

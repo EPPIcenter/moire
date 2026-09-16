@@ -7,12 +7,6 @@
 #include <random>
 #include <array>
 
-struct LatentGenotype
-{
-    std::vector<int> value;
-    float log_prob;
-};
-
 class Sampler
 {
    private:
@@ -81,10 +75,6 @@ class Sampler
     float dztpois(int x, float mean);
     float dgamma(float x, float shape, float scale, bool return_log);
     float rgamma(float alpha, float beta);
-
-    LatentGenotype sample_latent_genotype(const std::vector<int> &obs_genotype,
-                                          int coi, float epsilon_pos,
-                                          float epsilon_neg);
 
     explicit Sampler(std::uint32_t seed);
 };
