@@ -20,6 +20,12 @@ struct probAnyMissingFunctor
                                   unsigned int minNumEvents,
                                   unsigned int maxNumEvents);
 
+    // As above, into `out` (resized to maxNumEvents - minNumEvents + 1) so
+    // callers in a hot path can reuse the storage.
+    void vectorized(const std::vector<float> &eventProbs,
+                    unsigned int minNumEvents, unsigned int maxNumEvents,
+                    std::vector<float> &out);
+
     std::vector<float> baseVec{};
     CombinationIndicesGenerator c;
 

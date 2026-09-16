@@ -22,11 +22,11 @@ class BinaryObservationModel : public ObservationModel
     // Draws the number of false negatives and false positives allele by
     // allele, then which alleles they are uniformly. The proposal uses the
     // unscaled rates epsilon / (number of alleles); the chain corrects for
-    // the mismatch with log_likelihood through the returned log_prob.
-    LatentGenotype sample_latent_genotype(Sampler &sampler,
-                                          const std::vector<int> &observed,
-                                          int coi, float epsilon_pos,
-                                          float epsilon_neg) const override;
+    // the mismatch with log_likelihood through the returned log probability.
+    float sample_latent_genotype(Sampler &sampler,
+                                 const std::vector<int> &observed, int coi,
+                                 float epsilon_pos, float epsilon_neg,
+                                 std::vector<int> &latent) const override;
 
    private:
     float max_eps_neg;

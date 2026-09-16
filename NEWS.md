@@ -89,6 +89,12 @@
   seed differ from the previous development version because the totals no
   longer carry single-precision rounding; posterior summaries agree within
   seed-to-seed variation.
+* The per-locus likelihood and latent-genotype proposal no longer allocate:
+  the transmission process uses chain-owned scratch and the proposal writes
+  into the destination vector, using it as its own workspace. Draws are
+  unchanged. With the running totals above, full Namibia at 12 populations
+  goes from 1.39 to 0.41 s/sweep and the 400-sample subset from
+  0.070/0.091/0.113 to 0.039/0.050/0.055 s/sweep at 1/6/12 populations.
 
 ## Breaking Changes
 

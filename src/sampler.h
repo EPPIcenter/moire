@@ -68,6 +68,9 @@ class Sampler
     float sample_log_mh_acceptance();
     float sample_unif();
     void shuffle_vec(std::vector<int> &vec);
+    /// Shuffle vec[from, to) in place.
+    void shuffle_range(std::vector<int> &vec, std::size_t from,
+                       std::size_t to);
 
     float dbeta(float x, float alpha, float beta, bool return_log);
     float dpois(int x, float mean, bool return_log);

@@ -163,15 +163,25 @@ std::vector<float> probAnyMissingFunctor::vectorized(
     const std::vector<float> &eventProbs, unsigned int minNumEvents,
     unsigned int maxNumEvents)
 {
+    std::vector<float> probVec;
+    vectorized(eventProbs, minNumEvents, maxNumEvents, probVec);
+    return probVec;
+}
+
+void probAnyMissingFunctor::vectorized(const std::vector<float> &eventProbs,
+                                       unsigned int minNumEvents,
+                                       unsigned int maxNumEvents,
+                                       std::vector<float> &probVec)
+{
     const std::size_t totalEvents = eventProbs.size();
     const int k = static_cast<int>(totalEvents);
 
-    std::vector<float> probVec(maxNumEvents - minNumEvents + 1, 0.0f);
+    probVec.assign(maxNumEvents - minNumEvents + 1, 0.0f);
 
     if (maxNumEvents < static_cast<unsigned int>(k))
     {
         std::fill(probVec.begin(), probVec.end(), 1.0f);
-        return probVec;
+        return;
     }
 
     // Small-k: keep the existing float IE vectorized path (hot relatedness path).
@@ -212,7 +222,7 @@ std::vector<float> probAnyMissingFunctor::vectorized(
                 }
             }
         }
-        return probVec;
+        return;
     }
 
     // Large-k: one EGF build gives coverage for all n <= maxNumEvents.
@@ -230,5 +240,4 @@ std::vector<float> probAnyMissingFunctor::vectorized(
                 pam_from_coverage(egf_a[static_cast<size_t>(n)]);
         }
     }
-    return probVec;
 }

@@ -28,7 +28,11 @@ class Chain
     // shared between copies of the chain.
     std::shared_ptr<const ObservationModel> observation_model;
     probAnyMissingFunctor probAnyMissing_;
+    // Scratch for calc_transmission_process(), kept to avoid allocating in
+    // the per-locus hot path.
     std::vector<float> prVec_{};
+    std::vector<float> pamVec_{};
+    std::vector<float> tx_terms_{};
     bool hot = false;
 
     CombinationIndicesGenerator allele_index_generator_;

@@ -1,8 +1,6 @@
 #ifndef OBSERVATION_MODEL_H_
 #define OBSERVATION_MODEL_H_
 
-#include "latent_genotype.h"
-
 #include <memory>
 #include <vector>
 
@@ -24,12 +22,16 @@ class ObservationModel
                                  const std::vector<int> &observed,
                                  float epsilon_neg, float epsilon_pos) const = 0;
 
-    // Draw a latent genotype of at most `coi` alleles given the observation,
-    // with the log probability of the draw. This is a proposal: the chain
-    // corrects for it in the MH ratio, so it need not match log_likelihood.
-    virtual LatentGenotype sample_latent_genotype(
-        Sampler &sampler, const std::vector<int> &observed, int coi,
-        float epsilon_pos, float epsilon_neg) const = 0;
+    // Draw a latent genotype of at most `coi` alleles given the observation
+    // into `latent` (sorted allele indices; previous contents are discarded
+    // and the storage reused) and return the log probability of the draw.
+    // This is a proposal: the chain corrects for it in the MH ratio, so it
+    // need not match log_likelihood.
+    virtual float sample_latent_genotype(Sampler &sampler,
+                                         const std::vector<int> &observed,
+                                         int coi, float epsilon_pos,
+                                         float epsilon_neg,
+                                         std::vector<int> &latent) const = 0;
 };
 
 std::shared_ptr<const ObservationModel> make_observation_model(

@@ -57,29 +57,33 @@ float BinaryObservationModel::log_likelihood(
     return res;
 }
 
-LatentGenotype BinaryObservationModel::sample_latent_genotype(
+float BinaryObservationModel::sample_latent_genotype(
     Sampler &sampler, const std::vector<int> &obs_genotype, int coi,
-    float epsilon_pos, float epsilon_neg) const
+    float epsilon_pos, float epsilon_neg, std::vector<int> &latent) const
 {
-    int total_alleles = obs_genotype.size();
-    int total_obs_positives = 0;
-    int total_obs_negatives = 0;
-    std::vector<int> obs_positive_indices{};
-    std::vector<int> obs_negative_indices{};
+    const int total_alleles = obs_genotype.size();
 
+    // `latent` doubles as the workspace: the observed-positive allele
+    // indices first, then the observed-negative ones. Each segment is
+    // shuffled in place and a prefix of each kept, which draws the same
+    // uniform subsets as shuffling two separate lists would.
+    latent.clear();
     for (int ii = 0; ii < total_alleles; ++ii)
     {
         if (obs_genotype[ii] == 1)
         {
-            total_obs_positives++;
-            obs_positive_indices.push_back(ii);
-        }
-        else
-        {
-            total_obs_negatives++;
-            obs_negative_indices.push_back(ii);
+            latent.push_back(ii);
         }
     }
+    const int total_obs_positives = latent.size();
+    for (int ii = 0; ii < total_alleles; ++ii)
+    {
+        if (obs_genotype[ii] != 1)
+        {
+            latent.push_back(ii);
+        }
+    }
+    const int total_obs_negatives = total_alleles - total_obs_positives;
 
     // there must be at least one allele, so if all obs_positives are considered
     // false positives then there must be at least one false negative
@@ -119,8 +123,8 @@ LatentGenotype BinaryObservationModel::sample_latent_genotype(
     if (max_false_positives < min_false_positives)
     {
         // Should be unreachable when fn <= coi and coi >= 1; avoid NaN.
-        return LatentGenotype{
-            {}, -std::numeric_limits<float>::infinity()};
+        latent.clear();
+        return -std::numeric_limits<float>::infinity();
     }
 
     int total_false_positives = min_false_positives;
@@ -139,19 +143,16 @@ LatentGenotype BinaryObservationModel::sample_latent_genotype(
         total_true_positives *
             std::log(1 - (epsilon_pos / obs_genotype.size()));
 
-    sampler.shuffle_vec(obs_positive_indices);
-    sampler.shuffle_vec(obs_negative_indices);
+    sampler.shuffle_range(latent, 0, total_obs_positives);
+    sampler.shuffle_range(latent, total_obs_positives, total_alleles);
 
-    std::vector<int> allele_index_vec{};
-    allele_index_vec.insert(
-        allele_index_vec.end(), obs_positive_indices.begin(),
-        obs_positive_indices.begin() + total_true_positives);
-
-    allele_index_vec.insert(
-        allele_index_vec.end(), obs_negative_indices.begin(),
-        obs_negative_indices.begin() + total_false_negatives);
-
-    std::sort(allele_index_vec.begin(), allele_index_vec.end());
+    // Keep the first total_true_positives of the positives and the first
+    // total_false_negatives of the negatives.
+    std::copy(latent.begin() + total_obs_positives,
+              latent.begin() + total_obs_positives + total_false_negatives,
+              latent.begin() + total_true_positives);
+    latent.resize(total_true_positives + total_false_negatives);
+    std::sort(latent.begin(), latent.end());
 
     float log_prob_positive_indices =
         -std::log(boost::math::binomial_coefficient<float>(
@@ -164,7 +165,7 @@ LatentGenotype BinaryObservationModel::sample_latent_genotype(
                      log_prob_total_false_positives +
                      log_prob_total_false_negatives;
 
-    assert(allele_index_vec.size() > 0);
+    assert(latent.size() > 0);
 
-    return LatentGenotype{allele_index_vec, log_prob};
+    return log_prob;
 }

@@ -307,6 +307,12 @@ void Sampler::shuffle_vec(std::vector<int> &vec)
     std::shuffle(vec.begin(), vec.end(), eng);
 }
 
+void Sampler::shuffle_range(std::vector<int> &vec, std::size_t from,
+                            std::size_t to)
+{
+    std::shuffle(vec.begin() + from, vec.begin() + to, eng);
+}
+
 float Sampler::sample_unif() { return unif_distr(eng); };
 
 float Sampler::sample_log_mh_acceptance() { return std::log(unif_distr(eng)); };
