@@ -101,6 +101,14 @@ relabel_chain <- function(chain, pivot, num_populations) {
   drift <- do.call(cbind, chain$population_drift)
   drift <- t(sapply(seq_len(num_steps), function(t) permute_step(drift[t, ], t)))
   chain$population_drift <- lapply(seq_len(num_populations), function(k) drift[, k])
+  if (is.list(chain$lam_coi)) {
+    # Per-population COI means (population_coi = TRUE).
+    for (field in c("lam_coi", "mean_coi")) {
+      per_pop <- do.call(cbind, chain[[field]])
+      per_pop <- t(sapply(seq_len(num_steps), function(t) permute_step(per_pop[t, ], t)))
+      chain[[field]] <- lapply(seq_len(num_populations), function(k) per_pop[, k])
+    }
+  }
   chain$allele_freqs <- lapply(seq_len(num_populations), function(k_new) {
     lapply(seq_along(chain$allele_freqs[[1]]), function(l) {
       lapply(seq_len(num_steps), function(t) {

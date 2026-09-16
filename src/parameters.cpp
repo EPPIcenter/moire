@@ -44,6 +44,7 @@ Parameters::Parameters(const Rcpp::List &args)
     drift_alpha = UtilFunctions::r_to_float(args["drift_alpha"]);
     drift_beta = UtilFunctions::r_to_float(args["drift_beta"]);
     hierarchical_drift = UtilFunctions::r_to_bool(args["hierarchical_drift"]);
+    population_coi = UtilFunctions::r_to_bool(args["population_coi"]);
     split_merge_interval = UtilFunctions::r_to_int(args["split_merge_interval"]);
     ancestral_offset = UtilFunctions::r_to_float(args["ancestral_offset"]);
     sample_ancestral = UtilFunctions::r_to_bool(args["sample_ancestral"]);

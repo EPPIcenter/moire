@@ -61,6 +61,9 @@ class Parameters
     // Sample the drift prior's mean and concentration rather than fixing
     // Beta(drift_alpha, drift_beta); the latter then only initialises them.
     bool hierarchical_drift;
+    // One COI mean per population (each with the mean_coi_shape/scale
+    // hyperprior) instead of one shared by all samples.
+    bool population_coi;
     // F-model concentration is ancestral_offset + theta_k p_anc. 1 keeps the
     // density bounded; 0 is Falush et al.'s form.
     float ancestral_offset;

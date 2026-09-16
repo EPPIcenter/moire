@@ -97,3 +97,91 @@ test_that("the effective-COI move is counted and its variance adapts", {
                   allow_relatedness = FALSE)
   expect_true(all(res0$chains[[1]]$acceptance_rates[[1]]$eff_coi_accept == 0))
 })
+
+# Two populations with disjoint favoured alleles and different mean COIs.
+two_coi_populations <- function(mean_cois, n_per_pop = 20, n_loci = 15, seed = 5) {
+  set.seed(seed)
+  make_freqs <- function(v) {
+    af <- lapply(seq_len(n_loci), function(l) {
+      names(v) <- paste0("L", l, "_", 1:4)
+      v
+    })
+    names(af) <- paste0("L", seq_len(n_loci))
+    af
+  }
+  sim_pop <- function(af, mean_coi, prefix) {
+    s <- moire::simulate_data(
+      mean_coi = mean_coi, num_samples = n_per_pop,
+      epsilon_pos = 0.01, epsilon_neg = 0.05, allele_freqs = af,
+      internal_relatedness_alpha = 2, internal_relatedness_beta = 3,
+      missingness = 0
+    )
+    s$sample_ids <- paste0(prefix, seq_len(n_per_pop))
+    s
+  }
+  a <- sim_pop(make_freqs(c(.45, .45, .05, .05)), mean_cois[1], "A")
+  b <- sim_pop(make_freqs(c(.05, .05, .45, .45)), mean_cois[2], "B")
+  data <- list(
+    data = lapply(seq_len(n_loci), function(l) c(a$data[[l]], b$data[[l]])),
+    sample_ids = c(a$sample_ids, b$sample_ids),
+    loci = a$loci,
+    is_missing = cbind(a$is_missing, b$is_missing)
+  )
+  names(data$data) <- data$loci
+  list(data = data, truth = rep(1:2, each = n_per_pop),
+       cois = c(a$sample_cois, b$sample_cois))
+}
+
+test_that("with no data the per-population COI means reproduce their prior", {
+  # Every locus missing: each lambda_k is Gamma(4, scale 0.5) whether its
+  # population is occupied (updated over its members) or empty (redrawn),
+  # and the split-merge move, which proposes the split-off population's
+  # mean from its members' COIs and the emptied one's from the prior, keeps
+  # it so.
+  data <- coi_data(12, 4)
+  miss <- data$is_missing
+  miss[] <- TRUE
+  res <- run_coi(data, is_missing = miss, burnin = 1000, samples_per_chain = 6000,
+                 thin = 2, num_populations = 3, population_coi = TRUE,
+                 split_merge_interval = 1, mean_coi_shape = 4, mean_coi_scale = 0.5,
+                 max_coi = 25, seed = 4)
+  chain <- res$chains[[1]]
+  expect_type(chain$lam_coi, "list")
+  expect_length(chain$lam_coi, 3)
+  expect_length(chain$mean_coi, 3)
+  for (k in 1:3) {
+    lam <- chain$lam_coi[[k]]
+    expect_lt(abs(mean(lam) - 2), 0.15)
+    expect_lt(abs(sd(lam) - 1), 0.15)
+    expect_equal(chain$mean_coi[[k]], lam / (1 - exp(-lam)))
+  }
+  m <- unlist(chain$coi)
+  expect_lt(abs(mean(m == 1) - 0.363), 0.03)
+})
+
+test_that("population_coi recovers different mean COIs per population", {
+  sim <- two_coi_populations(c(1.2, 5))
+  res <- run_coi(sim$data, num_populations = 3, population_coi = TRUE,
+                 burnin = 600, samples_per_chain = 400, max_coi = 15)
+  chain <- res$chains[[1]]
+  labels <- do.call(rbind, chain$population_labels)
+  modal <- apply(labels, 1, function(z) as.integer(names(which.max(table(z)))))
+  # The two simulated populations are found.
+  expect_equal(length(unique(modal)), 2)
+  expect_equal(length(unique(modal[sim$truth == 1])), 1)
+  expect_equal(length(unique(modal[sim$truth == 2])), 1)
+  # Each has its own mean COI, ordered like the truth and well apart.
+  lam <- sapply(chain$lam_coi, mean)
+  k_low <- modal[sim$truth == 1][1]
+  k_high <- modal[sim$truth == 2][1]
+  expect_lt(lam[k_low], 2.5)
+  expect_gt(lam[k_high], 3.5)
+  # The empty population's mean sits at its prior (Gamma(.1, 10), mean 1).
+  k_empty <- setdiff(1:3, c(k_low, k_high))
+  expect_lt(mean(chain$lam_coi[[k_empty]]), 2)
+  expect_length(chain$acceptance_rates[[1]]$mean_coi_accept, 3)
+  # The population COI summary reflects the split.
+  coi <- moire::summarize_population_coi(res)
+  expect_lt(coi$post_mean_coi_med[coi$population == k_low],
+            coi$post_mean_coi_med[coi$population == k_high])
+})

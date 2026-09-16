@@ -50,6 +50,12 @@ class Sampler
     /// Draw from Beta(alpha, beta), clamped to [min_value, max_value].
     float sample_beta(float alpha, float beta, float min_value,
                       float max_value);
+    /// Draw from Gamma(shape, scale) truncated to [lower, upper], by inversion.
+    float sample_gamma_truncated(float shape, float scale, float lower,
+                                 float upper);
+    /// Log density of Gamma(shape, scale) truncated to [lower, upper] at x.
+    float dgamma_truncated(float x, float shape, float scale, float lower,
+                           float upper);
     /// Draw from Beta(alpha, beta) truncated to [lower, upper], by inversion.
     float sample_beta_truncated(float alpha, float beta, float lower,
                                 float upper);

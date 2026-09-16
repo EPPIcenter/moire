@@ -123,6 +123,28 @@ float Sampler::sample_beta(float alpha, float beta, float min_value,
     return std::min(std::max(x / (x + y), min_value), max_value);
 }
 
+float Sampler::sample_gamma_truncated(float shape, float scale, float lower,
+                                      float upper)
+{
+    const double p_lower = R::pgamma(lower, shape, scale, 1, 0);
+    const double p_upper = R::pgamma(upper, shape, scale, 1, 0);
+    const double p = p_lower + sample_unif() * (p_upper - p_lower);
+    const double q = R::qgamma(p, shape, scale, 1, 0);
+    return std::min(std::max(float(q), lower), upper);
+}
+
+float Sampler::dgamma_truncated(float x, float shape, float scale, float lower,
+                                float upper)
+{
+    if (x < lower or x > upper)
+    {
+        return -std::numeric_limits<float>::infinity();
+    }
+    const double mass = R::pgamma(upper, shape, scale, 1, 0) -
+                        R::pgamma(lower, shape, scale, 1, 0);
+    return R::dgamma(x, shape, scale, 1) - std::log(mass);
+}
+
 float Sampler::sample_beta_truncated(float alpha, float beta, float lower,
                                      float upper)
 {

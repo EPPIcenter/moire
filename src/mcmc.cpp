@@ -66,6 +66,7 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     {
         latent_genotypes_store[i].resize(genotyping_data.num_loci);
     }
+    mean_coi_store.resize(params.population_coi ? params.num_populations : 1);
     m_store.resize(genotyping_data.num_samples);
     r_store.resize(genotyping_data.num_samples);
     eps_neg_store.resize(genotyping_data.num_samples);
@@ -421,7 +422,10 @@ void MCMC::sample(int step)
                     }
                 }
             }
-            mean_coi_store.push_back(chain.mean_coi);
+            for (std::size_t g = 0; g < chain.mean_coi.size(); ++g)
+            {
+                mean_coi_store[g].push_back(chain.mean_coi[g]);
+            }
         }
     }
     llik_sample.push_back(get_llik());

@@ -46,6 +46,17 @@
   constraint. A partition supplied through `initial_population_labels`
   now starts with mixing weights drawn from their conditional given the
   labels rather than uniform ones, so the first sweep does not scatter it.
+* Per-population mean COI. `run_mcmc(population_coi = TRUE)` gives each
+  population its own mean COI \(\lambda_k\), each with the
+  Gamma(`mean_coi_shape`, `mean_coi_scale`) hyperprior, in place of one
+  shared by all samples. A sample's COI then also informs its label; the
+  split-merge move proposes the split-off population's mean from its
+  members' COIs and redraws an emptied population's from the prior. `lam_coi`
+  and `mean_coi` are returned as lists with one vector per population and
+  are relabelled by `relabel_populations()`; `mean_coi_accept` and
+  `mean_coi_var` have one entry per population. Off by default: on
+  simulations it helps at the edge of what the allele frequencies resolve
+  and otherwise changes little, and it makes COI a clustering feature.
 * Population summaries. `relabel_populations()` aligns population labels
   across recorded steps and chains (Papastamoulis and Iliopoulos 2010:
   each step is matched to the allocation of highest posterior, or a

@@ -44,7 +44,8 @@ class MCMC
     std::vector<std::vector<float>> eps_pos_store{};
     std::vector<std::vector<float>> eps_neg_store{};
     std::vector<std::vector<float>> r_store{};
-    std::vector<float> mean_coi_store{};
+    // [group][step]: one group, or one per population with population_coi.
+    std::vector<std::vector<float>> mean_coi_store{};
     std::vector<int> swap_store{};
 
     std::vector<float> llik_burnin{};

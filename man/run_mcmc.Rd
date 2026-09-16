@@ -44,7 +44,8 @@ run_mcmc(
   hierarchical_drift = TRUE,
   split_merge_interval = 1,
   ancestral_offset = 0,
-  sample_ancestral = TRUE
+  sample_ancestral = TRUE,
+  population_coi = FALSE
 )
 }
 \arguments{
@@ -209,6 +210,14 @@ a flat Dirichlet prior (default; returned per chain as
 With unequal population sizes the pooled table is close to the largest
 population's, so fixing it makes that population's \eqn{F_k} near 0 and
 loads the drift onto the others. Ignored when \code{num_populations = 1}.}
+
+\item{population_coi}{Logical. Give each population its own mean COI
+\eqn{\lambda_k}, each with the Gamma(\code{mean_coi_shape}, \code{mean_coi_scale})
+hyperprior, in place of one mean shared by every sample (default). A
+sample's COI then also informs its label, and \code{lam_coi} is returned as a
+list with one vector per population (\code{population_coi = FALSE} returns
+the usual vector). An empty population's mean is redrawn from the
+hyperprior each sweep. Ignored when \code{num_populations = 1}.}
 }
 \value{
 List with elements:

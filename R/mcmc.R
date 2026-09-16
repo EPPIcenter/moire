@@ -119,6 +119,13 @@
 #'  at or above one, which bounds the density but pulls the prior mean
 #'  toward uniform and inflates \eqn{F_k} for differentiated populations.
 #'  Ignored when `num_populations = 1`.
+#' @param population_coi Logical. Give each population its own mean COI
+#'  \eqn{\lambda_k}, each with the Gamma(`mean_coi_shape`, `mean_coi_scale`)
+#'  hyperprior, in place of one mean shared by every sample (default). A
+#'  sample's COI then also informs its label, and `lam_coi` is returned as a
+#'  list with one vector per population (`population_coi = FALSE` returns
+#'  the usual vector). An empty population's mean is redrawn from the
+#'  hyperprior each sweep. Ignored when `num_populations = 1`.
 #' @param sample_ancestral Logical. Sample the shared ancestral table under
 #'  a flat Dirichlet prior (default; returned per chain as
 #'  `ancestral_freqs`) or fix it at the pooled observed allele frequencies.
@@ -251,7 +258,8 @@ run_mcmc <-
            hierarchical_drift = TRUE,
            split_merge_interval = 1,
            ancestral_offset = 0,
-           sample_ancestral = TRUE) {
+           sample_ancestral = TRUE,
+           population_coi = FALSE) {
     start_time <- Sys.time()
     n_pt <- if (length(pt_chains) == 1L) {
       as.integer(pt_chains)
@@ -361,6 +369,11 @@ run_mcmc <-
     }
     mcmc_args$ancestral_offset <- as.numeric(ancestral_offset)
     mcmc_args$sample_ancestral <- sample_ancestral
+    if (!is.logical(population_coi) || length(population_coi) != 1L ||
+      is.na(population_coi)) {
+      stop("`population_coi` must be TRUE or FALSE")
+    }
+    mcmc_args$population_coi <- population_coi && num_populations > 1
 
     res <- list()
     chains <- list()
@@ -372,7 +385,14 @@ run_mcmc <-
           loci = mcmc_args$loci
         )
       }
-      chain$mean_coi <- chain$lam_coi / (1 - exp(-chain$lam_coi))
+      # Mean of the zero-truncated Poisson; per population when lam_coi is a
+      # list (population_coi = TRUE).
+      ztp_mean <- function(lam) lam / (1 - exp(-lam))
+      chain$mean_coi <- if (is.list(chain$lam_coi)) {
+        lapply(chain$lam_coi, ztp_mean)
+      } else {
+        ztp_mean(chain$lam_coi)
+      }
       chain
     }
     if (num_chains > 1) {

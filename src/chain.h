@@ -77,8 +77,10 @@ class Chain
     /// with its r and per-locus likelihoods, as the state.
     void eff_coi_commit(int sample, EffCoiTerms const &terms,
                         double log_marginal);
-    /// update_mean_coi against the m-summed target, then m_i redrawn.
-    void update_mean_coi_collapsed(int iteration);
+    /// update_mean_coi for one group against the m-summed target, then its
+    /// members' m_i redrawn.
+    void update_mean_coi_collapsed(int group, int iteration);
+    void update_mean_coi_plain(int group, int iteration);
     /// Install m = 1 with r drawn from its prior.
     void eff_coi_commit_mono(int sample);
     /// log density of the proposal for e when leaving m = 1: e - 1
@@ -90,6 +92,7 @@ class Chain
 
     // Sample indices grouped by current label, indexed [population].
     std::vector<std::vector<int>> samples_by_population_{};
+    std::vector<int> all_samples_{};
     // Scratch for update_z: per-population transmission terms and log weights.
     std::vector<std::vector<float>> z_tx_scratch_{};
     std::vector<float> z_obs_scratch_{};
@@ -131,7 +134,7 @@ class Chain
     void calculate_eps_pos_likelihood(int sample_idx);
     void calculate_coi_likelihood(int sample_idx);
     void calculate_relatedness_likelihood(int sample_idx);
-    void calculate_mean_coi_likelihood();
+    void calculate_mean_coi_likelihood(int group);
     /// sum_i log pi[z_i] + log Dirichlet(pi | concentration). Zero when
     /// there is a single population.
     void calculate_population_prior();
@@ -192,7 +195,7 @@ class Chain
     /// acceptance.
     bool accept_split_merge(int k, int k2, std::vector<int> const &affected,
                             std::vector<int> const &new_labels,
-                            Tables p_k_new, Tables p_k2_new, float drift_k2_new,
+                            Tables p_k_new, Tables p_k2_new, float drift_k2_new, float mean_coi_k2_new,
                             std::vector<float> pi_new, float log_q_ratio);
     float log_pi_proposal_density(std::vector<float> const &pi_value,
                                   std::vector<int> const &counts);
@@ -208,14 +211,14 @@ class Chain
     void save_eps_pos_likelihood(int sample_idx);
     void save_coi_likelihood(int sample_idx);
     void save_relatedness_likelihood(int sample_idx);
-    void save_mean_coi_likelihood();
+    void save_mean_coi_likelihood(int group);
 
     void restore_genotype_likelihood(int sample_idx, int locus_idx);
     void restore_eps_neg_likelihood(int sample_idx);
     void restore_eps_pos_likelihood(int sample_idx);
     void restore_coi_likelihood(int sample_idx);
     void restore_relatedness_likelihood(int sample_idx);
-    void restore_mean_coi_likelihood();
+    void restore_mean_coi_likelihood(int group);
 
 
    public:
@@ -303,14 +306,32 @@ class Chain
     std::vector<std::vector<float>> lg_adj_old{};
     std::vector<std::vector<float>> lg_adj_new{};
 
-    // COI
+    // COI. mean_coi has one entry, or one per population with
+    // params.population_coi; coi_mean(i) is the one sample i's COI is drawn
+    // under.
     std::vector<int> m{};
     std::vector<int> m_accept{};
-    float mean_coi;
-    float mean_coi_var;
-    float mean_coi_accept;
-    float mean_coi_hyper_prior_old;
-    float mean_coi_hyper_prior_new;
+    std::vector<float> mean_coi{};
+    std::vector<float> mean_coi_var{};
+    std::vector<int> mean_coi_accept{};
+    std::vector<float> mean_coi_hyper_prior_old{};
+    std::vector<float> mean_coi_hyper_prior_new{};
+    int num_coi_groups() const
+    {
+        return params.population_coi ? params.num_populations : 1;
+    }
+    int coi_group(int sample) const
+    {
+        return params.population_coi ? z[sample] : 0;
+    }
+    float coi_mean(int sample) const { return mean_coi[coi_group(sample)]; }
+    /// Samples whose COI is drawn under mean_coi[group].
+    std::vector<int> const &coi_group_members(int group) const;
+    // COI means live on (min_mean_coi, max_coi); the split-merge proposals
+    // for a population's mean are truncated there.
+    float log_mean_coi_prior_density(float x);
+    float split_mean_coi_shape(std::vector<int> const &members) const;
+    float split_mean_coi_scale(std::vector<int> const &members) const;
 
     // Relatedness, derived from m and the effective COI e = 1 + (m - 1)(1 - r)
     // by update_eff_coi; proposed directly only by update_samples.

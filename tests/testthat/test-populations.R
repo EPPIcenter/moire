@@ -424,6 +424,10 @@ permute_chain <- function(chain, perm) {
   chain$population_weights <- lapply(chain$population_weights, function(w) w[inverse])
   chain$population_drift <- chain$population_drift[inverse]
   chain$allele_freqs <- chain$allele_freqs[inverse]
+  if (is.list(chain$lam_coi)) {
+    chain$lam_coi <- chain$lam_coi[inverse]
+    chain$mean_coi <- chain$mean_coi[inverse]
+  }
   chain
 }
 
@@ -431,9 +435,10 @@ test_that("relabelling undoes a permutation of the labels", {
   # Two occupied populations and one empty at every step, so the aligning
   # permutation is unique. (With two empty populations their order is a tie
   # and their prior draws are exchangeable, so it would not be.)
+  # population_coi so that the per-population COI means are relabelled too.
   sim <- two_population_data(n_loci = 8, n_per_pop = 6)
   res <- run_pops(sim$data, num_populations = 3, burnin = 50, samples_per_chain = 10,
-                  num_chains = 2)
+                  num_chains = 2, population_coi = TRUE)
   for (chain in res$chains) {
     expect_true(all(apply(moire:::label_matrix(chain), 1, function(z) length(unique(z))) == 2))
   }
@@ -451,6 +456,10 @@ test_that("relabelling undoes a permutation of the labels", {
     ch$population_weights[[t]] <- ch$population_weights[[t]][c(2, 1, 3)]
     d <- sapply(ch$population_drift, `[`, t)
     for (k in 1:3) ch$population_drift[[k]][t] <- d[c(2, 1, 3)][k]
+    for (field in c("lam_coi", "mean_coi")) {
+      v <- sapply(ch[[field]], `[`, t)
+      for (k in 1:3) ch[[field]][[k]][t] <- v[c(2, 1, 3)][k]
+    }
     for (l in 1:8) {
       tabs <- lapply(1:3, function(k) ch$allele_freqs[[k]][[l]][[t]])
       for (k in 1:3) ch$allele_freqs[[k]][[l]][[t]] <- tabs[[c(2, 1, 3)[k]]]
@@ -465,7 +474,7 @@ test_that("relabelling undoes a permutation of the labels", {
   # pivot is the reference.
   ref <- moire::relabel_populations(res, pivot = pivot)
   for (field in c("population_labels", "population_membership", "population_weights",
-                  "population_drift", "allele_freqs")) {
+                  "population_drift", "allele_freqs", "lam_coi", "mean_coi")) {
     expect_equal(aligned$chains[[2]][[field]], ref$chains[[2]][[field]], info = field)
   }
   expect_equal(aligned$chains[[1]], ref$chains[[1]])
@@ -542,4 +551,6 @@ test_that("population arguments are validated", {
     "sample_ancestral")
   expect_error(run_pops(sim$data, num_populations = 2, hierarchical_drift = "yes"),
     "hierarchical_drift")
+  expect_error(run_pops(sim$data, num_populations = 2, population_coi = NA),
+    "population_coi")
 })

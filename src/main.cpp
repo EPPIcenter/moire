@@ -161,7 +161,15 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.push_back(Rcpp::wrap(mcmc.posterior_sample));
     res.push_back(Rcpp::wrap(mcmc.data_llik_store));
     res.push_back(Rcpp::wrap(mcmc.m_store));
-    res.push_back(Rcpp::wrap(mcmc.mean_coi_store));
+    // A plain vector unless there is one COI mean per population.
+    if (params.population_coi)
+    {
+        res.push_back(Rcpp::wrap(mcmc.mean_coi_store));
+    }
+    else
+    {
+        res.push_back(Rcpp::wrap(mcmc.mean_coi_store[0]));
+    }
     res.push_back(Rcpp::wrap(mcmc.p_store));
     res.push_back(Rcpp::wrap(mcmc.eps_neg_store));
     res.push_back(Rcpp::wrap(mcmc.eps_pos_store));

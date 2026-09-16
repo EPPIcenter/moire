@@ -23,6 +23,8 @@ constexpr float min_sampled = std::numeric_limits<float>::min();
 // overflows internally and never returns.
 constexpr float min_drift = 1e-6f;
 constexpr float max_drift = .99f;
+// COI means live on (min_mean_coi, max_coi).
+constexpr float min_mean_coi = 1e-5f;
 
 void Chain::initialize_latent_genotypes()
 {
@@ -446,7 +448,7 @@ void Chain::update_eff_coi(int iteration)
         const int min_m = eff_coi_locus_factors(i);
         // Log target at the atom, r integrated against its prior.
         const double log_mono =
-            sampler.get_coi_log_prior(1, mean_coi) + temp * ecoi_loglik_mono_;
+            sampler.get_coi_log_prior(1, coi_mean(i)) + temp * ecoi_loglik_mono_;
 
         if (m[i] == 1)
         {
@@ -536,7 +538,7 @@ void Chain::eff_coi_commit(int sample, EffCoiTerms const &terms,
     for (int mm = terms.first_m; mm <= params.max_coi; ++mm)
     {
         acc = log_add(acc, terms.log_rest[mm - 1] +
-                               sampler.get_coi_log_prior(mm, mean_coi));
+                               sampler.get_coi_log_prior(mm, coi_mean(i)));
         if (acc >= u)
         {
             new_m = mm;
@@ -732,7 +734,7 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
             std::log(static_cast<double>(mm - 1));
     }
 
-    return eff_coi_log_sum(out, mean_coi);
+    return eff_coi_log_sum(out, coi_mean(sample));
 }
 
 double Chain::eff_coi_log_sum(EffCoiTerms const &terms, float lambda)
@@ -927,9 +929,19 @@ void Chain::update_z(int iteration)
             }
             // Tempered target: only the likelihood is raised to temp.
             z_log_weights_[k] = temp * tx_sum + std::log(pi[k]);
+            if (params.population_coi)
+            {
+                z_log_weights_[k] +=
+                    sampler.get_coi_log_prior(m[i], mean_coi[k]);
+            }
         }
 
         z[i] = sampler.sample_categorical_log(z_log_weights_, membership[i]);
+        if (params.population_coi)
+        {
+            calculate_coi_likelihood(i);
+            save_coi_likelihood(i);
+        }
 
         const int row_idx = i * num_loci;
         for (std::size_t j = 0; j < num_loci; ++j)
@@ -1372,12 +1384,28 @@ void Chain::propose_split(int i, int j)
     std::vector<float> pi_new =
         sampler.sample_dirichlet(pi_proposal_shape(counts_new), 1e-12f);
 
+    // With population_coi, k2's COI mean from a Gamma centred on its
+    // proposed members' COIs; the reverse merge redraws it from the prior.
+    float mean_coi_k2_new = mean_coi[k2];
+    float log_q_mean_coi = 0.0f;
+    if (params.population_coi)
+    {
+        const float shape = split_mean_coi_shape(set_k2);
+        const float scale = split_mean_coi_scale(set_k2);
+        mean_coi_k2_new = sampler.sample_gamma_truncated(
+            shape, scale, min_mean_coi, params.max_coi);
+        log_q_mean_coi =
+            sampler.dgamma_truncated(mean_coi_k2_new, shape, scale,
+                                     min_mean_coi, params.max_coi) -
+            log_mean_coi_prior_density(mean_coi[k2]);
+    }
+
     const float log_q_forward =
         -std::log(static_cast<float>(empties.size())) + log_q_alloc +
         log_drift_density(drift_k2_new, drift_a, drift_b) +
         log_tables_density(p_k_new, shape_k) +
         log_tables_density(p_k2_new, shape_k2) +
-        log_pi_proposal_density(pi_new, counts_new);
+        log_pi_proposal_density(pi_new, counts_new) + log_q_mean_coi;
 
     // Reverse: merge k2 back into k. It proposes k's table from the merged
     // members and the emptied k2's drift and tables from the prior, whose
@@ -1394,8 +1422,8 @@ void Chain::propose_split(int i, int j)
                                 log_pi_proposal_density(pi, counts_old);
 
     if (accept_split_merge(k, k2, members, new_labels, std::move(p_k_new),
-                           std::move(p_k2_new), drift_k2_new, std::move(pi_new),
-                           log_q_reverse - log_q_forward))
+                           std::move(p_k2_new), drift_k2_new, mean_coi_k2_new,
+                           std::move(pi_new), log_q_reverse - log_q_forward))
     {
         ++split_accept;
     }
@@ -1441,11 +1469,28 @@ void Chain::propose_merge(int i, int j)
     std::vector<float> pi_new =
         sampler.sample_dirichlet(pi_proposal_shape(counts_new), 1e-12f);
 
+    // With population_coi, the emptied k2's COI mean from the prior; the
+    // reverse split would draw it from a Gamma centred on k2's current
+    // members' COIs.
+    float mean_coi_k2_new = mean_coi[k2];
+    float log_q_mean_coi = 0.0f;
+    if (params.population_coi)
+    {
+        mean_coi_k2_new = sampler.sample_gamma_truncated(
+            params.mean_coi_shape, params.mean_coi_scale, min_mean_coi,
+            params.max_coi);
+        log_q_mean_coi =
+            log_mean_coi_prior_density(mean_coi_k2_new) -
+            sampler.dgamma_truncated(mean_coi[k2], split_mean_coi_shape(set_k2),
+                                     split_mean_coi_scale(set_k2), min_mean_coi,
+                                     params.max_coi);
+    }
+
     const float log_q_forward =
         log_tables_density(p_k_new, shape_merged) +
         log_drift_density(drift_k2_new, drift_a, drift_b) +
         log_tables_density(p_k2_new, prior_shape_k2) +
-        log_pi_proposal_density(pi_new, counts_new);
+        log_pi_proposal_density(pi_new, counts_new) + log_q_mean_coi;
 
     // Reverse: split the merged population with anchors i (stays) and j
     // (moves to k2), k2 chosen among the empties of the merged state, the
@@ -1494,8 +1539,8 @@ void Chain::propose_merge(int i, int j)
 
     std::vector<int> new_labels(merged.size(), k);
     if (accept_split_merge(k, k2, merged, new_labels, std::move(p_k_new),
-                           std::move(p_k2_new), drift_k2_new, std::move(pi_new),
-                           log_q_reverse - log_q_forward))
+                           std::move(p_k2_new), drift_k2_new, mean_coi_k2_new,
+                           std::move(pi_new), log_q_reverse - log_q_forward))
     {
         ++merge_accept;
     }
@@ -1504,8 +1549,8 @@ void Chain::propose_merge(int i, int j)
 bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
                                std::vector<int> const &new_labels,
                                Tables p_k_new, Tables p_k2_new,
-                               float drift_k2_new, std::vector<float> pi_new,
-                               float log_q_ratio)
+                               float drift_k2_new, float mean_coi_k2_new,
+                               std::vector<float> pi_new, float log_q_ratio)
 {
     const std::size_t num_loci = genotyping_data.num_loci;
 
@@ -1518,6 +1563,7 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     Tables p_k_old = std::move(p[k]);
     Tables p_k2_old = std::move(p[k2]);
     const float drift_k2_old = drift[k2];
+    const float mean_coi_k2_old = mean_coi[k2];
     std::vector<float> pi_old = std::move(pi);
 
     // Apply.
@@ -1528,6 +1574,7 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     p[k] = std::move(p_k_new);
     p[k2] = std::move(p_k2_new);
     drift[k2] = drift_k2_new;
+    mean_coi[k2] = mean_coi_k2_new;
     pi = std::move(pi_new);
     index_samples_by_population();
 
@@ -1537,6 +1584,14 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         {
             calculate_genotype_likelihood(s, l);
         }
+        if (params.population_coi)
+        {
+            calculate_coi_likelihood(s);
+        }
+    }
+    if (params.population_coi)
+    {
+        calculate_mean_coi_likelihood(k2);
     }
     for (std::size_t l = 0; l < num_loci; ++l)
     {
@@ -1560,6 +1615,7 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         p[k] = std::move(p_k_old);
         p[k2] = std::move(p_k2_old);
         drift[k2] = drift_k2_old;
+        mean_coi[k2] = mean_coi_k2_old;
         pi = std::move(pi_old);
         index_samples_by_population();
         for (const int s : affected)
@@ -1568,6 +1624,14 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
             {
                 restore_genotype_likelihood(s, l);
             }
+            if (params.population_coi)
+            {
+                restore_coi_likelihood(s);
+            }
+        }
+        if (params.population_coi)
+        {
+            restore_mean_coi_likelihood(k2);
         }
         for (std::size_t l = 0; l < num_loci; ++l)
         {
@@ -1587,6 +1651,10 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         {
             save_genotype_likelihood(s, l);
         }
+        if (params.population_coi)
+        {
+            save_coi_likelihood(s);
+        }
     }
     for (std::size_t l = 0; l < num_loci; ++l)
     {
@@ -1594,6 +1662,10 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         save_p_prior(k2, l);
     }
     drift_prior_old[k2] = drift_prior_new[k2];
+    if (params.population_coi)
+    {
+        save_mean_coi_likelihood(k2);
+    }
     population_prior_old = population_prior_new;
     return true;
 }
@@ -1838,6 +1910,37 @@ void Chain::update_samples(int iteration)
     }
 }
 
+std::vector<int> const &Chain::coi_group_members(int group) const
+{
+    return params.population_coi ? samples_by_population_[group]
+                                 : all_samples_;
+}
+
+float Chain::log_mean_coi_prior_density(float x)
+{
+    return sampler.dgamma_truncated(x, params.mean_coi_shape,
+                                    params.mean_coi_scale, min_mean_coi,
+                                    params.max_coi);
+}
+
+// Gamma(shape + sum m, 1 / (1 / scale + n)) is the conjugate update of the
+// hyperprior by a Poisson likelihood for the members' COIs; the zero
+// truncation is ignored, this being only a proposal.
+float Chain::split_mean_coi_shape(std::vector<int> const &members) const
+{
+    float total = 0.0f;
+    for (const int s : members)
+    {
+        total += m[s];
+    }
+    return params.mean_coi_shape + total;
+}
+
+float Chain::split_mean_coi_scale(std::vector<int> const &members) const
+{
+    return 1.0f / (1.0f / params.mean_coi_scale + members.size());
+}
+
 /*
  * The COI mean's conditional given the m_i is far narrower than its
  * marginal, so a walk against the m_i only moves as fast as they drift.
@@ -1846,24 +1949,49 @@ void Chain::update_samples(int iteration)
  * summed out at its current e_i, using the terms update_eff_coi has just
  * left in ecoi_state_, and the m_i are then redrawn under the new mean.
  * Samples at m = 1 contribute P(1 | lambda) alone. Without relatedness m_i
- * is e_i and there is nothing to sum; the plain move below applies.
+ * is e_i and there is nothing to sum; the plain move applies.
+ *
+ * With population_coi each population's mean is updated over its members;
+ * an empty population's mean is redrawn from the hyperprior.
  */
 void Chain::update_mean_coi(int iteration)
 {
-    if (params.allow_relatedness)
+    for (int g = 0; g < num_coi_groups(); ++g)
     {
-        update_mean_coi_collapsed(iteration);
-        return;
+        if (params.population_coi and samples_by_population_[g].empty())
+        {
+            mean_coi[g] = sampler.sample_gamma_truncated(
+                params.mean_coi_shape, params.mean_coi_scale, min_mean_coi,
+                params.max_coi);
+            calculate_mean_coi_likelihood(g);
+            save_mean_coi_likelihood(g);
+            prior = calc_new_prior();
+            continue;
+        }
+        if (params.allow_relatedness)
+        {
+            update_mean_coi_collapsed(g, iteration);
+        }
+        else
+        {
+            update_mean_coi_plain(g, iteration);
+        }
     }
-    const auto prop_adj = sampler.sample_constrained(mean_coi, mean_coi_var,
-                                                     1e-5, params.max_coi);
+}
+
+void Chain::update_mean_coi_plain(int group, int iteration)
+{
+    const int g = group;
+    const auto prop_adj = sampler.sample_constrained(
+        mean_coi[g], mean_coi_var[g], min_mean_coi, params.max_coi);
     const float prop_mean_coi = std::get<0>(prop_adj);
     const float adj = std::get<1>(prop_adj);
+    const auto &members = coi_group_members(g);
 
-    const float prev_mean_coi = mean_coi;
-    mean_coi = prop_mean_coi;
-    calculate_mean_coi_likelihood();
-    for (std::size_t ii = 0; ii < genotyping_data.num_samples; ++ii)
+    const float prev_mean_coi = mean_coi[g];
+    mean_coi[g] = prop_mean_coi;
+    calculate_mean_coi_likelihood(g);
+    for (const int ii : members)
     {
         calculate_coi_likelihood(ii);
     }
@@ -1875,18 +2003,18 @@ void Chain::update_mean_coi(int iteration)
     {
         llik = new_llik;
         prior = new_prior;
-        save_mean_coi_likelihood();
-        for (std::size_t ii = 0; ii < genotyping_data.num_samples; ++ii)
+        save_mean_coi_likelihood(g);
+        for (const int ii : members)
         {
             save_coi_likelihood(ii);
         }
-        ++mean_coi_accept;
+        ++mean_coi_accept[g];
     }
     else
     {
-        mean_coi = prev_mean_coi;
-        restore_mean_coi_likelihood();
-        for (std::size_t ii = 0; ii < genotyping_data.num_samples; ++ii)
+        mean_coi[g] = prev_mean_coi;
+        restore_mean_coi_likelihood(g);
+        for (const int ii : members)
         {
             restore_coi_likelihood(ii);
         }
@@ -1894,47 +2022,49 @@ void Chain::update_mean_coi(int iteration)
 
     if (iteration < params.burnin and iteration > 15)
     {
-        const float acceptance_rate = mean_coi_accept / (iteration + 1);
+        const float acceptance_rate =
+            mean_coi_accept[g] / float(iteration + 1);
         const float update =
             (acceptance_rate - .23) / std::pow(iteration + 1, .5);
-        mean_coi_var = std::max(mean_coi_var + update, .1f);
+        mean_coi_var[g] = std::max(mean_coi_var[g] + update, .1f);
     }
 }
 
-void Chain::update_mean_coi_collapsed(int iteration)
+void Chain::update_mean_coi_collapsed(int group, int iteration)
 {
-    const auto prop_adj = sampler.sample_constrained(mean_coi, mean_coi_var,
-                                                     1e-5, params.max_coi);
+    const int g = group;
+    const auto prop_adj = sampler.sample_constrained(
+        mean_coi[g], mean_coi_var[g], min_mean_coi, params.max_coi);
     const float prop_mean_coi = std::get<0>(prop_adj);
     const float adj = std::get<1>(prop_adj);
-    const std::size_t num_samples = genotyping_data.num_samples;
+    const auto &members = coi_group_members(g);
 
     double log_ratio =
         adj +
         sampler.get_coi_mean_log_hyper_prior(prop_mean_coi,
                                              params.mean_coi_shape,
                                              params.mean_coi_scale) -
-        mean_coi_hyper_prior_new;
-    for (std::size_t i = 0; i < num_samples; ++i)
+        mean_coi_hyper_prior_new[g];
+    for (const int i : members)
     {
         if (m[i] == 1)
         {
             log_ratio += sampler.get_coi_log_prior(1, prop_mean_coi) -
-                         sampler.get_coi_log_prior(1, mean_coi);
+                         sampler.get_coi_log_prior(1, mean_coi[g]);
         }
         else
         {
             log_ratio += eff_coi_log_sum(ecoi_state_[i], prop_mean_coi) -
-                         eff_coi_log_sum(ecoi_state_[i], mean_coi);
+                         eff_coi_log_sum(ecoi_state_[i], mean_coi[g]);
         }
     }
 
     if (!mh_reject(log_ratio))
     {
-        mean_coi = prop_mean_coi;
-        calculate_mean_coi_likelihood();
-        save_mean_coi_likelihood();
-        for (std::size_t i = 0; i < num_samples; ++i)
+        mean_coi[g] = prop_mean_coi;
+        calculate_mean_coi_likelihood(g);
+        save_mean_coi_likelihood(g);
+        for (const int i : members)
         {
             if (m[i] == 1)
             {
@@ -1944,19 +2074,20 @@ void Chain::update_mean_coi_collapsed(int iteration)
             else
             {
                 eff_coi_commit(i, ecoi_state_[i],
-                               eff_coi_log_sum(ecoi_state_[i], mean_coi));
+                               eff_coi_log_sum(ecoi_state_[i], mean_coi[g]));
             }
         }
         prior = calc_new_prior();
-        ++mean_coi_accept;
+        ++mean_coi_accept[g];
     }
 
     if (iteration < params.burnin and iteration > 15)
     {
-        const float acceptance_rate = mean_coi_accept / (iteration + 1);
+        const float acceptance_rate =
+            mean_coi_accept[g] / float(iteration + 1);
         const float update =
             (acceptance_rate - .23) / std::pow(iteration + 1, .5);
-        mean_coi_var = std::max(mean_coi_var + update, .1f);
+        mean_coi_var[g] = std::max(mean_coi_var[g] + update, .1f);
     }
 }
 
@@ -2052,7 +2183,10 @@ double Chain::calc_new_likelihood() { return genotyping_llik_total_.value(); }
 double Chain::calc_new_prior()
 {
     double sum = sample_prior_total_.value();
-    sum += mean_coi_hyper_prior_new;
+    for (const float h : mean_coi_hyper_prior_new)
+    {
+        sum += h;
+    }
     sum += population_prior_new;
     sum += calc_f_model_prior();
     return sum;
@@ -2140,7 +2274,9 @@ void Chain::collect_nonfinite_prior_terms(
             bump("coi_prior");
         }
     }
-    if (!std::isfinite(mean_coi_hyper_prior_new))
+    if (std::any_of(mean_coi_hyper_prior_new.begin(),
+                    mean_coi_hyper_prior_new.end(),
+                    [](float h) { return !std::isfinite(h); }))
     {
         bump("mean_coi_hyper_prior");
     }
@@ -2250,14 +2386,15 @@ void Chain::calculate_relatedness_likelihood(int sample_idx)
 
 void Chain::calculate_coi_likelihood(int sample_idx)
 {
-    sample_prior_total_.set(coi_prior_new, sample_idx,
-                            sampler.get_coi_log_prior(m[sample_idx], mean_coi));
+    sample_prior_total_.set(
+        coi_prior_new, sample_idx,
+        sampler.get_coi_log_prior(m[sample_idx], coi_mean(sample_idx)));
 }
 
-void Chain::calculate_mean_coi_likelihood()
+void Chain::calculate_mean_coi_likelihood(int group)
 {
-    mean_coi_hyper_prior_new = sampler.get_coi_mean_log_hyper_prior(
-        mean_coi, params.mean_coi_shape, params.mean_coi_scale);
+    mean_coi_hyper_prior_new[group] = sampler.get_coi_mean_log_hyper_prior(
+        mean_coi[group], params.mean_coi_shape, params.mean_coi_scale);
 }
 
 /*
@@ -2603,7 +2740,7 @@ void Chain::initialize_likelihood()
         const float relatedness_prior = sampler.get_relatedness_log_prior(
             r[ii], params.r_alpha, params.r_beta);
 
-        const float coi_prior = sampler.get_coi_log_prior(m[ii], mean_coi);
+        const float coi_prior = sampler.get_coi_log_prior(m[ii], coi_mean(ii));
 
         eps_neg_prior_old[ii] = eps_neg_prior;
         eps_neg_prior_new[ii] = eps_neg_prior;
@@ -2615,10 +2752,13 @@ void Chain::initialize_likelihood()
         coi_prior_new[ii] = coi_prior;
     }
 
-    mean_coi_hyper_prior_old = sampler.get_coi_mean_log_hyper_prior(
-        mean_coi, params.mean_coi_shape, params.mean_coi_scale);
-    mean_coi_hyper_prior_new = sampler.get_coi_mean_log_hyper_prior(
-        mean_coi, params.mean_coi_shape, params.mean_coi_scale);
+    mean_coi_hyper_prior_old.assign(num_coi_groups(), 0.0f);
+    mean_coi_hyper_prior_new.assign(num_coi_groups(), 0.0f);
+    for (int g = 0; g < num_coi_groups(); ++g)
+    {
+        calculate_mean_coi_likelihood(g);
+        save_mean_coi_likelihood(g);
+    }
 
     calculate_population_prior();
     population_prior_old = population_prior_new;
@@ -2667,9 +2807,9 @@ void Chain::save_coi_likelihood(int sample_idx)
     coi_prior_old[sample_idx] = coi_prior_new[sample_idx];
 }
 
-void Chain::save_mean_coi_likelihood()
+void Chain::save_mean_coi_likelihood(int group)
 {
-    mean_coi_hyper_prior_old = mean_coi_hyper_prior_new;
+    mean_coi_hyper_prior_old[group] = mean_coi_hyper_prior_new[group];
 }
 
 void Chain::restore_genotype_likelihood(int sample_idx, int locus_idx)
@@ -2703,9 +2843,9 @@ void Chain::restore_coi_likelihood(int sample_idx)
                             coi_prior_old[sample_idx]);
 }
 
-void Chain::restore_mean_coi_likelihood()
+void Chain::restore_mean_coi_likelihood(int group)
 {
-    mean_coi_hyper_prior_new = mean_coi_hyper_prior_old;
+    mean_coi_hyper_prior_new[group] = mean_coi_hyper_prior_old[group];
 }
 
 void Chain::set_llik(float llik) { this->llik = llik; }
@@ -2722,17 +2862,22 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
       observation_model(make_observation_model(params))
 
 {
-    mean_coi_accept = 0;
-    mean_coi_var = 1;
+    mean_coi_accept.assign(num_coi_groups(), 0);
+    mean_coi_var.assign(num_coi_groups(), 1.0f);
+    mean_coi.resize(num_coi_groups());
+    for (float &lambda : mean_coi)
+    {
+        lambda = sampler.sample_mean_coi(params.mean_coi_shape,
+                                         params.mean_coi_scale) +
+                 1;
+    }
+    all_samples_.resize(genotyping_data.num_samples);
+    std::iota(all_samples_.begin(), all_samples_.end(), 0);
     lgamma_table_.resize(params.max_coi + 2);
     for (std::size_t k = 0; k < lgamma_table_.size(); ++k)
     {
         lgamma_table_[k] = std::lgamma(static_cast<double>(k));
     }
-    mean_coi =
-        sampler.sample_mean_coi(params.mean_coi_shape, params.mean_coi_scale) +
-        1;
-
     llik = std::numeric_limits<float>::lowest();
     this->temp = temp;
 
