@@ -76,9 +76,40 @@
   grew large. The proposal was always rejected, but only because the
   likelihood sum happened to be `NaN` too; the guard is now on the
   acceptance ratio itself and the proposal returns the bound instead.
+* With `allow_relatedness = TRUE`, samples whose data put the effective COI
+  at one were stuck on the wrong side of \(m = 1\). The likelihood does not
+  involve \(r\) once \(m = 1\), and no move changed \(r\) there, so a sample
+  that reached \(m = 1\) with \(r\) far from one could not get back, and a
+  sample at \(r \approx 1\) could not stay at \(m = 1\) either; in every
+  version through 3.7.0 such samples sat at \(m \ge 2\) with \(r\) within
+  \(10^{-3}\) of one, where the likelihood is flat in \(m\) and \(m\)
+  followed its prior. That inflated COI and the shared COI mean: on a
+  simulation with mean COI 3 the fitted mean was 4.4 (now 3.3), and the
+  truly monoclonal samples had posterior \(P(m = 1)\) of 0.30 (now 0.81);
+  on 400 Namibia samples the mean COI moves from 6.8 to 5.3. Effective COI
+  estimates are unchanged. The new effective-COI move below jumps between
+  \(m = 1\) and \(m \ge 2\) directly. With no data the sampler now
+  reproduces the prior on \((m, r, \lambda)\) exactly, which it did not
+  before.
+* Latent genotypes at a sample's missing loci were still proposed inside the
+  COI moves, and their proposal density entered the acceptance ratio,
+  although nothing else reads them. They are now empty and left alone.
+  Only samples with missing loci are affected, slightly.
 
 ## Other Changes
 
+* The per-sample COI and relatedness updates are replaced by one move on the
+  effective COI \(e = 1 + (m - 1)(1 - r)\), which the data identify. It
+  proposes \(e\) by a logit random walk, accepts against the posterior with
+  \(m\) summed out (the sum over \(m\) reuses one set of per-locus factors),
+  then draws \(m\) from its exact conditional given \(e\), and separately
+  jumps between \(m = 1\) and the continuum. The model and its priors are
+  unchanged, so the posterior is the same; the chain mixes far better along
+  the \((m, r)\) ridge. Per 600 draws on 400 Namibia samples the effective
+  sample size goes from 74 to 164 for \(e\), 22 to 146 for COI and 30 to
+  159 for relatedness at the same 0.041 s per sweep; on a 60-sample
+  simulation from 422 to 1102 for \(e\) and 117 to 1041 for COI over 3000
+  draws, 9% slower. Draws for a given seed differ from earlier versions.
 * The split-merge move's table proposal is now
   \(\mathrm{Dir}(\max(\theta_k p^{anc} + c, 0.5))\), with \(c\) the effective
   allele counts, rather than \(\mathrm{Dir}(1 + \theta_k p^{anc} + c)\). The
@@ -114,6 +145,11 @@
   earlier versions; with more than one population they add a `population`
   column (or return one result per population). `acceptance_rates` and
   `sampling_variances` for allele frequencies gain the same population level.
+* `acceptance_rates$r_accept` and `$m_r_accept` are replaced by
+  `$eff_coi_accept`, and `sampling_variances$m_r_var` by `$eff_coi_var`, for
+  the effective-COI move that replaces those updates. `sampling_variances$r_var`
+  remains as the step of the joint per-sample proposal but is no longer
+  adapted.
 
 # moire 3.7.0
 

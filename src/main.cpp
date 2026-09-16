@@ -104,8 +104,7 @@ Rcpp::List run_mcmc(Rcpp::List args)
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.m_accept));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.eps_neg_accept));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.eps_pos_accept));
-        chain_acceptance_rates.push_back(Rcpp::wrap(chain.r_accept));
-        chain_acceptance_rates.push_back(Rcpp::wrap(chain.m_r_accept));
+        chain_acceptance_rates.push_back(Rcpp::wrap(chain.eff_coi_accept));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.sample_accept));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.mean_coi_accept));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.drift_accept));
@@ -122,8 +121,7 @@ Rcpp::List run_mcmc(Rcpp::List args)
         acceptance_rate_names.push_back("coi_accept");
         acceptance_rate_names.push_back("eps_neg_accept");
         acceptance_rate_names.push_back("eps_pos_accept");
-        acceptance_rate_names.push_back("r_accept");
-        acceptance_rate_names.push_back("m_r_accept");
+        acceptance_rate_names.push_back("eff_coi_accept");
         acceptance_rate_names.push_back("full_sample_accept");
         acceptance_rate_names.push_back("mean_coi_accept");
         acceptance_rate_names.push_back("drift_accept");
@@ -142,13 +140,13 @@ Rcpp::List run_mcmc(Rcpp::List args)
         chain_sampling_variances.push_back(Rcpp::wrap(chain.eps_neg_var));
         chain_sampling_variances.push_back(Rcpp::wrap(chain.eps_pos_var));
         chain_sampling_variances.push_back(Rcpp::wrap(chain.r_var));
-        chain_sampling_variances.push_back(Rcpp::wrap(chain.m_r_var));
+        chain_sampling_variances.push_back(Rcpp::wrap(chain.eff_coi_var));
         chain_sampling_variances.push_back(Rcpp::wrap(chain.mean_coi_var));
         chain_sampling_variances.push_back(Rcpp::wrap(chain.drift_var));
 
         Rcpp::StringVector sampling_variance_names{
             "allele_freq_var", "eps_neg_var", "eps_pos_var",
-            "r_var",           "m_r_var",     "mean_coi_var",
+            "r_var",           "eff_coi_var", "mean_coi_var",
             "drift_var"};
         chain_sampling_variances.names() = sampling_variance_names;
         sampling_variances.push_back(chain_sampling_variances);

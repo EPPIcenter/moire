@@ -33,6 +33,40 @@ class Chain
     std::vector<float> prVec_{};
     std::vector<float> pamVec_{};
     std::vector<float> tx_terms_{};
+
+    // update_eff_coi: log Gamma(k) for k = 0..max_coi + 1, and scratch.
+    std::vector<double> lgamma_table_{};
+    // Per-locus draw-count factors exp(log f_l(d) - M_l), indexed
+    // [locus][d - 1], with the offsets M_l; loci the sample is missing hold
+    // an empty row.
+    std::vector<std::vector<double>> ecoi_f_{};
+    std::vector<double> ecoi_f_offset_{};
+    std::vector<int> ecoi_min_draws_{};
+    // Largest latent genotype at any locus (m cannot go below it) and the
+    // log transmission likelihood at m = 1 summed over loci (-inf if that is
+    // above one).
+    int ecoi_max_latent_{1};
+    double ecoi_loglik_mono_{0.0};
+    std::vector<double> ecoi_w_{};
+    // Log transmission likelihood per locus for each candidate m, indexed
+    // [m - 1][locus], and the log terms of the sum over m, indexed [m - 1].
+    std::vector<std::vector<float>> ecoi_loglik_{};
+    std::vector<double> ecoi_log_terms_{};
+    std::vector<float> ecoi_r_{};
+    /// Fill ecoi_f_ for `sample` from its latent genotypes and population
+    /// table; returns the smallest m any locus allows.
+    int eff_coi_locus_factors(int sample);
+    /// Log of the m-summed target at effective COI `e` for `sample`, from
+    /// ecoi_f_; fills ecoi_log_terms_, ecoi_loglik_ and ecoi_r_ for each m.
+    double eff_coi_log_marginal(int sample, float e, int min_m);
+    /// Draw m from ecoi_log_terms_ (whose log-sum is `log_marginal`) and
+    /// install it, with its r and per-locus likelihoods, as the state.
+    void eff_coi_commit(int sample, int min_m, double log_marginal);
+    /// Install m = 1 with r drawn from its prior.
+    void eff_coi_commit_mono(int sample);
+    /// log density of the proposal for e when leaving m = 1: e - 1
+    /// log-uniform on (ecoi_jump_floor, max_coi - 1).
+    double eff_coi_log_jump_density(float e) const;
     bool hot = false;
 
     CombinationIndicesGenerator allele_index_generator_;
@@ -261,13 +295,15 @@ class Chain
     float mean_coi_hyper_prior_old;
     float mean_coi_hyper_prior_new;
 
-    // Relatedness
+    // Relatedness, derived from m and the effective COI e = 1 + (m - 1)(1 - r)
+    // by update_eff_coi; proposed directly only by update_samples.
     std::vector<float> r{};
-    std::vector<int> r_accept{};
     std::vector<float> r_var{};
 
-    std::vector<int> m_r_accept{};
-    std::vector<float> m_r_var{};
+    // Effective COI move (update_eff_coi): logit random-walk variance and
+    // acceptances per sample.
+    std::vector<int> eff_coi_accept{};
+    std::vector<float> eff_coi_var{};
 
     // Allele Frequencies, indexed [population][locus][allele]
     std::vector<std::vector<std::vector<float>>> p{};
@@ -339,8 +375,9 @@ class Chain
     Chain(GenotypingData genotyping_data, Parameters params, float temp,
           std::uint32_t seed);
     void update_m(int iteration);
-    void update_r(int iteration);
-    void update_m_r(int iteration);
+    /// MH move on a sample's effective COI with m summed out, followed by an
+    /// exact draw of m given the new value; replaces separate moves on r and
+    /// on (m, r). See the definition for the derivation.
     void update_eff_coi(int iteration);
     void update_p(int iteration);
     void update_eps(int iteration);

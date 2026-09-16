@@ -202,8 +202,6 @@ void MCMC::burnin(int step)
         chain.update_m(step);
         if (params.allow_relatedness)
         {
-            chain.update_r(step);
-            // chain.update_m_r(step);
             chain.update_eff_coi(step);
         }
         chain.update_samples(step);
@@ -367,10 +365,8 @@ void MCMC::sample(int step)
             chain.update_split_merge(params.burnin + step);
         }
         chain.update_m(params.burnin + step);
-
         if (params.allow_relatedness)
         {
-            chain.update_r(params.burnin + step);
             chain.update_eff_coi(params.burnin + step);
         }
         chain.update_samples(params.burnin + step);
