@@ -73,6 +73,9 @@ class Parameters
     // Attempt one split-merge move on the labels every this many sweeps;
     // 0 disables. Only used when num_populations > 1.
     int split_merge_interval;
+    // Full Gibbs pass over the labels every this many sweeps; the others use
+    // the Metropolized single-sample move (1: always Gibbs).
+    int label_gibbs_interval;
 
     // constructors
     Parameters(const Rcpp::List &args);

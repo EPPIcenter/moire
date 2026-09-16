@@ -43,6 +43,7 @@ run_mcmc(
   drift_beta = 9,
   hierarchical_drift = TRUE,
   split_merge_interval = 1,
+  label_gibbs_interval = 1,
   ancestral_offset = 0,
   sample_ancestral = TRUE,
   population_coi = FALSE
@@ -195,6 +196,16 @@ the prior when its scale is known. Ignored when \code{num_populations = 1}.}
 move on the population labels every this many sweeps; 0 disables the
 move. Ignored when \code{num_populations = 1}. See Population structure.}
 
+\item{label_gibbs_interval}{Positive integer. Resample every population
+label by Gibbs, scoring each sample against all \code{num_populations}
+tables, every this many sweeps; in the sweeps between, each label gets
+one Metropolized move that proposes a population from the mixing
+weights and scores the sample against that table alone, so those sweeps
+cost the same whatever \code{num_populations} is. 1 makes every sweep a
+Gibbs pass. \code{population_membership} holds the conditional probabilities
+on Gibbs sweeps and the sampled label on the others. Ignored when
+\code{num_populations = 1}. See Population structure.}
+
 \item{ancestral_offset}{Non-negative numeric. A constant added to every
 concentration of the population table prior,
 \eqn{\mathrm{Dirichlet}(\text{offset} + \theta_k p^{anc})}. The default
@@ -278,6 +289,16 @@ change population at once. \code{acceptance_rates} reports \code{split_accept},
 population was occupied, so nothing could be proposed. A run in which
 \code{split_blocked} dominates and every population stays occupied has hit
 \code{num_populations}; raise it so that the surplus populations can empty.
+
+The Gibbs label update scores every sample against every population's
+table, so its cost grows with \code{num_populations}; at 12 populations it is
+about a third of a sweep. \code{label_gibbs_interval} above 1 replaces it on
+most sweeps by a Metropolized move that proposes a population from the
+mixing weights and scores the sample against that table alone, which
+holds the sweep flat in \code{num_populations} (1.3x faster at 12, 1.5x at 20
+on 300 samples and 60 loci) at some cost to how fast ambiguous labels
+move; \code{acceptance_rates} reports \code{label_accept} and \code{label_attempt} for
+it. Worth it for \code{num_populations} of 10 or more.
 }
 
 \section{Initialization failure}{

@@ -70,6 +70,9 @@ class Sampler
     /// into `probs_out`.
     int sample_categorical_log(std::vector<float> const &log_weights,
                                std::vector<float> &probs_out);
+    /// Draw an index with probability proportional to `weights` (which need
+    /// not be normalised).
+    int sample_categorical(std::vector<float> const &weights);
 
     float sample_log_mh_acceptance();
     float sample_unif();

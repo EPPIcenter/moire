@@ -46,6 +46,17 @@
   constraint. A partition supplied through `initial_population_labels`
   now starts with mixing weights drawn from their conditional given the
   labels rather than uniform ones, so the first sweep does not scatter it.
+* Flat-in-K label sweeps. `run_mcmc(label_gibbs_interval = M)` runs the
+  Gibbs pass over the population labels, which scores every sample against
+  every table, only every `M` sweeps; between them each label gets one
+  Metropolized move that proposes a population from the mixing weights and
+  scores the sample against that table alone, so those sweeps cost the same
+  whatever `num_populations` is. On 300 samples and 60 loci, `M = 10` is
+  1.3x faster at 12 populations and 1.5x at 20, with the same posterior
+  (checked against the prior with no data) and somewhat slower movement of
+  ambiguous labels. The default `M = 1` is the Gibbs pass every sweep, as
+  before. `acceptance_rates` gains `label_accept` and `label_attempt`;
+  `population_membership` holds the sampled label on Metropolized sweeps.
 * Per-population mean COI. `run_mcmc(population_coi = TRUE)` gives each
   population its own mean COI \(\lambda_k\), each with the
   Gamma(`mean_coi_shape`, `mean_coi_scale`) hyperprior, in place of one

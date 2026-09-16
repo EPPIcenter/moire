@@ -885,13 +885,107 @@ void Chain::update_p_for_population(int pop, int iteration)
     }
 }
 
+/*
+ * The Gibbs pass scores every sample against every table, O(K L) per
+ * sample, and is what makes a sweep grow with K. Between Gibbs passes the
+ * labels move by a Metropolized step that proposes k' from the mixing
+ * weights and evaluates the transmission term under k' alone, O(L) per
+ * sample, so a sweep is flat in K. The proposal is the prior part of the
+ * Gibbs conditional, so it cancels against the target and the acceptance
+ * ratio is the likelihood ratio (and the COI prior ratio with
+ * population_coi). Empty populations have pi_k near alpha / K and are
+ * proposed as rarely as Gibbs would pick them; split-merge is what fills
+ * them.
+ */
 void Chain::update_z(int iteration)
 {
-    const int num_populations = params.num_populations;
-    if (num_populations == 1)
+    if (params.num_populations == 1)
     {
         return;
     }
+    if (params.label_gibbs_interval <= 1 or
+        iteration % params.label_gibbs_interval == 0)
+    {
+        update_z_gibbs();
+    }
+    else
+    {
+        update_z_mh();
+    }
+    index_samples_by_population();
+    calculate_population_prior();
+    population_prior_old = population_prior_new;
+    llik = calc_new_likelihood();
+    prior = calc_new_prior();
+}
+
+void Chain::update_z_mh()
+{
+    const std::size_t num_loci = genotyping_data.num_loci;
+    for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
+    {
+        const int k = z[i];
+        const int k_new = sampler.sample_categorical(pi);
+        std::fill(membership[i].begin(), membership[i].end(), 0.0f);
+        membership[i][k] = 1.0f;
+        if (k_new == k)
+        {
+            continue;
+        }
+        ++label_attempt;
+
+        // Transmission term under k' per locus, and the current one
+        // recovered from the stored likelihood less the observation term.
+        const int row_idx = i * num_loci;
+        double delta = 0.0;
+        for (std::size_t j = 0; j < num_loci; ++j)
+        {
+            if (genotyping_data.is_missing(j, i))
+            {
+                z_tx_scratch_[0][j] = 0.0f;
+                z_obs_scratch_[j] = 0.0f;
+                continue;
+            }
+            z_obs_scratch_[j] = observation_model->log_likelihood(
+                latent_genotypes_new[j][i],
+                genotyping_data.get_observed_alleles(j, i), eps_neg[i],
+                eps_pos[i]);
+            z_tx_scratch_[0][j] = calc_transmission_process(
+                latent_genotypes_new[j][i], p[k_new][j], m[i], r[i]);
+            delta += z_tx_scratch_[0][j] -
+                     (genotyping_llik_new[row_idx + j] - z_obs_scratch_[j]);
+        }
+        double log_ratio = temp * delta;
+        if (params.population_coi)
+        {
+            log_ratio += sampler.get_coi_log_prior(m[i], mean_coi[k_new]) -
+                         sampler.get_coi_log_prior(m[i], mean_coi[k]);
+        }
+        if (mh_reject(log_ratio))
+        {
+            continue;
+        }
+        ++label_accept;
+        z[i] = k_new;
+        membership[i][k] = 0.0f;
+        membership[i][k_new] = 1.0f;
+        for (std::size_t j = 0; j < num_loci; ++j)
+        {
+            genotyping_llik_total_.set(genotyping_llik_new, row_idx + j,
+                                       z_tx_scratch_[0][j] + z_obs_scratch_[j]);
+            genotyping_llik_old[row_idx + j] = genotyping_llik_new[row_idx + j];
+        }
+        if (params.population_coi)
+        {
+            calculate_coi_likelihood(i);
+            save_coi_likelihood(i);
+        }
+    }
+}
+
+void Chain::update_z_gibbs()
+{
+    const int num_populations = params.num_populations;
     const std::size_t num_loci = genotyping_data.num_loci;
 
     for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
@@ -952,12 +1046,6 @@ void Chain::update_z(int iteration)
             genotyping_llik_old[row_idx + j] = genotyping_llik_new[row_idx + j];
         }
     }
-
-    index_samples_by_population();
-    calculate_population_prior();
-    population_prior_old = population_prior_new;
-    llik = calc_new_likelihood();
-    prior = calc_new_prior();
 }
 
 void Chain::update_pi(int iteration)

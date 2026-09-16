@@ -193,6 +193,26 @@ float Sampler::get_dirichlet_log_prior(std::vector<float> const &x,
     return res + std::lgamma(alpha_sum);
 }
 
+int Sampler::sample_categorical(std::vector<float> const &weights)
+{
+    float total = 0.0f;
+    for (const float w : weights)
+    {
+        total += w;
+    }
+    const float u = unif_distr(eng) * total;
+    float acc = 0.0f;
+    for (std::size_t i = 0; i < weights.size(); ++i)
+    {
+        acc += weights[i];
+        if (u < acc)
+        {
+            return static_cast<int>(i);
+        }
+    }
+    return static_cast<int>(weights.size()) - 1;
+}
+
 int Sampler::sample_categorical_log(std::vector<float> const &log_weights,
                                     std::vector<float> &probs_out)
 {

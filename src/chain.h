@@ -425,6 +425,14 @@ class Chain
     void update_mean_coi(int iteration);
     /// Gibbs update of every sample's population label.
     void update_z(int iteration);
+    /// Gibbs pass over every label against all K tables; sets membership to
+    /// the conditional probabilities.
+    void update_z_gibbs();
+    /// One Metropolized move per sample: k' ~ pi, the transmission term
+    /// evaluated under k' only; sets membership to the label.
+    void update_z_mh();
+    int label_accept = 0;
+    int label_attempt = 0;
     /// Gibbs update of the mixing weights given the labels.
     void update_pi(int iteration);
     /// True when the correlated allele-frequency prior is in effect.

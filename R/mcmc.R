@@ -111,6 +111,15 @@
 #' @param split_merge_interval Non-negative integer. Attempt one split-merge
 #'  move on the population labels every this many sweeps; 0 disables the
 #'  move. Ignored when `num_populations = 1`. See Population structure.
+#' @param label_gibbs_interval Positive integer. Resample every population
+#'  label by Gibbs, scoring each sample against all `num_populations`
+#'  tables, every this many sweeps; in the sweeps between, each label gets
+#'  one Metropolized move that proposes a population from the mixing
+#'  weights and scores the sample against that table alone, so those sweeps
+#'  cost the same whatever `num_populations` is. 1 makes every sweep a
+#'  Gibbs pass. `population_membership` holds the conditional probabilities
+#'  on Gibbs sweeps and the sampled label on the others. Ignored when
+#'  `num_populations = 1`. See Population structure.
 #' @param ancestral_offset Non-negative numeric. A constant added to every
 #'  concentration of the population table prior,
 #'  \eqn{\mathrm{Dirichlet}(\text{offset} + \theta_k p^{anc})}. The default
@@ -173,6 +182,16 @@
 #' population was occupied, so nothing could be proposed. A run in which
 #' `split_blocked` dominates and every population stays occupied has hit
 #' `num_populations`; raise it so that the surplus populations can empty.
+#'
+#' The Gibbs label update scores every sample against every population's
+#' table, so its cost grows with `num_populations`; at 12 populations it is
+#' about a third of a sweep. `label_gibbs_interval` above 1 replaces it on
+#' most sweeps by a Metropolized move that proposes a population from the
+#' mixing weights and scores the sample against that table alone, which
+#' holds the sweep flat in `num_populations` (1.3x faster at 12, 1.5x at 20
+#' on 300 samples and 60 loci) at some cost to how fast ambiguous labels
+#' move; `acceptance_rates` reports `label_accept` and `label_attempt` for
+#' it. Worth it for `num_populations` of 10 or more.
 #'
 #' @section Initialization failure:
 #' If every Initialization retry yields a non-finite genotyping log-likelihood,
@@ -257,6 +276,7 @@ run_mcmc <-
            drift_beta = 9,
            hierarchical_drift = TRUE,
            split_merge_interval = 1,
+           label_gibbs_interval = 1,
            ancestral_offset = 0,
            sample_ancestral = TRUE,
            population_coi = FALSE) {
@@ -354,6 +374,12 @@ run_mcmc <-
       stop("`split_merge_interval` must be a single non-negative integer")
     }
     mcmc_args$split_merge_interval <- split_merge_interval
+    label_gibbs_interval <- as.integer(label_gibbs_interval)
+    if (length(label_gibbs_interval) != 1L || is.na(label_gibbs_interval) ||
+      label_gibbs_interval < 1L) {
+      stop("`label_gibbs_interval` must be a single positive integer")
+    }
+    mcmc_args$label_gibbs_interval <- label_gibbs_interval
     if (!is.logical(hierarchical_drift) || length(hierarchical_drift) != 1L ||
       is.na(hierarchical_drift)) {
       stop("`hierarchical_drift` must be TRUE or FALSE")

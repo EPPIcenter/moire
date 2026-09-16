@@ -362,6 +362,38 @@ test_that("split-merge moves are attempted, counted and switchable", {
   expect_equal(single$chains[[1]]$acceptance_rates[[1]]$split_attempt, 0)
 })
 
+test_that("the Metropolized label move targets the same distribution as Gibbs", {
+  # No data: the labels follow the Dirichlet-multinomial prior alone, so the
+  # number of occupied populations per step has the same distribution
+  # whether every sweep is a Gibbs pass or nine in ten are Metropolized
+  # single-sample moves with k' drawn from the mixing weights.
+  sim <- two_population_data(n_loci = 4, n_per_pop = 8)
+  sim$data$is_missing[] <- TRUE
+  occupancy <- function(gibbs_interval) {
+    res <- run_pops(sim$data, num_populations = 4, burnin = 500, samples_per_chain = 6000,
+                    split_merge_interval = 0, population_concentration = 0.5,
+                    label_gibbs_interval = gibbs_interval, seed = 4L)
+    chain <- res$chains[[1]]
+    labels <- moire:::label_matrix(chain)
+    list(occupied = tabulate(apply(labels, 1, function(z) length(unique(z))), 4) / nrow(labels),
+         acc = chain$acceptance_rates[[1]],
+         membership = chain$population_membership)
+  }
+  gibbs <- occupancy(1L)
+  mixed <- occupancy(10L)
+  expect_lt(max(abs(gibbs$occupied - mixed$occupied)), 0.03)
+  expect_equal(gibbs$acc$label_attempt, 0)
+  expect_gt(mixed$acc$label_attempt, 0)
+  expect_lte(mixed$acc$label_accept, mixed$acc$label_attempt)
+  # With no data every proposal is accepted: the ratio is the likelihood
+  # ratio, which is one.
+  expect_equal(mixed$acc$label_accept, mixed$acc$label_attempt)
+  # Membership is the sampled label on Metropolized sweeps: one-hot.
+  one_hot <- sapply(mixed$membership[[1]], function(m) all(m %in% c(0, 1)))
+  expect_gt(mean(one_hot), 0.8)
+  expect_lt(max(abs(sapply(mixed$membership[[1]], sum) - 1)), 1e-5)
+})
+
 test_that("the allele-frequency update targets its prior", {
   # No data at all: every observation is missing, so the tables are draws
   # from the flat Dirichlet prior and each frequency is marginally
@@ -553,4 +585,6 @@ test_that("population arguments are validated", {
     "hierarchical_drift")
   expect_error(run_pops(sim$data, num_populations = 2, population_coi = NA),
     "population_coi")
+  expect_error(run_pops(sim$data, num_populations = 2, label_gibbs_interval = 0),
+    "label_gibbs_interval")
 })

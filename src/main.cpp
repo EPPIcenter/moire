@@ -113,6 +113,8 @@ Rcpp::List run_mcmc(Rcpp::List args)
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.split_accept));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.split_attempt));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.split_blocked));
+        chain_acceptance_rates.push_back(Rcpp::wrap(chain.label_accept));
+        chain_acceptance_rates.push_back(Rcpp::wrap(chain.label_attempt));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.merge_accept));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.merge_attempt));
 
@@ -130,6 +132,8 @@ Rcpp::List run_mcmc(Rcpp::List args)
         acceptance_rate_names.push_back("split_accept");
         acceptance_rate_names.push_back("split_attempt");
         acceptance_rate_names.push_back("split_blocked");
+        acceptance_rate_names.push_back("label_accept");
+        acceptance_rate_names.push_back("label_attempt");
         acceptance_rate_names.push_back("merge_accept");
         acceptance_rate_names.push_back("merge_attempt");
         chain_acceptance_rates.names() = acceptance_rate_names;
