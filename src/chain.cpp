@@ -339,12 +339,10 @@ void Chain::update_m(int iteration)
                 calculate_genotype_likelihood(ii, jj);
             }
 
-            const float new_llik = calc_new_likelihood();
-            const float new_prior = calc_new_prior();
-            const float new_post = new_llik * temp + new_prior;
-            const float alpha = sampler.sample_log_mh_acceptance();
-            if (!std::isnan(new_post) and
-                alpha <= (new_post - get_posterior() + adj_ratio))
+            const double new_llik = calc_new_likelihood();
+            const double new_prior = calc_new_prior();
+            const double new_post = new_llik * temp + new_prior;
+            if (!mh_reject(new_post - get_posterior() + adj_ratio))
             {
                 llik = new_llik;
                 prior = new_prior;
@@ -414,14 +412,13 @@ void Chain::update_eff_coi(int iteration)
             calculate_genotype_likelihood(i, jj);
         }
 
-        const float new_llik = calc_new_likelihood();
-        const float new_prior = calc_new_prior();
-        const float new_post = new_llik * temp + new_prior;
+        const double new_llik = calc_new_likelihood();
+        const double new_prior = calc_new_prior();
+        const double new_post = new_llik * temp + new_prior;
         const double mh_ratio = new_post - get_posterior() + adj_ratio;
-        const double alpha = sampler.sample_log_mh_acceptance();
 
         // Reject
-        if (std::isnan(new_post) or std::isnan(mh_ratio) or alpha > mh_ratio)
+        if (mh_reject(mh_ratio))
         {
             m[i] = prev_m;
             r[i] = prev_r;
@@ -483,13 +480,12 @@ void Chain::update_r(int iteration)
             calculate_genotype_likelihood(i, jj);
         }
 
-        const float new_llik = calc_new_likelihood();
-        const float new_prior = calc_new_prior();
-        const float new_post = new_llik * temp + new_prior;
+        const double new_llik = calc_new_likelihood();
+        const double new_prior = calc_new_prior();
+        const double new_post = new_llik * temp + new_prior;
 
         // Reject
-        if (std::isnan(new_post) or sampler.sample_log_mh_acceptance() >
-                                        (new_post - get_posterior() + adj))
+        if (mh_reject(new_post - get_posterior() + adj))
         {
             r[i] = prev_r;
             restore_relatedness_likelihood(i);
@@ -559,14 +555,12 @@ void Chain::update_m_r(int iteration)
             calculate_genotype_likelihood(i, jj);
         }
 
-        const float new_llik = calc_new_likelihood();
-        const float new_prior = calc_new_prior();
-        const float new_post = new_llik * temp + new_prior;
+        const double new_llik = calc_new_likelihood();
+        const double new_prior = calc_new_prior();
+        const double new_post = new_llik * temp + new_prior;
 
         // Reject
-        if (std::isnan(new_post) or
-            sampler.sample_log_mh_acceptance() >
-                (new_post - get_posterior() + adj_ratio))
+        if (mh_reject(new_post - get_posterior() + adj_ratio))
         {
             r[i] = prev_r;
             restore_relatedness_likelihood(i);
@@ -699,14 +693,11 @@ void Chain::update_p_for_population(int pop, int iteration)
             }
             calculate_p_prior(pop, j);
 
-            const float new_llik = calc_new_likelihood();
-            const float new_prior = calc_new_prior();
-            const float new_post = new_llik * temp + new_prior;
+            const double new_llik = calc_new_likelihood();
+            const double new_prior = calc_new_prior();
+            const double new_post = new_llik * temp + new_prior;
 
-            const float acceptanceRatio = new_post - get_posterior() + logAdj;
-
-            if (std::isnan(new_post) or
-                sampler.sample_log_mh_acceptance() > acceptanceRatio)
+            if (mh_reject(new_post - get_posterior() + logAdj))
             {
                 p_pop[j] = prev_p;
                 for (const int ii : members)
@@ -793,8 +784,9 @@ void Chain::update_z(int iteration)
         const int row_idx = i * num_loci;
         for (std::size_t j = 0; j < num_loci; ++j)
         {
-            genotyping_llik_new[row_idx + j] =
-                z_tx_scratch_[z[i]][j] + z_obs_scratch_[j];
+            genotyping_llik_total_.set(
+                genotyping_llik_new, row_idx + j,
+                z_tx_scratch_[z[i]][j] + z_obs_scratch_[j]);
             genotyping_llik_old[row_idx + j] = genotyping_llik_new[row_idx + j];
         }
     }
@@ -858,14 +850,12 @@ void Chain::update_drift(int iteration)
             calculate_p_prior(pop, j);
         }
 
-        const float new_prior = calc_new_prior();
-        const float acceptanceRatio = new_prior - prior + adj;
-
-        if (std::isnan(new_prior) or
-            sampler.sample_log_mh_acceptance() > acceptanceRatio)
+        const double new_prior = calc_new_prior();
+        if (mh_reject(new_prior - prior + adj))
         {
             drift[pop] = prev_drift;
-            drift_prior_new[pop] = drift_prior_old[pop];
+            f_model_prior_total_.set(drift_prior_new, pop,
+                                     drift_prior_old[pop]);
             for (std::size_t j = 0; j < num_loci; ++j)
             {
                 restore_p_prior(pop, j);
@@ -1391,12 +1381,12 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     calculate_drift_prior(k2);
     calculate_population_prior();
 
-    const float new_llik = calc_new_likelihood();
-    const float new_prior = calc_new_prior();
+    const double new_llik = calc_new_likelihood();
+    const double new_prior = calc_new_prior();
     const float log_ratio =
         (new_llik - llik) * temp + (new_prior - prior) + log_q_ratio;
 
-    if (std::isnan(log_ratio) or sampler.sample_log_mh_acceptance() > log_ratio)
+    if (mh_reject(log_ratio))
     {
         for (std::size_t idx = 0; idx < affected.size(); ++idx)
         {
@@ -1419,7 +1409,7 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
             restore_p_prior(k, l);
             restore_p_prior(k2, l);
         }
-        drift_prior_new[k2] = drift_prior_old[k2];
+        f_model_prior_total_.set(drift_prior_new, k2, drift_prior_old[k2]);
         population_prior_new = population_prior_old;
         return false;
     }
@@ -1467,13 +1457,12 @@ void Chain::update_eps_pos(int iteration)
                 calculate_genotype_likelihood(i, jj);
             }
 
-            const float new_llik = calc_new_likelihood();
-            const float new_prior = calc_new_prior();
-            const float new_post = new_llik * temp + new_prior;
+            const double new_llik = calc_new_likelihood();
+            const double new_prior = calc_new_prior();
+            const double new_post = new_llik * temp + new_prior;
 
             // Reject
-            if (std::isnan(new_post) or sampler.sample_log_mh_acceptance() >
-                                            (new_post - get_posterior() + adj))
+            if (mh_reject(new_post - get_posterior() + adj))
             {
                 eps_pos[i] = prev_eps_pos;
                 restore_eps_pos_likelihood(i);
@@ -1532,13 +1521,12 @@ void Chain::update_eps_neg(int iteration)
                 calculate_genotype_likelihood(i, jj);
             }
 
-            const float new_llik = calc_new_likelihood();
-            const float new_prior = calc_new_prior();
-            const float new_post = new_llik * temp + new_prior;
+            const double new_llik = calc_new_likelihood();
+            const double new_prior = calc_new_prior();
+            const double new_post = new_llik * temp + new_prior;
 
             // Reject
-            if (std::isnan(new_post) or sampler.sample_log_mh_acceptance() >
-                                            (new_post - get_posterior() + adj))
+            if (mh_reject(new_post - get_posterior() + adj))
             {
                 eps_neg[i] = prev_eps_neg;
                 restore_eps_neg_likelihood(i);
@@ -1642,13 +1630,10 @@ void Chain::update_samples(int iteration)
                 calculate_genotype_likelihood(ii, jj);
             }
 
-            const float new_llik = calc_new_likelihood();
-            const float new_prior = calc_new_prior();
-            const float new_post = new_llik * temp + new_prior;
-            const float alpha = sampler.sample_log_mh_acceptance();
-
-            if (!std::isnan(new_post) and
-                alpha <= (new_post - get_posterior() + adj_ratio))
+            const double new_llik = calc_new_likelihood();
+            const double new_prior = calc_new_prior();
+            const double new_post = new_llik * temp + new_prior;
+            if (!mh_reject(new_post - get_posterior() + adj_ratio))
             {
                 llik = new_llik;
                 prior = new_prior;
@@ -1699,12 +1684,11 @@ void Chain::update_mean_coi(int iteration)
     {
         calculate_coi_likelihood(ii);
     }
-    const float new_llik = calc_new_likelihood();
-    const float new_prior = calc_new_prior();
-    const float new_post = new_llik * temp + new_prior;
+    const double new_llik = calc_new_likelihood();
+    const double new_prior = calc_new_prior();
+    const double new_post = new_llik * temp + new_prior;
 
-    const float alpha = sampler.sample_log_mh_acceptance();
-    if (!std::isnan(new_post) and alpha <= (new_post - get_posterior() + adj))
+    if (!mh_reject(new_post - get_posterior() + adj))
     {
         llik = new_llik;
         prior = new_prior;
@@ -1814,78 +1798,56 @@ float Chain::calc_genotype_log_pmf(const std::vector<int> &allele_index_vec,
     return res;
 }
 
-float Chain::calc_new_likelihood()
+// One MH decision. A NaN ratio (a proposal that fell outside the parameter
+// space, or an undefined Jacobian) is a rejection, whatever else it contains.
+bool Chain::mh_reject(double log_ratio)
 {
-    #ifdef HAS_EXECUTION
-        return std::reduce(std::execution::unseq, genotyping_llik_new.begin(),
-                            genotyping_llik_new.end(), 0.0f);
-    #else
-        float sum = 0.0f;
-        #pragma omp simd reduction(+:sum)
-        for (int i = 0; i < genotyping_llik_new.size(); ++i) {
-            sum += genotyping_llik_new[i];
-        }
-        return sum;
-    #endif
+    return std::isnan(log_ratio) or
+           sampler.sample_log_mh_acceptance() > log_ratio;
 }
 
-float Chain::calc_f_model_prior()
+double Chain::calc_new_likelihood() { return genotyping_llik_total_.value(); }
+
+double Chain::calc_new_prior()
+{
+    double sum = sample_prior_total_.value();
+    sum += mean_coi_hyper_prior_new;
+    sum += population_prior_new;
+    sum += calc_f_model_prior();
+    return sum;
+}
+
+double Chain::calc_f_model_prior()
 {
     if (!uses_f_model())
     {
-        return 0.0f;
+        return 0.0;
     }
-    float sum = 0.0f;
-    for (const auto &pop_terms : p_prior_new)
-    {
-        for (const float term : pop_terms)
-        {
-            sum += term;
-        }
-    }
-    for (const float term : drift_prior_new)
-    {
-        sum += term;
-    }
-    return sum + drift_hyper_prior_new;
+    return f_model_prior_total_.value() + drift_hyper_prior_new;
 }
 
-float Chain::calc_new_prior()
+void Chain::resync_totals()
 {
-    #ifdef HAS_EXECUTION
-        return std::reduce(std::execution::unseq, eps_neg_prior_new.begin(),
-                           eps_neg_prior_new.end(), 0.0f) +
-               std::reduce(std::execution::unseq, eps_pos_prior_new.begin(),
-                           eps_pos_prior_new.end(), 0.0f) +
-               std::reduce(std::execution::unseq, relatedness_prior_new.begin(),
-                           relatedness_prior_new.end(), 0.0f) +
-               std::reduce(std::execution::unseq, coi_prior_new.begin(),
-                           coi_prior_new.end(), 0.0f) +
-               mean_coi_hyper_prior_new + population_prior_new +
-               calc_f_model_prior();
-    #else
-        float sum = 0.0f;
-        #pragma omp simd reduction(+:sum)
-        for (int i = 0; i < eps_neg_prior_new.size(); ++i) {
-            sum += eps_neg_prior_new[i];
+    genotyping_llik_total_.reset(genotyping_llik_new);
+    sample_prior_total_.reset(eps_neg_prior_new);
+    for (const auto *terms :
+         {&eps_pos_prior_new, &relatedness_prior_new, &coi_prior_new})
+    {
+        for (const float t : *terms)
+        {
+            sample_prior_total_.add(t);
         }
-        #pragma omp simd reduction(+:sum)
-        for (int i = 0; i < eps_pos_prior_new.size(); ++i) {
-            sum += eps_pos_prior_new[i];
+    }
+    f_model_prior_total_.reset(drift_prior_new);
+    for (const auto &pop_terms : p_prior_new)
+    {
+        for (const float t : pop_terms)
+        {
+            f_model_prior_total_.add(t);
         }
-        #pragma omp simd reduction(+:sum)
-        for (int i = 0; i < relatedness_prior_new.size(); ++i) {
-            sum += relatedness_prior_new[i];
-        }
-        #pragma omp simd reduction(+:sum)
-        for (int i = 0; i < coi_prior_new.size(); ++i) {
-            sum += coi_prior_new[i];
-        }
-        sum += mean_coi_hyper_prior_new;
-        sum += population_prior_new;
-        sum += calc_f_model_prior();
-        return sum;
-    #endif
+    }
+    llik = calc_new_likelihood();
+    prior = calc_new_prior();
 }
 
 float Chain::get_llik() { return llik; }
@@ -2004,7 +1966,7 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
     int idx = sample_idx * genotyping_data.num_loci + locus_idx;
     if (genotyping_data.is_missing(locus_idx, sample_idx))
     {
-        genotyping_llik_new[idx] = 0;
+        genotyping_llik_total_.set(genotyping_llik_new, idx, 0.0f);
     }
     else
     {
@@ -2017,32 +1979,38 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
             genotyping_data.get_observed_alleles(locus_idx, sample_idx),
             eps_neg[sample_idx], eps_pos[sample_idx]);
         res = transmission_prob + obs_prob;
-        genotyping_llik_new[idx] = res;
+        genotyping_llik_total_.set(genotyping_llik_new, idx, res);
     }
 }
 
 void Chain::calculate_eps_neg_likelihood(int sample_idx)
 {
-    eps_neg_prior_new[sample_idx] = sampler.get_epsilon_log_prior(
-        eps_neg[sample_idx], params.eps_neg_alpha, params.eps_neg_beta);
+    sample_prior_total_.set(
+        eps_neg_prior_new, sample_idx,
+        sampler.get_epsilon_log_prior(eps_neg[sample_idx], params.eps_neg_alpha,
+                                      params.eps_neg_beta));
 }
 
 void Chain::calculate_eps_pos_likelihood(int sample_idx)
 {
-    eps_pos_prior_new[sample_idx] = sampler.get_epsilon_log_prior(
-        eps_pos[sample_idx], params.eps_pos_alpha, params.eps_pos_beta);
+    sample_prior_total_.set(
+        eps_pos_prior_new, sample_idx,
+        sampler.get_epsilon_log_prior(eps_pos[sample_idx], params.eps_pos_alpha,
+                                      params.eps_pos_beta));
 }
 
 void Chain::calculate_relatedness_likelihood(int sample_idx)
 {
-    relatedness_prior_new[sample_idx] = sampler.get_relatedness_log_prior(
-        r[sample_idx], params.r_alpha, params.r_beta);
+    sample_prior_total_.set(
+        relatedness_prior_new, sample_idx,
+        sampler.get_relatedness_log_prior(r[sample_idx], params.r_alpha,
+                                          params.r_beta));
 }
 
 void Chain::calculate_coi_likelihood(int sample_idx)
 {
-    coi_prior_new[sample_idx] =
-        sampler.get_coi_log_prior(m[sample_idx], mean_coi);
+    sample_prior_total_.set(coi_prior_new, sample_idx,
+                            sampler.get_coi_log_prior(m[sample_idx], mean_coi));
 }
 
 void Chain::calculate_mean_coi_likelihood()
@@ -2129,9 +2097,8 @@ void Chain::update_p_anc(int iteration)
             {
                 calculate_p_prior(pop, j);
             }
-            const float new_prior = calc_new_prior();
-            const float ratio = new_prior - prior + logAdj;
-            if (std::isnan(new_prior) or sampler.sample_log_mh_acceptance() > ratio)
+            const double new_prior = calc_new_prior();
+            if (mh_reject(new_prior - prior + logAdj))
             {
                 anc = prev_anc;
                 for (int pop = 0; pop < num_populations; ++pop)
@@ -2167,8 +2134,10 @@ void Chain::calculate_p_prior(int pop, int locus)
         return;
     }
     f_model_concentration(pop, locus);
-    p_prior_new[pop][locus] =
-        sampler.get_dirichlet_log_prior(p[pop][locus], dirichlet_alpha_scratch_);
+    f_model_prior_total_.set(
+        p_prior_new[pop], locus,
+        sampler.get_dirichlet_log_prior(p[pop][locus],
+                                        dirichlet_alpha_scratch_));
 }
 
 /*
@@ -2206,8 +2175,8 @@ float Chain::log_drift_density(float f, float a, float b)
 
 void Chain::calculate_drift_prior(int pop)
 {
-    drift_prior_new[pop] =
-        log_drift_density(drift[pop], drift_a, drift_b);
+    f_model_prior_total_.set(drift_prior_new, pop,
+                             log_drift_density(drift[pop], drift_a, drift_b));
 }
 
 // Hyperprior on the drift prior: mean ~ Uniform(0, 1) contributes nothing;
@@ -2263,7 +2232,7 @@ void Chain::update_drift_hyper(int iteration)
         const float b = (1.0f - prop_mu) * kappa;
         const float ratio = log_occupied(a, b) - log_occupied(drift_a, drift_b) +
                             std::get<1>(prop_adj);
-        if (sampler.sample_log_mh_acceptance() <= ratio)
+        if (!mh_reject(ratio))
         {
             drift_a = a;
             drift_b = b;
@@ -2285,7 +2254,7 @@ void Chain::update_drift_hyper(int iteration)
             sampler.dgamma(prop_kappa, 2.0f, 10.0f, true) -
             sampler.dgamma(kappa, 2.0f, 10.0f, true) +
             std::log(prop_kappa) - std::log(kappa);
-        if (prop_kappa > 1e-3f and sampler.sample_log_mh_acceptance() <= ratio)
+        if (prop_kappa > 1e-3f and !mh_reject(ratio))
         {
             drift_a = a;
             drift_b = b;
@@ -2334,7 +2303,8 @@ void Chain::restore_p_prior(int pop, int locus)
 {
     if (uses_f_model())
     {
-        p_prior_new[pop][locus] = p_prior_old[pop][locus];
+        f_model_prior_total_.set(p_prior_new[pop], locus,
+                                 p_prior_old[pop][locus]);
     }
 }
 
@@ -2426,8 +2396,7 @@ void Chain::initialize_likelihood()
         }
     }
 
-    llik = calc_new_likelihood();
-    prior = calc_new_prior();
+    resync_totals();
 }
 
 void Chain::save_genotype_likelihood(int sample_idx, int locus_idx)
@@ -2465,27 +2434,32 @@ void Chain::save_mean_coi_likelihood()
 void Chain::restore_genotype_likelihood(int sample_idx, int locus_idx)
 {
     const int idx = sample_idx * genotyping_data.num_loci + locus_idx;
-    genotyping_llik_new.at(idx) = genotyping_llik_old.at(idx);
+    genotyping_llik_total_.set(genotyping_llik_new, idx,
+                               genotyping_llik_old[idx]);
 }
 
 void Chain::restore_eps_neg_likelihood(int sample_idx)
 {
-    eps_neg_prior_new[sample_idx] = eps_neg_prior_old[sample_idx];
+    sample_prior_total_.set(eps_neg_prior_new, sample_idx,
+                            eps_neg_prior_old[sample_idx]);
 }
 
 void Chain::restore_eps_pos_likelihood(int sample_idx)
 {
-    eps_pos_prior_new[sample_idx] = eps_pos_prior_old[sample_idx];
+    sample_prior_total_.set(eps_pos_prior_new, sample_idx,
+                            eps_pos_prior_old[sample_idx]);
 }
 
 void Chain::restore_relatedness_likelihood(int sample_idx)
 {
-    relatedness_prior_new[sample_idx] = relatedness_prior_old[sample_idx];
+    sample_prior_total_.set(relatedness_prior_new, sample_idx,
+                            relatedness_prior_old[sample_idx]);
 }
 
 void Chain::restore_coi_likelihood(int sample_idx)
 {
-    coi_prior_new[sample_idx] = coi_prior_old[sample_idx];
+    sample_prior_total_.set(coi_prior_new, sample_idx,
+                            coi_prior_old[sample_idx]);
 }
 
 void Chain::restore_mean_coi_likelihood()

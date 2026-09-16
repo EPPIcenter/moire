@@ -13,6 +13,8 @@
 
 #include <Rcpp.h>
 
+#include <cmath>
+#include <limits>
 #include <map>
 #include <string>
 
@@ -64,8 +66,10 @@ class Chain
         float epsilon_pos, int num_genotypes);
 
     float calculate_llik(int num_samples);
-    float calc_new_likelihood();
-    float calc_new_prior();
+    /// Draws the MH uniform; true when log_ratio is NaN or below it.
+    bool mh_reject(double log_ratio);
+    double calc_new_likelihood();
+    double calc_new_prior();
 
     void calculate_genotype_likelihood(int sample_idx, int locux_idx);
     void calculate_eps_neg_likelihood(int sample_idx);
@@ -88,7 +92,7 @@ class Chain
     /// p_prior_new. No-op without the F-model.
     void calculate_p_prior(int pop, int locus);
     /// Sum of the Dirichlet and drift prior terms; zero without the F-model.
-    float calc_f_model_prior();
+    double calc_f_model_prior();
     void calculate_drift_prior(int pop);
     /// Exact Gibbs draw of an empty population's drift and tables from the
     /// F-model prior.
@@ -172,9 +176,71 @@ class Chain
     std::vector<float> relatedness_prior_new{};
     std::vector<float> relatedness_prior_old{};
 
-    float llik;
-    float prior;
+    // Accepted log-likelihood and log-prior of the chain's state. Kept in
+    // double because MH ratios are small differences of these totals.
+    double llik;
+    double prior;
     float temp;
+
+    // Running total of an array of log terms, so that an MH step costs O(1)
+    // rather than a pass over every sample and locus. Non-finite terms (a
+    // proposal with zero probability) are counted rather than summed, since
+    // adding and then removing -inf would leave NaN behind; while any are
+    // present the total reports -inf and the move is rejected.
+    struct RunningTotal
+    {
+        double sum{0.0};
+        int nonfinite{0};
+
+        void set(std::vector<float> &terms, std::size_t idx, float value)
+        {
+            remove(terms[idx]);
+            add(value);
+            terms[idx] = value;
+        }
+        void add(float value)
+        {
+            if (std::isfinite(value))
+            {
+                sum += value;
+            }
+            else
+            {
+                ++nonfinite;
+            }
+        }
+        void remove(float value)
+        {
+            if (std::isfinite(value))
+            {
+                sum -= value;
+            }
+            else
+            {
+                --nonfinite;
+            }
+        }
+        void reset(const std::vector<float> &terms)
+        {
+            sum = 0.0;
+            nonfinite = 0;
+            for (const float t : terms)
+            {
+                add(t);
+            }
+        }
+        double value() const
+        {
+            return nonfinite > 0 ? -std::numeric_limits<double>::infinity()
+                                 : sum;
+        }
+    };
+    // The arrays reported by calc_new_likelihood() and calc_new_prior(),
+    // maintained at every write and re-derived by resync_totals() once per
+    // sweep.
+    RunningTotal genotyping_llik_total_{};
+    RunningTotal sample_prior_total_{};   // eps_neg, eps_pos, relatedness, coi
+    RunningTotal f_model_prior_total_{};  // p_prior_new and drift_prior_new
 
     // Latent Genotypes
     std::vector<std::vector<std::vector<int>>> latent_genotypes_old{};
@@ -324,6 +390,10 @@ class Chain
         std::map<std::string, int> &counts) const;
 
     void set_llik(float llik);
+    /// Recompute the running likelihood and prior totals from their arrays
+    /// and take them as the accepted state. Call between sweeps, when every
+    /// move has been accepted or restored.
+    void resync_totals();
     void set_temp(float temp);
     float get_temp();
     void set_hot(bool hot) { this->hot = hot; };

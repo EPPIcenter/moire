@@ -185,6 +185,7 @@ void MCMC::burnin(int step)
 #pragma omp parallel for
     for (auto &chain : chains)
     {
+        chain.resync_totals();
         chain.update_eps_neg(step);
         chain.update_eps_pos(step);
         chain.update_p(step);
@@ -351,6 +352,7 @@ void MCMC::sample(int step)
 #pragma omp parallel for
     for (auto &chain : chains)
     {
+        chain.resync_totals();
         chain.update_eps_neg(params.burnin + step);
         chain.update_eps_pos(params.burnin + step);
         chain.update_p(params.burnin + step);

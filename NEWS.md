@@ -71,6 +71,24 @@
   affected, and COI, error-rate and relatedness estimates change little.
   Draws for a given seed differ from earlier versions. Heterozygosity and
   other summaries that involve rare alleles will move slightly.
+* A random-walk proposal on a bounded parameter (relatedness, drift and the
+  other logit-scale moves) could overflow to `NaN` when the adaptive step
+  grew large. The proposal was always rejected, but only because the
+  likelihood sum happened to be `NaN` too; the guard is now on the
+  acceptance ratio itself and the proposal returns the bound instead.
+
+## Other Changes
+
+* Each Metropolis step used to re-sum the log-likelihood of every sample and
+  locus, and the prior of every sample, to form its acceptance ratio, so a
+  sweep cost \(O(N^2 L)\). The sums are now kept as running totals in
+  double precision (re-derived from the arrays once per sweep) and the
+  accepted log-likelihood and log-prior are held in double. On 2585 samples
+  and 26 loci at 12 populations a sweep takes 0.59 s instead of 1.39 s; on
+  400 samples 0.06 to 0.08 s instead of 0.07 to 0.11 s. Draws for a given
+  seed differ from the previous development version because the totals no
+  longer carry single-precision rounding; posterior summaries agree within
+  seed-to-seed variation.
 
 ## Breaking Changes
 
