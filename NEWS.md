@@ -1,3 +1,71 @@
+# moire (development version)
+
+## New Features
+
+* Population structure. `run_mcmc(num_populations = K)` fits `K` latent
+  populations, each with its own allele-frequency table. Every sample carries a
+  population label that is resampled by Gibbs each sweep; the mixing weights
+  get a Dirichlet prior with concentration `population_concentration` and a
+  conjugate Gibbs update. `initial_population_labels` supplies a starting
+  partition. Each chain returns `population_labels`, `population_membership`
+  (the conditional probability of each population per sample and step), and
+  `population_weights`. With the default `num_populations = 1` the model is
+  the single-population MOIRE model (draws differ from 3.7.0 only through the
+  allele-frequency fix below).
+* Correlated allele frequencies across populations (the F-model of Falush,
+  Stephens and Pritchard 2003). With more than one population each
+  population's tables get a Dirichlet prior centred on a shared ancestral
+  table with concentration set by a per-population drift \(F_k\), so
+  \(F_k\) is the population's differentiation from the ancestor on the
+  \(F_{ST}\) scale. The ancestral table has a flat prior and is sampled
+  (`sample_ancestral = TRUE`; set `FALSE` to fix it at the pooled observed
+  frequencies, which loads the drift onto the smaller populations).
+  `ancestral_offset` adds a constant to every concentration (0 by default;
+  1 bounds the density at the cost of inflating \(F_k\)). `drift_alpha` and
+  `drift_beta` set the Beta prior on \(F_k\), truncated to
+  \([10^{-6}, 0.99]\). By default (`hierarchical_drift = TRUE`) the prior's
+  mean and concentration are learned from the populations (mean uniform,
+  concentration Gamma(2, scale 10); `drift_alpha`/`drift_beta` then only
+  initialise it), and chains return `population_drift_mean` and
+  `population_drift_concentration`. `hierarchical_drift = FALSE` fixes the
+  prior at Beta(`drift_alpha`, `drift_beta`), default Beta(1, 9). Chains return `population_drift` and
+  `ancestral_freqs`; `acceptance_rates` gains `drift_accept`,
+  `ancestral_freq_accept` and `drift_hyper_accept`, `sampling_variances`
+  gains `drift_var`. A population with no members has its drift and tables
+  redrawn from the prior each sweep, so it can be reoccupied.
+* Sparse mixtures and split-merge moves. `population_concentration` now
+  defaults to 0.01, so `num_populations` can be set above the number of
+  populations present and the surplus ones empty rather than absorbing
+  splinter groups. Labels are also updated by a split-merge move (Jain and
+  Neal 2007; Dahl 2003) that proposes dividing or combining whole
+  populations together with their tables and mixing weights, every
+  `split_merge_interval` sweeps (default 1; 0 disables). `acceptance_rates`
+  gains `split_accept`, `split_attempt`, `merge_accept` and `merge_attempt`.
+
+## Bug Fixes
+
+* The allele-frequency update applied the Jacobian of its logit random walk
+  with the wrong sign, which rewarded moves toward 0 and 1 instead of
+  penalizing them. In every version through 3.7.0 this biased frequencies
+  toward the boundary of the simplex: alleles that were never observed were
+  driven to the numerical floor instead of the flat-prior value of about
+  \(1/(n + A)\), and rare alleles were underestimated (in a simulation with
+  30 samples a 0.07 allele came out at 0.046, and one fifth of all sampled
+  frequencies sat below \(10^{-6}\)). Well-sampled alleles were hardly
+  affected, and COI, error-rate and relatedness estimates change little.
+  Draws for a given seed differ from earlier versions. Heterozygosity and
+  other summaries that involve rare alleles will move slightly.
+
+## Breaking Changes
+
+* `chains[[i]]$allele_freqs` is now a list with one entry per population, each
+  holding the previous per-locus structure. `summarize_allele_freqs()`,
+  `summarize_allele_freq_fn()`, `summarize_he()`, and
+  `calculate_med_allele_freqs()` read both the new layout and results saved by
+  earlier versions; with more than one population they add a `population`
+  column (or return one result per population). `acceptance_rates` and
+  `sampling_variances` for allele frequencies gain the same population level.
+
 # moire 3.7.0
 
 ## New Features
