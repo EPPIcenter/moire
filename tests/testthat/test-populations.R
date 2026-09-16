@@ -308,15 +308,14 @@ test_that("surplus populations empty on well-separated data", {
   # Overfitted mixture: with the sparse default concentration, a surplus
   # population is not worth its Occam cost and stays empty. Checked at 8
   # and 30 loci because the two failure modes differ: few loci make a
-  # spurious split cheap, many loci make it hard to undo. About one seed
-  # in thirty at 30 loci leaves a single sample stranded in its own
-  # population that the merge move cannot absorb (see "Trapped singletons"
-  # in docs/moire-ps-design.md); seed 99 became one after the running
-  # likelihood totals changed the sampler's trajectory.
+  # spurious split cheap, many loci make it hard to undo. At 30 loci this
+  # seed strands one sample alone in its own population part-way through
+  # burn-in; the merge move must absorb it, which it could not while the
+  # table proposal carried an additive one (design doc, "Trapped
+  # singletons").
   for (n_loci in c(8, 30)) {
     sim <- two_population_data(n_loci = n_loci)
-    res <- run_pops(sim$data, num_populations = 3, burnin = 300,
-                    samples_per_chain = 100, seed = 101L)
+    res <- run_pops(sim$data, num_populations = 3, burnin = 300, samples_per_chain = 100)
     chain <- res$chains[[1]]
     modal <- modal_labels(chain)
     expect_length(unique(modal), 2)

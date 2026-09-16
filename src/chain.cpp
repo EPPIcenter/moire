@@ -891,8 +891,9 @@ void Chain::update_drift(int iteration)
  *
  * Labels are proposed jointly with the parameters that depend on them, so
  * the move is one MH step on the full state: new tables for the populations
- * whose membership changed, drawn from Dirichlet(1 + theta p_anc + effective
- * allele counts of the proposed members); on a merge, the emptied
+ * whose membership changed, drawn from Dirichlet(theta p_anc + effective
+ * allele counts of the proposed members, bounded below; see
+ * table_proposal_shape); on a merge, the emptied
  * population's drift and tables from the prior, and on a split a fresh drift
  * for k2 from the prior; and mixing weights from Dirichlet(concentration +
  * proposed counts). Each density is evaluated in both directions. The random
@@ -942,7 +943,7 @@ Chain::Tables Chain::effective_allele_counts(std::vector<int> const &samples) co
  * to (sum of p over S)^m, so a sample acts like m draws spread over S; with
  * relatedness r, only 1 + (m - 1)(1 - r) of them are independent. Spreading
  * that over the latent alleles gives the count that makes
- * Dirichlet(1 + theta p_anc + counts) a near-conjugate approximation to the
+ * Dirichlet(theta p_anc + counts) a near-conjugate approximation to the
  * conditional of a population's table given its members. Presence counts
  * (one per observed allele) are off by the COI and miscentre the proposal.
  */
@@ -972,6 +973,11 @@ void Chain::add_effective_alleles(Tables &counts, int sample) const
     }
 }
 
+namespace
+{
+constexpr float min_proposal_concentration = 0.5f;
+}
+
 Chain::Tables Chain::table_proposal_shape(Tables const &counts, float theta) const
 {
     Tables shape(counts.size());
@@ -980,12 +986,18 @@ Chain::Tables Chain::table_proposal_shape(Tables const &counts, float theta) con
         shape[l].resize(counts[l].size());
         for (std::size_t a = 0; a < counts[l].size(); ++a)
         {
-            // The leading one is deliberate even when the prior's offset is
-            // zero: it keeps every proposal shape at or above one, so draws
-            // never hit the floor that sample_dirichlet applies (which would
-            // make the sampled and evaluated proposal disagree). The
-            // proposal need not share the prior's form, only be evaluable.
-            shape[l][a] = 1.0f + theta * p_anc[l][a] + counts[l][a];
+            // theta p_anc + counts is the conjugate conditional of the table
+            // were the strains' alleles observed, so it is the closest cheap
+            // approximation to the true conditional. The lower bound keeps
+            // every concentration away from zero so that draws practically
+            // never hit the floor sample_dirichlet applies (probability
+            // 1e-12^alpha per allele), where the sampled and evaluated
+            // proposal would disagree. An additive 1 here instead cost
+            // small populations 30 to 50 nats per merge: their tables have
+            // near-zero frequencies at alleles they do not carry, which a
+            // concentration of 1 + theta p_anc makes improbable.
+            shape[l][a] = std::max(theta * p_anc[l][a] + counts[l][a],
+                                   min_proposal_concentration);
         }
     }
     return shape;
@@ -1028,8 +1040,11 @@ float Chain::transmission_llik(int sample, Tables const &tables)
 
 namespace
 {
-// Normalised count-based table 1 + theta p_anc + counts, the proposal
-// tables the sequential allocation scores samples against.
+// Normalised count-based table 1 + theta p_anc + counts, the predictive the
+// sequential allocation scores samples against. The added one smooths the
+// predictive for alleles the members so far do not carry; it is not the
+// table proposal's shape (table_proposal_shape), and being used identically
+// in both directions of the move it is free to differ.
 void build_count_table(std::vector<std::vector<float>> const &counts,
                        std::vector<std::vector<float>> const &p_anc, float theta,
                        std::vector<std::vector<float>> &out)

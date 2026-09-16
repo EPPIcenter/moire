@@ -79,6 +79,15 @@
 
 ## Other Changes
 
+* The split-merge move's table proposal is now
+  \(\mathrm{Dir}(\max(\theta_k p^{anc} + c, 0.5))\), with \(c\) the effective
+  allele counts, rather than \(\mathrm{Dir}(1 + \theta_k p^{anc} + c)\). The
+  added one made a small population's tables improbable under the proposal
+  at alleles its members do not carry, costing a merge 30 to 50 nats and
+  leaving a sample stranded alone in its own population once its table had
+  fitted to it (about one run in thirty on a two-population simulation at
+  30 loci). Such merges are now accepted; runs with well-separated
+  populations are unaffected.
 * Each Metropolis step used to re-sum the log-likelihood of every sample and
   locus, and the prior of every sample, to form its acceptance ratio, so a
   sweep cost \(O(N^2 L)\). The sums are now kept as running totals in
