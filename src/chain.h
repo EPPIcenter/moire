@@ -48,20 +48,37 @@ class Chain
     int ecoi_max_latent_{1};
     double ecoi_loglik_mono_{0.0};
     std::vector<double> ecoi_w_{};
-    // Log transmission likelihood per locus for each candidate m, indexed
-    // [m - 1][locus], and the log terms of the sum over m, indexed [m - 1].
-    std::vector<std::vector<float>> ecoi_loglik_{};
-    std::vector<double> ecoi_log_terms_{};
-    std::vector<float> ecoi_r_{};
+    // The terms of a sample's sum over m at one value of e, indexed [m - 1]:
+    // everything but the COI prior (tempered likelihood over loci, Beta prior
+    // of r(e, m), Jacobian), -inf where m is not admissible; r(e, m); and the
+    // log transmission likelihood per locus, [m - 1][locus].
+    struct EffCoiTerms
+    {
+        int first_m{0};
+        std::vector<double> log_rest{};
+        std::vector<float> r{};
+        std::vector<std::vector<float>> loglik{};
+    };
+    // ecoi_state_[i] describes sample i at its current e after
+    // update_eff_coi (unused while m_i = 1); update_mean_coi reads it, so
+    // the two run back to back. ecoi_prop_ is the proposal's.
+    std::vector<EffCoiTerms> ecoi_state_{};
+    EffCoiTerms ecoi_prop_{};
     /// Fill ecoi_f_ for `sample` from its latent genotypes and population
     /// table; returns the smallest m any locus allows.
     int eff_coi_locus_factors(int sample);
-    /// Log of the m-summed target at effective COI `e` for `sample`, from
-    /// ecoi_f_; fills ecoi_log_terms_, ecoi_loglik_ and ecoi_r_ for each m.
-    double eff_coi_log_marginal(int sample, float e, int min_m);
-    /// Draw m from ecoi_log_terms_ (whose log-sum is `log_marginal`) and
-    /// install it, with its r and per-locus likelihoods, as the state.
-    void eff_coi_commit(int sample, int min_m, double log_marginal);
+    /// Fill `out` for `sample` at effective COI `e` from ecoi_f_ and return
+    /// the log of the m-summed target at the current mean_coi.
+    double eff_coi_log_marginal(int sample, float e, int min_m,
+                                EffCoiTerms &out);
+    /// Log-sum over m of `terms` under the COI prior with mean `lambda`.
+    double eff_coi_log_sum(EffCoiTerms const &terms, float lambda);
+    /// Draw m from `terms` (whose log-sum is `log_marginal`) and install it,
+    /// with its r and per-locus likelihoods, as the state.
+    void eff_coi_commit(int sample, EffCoiTerms const &terms,
+                        double log_marginal);
+    /// update_mean_coi against the m-summed target, then m_i redrawn.
+    void update_mean_coi_collapsed(int iteration);
     /// Install m = 1 with r drawn from its prior.
     void eff_coi_commit_mono(int sample);
     /// log density of the proposal for e when leaving m = 1: e - 1

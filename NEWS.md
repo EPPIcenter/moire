@@ -110,6 +110,15 @@
   159 for relatedness at the same 0.041 s per sweep; on a 60-sample
   simulation from 422 to 1102 for \(e\) and 117 to 1041 for COI over 3000
   draws, 9% slower. Draws for a given seed differ from earlier versions.
+* With relatedness on, the update of the shared COI mean is made against
+  the posterior with every sample's COI summed out at its current effective
+  COI, reusing the terms of the move above, and the COIs are then redrawn
+  under the new mean. The mean's conditional given the COIs is much narrower
+  than its marginal, so the old walk only moved as fast as the COIs
+  drifted. On the 60-sample simulation its effective sample size per 3000
+  draws goes from 39 (3.7.0) to 472; COI's rises further, to 1325 on the
+  simulation and from 146 to 205 per 600 draws on Namibia. No change in
+  cost.
 * The split-merge move's table proposal is now
   \(\mathrm{Dir}(\max(\theta_k p^{anc} + c, 0.5))\), with \(c\) the effective
   allele counts, rather than \(\mathrm{Dir}(1 + \theta_k p^{anc} + c)\). The

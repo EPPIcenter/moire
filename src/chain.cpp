@@ -300,6 +300,7 @@ void Chain::initialize_r()
     r_var.resize(genotyping_data.num_samples, 1);
     eff_coi_accept.resize(genotyping_data.num_samples, 0);
     eff_coi_var.resize(genotyping_data.num_samples, 1);
+    ecoi_state_.assign(genotyping_data.num_samples, EffCoiTerms{});
 }
 
 void Chain::initialize_parameters()
@@ -456,12 +457,14 @@ void Chain::update_eff_coi(int iteration)
                 log_lo + sampler.sample_unif() * (log_hi - log_lo)));
             if (prop_e > 1.0f and prop_e < params.max_coi)
             {
-                const double log_prop = eff_coi_log_marginal(i, prop_e, min_m);
+                const double log_prop =
+                    eff_coi_log_marginal(i, prop_e, min_m, ecoi_prop_);
                 const double log_ratio =
                     log_prop - log_mono - eff_coi_log_jump_density(prop_e);
                 if (!mh_reject(log_ratio))
                 {
-                    eff_coi_commit(i, min_m, log_prop);
+                    std::swap(ecoi_state_[i], ecoi_prop_);
+                    eff_coi_commit(i, ecoi_state_[i], log_prop);
                     continue;
                 }
             }
@@ -476,13 +479,15 @@ void Chain::update_eff_coi(int iteration)
         const float prop_e = std::get<0>(prop_adj);
         const float adj = std::get<1>(prop_adj);
 
-        double log_curr = eff_coi_log_marginal(i, curr_e, min_m);
+        double log_curr = eff_coi_log_marginal(i, curr_e, min_m, ecoi_state_[i]);
         if (prop_e > 1.0f and prop_e < params.max_coi)
         {
-            const double log_prop = eff_coi_log_marginal(i, prop_e, min_m);
+            const double log_prop =
+                eff_coi_log_marginal(i, prop_e, min_m, ecoi_prop_);
             if (!mh_reject(log_prop - log_curr + adj))
             {
-                eff_coi_commit(i, min_m, log_prop);
+                std::swap(ecoi_state_[i], ecoi_prop_);
+                eff_coi_commit(i, ecoi_state_[i], log_prop);
                 log_curr = log_prop;
                 ++eff_coi_accept[i];
             }
@@ -521,15 +526,17 @@ double Chain::eff_coi_log_jump_density(float e) const
            std::log(std::log((params.max_coi - 1.0) / ecoi_jump_floor));
 }
 
-void Chain::eff_coi_commit(int sample, int min_m, double log_marginal)
+void Chain::eff_coi_commit(int sample, EffCoiTerms const &terms,
+                           double log_marginal)
 {
     const int i = sample;
     const double u = std::log(sampler.sample_unif()) + log_marginal;
     int new_m = params.max_coi;
     double acc = -std::numeric_limits<double>::infinity();
-    for (int mm = min_m; mm <= params.max_coi; ++mm)
+    for (int mm = terms.first_m; mm <= params.max_coi; ++mm)
     {
-        acc = log_add(acc, ecoi_log_terms_[mm - 1]);
+        acc = log_add(acc, terms.log_rest[mm - 1] +
+                               sampler.get_coi_log_prior(mm, mean_coi));
         if (acc >= u)
         {
             new_m = mm;
@@ -537,7 +544,7 @@ void Chain::eff_coi_commit(int sample, int min_m, double log_marginal)
         }
     }
     m[i] = new_m;
-    r[i] = ecoi_r_[new_m - 1];
+    r[i] = terms.r[new_m - 1];
     calculate_coi_likelihood(i);
     calculate_relatedness_likelihood(i);
     save_coi_likelihood(i);
@@ -554,7 +561,7 @@ void Chain::eff_coi_commit(int sample, int min_m, double log_marginal)
             eps_pos[i]);
         genotyping_llik_total_.set(genotyping_llik_new,
                                    i * genotyping_data.num_loci + l,
-                                   ecoi_loglik_[new_m - 1][l] + obs);
+                                   terms.loglik[new_m - 1][l] + obs);
         save_genotype_likelihood(i, l);
     }
     llik = calc_new_likelihood();
@@ -660,17 +667,19 @@ int Chain::eff_coi_locus_factors(int sample)
     return min_m;
 }
 
-double Chain::eff_coi_log_marginal(int sample, float e, int min_m)
+double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
+                                   EffCoiTerms &out)
 {
     const int max_coi = params.max_coi;
     const std::size_t num_loci = genotyping_data.num_loci;
-    ecoi_log_terms_.assign(max_coi, -std::numeric_limits<double>::infinity());
-    ecoi_loglik_.resize(max_coi);
-    ecoi_r_.assign(max_coi, 0.0f);
+    out.log_rest.assign(max_coi, -std::numeric_limits<double>::infinity());
+    out.loglik.resize(max_coi);
+    out.r.assign(max_coi, 0.0f);
     ecoi_w_.resize(max_coi + 1);
 
     // m must reach e for r to be non-negative.
     const int first_m = std::max(min_m, static_cast<int>(std::ceil(e)));
+    out.first_m = first_m;
     const double e_minus_1 = static_cast<double>(e) - 1.0;
 
     for (int mm = first_m; mm <= max_coi; ++mm)
@@ -694,7 +703,7 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m)
             ecoi_w_[d] = std::exp(log_w);
         }
 
-        auto &loglik = ecoi_loglik_[mm - 1];
+        auto &loglik = out.loglik[mm - 1];
         loglik.assign(num_loci, 0.0f);
         double total = 0.0;
         for (std::size_t l = 0; l < num_loci; ++l)
@@ -715,18 +724,28 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m)
         }
 
         const float r_float = static_cast<float>(rr);
-        ecoi_r_[mm - 1] = r_float;
-        ecoi_log_terms_[mm - 1] =
-            total * temp + sampler.get_coi_log_prior(mm, mean_coi) +
+        out.r[mm - 1] = r_float;
+        out.log_rest[mm - 1] =
+            total * temp +
             sampler.get_relatedness_log_prior(r_float, params.r_alpha,
                                               params.r_beta) -
             std::log(static_cast<double>(mm - 1));
     }
 
+    return eff_coi_log_sum(out, mean_coi);
+}
+
+double Chain::eff_coi_log_sum(EffCoiTerms const &terms, float lambda)
+{
     double res = -std::numeric_limits<double>::infinity();
-    for (int mm = first_m; mm <= max_coi; ++mm)
+    for (int mm = terms.first_m; mm <= params.max_coi; ++mm)
     {
-        res = log_add(res, ecoi_log_terms_[mm - 1]);
+        if (terms.log_rest[mm - 1] == -std::numeric_limits<double>::infinity())
+        {
+            continue;
+        }
+        res = log_add(res, terms.log_rest[mm - 1] +
+                               sampler.get_coi_log_prior(mm, lambda));
     }
     return res;
 }
@@ -1819,8 +1838,23 @@ void Chain::update_samples(int iteration)
     }
 }
 
+/*
+ * The COI mean's conditional given the m_i is far narrower than its
+ * marginal, so a walk against the m_i only moves as fast as they drift.
+ * With relatedness on, the m_i are weakly held (any m >= e fits at the
+ * matching r), so the move is made against the target with every m_i
+ * summed out at its current e_i, using the terms update_eff_coi has just
+ * left in ecoi_state_, and the m_i are then redrawn under the new mean.
+ * Samples at m = 1 contribute P(1 | lambda) alone. Without relatedness m_i
+ * is e_i and there is nothing to sum; the plain move below applies.
+ */
 void Chain::update_mean_coi(int iteration)
 {
+    if (params.allow_relatedness)
+    {
+        update_mean_coi_collapsed(iteration);
+        return;
+    }
     const auto prop_adj = sampler.sample_constrained(mean_coi, mean_coi_var,
                                                      1e-5, params.max_coi);
     const float prop_mean_coi = std::get<0>(prop_adj);
@@ -1856,6 +1890,65 @@ void Chain::update_mean_coi(int iteration)
         {
             restore_coi_likelihood(ii);
         }
+    }
+
+    if (iteration < params.burnin and iteration > 15)
+    {
+        const float acceptance_rate = mean_coi_accept / (iteration + 1);
+        const float update =
+            (acceptance_rate - .23) / std::pow(iteration + 1, .5);
+        mean_coi_var = std::max(mean_coi_var + update, .1f);
+    }
+}
+
+void Chain::update_mean_coi_collapsed(int iteration)
+{
+    const auto prop_adj = sampler.sample_constrained(mean_coi, mean_coi_var,
+                                                     1e-5, params.max_coi);
+    const float prop_mean_coi = std::get<0>(prop_adj);
+    const float adj = std::get<1>(prop_adj);
+    const std::size_t num_samples = genotyping_data.num_samples;
+
+    double log_ratio =
+        adj +
+        sampler.get_coi_mean_log_hyper_prior(prop_mean_coi,
+                                             params.mean_coi_shape,
+                                             params.mean_coi_scale) -
+        mean_coi_hyper_prior_new;
+    for (std::size_t i = 0; i < num_samples; ++i)
+    {
+        if (m[i] == 1)
+        {
+            log_ratio += sampler.get_coi_log_prior(1, prop_mean_coi) -
+                         sampler.get_coi_log_prior(1, mean_coi);
+        }
+        else
+        {
+            log_ratio += eff_coi_log_sum(ecoi_state_[i], prop_mean_coi) -
+                         eff_coi_log_sum(ecoi_state_[i], mean_coi);
+        }
+    }
+
+    if (!mh_reject(log_ratio))
+    {
+        mean_coi = prop_mean_coi;
+        calculate_mean_coi_likelihood();
+        save_mean_coi_likelihood();
+        for (std::size_t i = 0; i < num_samples; ++i)
+        {
+            if (m[i] == 1)
+            {
+                calculate_coi_likelihood(i);
+                save_coi_likelihood(i);
+            }
+            else
+            {
+                eff_coi_commit(i, ecoi_state_[i],
+                               eff_coi_log_sum(ecoi_state_[i], mean_coi));
+            }
+        }
+        prior = calc_new_prior();
+        ++mean_coi_accept;
     }
 
     if (iteration < params.burnin and iteration > 15)

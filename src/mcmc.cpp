@@ -204,8 +204,9 @@ void MCMC::burnin(int step)
         {
             chain.update_eff_coi(step);
         }
-        chain.update_samples(step);
+        // Directly after update_eff_coi: it reads that move's per-sample terms.
         chain.update_mean_coi(step);
+        chain.update_samples(step);
     }
     llik_burnin.push_back(get_llik());
     prior_burnin.push_back(get_prior());
@@ -369,8 +370,8 @@ void MCMC::sample(int step)
         {
             chain.update_eff_coi(params.burnin + step);
         }
-        chain.update_samples(params.burnin + step);
         chain.update_mean_coi(params.burnin + step);
+        chain.update_samples(params.burnin + step);
 
         if ((params.thin == 0 or step % params.thin == 0) and
             (chain.get_hot() or chains.size() == 1))
