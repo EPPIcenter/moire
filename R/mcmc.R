@@ -133,7 +133,9 @@
 #' conditional probability of each population at each recorded step), and
 #' `population_weights` (the mixing weights at each recorded step). Population
 #' labels are exchangeable, so labels can switch between steps and between
-#' chains; align them before summarising across steps or chains.
+#' chains; [relabel_populations()] aligns them, and the population
+#' summaries ([summarize_population_assignments()] and relatives) do so
+#' before summarising.
 #'
 #' Population allele frequencies share the correlated prior of the F-model
 #' of Falush, Stephens and Pritchard (2003): at each locus population

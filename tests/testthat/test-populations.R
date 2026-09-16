@@ -394,6 +394,121 @@ test_that("population summaries carry a population column", {
   expect_named(moire::calculate_med_allele_freqs(single), sim$data$loci)
 })
 
+test_that("the assignment solver matches brute force", {
+  set.seed(3)
+  for (n in 2:5) {
+    perms <- as.matrix(expand.grid(rep(list(seq_len(n)), n)))
+    perms <- perms[apply(perms, 1, function(p) length(unique(p)) == n), , drop = FALSE]
+    for (rep in 1:5) {
+      cost <- matrix(rnorm(n * n), n, n)
+      best <- min(apply(perms, 1, function(p) sum(cost[cbind(seq_len(n), p)])))
+      got <- moire:::hungarian(cost)
+      expect_setequal(got, seq_len(n))
+      expect_equal(sum(cost[cbind(seq_len(n), got)]), best)
+    }
+  }
+})
+
+# Apply a label permutation to every population-indexed store of a chain,
+# the way label switching would.
+permute_chain <- function(chain, perm) {
+  inverse <- order(perm)
+  chain$population_labels <- lapply(chain$population_labels, function(z) perm[z])
+  chain$population_membership <- lapply(chain$population_membership, function(per_sample) {
+    lapply(per_sample, function(m) m[inverse])
+  })
+  chain$population_weights <- lapply(chain$population_weights, function(w) w[inverse])
+  chain$population_drift <- chain$population_drift[inverse]
+  chain$allele_freqs <- chain$allele_freqs[inverse]
+  chain
+}
+
+test_that("relabelling undoes a permutation of the labels", {
+  # Two occupied populations and one empty at every step, so the aligning
+  # permutation is unique. (With two empty populations their order is a tie
+  # and their prior draws are exchangeable, so it would not be.)
+  sim <- two_population_data(n_loci = 8, n_per_pop = 6)
+  res <- run_pops(sim$data, num_populations = 3, burnin = 50, samples_per_chain = 10,
+                  num_chains = 2)
+  for (chain in res$chains) {
+    expect_true(all(apply(moire:::label_matrix(chain), 1, function(z) length(unique(z))) == 2))
+  }
+  perm <- c(3L, 1L, 2L)
+  switched <- res
+  switched$chains[[2]] <- permute_chain(res$chains[[2]], perm)
+  # Within chain 2, swap labels on alternate steps too.
+  steps <- seq(2, 10, by = 2)
+  ch <- switched$chains[[2]]
+  for (t in steps) {
+    for (i in seq_along(ch$population_labels)) {
+      ch$population_labels[[i]][t] <- c(2L, 1L, 3L)[ch$population_labels[[i]][t]]
+      ch$population_membership[[i]][[t]] <- ch$population_membership[[i]][[t]][c(2, 1, 3)]
+    }
+    ch$population_weights[[t]] <- ch$population_weights[[t]][c(2, 1, 3)]
+    d <- sapply(ch$population_drift, `[`, t)
+    for (k in 1:3) ch$population_drift[[k]][t] <- d[c(2, 1, 3)][k]
+    for (l in 1:8) {
+      tabs <- lapply(1:3, function(k) ch$allele_freqs[[k]][[l]][[t]])
+      for (k in 1:3) ch$allele_freqs[[k]][[l]][[t]] <- tabs[[c(2, 1, 3)[k]]]
+    }
+  }
+  switched$chains[[2]] <- ch
+
+  pivot <- moire:::label_matrix(res$chains[[1]])[1, ]
+  aligned <- moire::relabel_populations(switched, pivot = pivot)
+  expect_equal(aligned$pivot, pivot)
+  # Every store of chain 2 is restored; the original run aligned to the same
+  # pivot is the reference.
+  ref <- moire::relabel_populations(res, pivot = pivot)
+  for (field in c("population_labels", "population_membership", "population_weights",
+                  "population_drift", "allele_freqs")) {
+    expect_equal(aligned$chains[[2]][[field]], ref$chains[[2]][[field]], info = field)
+  }
+  expect_equal(aligned$chains[[1]], ref$chains[[1]])
+
+  expect_error(moire::relabel_populations(res, pivot = c(1, 2)), "pivot")
+})
+
+test_that("population summaries agree across chains after relabelling", {
+  sim <- two_population_data(n_loci = 8, n_per_pop = 10)
+  res <- run_pops(sim$data, num_populations = 3, burnin = 100, samples_per_chain = 50,
+                  num_chains = 2, seed = 5L)
+
+  a <- moire::summarize_population_assignments(res, merge_chains = FALSE)
+  expect_equal(nrow(a), 2 * 20 * 3)
+  sums <- tapply(a$post_prob, list(a$sample_id, a$chain), sum)
+  expect_true(all(abs(sums - 1) < 1e-4))
+  modal <- subset(a, modal)
+  expect_equal(nrow(modal), 2 * 20)
+  # Both chains assign each sample to the same (aligned) population and the
+  # two true populations land in different ones.
+  by_chain <- split(modal$population, modal$chain)
+  expect_equal(by_chain[[1]], by_chain[[2]])
+  expect_equal(length(unique(tapply(by_chain[[1]], sim$truth, function(p) p[1]))), 2)
+
+  w <- moire::summarize_population_weights(res)
+  expect_equal(nrow(w), 3)
+  expect_equal(sum(w$post_weight_mean), 1, tolerance = 1e-4)
+  expect_equal(sum(w$post_occupied > 0.5), 2)
+
+  d <- moire::summarize_population_drift(res)
+  expect_equal(nrow(d), 3)
+  expect_true(all(is.na(d$post_drift_med[d$n_steps_occupied == 0])))
+  expect_true(all(d$post_drift_prior_mean_med > 0 & d$post_drift_prior_mean_med < 1))
+
+  coi <- moire::summarize_population_coi(res)
+  expect_equal(nrow(coi), 3)
+  expect_true(all(coi$post_mean_coi_med[coi$n_steps_occupied > 0] >= 1))
+
+  anc <- moire::summarize_ancestral_freqs(res)
+  expect_equal(nrow(anc), 8 * 4)
+  expect_false("population" %in% names(anc))
+
+  single <- run_pops(sim$data, burnin = 5, samples_per_chain = 5)
+  expect_error(moire::summarize_population_assignments(single), "num_populations")
+  expect_identical(moire::relabel_populations(single), single)
+})
+
 test_that("results saved before population structure still summarise", {
   legacy <- moire::mcmc_results
   expect_true(is.numeric(legacy$chains[[1]]$allele_freqs[[1]][[1]]))

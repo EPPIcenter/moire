@@ -41,6 +41,17 @@
   populations together with their tables and mixing weights, every
   `split_merge_interval` sweeps (default 1; 0 disables). `acceptance_rates`
   gains `split_accept`, `split_attempt`, `merge_accept` and `merge_attempt`.
+* Population summaries. `relabel_populations()` aligns population labels
+  across recorded steps and chains (Papastamoulis and Iliopoulos 2010:
+  each step is matched to the allocation of highest posterior, or a
+  supplied pivot, by the permutation that agrees on the most samples) and
+  applies the permutation to labels, membership probabilities, weights,
+  drifts and tables. `summarize_population_assignments()`,
+  `summarize_population_weights()`, `summarize_population_drift()`,
+  `summarize_population_coi()` and `summarize_ancestral_freqs()` summarise
+  membership, mixing weights and occupancy, drift with the learned prior,
+  mean COI by population, and the ancestral table; they and the
+  allele-frequency summaries relabel first.
 
 ## Bug Fixes
 

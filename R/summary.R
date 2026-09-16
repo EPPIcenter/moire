@@ -42,6 +42,7 @@ chain_allele_freqs_by_population <- function(chain) {
 # row-bound with a `population` column; anything else comes back as a list
 # with one entry per population.
 by_population <- function(mcmc_results, fn) {
+  mcmc_results <- ensure_relabeled(mcmc_results)
   pops <- lapply(mcmc_results$chains, chain_allele_freqs_by_population)
   num_populations <- length(pops[[1]])
   res <- lapply(seq_len(num_populations), function(k) {
