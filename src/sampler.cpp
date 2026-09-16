@@ -265,7 +265,12 @@ std::tuple<float, float> Sampler::sample_constrained(float curr, float var,
     float eps = norm_distr(eng);
     float unconstrained = std::log(curr - lower) - std::log(upper - curr);
     float exp_prop = std::exp(eps + unconstrained);
-    float prop = (upper * exp_prop + lower) / (exp_prop + 1);
+    // exp overflows to inf for a step of ~90 on the logit scale, which the
+    // adaptive variance can produce; inf / inf would be NaN. The limit is the
+    // upper bound, where the Jacobian below is -inf and the move is rejected.
+    float prop = std::isinf(exp_prop)
+                     ? upper
+                     : (upper * exp_prop + lower) / (exp_prop + 1);
     prop = UtilFunctions::clamp(prop, lower, upper);
 
     float adj = std::log(prop - lower) + std::log(upper - prop) -
