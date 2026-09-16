@@ -35,7 +35,16 @@ run_mcmc(
   temp_adapt_steps = 25,
   max_initialization_tries = 10000,
   max_runtime = Inf,
-  seed = NULL
+  seed = NULL,
+  num_populations = 1,
+  population_concentration = 0.01,
+  initial_population_labels = NULL,
+  drift_alpha = 1,
+  drift_beta = 9,
+  hierarchical_drift = TRUE,
+  split_merge_interval = 1,
+  ancestral_offset = 0,
+  sample_ancestral = TRUE
 )
 }
 \arguments{
@@ -138,13 +147,77 @@ number of parallel-tempering replicas. The value used is returned as \verb{$seed
 and printed if the run errors; per-chain offsets are \verb{$chain_seeds}.
 Replay needs the same sampler settings; \code{num_cores} does not affect the
 draws.}
+
+\item{num_populations}{Positive integer. Number of latent populations, each
+with its own allele-frequency table. Every sample carries a population
+label that is resampled each sweep. With the default of 1 the model is the
+single-population MOIRE model.}
+
+\item{population_concentration}{Positive numeric. Dirichlet concentration
+on the population mixing weights, either a scalar shared by every
+population or a vector of length \code{num_populations}. Small values make the
+mixture sparse: with \code{num_populations} set above the number of populations
+actually present, the surplus ones empty (Rousseau and Mengersen 2011;
+Malsiner-Walli, Frühwirth-Schnatter and Grün 2016). The default of 0.01
+empties surplus populations in simulations at 20 to 50 samples per
+population; 0.1 leaves small transient ones, and 1 tends to keep every
+population occupied.}
+
+\item{initial_population_labels}{Optional integer vector, one label in
+\verb{1..num_populations} per sample, used as the starting partition. \code{NULL}
+starts from uniformly random labels. A starting partition that reflects
+prior knowledge (for example, collection site) helps the sampler find
+structure; the labels are resampled from the first sweep on.}
+
+\item{drift_alpha, drift_beta}{Positive numerics. Shape parameters of the
+Beta prior on each population's drift \eqn{F_k} from the ancestral
+allele-frequency table (see Population structure). With
+\code{hierarchical_drift = TRUE} (default) these only initialise the prior,
+which is then learned. With \code{hierarchical_drift = FALSE} the prior is
+fixed at Beta(\code{drift_alpha}, \code{drift_beta}); the default Beta(1, 9) has
+mean 0.1 and mildly favours small drift, in the spirit of STRUCTURE's
+default. Ignored when \code{num_populations = 1}.}
+
+\item{hierarchical_drift}{Logical. Learn the drift prior from the
+populations (default) rather than fixing it at
+Beta(\code{drift_alpha}, \code{drift_beta}): \eqn{F_k \sim \mathrm{Beta}(\mu\kappa,
+ (1 - \mu)\kappa)} with \eqn{\mu \sim \mathrm{Uniform}(0, 1)} and
+\eqn{\kappa \sim \mathrm{Gamma}(2, \text{scale } 10)}, so populations
+share information about how differentiated populations in this data set
+tend to be. Chains then also return \code{population_drift_mean} and
+\code{population_drift_concentration}. A fixed prior that allows more drift
+than the data support lets weakly supported populations look
+differentiated, which shows up as unstable labels; set \code{FALSE} to fix
+the prior when its scale is known. Ignored when \code{num_populations = 1}.}
+
+\item{split_merge_interval}{Non-negative integer. Attempt one split-merge
+move on the population labels every this many sweeps; 0 disables the
+move. Ignored when \code{num_populations = 1}. See Population structure.}
+
+\item{ancestral_offset}{Non-negative numeric. A constant added to every
+concentration of the population table prior,
+\eqn{\mathrm{Dirichlet}(\text{offset} + \theta_k p^{anc})}. The default
+0 is the F-model of Falush, Stephens and Pritchard (2003), under which
+\eqn{F_k} is on the scale of \eqn{F_{ST}}. 1 keeps every concentration
+at or above one, which bounds the density but pulls the prior mean
+toward uniform and inflates \eqn{F_k} for differentiated populations.
+Ignored when \code{num_populations = 1}.}
+
+\item{sample_ancestral}{Logical. Sample the shared ancestral table under
+a flat Dirichlet prior (default; returned per chain as
+\code{ancestral_freqs}) or fix it at the pooled observed allele frequencies.
+With unequal population sizes the pooled table is close to the largest
+population's, so fixing it makes that population's \eqn{F_k} near 0 and
+loads the drift onto the others. Ignored when \code{num_populations = 1}.}
 }
 \value{
 List with elements:
 \describe{
 \item{chains}{List with one entry per chain. Each holds the sampled
-\code{coi}, \code{allele_freqs}, \code{eps_pos}, \code{eps_neg}, and \code{relatedness}, along
-with log-likelihood traces, acceptance rates, and parallel tempering
+\code{coi}, \code{allele_freqs} (a list with one entry per population, each a
+list over loci of sampled frequency vectors), \code{eps_pos}, \code{eps_neg},
+\code{relatedness}, and the population fields described above, along with
+log-likelihood traces, acceptance rates, and parallel tempering
 diagnostics. Pass the whole result to the \verb{summarize_*()} functions.}
 \item{args}{The arguments the sampler was called with, including \code{data}.}
 \item{seed}{Integer seed used for the run.}
@@ -155,6 +228,43 @@ diagnostics. Pass the whole result to the \verb{summarize_*()} functions.}
 \description{
 Sample from the target distribution using MCMC
 }
+\section{Population structure}{
+
+When \code{num_populations > 1}, allele frequencies are indexed by population and
+each chain additionally returns \code{population_labels} (per sample, the 1-based
+label at each recorded step), \code{population_membership} (per sample, the
+conditional probability of each population at each recorded step), and
+\code{population_weights} (the mixing weights at each recorded step). Population
+labels are exchangeable, so labels can switch between steps and between
+chains; align them before summarising across steps or chains.
+
+Population allele frequencies share the correlated prior of the F-model
+of Falush, Stephens and Pritchard (2003): at each locus population
+\eqn{k}'s table has prior \eqn{\mathrm{Dirichlet}(\theta_k p^{anc})} with
+\eqn{\theta_k = (1 - F_k) / F_k}, where \eqn{p^{anc}} is a shared
+ancestral table with a flat Dirichlet prior, sampled along with everything
+else. The prior mean of each population's table is the ancestral one and
+its variance is \eqn{F_k p^{anc}(1 - p^{anc})}, so \eqn{F_k} is the
+population's drift from the ancestor on the scale of \eqn{F_{ST}}. (It
+is the \eqn{F} of a Dirichlet likelihood: equal to the moment
+\eqn{F_{ST}} when differentiation is spread across alleles, below it when
+concentrated on a few.) Each
+chain returns \code{population_drift} (per population, \eqn{F_k} at each
+recorded step) and \code{ancestral_freqs} (per locus, the ancestral table at
+each recorded step). A population with no members has its drift and
+tables redrawn from this prior every sweep. The ancestral table starts at
+the pooled observed allele frequencies and each population's table at the
+observed alleles of its starting members.
+
+Labels are updated one sample at a time by Gibbs sampling each sweep, and
+by a split-merge move (Jain and Neal 2007; Dahl 2003) every
+\code{split_merge_interval} sweeps. The split-merge move proposes dividing one
+population in two, or combining two into one, together with new
+allele-frequency tables and mixing weights, so that a whole group can
+change population at once. \code{acceptance_rates} reports \code{split_accept},
+\code{split_attempt}, \code{merge_accept} and \code{merge_attempt} as counts.
+}
+
 \section{Initialization failure}{
 
 If every Initialization retry yields a non-finite genotyping log-likelihood,

@@ -46,7 +46,21 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
       params(params),
       swap_sampler(Seed::swap_sampler(params.seed))
 {
-    p_store.resize(genotyping_data.num_loci);
+    p_store.resize(params.num_populations);
+    for (auto &pop_store : p_store)
+    {
+        pop_store.resize(genotyping_data.num_loci);
+    }
+    z_store.resize(genotyping_data.num_samples);
+    membership_store.resize(genotyping_data.num_samples);
+    if (params.num_populations > 1)
+    {
+        drift_store.resize(params.num_populations);
+        if (params.sample_ancestral)
+        {
+            p_anc_store.resize(genotyping_data.num_loci);
+        }
+    }
     latent_genotypes_store.resize(genotyping_data.num_samples);
     for (size_t i = 0; i < genotyping_data.num_samples; ++i)
     {
@@ -174,6 +188,16 @@ void MCMC::burnin(int step)
         chain.update_eps_neg(step);
         chain.update_eps_pos(step);
         chain.update_p(step);
+        chain.update_drift(step);
+        chain.update_drift_hyper(step);
+        chain.update_p_anc(step);
+        chain.update_z(step);
+        chain.update_pi(step);
+        if (params.split_merge_interval > 0 and
+            step % params.split_merge_interval == 0)
+        {
+            chain.update_split_merge(step);
+        }
         chain.update_m(step);
         if (params.allow_relatedness)
         {
@@ -330,6 +354,16 @@ void MCMC::sample(int step)
         chain.update_eps_neg(params.burnin + step);
         chain.update_eps_pos(params.burnin + step);
         chain.update_p(params.burnin + step);
+        chain.update_drift(params.burnin + step);
+        chain.update_drift_hyper(params.burnin + step);
+        chain.update_p_anc(params.burnin + step);
+        chain.update_z(params.burnin + step);
+        chain.update_pi(params.burnin + step);
+        if (params.split_merge_interval > 0 and
+            step % params.split_merge_interval == 0)
+        {
+            chain.update_split_merge(params.burnin + step);
+        }
         chain.update_m(params.burnin + step);
 
         if (params.allow_relatedness)
@@ -343,9 +377,32 @@ void MCMC::sample(int step)
         if ((params.thin == 0 or step % params.thin == 0) and
             (chain.get_hot() or chains.size() == 1))
         {
-            for (size_t ii = 0; ii < genotyping_data.num_loci; ++ii)
+            for (int kk = 0; kk < params.num_populations; ++kk)
             {
-                p_store[ii].push_back(chain.p[ii]);
+                for (size_t ii = 0; ii < genotyping_data.num_loci; ++ii)
+                {
+                    p_store[kk][ii].push_back(chain.p[kk][ii]);
+                }
+            }
+            pi_store.push_back(chain.pi);
+            if (chain.uses_f_model())
+            {
+                for (int kk = 0; kk < params.num_populations; ++kk)
+                {
+                    drift_store[kk].push_back(chain.drift[kk]);
+                }
+                if (params.hierarchical_drift)
+                {
+                    drift_mean_store.push_back(chain.drift_a / (chain.drift_a + chain.drift_b));
+                    drift_conc_store.push_back(chain.drift_a + chain.drift_b);
+                }
+                if (params.sample_ancestral)
+                {
+                    for (size_t ii = 0; ii < genotyping_data.num_loci; ++ii)
+                    {
+                        p_anc_store[ii].push_back(chain.p_anc[ii]);
+                    }
+                }
             }
 
             for (size_t jj = 0; jj < genotyping_data.num_samples; ++jj)
@@ -355,6 +412,8 @@ void MCMC::sample(int step)
                 eps_pos_store[jj].push_back(chain.eps_pos[jj]);
                 r_store[jj].push_back(chain.r[jj]);
                 data_llik_store[jj].push_back(chain.get_llik(jj));
+                z_store[jj].push_back(chain.z[jj] + 1);
+                membership_store[jj].push_back(chain.membership[jj]);
 
                 if (params.record_latent_genotypes) {
                     for (size_t kk = 0; kk < genotyping_data.num_loci; ++kk)

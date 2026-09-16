@@ -25,7 +25,8 @@ to return}
 \value{
 Data frame with one row per allele (per chain if \code{merge_chains} is
 \code{FALSE}) giving posterior quantiles and mean of its frequency, along with
-\code{locus} and \code{allele} identifiers.
+\code{locus} and \code{allele} identifiers. Runs with more than one population add a
+\code{population} column and one block of rows per population.
 }
 \description{
 Summarize allele frequencies

@@ -15,6 +15,8 @@ calculate_med_allele_freqs(mcmc_results, merge_chains = TRUE)
 \value{
 If \code{merge_chains} is \code{TRUE}, a named list with one numeric vector of
 allele frequencies per locus. Otherwise a list with one such list per chain.
+When the run has more than one population, a list with one such result per
+population.
 }
 \description{
 Calculate the geometric median of the posterior distribution of allele

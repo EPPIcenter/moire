@@ -49,6 +49,28 @@ class Sampler
     std::vector<float> sample_allele_frequencies(
         std::vector<float> const &curr_allele_frequencies, float alpha);
 
+    /// Draw from Dirichlet(shape_vec). Components are floored at `min_value`
+    /// and renormalised so downstream logs stay finite.
+    std::vector<float> sample_dirichlet(std::vector<float> const &shape_vec,
+                                        float min_value);
+    /// Draw from Beta(alpha, beta), clamped to [min_value, max_value].
+    float sample_beta(float alpha, float beta, float min_value,
+                      float max_value);
+    /// Draw from Beta(alpha, beta) truncated to [lower, upper], by inversion.
+    float sample_beta_truncated(float alpha, float beta, float lower,
+                                float upper);
+    /// Log density of Beta(alpha, beta) truncated to [lower, upper] at x.
+    float dbeta_truncated(float x, float alpha, float beta, float lower,
+                          float upper);
+    /// Log density of Dirichlet(alpha) at x, including the normalising constant.
+    float get_dirichlet_log_prior(std::vector<float> const &x,
+                                  std::vector<float> const &alpha);
+    /// Draw an index in [0, log_weights.size()) with probability
+    /// proportional to exp(log_weights). Writes the normalised probabilities
+    /// into `probs_out`.
+    int sample_categorical_log(std::vector<float> const &log_weights,
+                               std::vector<float> &probs_out);
+
     float sample_log_mh_acceptance();
     float sample_unif();
     void shuffle_vec(std::vector<int> &vec);

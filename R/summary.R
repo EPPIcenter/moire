@@ -15,11 +15,58 @@
 #'
 #' @return If `merge_chains` is `TRUE`, a named list with one numeric vector of
 #'  allele frequencies per locus. Otherwise a list with one such list per chain.
+#'  When the run has more than one population, a list with one such result per
+#'  population.
 #'
 #' @examples
 #' med_freqs <- calculate_med_allele_freqs(mcmc_results)
 #' med_freqs[[1]]
 calculate_med_allele_freqs <- function(mcmc_results, merge_chains = TRUE) {
+  by_population(mcmc_results, function(sub) {
+    calculate_med_allele_freqs_impl(sub, merge_chains = merge_chains)
+  })
+}
+
+# Allele-frequency store of one chain as list[population][locus][step].
+# Results saved before population structure existed store list[locus][step];
+# those are wrapped as a single population.
+chain_allele_freqs_by_population <- function(chain) {
+  af <- chain$allele_freqs
+  legacy <- length(af) > 0 && length(af[[1]]) > 0 && is.numeric(af[[1]][[1]])
+  if (legacy) list(af) else af
+}
+
+# Apply `fn` to `mcmc_results` once per population, with each chain's
+# `allele_freqs` replaced by that population's list[locus][step]. With one
+# population the result is returned as is. With several, data frames are
+# row-bound with a `population` column; anything else comes back as a list
+# with one entry per population.
+by_population <- function(mcmc_results, fn) {
+  pops <- lapply(mcmc_results$chains, chain_allele_freqs_by_population)
+  num_populations <- length(pops[[1]])
+  res <- lapply(seq_len(num_populations), function(k) {
+    sub <- mcmc_results
+    sub$chains <- lapply(seq_along(mcmc_results$chains), function(i) {
+      chain <- mcmc_results$chains[[i]]
+      chain$allele_freqs <- pops[[i]][[k]]
+      chain
+    })
+    out <- fn(sub)
+    if (num_populations > 1 && is.data.frame(out)) {
+      out$population <- k
+    }
+    out
+  })
+  if (num_populations == 1) {
+    return(res[[1]])
+  }
+  if (all(vapply(res, is.data.frame, logical(1)))) {
+    return(do.call(rbind, res))
+  }
+  res
+}
+
+calculate_med_allele_freqs_impl <- function(mcmc_results, merge_chains = TRUE) {
   if (merge_chains) {
     chains <- mcmc_results$chains
     post_af <- purrr::transpose(purrr::map(chains, ~ .x$allele_freqs))
@@ -403,7 +450,8 @@ summarize_epsilon_pos <- function(mcmc_results, lower_quantile = .025, upper_qua
 #'
 #' @return Data frame with one row per locus (per chain if `merge_chains` is
 #'  `FALSE`) giving posterior quantiles and mean of `fn` applied to the sampled
-#'  allele frequencies.
+#'  allele frequencies. Runs with more than one population add a `population`
+#'  column and one block of rows per population.
 #'
 #' @examples
 #' # Posterior summary of the major allele frequency at each locus
@@ -412,6 +460,19 @@ summarize_epsilon_pos <- function(mcmc_results, lower_quantile = .025, upper_qua
 summarize_allele_freq_fn <- function(mcmc_results, fn,
                                      lower_quantile = .025,
                                      upper_quantile = .975, merge_chains = TRUE) {
+  by_population(mcmc_results, function(sub) {
+    summarize_allele_freq_fn_impl(
+      sub, fn,
+      lower_quantile = lower_quantile,
+      upper_quantile = upper_quantile,
+      merge_chains = merge_chains
+    )
+  })
+}
+
+summarize_allele_freq_fn_impl <- function(mcmc_results, fn,
+                                          lower_quantile = .025,
+                                          upper_quantile = .975, merge_chains = TRUE) {
   if (merge_chains) {
     post_allele_freqs <- lapply(1:length(mcmc_results$args$data$loci), function(x) c())
 
@@ -537,7 +598,8 @@ names_or_idxs <- function(vec) {
 #'
 #' @return Data frame with one row per allele (per chain if `merge_chains` is
 #'  `FALSE`) giving posterior quantiles and mean of its frequency, along with
-#'  `locus` and `allele` identifiers.
+#'  `locus` and `allele` identifiers. Runs with more than one population add a
+#'  `population` column and one block of rows per population.
 #'
 #' @examples
 #' allele_freq_summary <- summarize_allele_freqs(mcmc_results)
@@ -546,6 +608,20 @@ summarize_allele_freqs <- function(mcmc_results,
                                    lower_quantile = .025,
                                    upper_quantile = .975,
                                    merge_chains = TRUE) {
+  by_population(mcmc_results, function(sub) {
+    summarize_allele_freqs_impl(
+      sub,
+      lower_quantile = lower_quantile,
+      upper_quantile = upper_quantile,
+      merge_chains = merge_chains
+    )
+  })
+}
+
+summarize_allele_freqs_impl <- function(mcmc_results,
+                                        lower_quantile = .025,
+                                        upper_quantile = .975,
+                                        merge_chains = TRUE) {
   locus_alleles <- do.call(
     rbind,
     purrr::map2(

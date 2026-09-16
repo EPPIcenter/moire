@@ -17,6 +17,12 @@
 #include <numeric>
 
 constexpr float min_sampled = std::numeric_limits<float>::min();
+// Floor on the drift F_k. Below this the tables are pinned to the ancestor
+// (their s.d. is below 5e-4) and theta = (1 - F) / F is about 1e6. Letting F
+// reach min_sampled gives theta ~ 1e38, at which libc++'s gamma sampler
+// overflows internally and never returns.
+constexpr float min_drift = 1e-6f;
+constexpr float max_drift = .99f;
 
 void Chain::initialize_latent_genotypes()
 {
@@ -47,32 +53,164 @@ void Chain::initialize_latent_genotypes()
     }
 }
 
-// Initialize P with random allele frequencies
+std::vector<float> Chain::empirical_allele_frequencies(
+    int locus, std::vector<int> const &samples) const
+{
+    std::vector<float> counts(genotyping_data.num_alleles[locus], 1.0f);
+    for (const int i : samples)
+    {
+        if (genotyping_data.is_missing(locus, i))
+        {
+            continue;
+        }
+        const auto &obs = genotyping_data.get_observed_alleles(locus, i);
+        for (std::size_t a = 0; a < obs.size(); ++a)
+        {
+            counts[a] += static_cast<float>(obs[a]);
+        }
+    }
+    float total = 0.0f;
+    for (const float c : counts)
+    {
+        total += c;
+    }
+    for (float &c : counts)
+    {
+        c /= total;
+    }
+    return counts;
+}
+
+// Initialize allele frequencies, one table per population. With a single
+// population the table is a random Dirichlet draw as before. With several,
+// the F-model is in effect: the ancestral table starts at the pooled observed
+// allele frequencies and each population's table starts from its members'.
 void Chain::initialize_p()
 {
-    p.clear();
-    p_prop_var.clear();
-    p_accept.clear();
-    p_attempt.clear();
+    const std::size_t num_populations = params.num_populations;
+    const std::size_t num_loci = genotyping_data.num_loci;
 
-    for (size_t i = 0; i < genotyping_data.num_loci; i++)
+    p.assign(num_populations, {});
+    p_prop_var.assign(num_populations, {});
+    p_accept.assign(num_populations, {});
+    p_attempt.assign(num_populations, {});
+
+    p_anc.clear();
+    drift.clear();
+    drift_var.clear();
+    drift_accept.clear();
+    p_prior_new.clear();
+    p_prior_old.clear();
+    drift_prior_new.clear();
+    drift_prior_old.clear();
+
+    if (uses_f_model())
     {
-        p.push_back(sampler.sample_allele_frequencies(
-            std::vector<float>(genotyping_data.num_alleles[i], 1), 10));
+        std::vector<int> all_samples(genotyping_data.num_samples);
+        std::iota(all_samples.begin(), all_samples.end(), 0);
+        p_anc.reserve(num_loci);
+        p_anc_var.assign(num_loci, {});
+        p_anc_accept.assign(num_loci, {});
+        p_anc_attempt.assign(num_loci, {});
+        for (std::size_t j = 0; j < num_loci; ++j)
+        {
+            p_anc.push_back(empirical_allele_frequencies(j, all_samples));
+            p_anc_var[j].assign(genotyping_data.num_alleles[j], 1.0f);
+            p_anc_accept[j].assign(genotyping_data.num_alleles[j], 0);
+            p_anc_attempt[j].assign(genotyping_data.num_alleles[j], 0);
+        }
+
+        drift_a = params.drift_alpha;
+        drift_b = params.drift_beta;
+        drift_mean_var = 1.0f;
+        drift_conc_var = 1.0f;
+        drift_mean_accept = 0;
+        drift_conc_accept = 0;
+        calculate_drift_hyper_prior();
+        drift.assign(num_populations, drift_a / (drift_a + drift_b));
+        drift_var.assign(num_populations, 1.0f);
+        drift_accept.assign(num_populations, 0);
+        p_prior_new.assign(num_populations, std::vector<float>(num_loci, 0.0f));
+        p_prior_old.assign(num_populations, std::vector<float>(num_loci, 0.0f));
+        drift_prior_new.assign(num_populations, 0.0f);
+        drift_prior_old.assign(num_populations, 0.0f);
     }
 
-    p_prop_var.resize(genotyping_data.num_loci);
-    p_accept.resize(genotyping_data.num_loci);
-    p_attempt.resize(genotyping_data.num_loci);
-
-    for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
+    for (std::size_t k = 0; k < num_populations; ++k)
     {
-        const int total_alleles = p[jj].size();
-        p_prop_var[jj] = std::vector<float>(total_alleles, 1);
-        p_accept[jj] = std::vector<int>(total_alleles, 0);
-        p_attempt[jj] = std::vector<int>(total_alleles, 0);
+        p[k].reserve(num_loci);
+        for (std::size_t j = 0; j < num_loci; ++j)
+        {
+            if (uses_f_model())
+            {
+                p[k].push_back(samples_by_population_[k].empty()
+                                   ? p_anc[j]
+                                   : empirical_allele_frequencies(
+                                         j, samples_by_population_[k]));
+            }
+            else
+            {
+                p[k].push_back(sampler.sample_allele_frequencies(
+                    std::vector<float>(genotyping_data.num_alleles[j], 1), 10));
+            }
+        }
+
+        p_prop_var[k].resize(num_loci);
+        p_accept[k].resize(num_loci);
+        p_attempt[k].resize(num_loci);
+        for (std::size_t j = 0; j < num_loci; ++j)
+        {
+            const int total_alleles = p[k][j].size();
+            p_prop_var[k][j] = std::vector<float>(total_alleles, 1);
+            p_accept[k][j] = std::vector<int>(total_alleles, 0);
+            p_attempt[k][j] = std::vector<int>(total_alleles, 0);
+        }
     }
 };
+
+// Initialize labels and mixing weights. With one population nothing is drawn,
+// so the RNG stream matches a single-population run exactly.
+void Chain::initialize_populations()
+{
+    const std::size_t num_populations = params.num_populations;
+    const std::size_t num_samples = genotyping_data.num_samples;
+
+    z.assign(num_samples, 0);
+    pi.assign(num_populations, 1.0f / num_populations);
+    membership.assign(num_samples,
+                      std::vector<float>(num_populations, 1.0f / num_populations));
+
+    if (num_populations > 1)
+    {
+        if (!params.initial_population_labels.empty())
+        {
+            z = params.initial_population_labels;
+        }
+        else
+        {
+            for (std::size_t i = 0; i < num_samples; ++i)
+            {
+                z[i] = sampler.sample_random_int(0, num_populations - 1);
+            }
+        }
+    }
+
+    z_tx_scratch_.assign(num_populations,
+                         std::vector<float>(genotyping_data.num_loci, 0.0f));
+    z_obs_scratch_.assign(genotyping_data.num_loci, 0.0f);
+    z_log_weights_.assign(num_populations, 0.0f);
+
+    index_samples_by_population();
+}
+
+void Chain::index_samples_by_population()
+{
+    samples_by_population_.assign(params.num_populations, {});
+    for (std::size_t i = 0; i < z.size(); ++i)
+    {
+        samples_by_population_[z[i]].push_back(static_cast<int>(i));
+    }
+}
 
 void Chain::initialize_m()
 {
@@ -158,6 +296,8 @@ void Chain::initialize_parameters()
     initialize_eps_pos();
     initialize_r();
     initialize_latent_genotypes();
+    // Labels first: population tables are seeded from their starting members.
+    initialize_populations();
     initialize_p();
     initialize_likelihood();
 }
@@ -465,24 +605,44 @@ void Chain::update_m_r(int iteration)
  */
 void Chain::update_p(int iteration)
 {
+    for (int pop = 0; pop < params.num_populations; ++pop)
+    {
+        update_p_for_population(pop, iteration);
+    }
+}
+
+void Chain::update_p_for_population(int pop, int iteration)
+{
+    auto &p_pop = p[pop];
+    auto &p_prop_var_pop = p_prop_var[pop];
+    auto &p_accept_pop = p_accept[pop];
+    auto &p_attempt_pop = p_attempt[pop];
+    const auto &members = samples_by_population_[pop];
+
+    if (members.empty() and uses_f_model())
+    {
+        draw_empty_population_from_prior(pop);
+        return;
+    }
+
     auto indices = std::vector<int>(genotyping_data.num_loci);
     std::iota(indices.begin(), indices.end(), 0);
     sampler.shuffle_vec(indices);
 
     for (const auto j : indices)
     {
-        const int k = p[j].size();
+        const int k = p_pop[j].size();
         int rep = k;
         while (--rep >= 0)
         {
             const int idx = sampler.sample_random_int(0, k - 1);
-            ++p_attempt[j][idx];
+            ++p_attempt_pop[j][idx];
 
-            auto logitPropP = UtilFunctions::logitVec(p[j]);
+            auto logitPropP = UtilFunctions::logitVec(p_pop[j]);
 
             const float logitCurr = logitPropP[idx];
             const float logitProp =
-                sampler.sample_epsilon(logitCurr, p_prop_var[j][idx]);
+                sampler.sample_epsilon(logitCurr, p_prop_var_pop[j][idx]);
 
             const auto currLogPQ = UtilFunctions::log_pq(logitCurr);
             const auto propLogPQ = UtilFunctions::log_pq(logitProp);
@@ -523,13 +683,14 @@ void Chain::update_p(int iteration)
                 break;
             }
 
-            const auto prev_p = p[j];
-            p[j] = prop_p;
+            const auto prev_p = p_pop[j];
+            p_pop[j] = prop_p;
 
-            for (std::size_t ii = 0; ii < genotyping_data.num_samples; ++ii)
+            for (const int ii : members)
             {
                 calculate_genotype_likelihood(ii, j);
             }
+            calculate_p_prior(pop, j);
 
             const float new_llik = calc_new_likelihood();
             const float new_prior = calc_new_prior();
@@ -540,34 +701,730 @@ void Chain::update_p(int iteration)
             if (std::isnan(new_post) or
                 sampler.sample_log_mh_acceptance() > acceptanceRatio)
             {
-                p[j] = prev_p;
-                for (std::size_t ii = 0; ii < genotyping_data.num_samples; ++ii)
+                p_pop[j] = prev_p;
+                for (const int ii : members)
                 {
                     restore_genotype_likelihood(ii, j);
                 }
+                restore_p_prior(pop, j);
             }
             else
             {
                 llik = new_llik;
                 prior = new_prior;
-                for (std::size_t ii = 0; ii < genotyping_data.num_samples; ++ii)
+                for (const int ii : members)
                 {
                     save_genotype_likelihood(ii, j);
                 }
-                ++p_accept[j][idx];
+                save_p_prior(pop, j);
+                ++p_accept_pop[j][idx];
             }
 
             // don't start adapting until there are at least a few samples
-            if (iteration < params.burnin and p_attempt[j][idx] > 15)
+            if (iteration < params.burnin and p_attempt_pop[j][idx] > 15)
             {
                 const float acceptanceRate =
-                    (p_accept[j][idx] + 1) / (float(p_attempt[j][idx]) + 1);
-                p_prop_var[j][idx] += (acceptanceRate - .23) /
-                                      std::pow(p_attempt[j][idx] + 1, .5);
-                p_prop_var[j][idx] = std::max(p_prop_var[j][idx], .01f);
+                    (p_accept_pop[j][idx] + 1) /
+                    (float(p_attempt_pop[j][idx]) + 1);
+                p_prop_var_pop[j][idx] +=
+                    (acceptanceRate - .23) /
+                    std::pow(p_attempt_pop[j][idx] + 1, .5);
+                p_prop_var_pop[j][idx] = std::max(p_prop_var_pop[j][idx], .01f);
             }
         }
     }
+}
+
+void Chain::update_z(int iteration)
+{
+    const int num_populations = params.num_populations;
+    if (num_populations == 1)
+    {
+        return;
+    }
+    const std::size_t num_loci = genotyping_data.num_loci;
+
+    for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
+    {
+        // Transmission term under every population's table; the observation
+        // term does not depend on the label and is computed once.
+        for (std::size_t j = 0; j < num_loci; ++j)
+        {
+            if (genotyping_data.is_missing(j, i))
+            {
+                z_obs_scratch_[j] = 0.0f;
+                for (int k = 0; k < num_populations; ++k)
+                {
+                    z_tx_scratch_[k][j] = 0.0f;
+                }
+                continue;
+            }
+            z_obs_scratch_[j] = calc_observation_process(
+                latent_genotypes_new[j][i],
+                genotyping_data.get_observed_alleles(j, i), eps_neg[i],
+                eps_pos[i]);
+            for (int k = 0; k < num_populations; ++k)
+            {
+                z_tx_scratch_[k][j] = calc_transmission_process(
+                    latent_genotypes_new[j][i], p[k][j], m[i], r[i]);
+            }
+        }
+
+        for (int k = 0; k < num_populations; ++k)
+        {
+            float tx_sum = 0.0f;
+            for (std::size_t j = 0; j < num_loci; ++j)
+            {
+                tx_sum += z_tx_scratch_[k][j];
+            }
+            // Tempered target: only the likelihood is raised to temp.
+            z_log_weights_[k] = temp * tx_sum + std::log(pi[k]);
+        }
+
+        z[i] = sampler.sample_categorical_log(z_log_weights_, membership[i]);
+
+        const int row_idx = i * num_loci;
+        for (std::size_t j = 0; j < num_loci; ++j)
+        {
+            genotyping_llik_new[row_idx + j] =
+                z_tx_scratch_[z[i]][j] + z_obs_scratch_[j];
+            genotyping_llik_old[row_idx + j] = genotyping_llik_new[row_idx + j];
+        }
+    }
+
+    index_samples_by_population();
+    calculate_population_prior();
+    population_prior_old = population_prior_new;
+    llik = calc_new_likelihood();
+    prior = calc_new_prior();
+}
+
+void Chain::update_pi(int iteration)
+{
+    const int num_populations = params.num_populations;
+    if (num_populations == 1)
+    {
+        return;
+    }
+
+    std::vector<float> shape(params.population_concentration);
+    for (int k = 0; k < num_populations; ++k)
+    {
+        shape[k] += static_cast<float>(samples_by_population_[k].size());
+    }
+    pi = sampler.sample_dirichlet(shape, 1e-12f);
+
+    calculate_population_prior();
+    population_prior_old = population_prior_new;
+    prior = calc_new_prior();
+}
+
+void Chain::update_drift(int iteration)
+{
+    if (!uses_f_model())
+    {
+        return;
+    }
+    const std::size_t num_loci = genotyping_data.num_loci;
+
+    for (int pop = 0; pop < params.num_populations; ++pop)
+    {
+        if (samples_by_population_[pop].empty())
+        {
+            // Redrawn from the prior with the tables in update_p.
+            continue;
+        }
+        const auto prop_adj = sampler.sample_constrained(
+            drift[pop], drift_var[pop], min_drift, max_drift);
+        const float prop_drift = std::get<0>(prop_adj);
+        const float adj = std::get<1>(prop_adj);
+        if (!(prop_drift > 1e-32 && prop_drift < 1.0f))
+        {
+            continue;
+        }
+
+        const float prev_drift = drift[pop];
+        drift[pop] = prop_drift;
+        calculate_drift_prior(pop);
+        for (std::size_t j = 0; j < num_loci; ++j)
+        {
+            calculate_p_prior(pop, j);
+        }
+
+        const float new_prior = calc_new_prior();
+        const float acceptanceRatio = new_prior - prior + adj;
+
+        if (std::isnan(new_prior) or
+            sampler.sample_log_mh_acceptance() > acceptanceRatio)
+        {
+            drift[pop] = prev_drift;
+            drift_prior_new[pop] = drift_prior_old[pop];
+            for (std::size_t j = 0; j < num_loci; ++j)
+            {
+                restore_p_prior(pop, j);
+            }
+        }
+        else
+        {
+            prior = new_prior;
+            drift_prior_old[pop] = drift_prior_new[pop];
+            for (std::size_t j = 0; j < num_loci; ++j)
+            {
+                save_p_prior(pop, j);
+            }
+            ++drift_accept[pop];
+        }
+
+        if (iteration < params.burnin and iteration > 15)
+        {
+            const float acceptanceRate = drift_accept[pop] / float(iteration);
+            const float update =
+                (acceptanceRate - .23) / std::pow(iteration + 1, .5);
+            drift_var[pop] = std::max(drift_var[pop] + update, .01f);
+        }
+    }
+}
+
+/*
+ * Split-merge move on the labels, after Jain and Neal (2007) with the
+ * sequential allocation of Dahl (2003), adapted to a finite mixture with
+ * explicit mixing weights and tables that have no conjugate update.
+ *
+ * Draw an ordered pair of distinct samples (i, j). If they share a label k,
+ * propose a split: i stays in k, j moves to an empty population k2, and the
+ * other members of k are allocated one at a time, in a random order, to k
+ * or k2 with probability proportional to (members so far) x exp(temp x
+ * transmission log-likelihood under a table built from the members so far).
+ * Otherwise propose merging j's population k2 into i's population k.
+ *
+ * Labels are proposed jointly with the parameters that depend on them, so
+ * the move is one MH step on the full state: new tables for the populations
+ * whose membership changed, drawn from Dirichlet(1 + theta p_anc + effective
+ * allele counts of the proposed members); on a merge, the emptied
+ * population's drift and tables from the prior, and on a split a fresh drift
+ * for k2 from the prior; and mixing weights from Dirichlet(concentration +
+ * proposed counts). Each density is evaluated in both directions. The random
+ * allocation order is an auxiliary variable whose distribution is the same
+ * from either end of the move, so one order serves both directions.
+ */
+void Chain::update_split_merge(int iteration)
+{
+    const int num_populations = params.num_populations;
+    const int num_samples = static_cast<int>(genotyping_data.num_samples);
+    if (num_populations == 1 or num_samples < 2)
+    {
+        return;
+    }
+    const int i = sampler.sample_random_int(0, num_samples - 1);
+    int j = sampler.sample_random_int(0, num_samples - 2);
+    if (j >= i)
+    {
+        ++j;
+    }
+    if (z[i] == z[j])
+    {
+        propose_split(i, j);
+    }
+    else
+    {
+        propose_merge(i, j);
+    }
+}
+
+Chain::Tables Chain::effective_allele_counts(std::vector<int> const &samples) const
+{
+    Tables counts(genotyping_data.num_loci);
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        counts[l].assign(genotyping_data.num_alleles[l], 0.0f);
+    }
+    for (const int s : samples)
+    {
+        add_effective_alleles(counts, s);
+    }
+    return counts;
+}
+
+/*
+ * The transmission likelihood of a latent allele set S under COI m is close
+ * to (sum of p over S)^m, so a sample acts like m draws spread over S; with
+ * relatedness r, only 1 + (m - 1)(1 - r) of them are independent. Spreading
+ * that over the latent alleles gives the count that makes
+ * Dirichlet(1 + theta p_anc + counts) a near-conjugate approximation to the
+ * conditional of a population's table given its members. Presence counts
+ * (one per observed allele) are off by the COI and miscentre the proposal.
+ */
+void Chain::add_effective_alleles(Tables &counts, int sample) const
+{
+    float effective_coi = static_cast<float>(m[sample]);
+    if (params.allow_relatedness)
+    {
+        effective_coi = 1.0f + (effective_coi - 1.0f) * (1.0f - r[sample]);
+    }
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        if (genotyping_data.is_missing(l, sample))
+        {
+            continue;
+        }
+        const auto &latent = latent_genotypes_new[l][sample];
+        if (latent.empty())
+        {
+            continue;
+        }
+        const float share = effective_coi / static_cast<float>(latent.size());
+        for (const int a : latent)
+        {
+            counts[l][a] += share;
+        }
+    }
+}
+
+Chain::Tables Chain::table_proposal_shape(Tables const &counts, float theta) const
+{
+    Tables shape(counts.size());
+    for (std::size_t l = 0; l < counts.size(); ++l)
+    {
+        shape[l].resize(counts[l].size());
+        for (std::size_t a = 0; a < counts[l].size(); ++a)
+        {
+            // The leading one is deliberate even when the prior's offset is
+            // zero: it keeps every proposal shape at or above one, so draws
+            // never hit the floor that sample_dirichlet applies (which would
+            // make the sampled and evaluated proposal disagree). The
+            // proposal need not share the prior's form, only be evaluable.
+            shape[l][a] = 1.0f + theta * p_anc[l][a] + counts[l][a];
+        }
+    }
+    return shape;
+}
+
+Chain::Tables Chain::sample_tables(Tables const &shape)
+{
+    Tables tables(shape.size());
+    for (std::size_t l = 0; l < shape.size(); ++l)
+    {
+        tables[l] = sampler.sample_dirichlet(shape[l], 1e-12f);
+    }
+    return tables;
+}
+
+float Chain::log_tables_density(Tables const &tables, Tables const &shape)
+{
+    float res = 0.0f;
+    for (std::size_t l = 0; l < shape.size(); ++l)
+    {
+        res += sampler.get_dirichlet_log_prior(tables[l], shape[l]);
+    }
+    return res;
+}
+
+float Chain::transmission_llik(int sample, Tables const &tables)
+{
+    float res = 0.0f;
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        if (genotyping_data.is_missing(l, sample))
+        {
+            continue;
+        }
+        res += calc_transmission_process(latent_genotypes_new[l][sample],
+                                         tables[l], m[sample], r[sample]);
+    }
+    return res;
+}
+
+float Chain::sequential_allocation(int k, int k2, float theta_k, float theta_k2,
+                                   int anchor_k, int anchor_k2,
+                                   std::vector<int> const &others,
+                                   std::vector<int> &labels, bool sample)
+{
+    Tables counts_k = effective_allele_counts({anchor_k});
+    Tables counts_k2 = effective_allele_counts({anchor_k2});
+    int n_k = 1;
+    int n_k2 = 1;
+    Tables table_k(genotyping_data.num_loci);
+    Tables table_k2(genotyping_data.num_loci);
+    if (sample)
+    {
+        labels.assign(others.size(), k);
+    }
+
+    auto build_table = [&](Tables const &counts, float theta, Tables &out) {
+        for (std::size_t l = 0; l < counts.size(); ++l)
+        {
+            out[l].resize(counts[l].size());
+            float total = 0.0f;
+            for (std::size_t a = 0; a < counts[l].size(); ++a)
+            {
+                out[l][a] = 1.0f + theta * p_anc[l][a] + counts[l][a];
+                total += out[l][a];
+            }
+            for (float &v : out[l])
+            {
+                v /= total;
+            }
+        }
+    };
+
+    float log_q = 0.0f;
+    for (std::size_t idx = 0; idx < others.size(); ++idx)
+    {
+        const int s = others[idx];
+        build_table(counts_k, theta_k, table_k);
+        build_table(counts_k2, theta_k2, table_k2);
+        const float lw_k =
+            std::log(static_cast<float>(n_k)) + temp * transmission_llik(s, table_k);
+        const float lw_k2 = std::log(static_cast<float>(n_k2)) +
+                            temp * transmission_llik(s, table_k2);
+        const float mx = std::max(lw_k, lw_k2);
+        const float w_k = std::exp(lw_k - mx);
+        const float w_k2 = std::exp(lw_k2 - mx);
+        const float prob_k = w_k / (w_k + w_k2);
+
+        if (sample)
+        {
+            labels[idx] = sampler.sample_unif() < prob_k ? k : k2;
+        }
+        if (labels[idx] == k)
+        {
+            log_q += std::log(prob_k);
+            add_effective_alleles(counts_k, s);
+            ++n_k;
+        }
+        else
+        {
+            log_q += std::log(1.0f - prob_k);
+            add_effective_alleles(counts_k2, s);
+            ++n_k2;
+        }
+    }
+    return log_q;
+}
+
+std::vector<int> Chain::population_counts() const
+{
+    std::vector<int> counts(params.num_populations);
+    for (int k = 0; k < params.num_populations; ++k)
+    {
+        counts[k] = static_cast<int>(samples_by_population_[k].size());
+    }
+    return counts;
+}
+
+std::vector<float> Chain::pi_proposal_shape(std::vector<int> const &counts) const
+{
+    std::vector<float> shape(params.population_concentration);
+    for (std::size_t k = 0; k < shape.size(); ++k)
+    {
+        shape[k] += static_cast<float>(counts[k]);
+    }
+    return shape;
+}
+
+float Chain::log_pi_proposal_density(std::vector<float> const &pi_value,
+                                     std::vector<int> const &counts)
+{
+    return sampler.get_dirichlet_log_prior(pi_value, pi_proposal_shape(counts));
+}
+
+void Chain::propose_split(int i, int j)
+{
+    const int k = z[i];
+    ++split_attempt;
+    std::vector<int> empties;
+    for (int kk = 0; kk < params.num_populations; ++kk)
+    {
+        if (samples_by_population_[kk].empty())
+        {
+            empties.push_back(kk);
+        }
+    }
+    if (empties.empty())
+    {
+        return;
+    }
+    const int k2 =
+        empties[sampler.sample_random_int(0, static_cast<int>(empties.size()) - 1)];
+
+    const std::vector<int> members = samples_by_population_[k];
+    std::vector<int> others;
+    others.reserve(members.size());
+    for (const int s : members)
+    {
+        if (s != i and s != j)
+        {
+            others.push_back(s);
+        }
+    }
+    sampler.shuffle_vec(others);
+
+    const float theta_k = drift_to_theta(drift[k]);
+    const float drift_k2_new = sampler.sample_beta_truncated(
+        drift_a, drift_b, min_drift, max_drift);
+    const float theta_k2 = drift_to_theta(drift_k2_new);
+
+    std::vector<int> other_labels;
+    const float log_q_alloc = sequential_allocation(
+        k, k2, theta_k, theta_k2, i, j, others, other_labels, true);
+
+    // Proposed membership of the two populations.
+    std::vector<int> new_labels(members.size(), k);
+    std::vector<int> set_k{i};
+    std::vector<int> set_k2{j};
+    for (std::size_t idx = 0; idx < others.size(); ++idx)
+    {
+        (other_labels[idx] == k ? set_k : set_k2).push_back(others[idx]);
+    }
+    for (std::size_t idx = 0; idx < members.size(); ++idx)
+    {
+        const int s = members[idx];
+        if (std::find(set_k2.begin(), set_k2.end(), s) != set_k2.end())
+        {
+            new_labels[idx] = k2;
+        }
+    }
+
+    // Tables for both populations from their proposed members.
+    const Tables shape_k =
+        table_proposal_shape(effective_allele_counts(set_k), theta_k);
+    const Tables shape_k2 =
+        table_proposal_shape(effective_allele_counts(set_k2), theta_k2);
+    Tables p_k_new = sample_tables(shape_k);
+    Tables p_k2_new = sample_tables(shape_k2);
+
+    // Mixing weights from the proposed counts.
+    std::vector<int> counts_old = population_counts();
+    std::vector<int> counts_new = counts_old;
+    counts_new[k] = static_cast<int>(set_k.size());
+    counts_new[k2] = static_cast<int>(set_k2.size());
+    std::vector<float> pi_new =
+        sampler.sample_dirichlet(pi_proposal_shape(counts_new), 1e-12f);
+
+    const float log_q_forward =
+        -std::log(static_cast<float>(empties.size())) + log_q_alloc +
+        log_drift_density(drift_k2_new, drift_a, drift_b) +
+        log_tables_density(p_k_new, shape_k) +
+        log_tables_density(p_k2_new, shape_k2) +
+        log_pi_proposal_density(pi_new, counts_new);
+
+    // Reverse: merge k2 back into k. It proposes k's table from the merged
+    // members and the emptied k2's drift and tables from the prior, whose
+    // densities at the current values are the stored prior terms.
+    const Tables shape_merged =
+        table_proposal_shape(effective_allele_counts(members), theta_k);
+    float prior_k2_old = drift_prior_new[k2];
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        prior_k2_old += p_prior_new[k2][l];
+    }
+    const float log_q_reverse = log_tables_density(p[k], shape_merged) +
+                                prior_k2_old +
+                                log_pi_proposal_density(pi, counts_old);
+
+    if (accept_split_merge(k, k2, members, new_labels, std::move(p_k_new),
+                           std::move(p_k2_new), drift_k2_new, std::move(pi_new),
+                           log_q_reverse - log_q_forward))
+    {
+        ++split_accept;
+    }
+}
+
+void Chain::propose_merge(int i, int j)
+{
+    const int k = z[i];
+    const int k2 = z[j];
+    ++merge_attempt;
+
+    const std::vector<int> set_k = samples_by_population_[k];
+    const std::vector<int> set_k2 = samples_by_population_[k2];
+    std::vector<int> merged(set_k);
+    merged.insert(merged.end(), set_k2.begin(), set_k2.end());
+
+    const float theta_k = drift_to_theta(drift[k]);
+
+    // Forward: k's table from the merged members; k2 emptied and redrawn
+    // from the prior; weights from the merged counts.
+    const Tables shape_merged =
+        table_proposal_shape(effective_allele_counts(merged), theta_k);
+    Tables p_k_new = sample_tables(shape_merged);
+    const float drift_k2_new = sampler.sample_beta_truncated(
+        drift_a, drift_b, min_drift, max_drift);
+    const float theta_k2_new = drift_to_theta(drift_k2_new);
+    Tables prior_shape_k2(genotyping_data.num_loci);
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        prior_shape_k2[l].resize(p_anc[l].size());
+        for (std::size_t a = 0; a < p_anc[l].size(); ++a)
+        {
+            prior_shape_k2[l][a] =
+                params.ancestral_offset + theta_k2_new * p_anc[l][a];
+        }
+    }
+    Tables p_k2_new = sample_tables(prior_shape_k2);
+
+    std::vector<int> counts_old = population_counts();
+    std::vector<int> counts_new = counts_old;
+    counts_new[k] = static_cast<int>(merged.size());
+    counts_new[k2] = 0;
+    std::vector<float> pi_new =
+        sampler.sample_dirichlet(pi_proposal_shape(counts_new), 1e-12f);
+
+    const float log_q_forward =
+        log_tables_density(p_k_new, shape_merged) +
+        log_drift_density(drift_k2_new, drift_a, drift_b) +
+        log_tables_density(p_k2_new, prior_shape_k2) +
+        log_pi_proposal_density(pi_new, counts_new);
+
+    // Reverse: split the merged population with anchors i (stays) and j
+    // (moves to k2), k2 chosen among the empties of the merged state, the
+    // other members allocated to reproduce the current labels, k's and k2's
+    // tables from their current members, k2's drift from the prior.
+    int empties_after = 1;
+    for (int kk = 0; kk < params.num_populations; ++kk)
+    {
+        if (kk != k2 and samples_by_population_[kk].empty())
+        {
+            ++empties_after;
+        }
+    }
+    std::vector<int> others;
+    std::vector<int> other_labels;
+    others.reserve(merged.size());
+    for (const int s : merged)
+    {
+        if (s != i and s != j)
+        {
+            others.push_back(s);
+        }
+    }
+    sampler.shuffle_vec(others);
+    other_labels.reserve(others.size());
+    for (const int s : others)
+    {
+        other_labels.push_back(z[s]);
+    }
+    const float theta_k2_old = drift_to_theta(drift[k2]);
+    const float log_q_alloc = sequential_allocation(
+        k, k2, theta_k, theta_k2_old, i, j, others, other_labels, false);
+
+    const Tables shape_k_old =
+        table_proposal_shape(effective_allele_counts(set_k), theta_k);
+    const Tables shape_k2_old =
+        table_proposal_shape(effective_allele_counts(set_k2), theta_k2_old);
+
+    const float log_q_reverse =
+        -std::log(static_cast<float>(empties_after)) + log_q_alloc +
+        log_drift_density(drift[k2], drift_a, drift_b) +
+        log_tables_density(p[k], shape_k_old) +
+        log_tables_density(p[k2], shape_k2_old) +
+        log_pi_proposal_density(pi, counts_old);
+
+
+    std::vector<int> new_labels(merged.size(), k);
+    if (accept_split_merge(k, k2, merged, new_labels, std::move(p_k_new),
+                           std::move(p_k2_new), drift_k2_new, std::move(pi_new),
+                           log_q_reverse - log_q_forward))
+    {
+        ++merge_accept;
+    }
+}
+
+bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
+                               std::vector<int> const &new_labels,
+                               Tables p_k_new, Tables p_k2_new,
+                               float drift_k2_new, std::vector<float> pi_new,
+                               float log_q_ratio)
+{
+    const std::size_t num_loci = genotyping_data.num_loci;
+
+    // Save what the proposal touches.
+    std::vector<int> old_labels(affected.size());
+    for (std::size_t idx = 0; idx < affected.size(); ++idx)
+    {
+        old_labels[idx] = z[affected[idx]];
+    }
+    Tables p_k_old = std::move(p[k]);
+    Tables p_k2_old = std::move(p[k2]);
+    const float drift_k2_old = drift[k2];
+    std::vector<float> pi_old = std::move(pi);
+
+    // Apply.
+    for (std::size_t idx = 0; idx < affected.size(); ++idx)
+    {
+        z[affected[idx]] = new_labels[idx];
+    }
+    p[k] = std::move(p_k_new);
+    p[k2] = std::move(p_k2_new);
+    drift[k2] = drift_k2_new;
+    pi = std::move(pi_new);
+    index_samples_by_population();
+
+    for (const int s : affected)
+    {
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            calculate_genotype_likelihood(s, l);
+        }
+    }
+    for (std::size_t l = 0; l < num_loci; ++l)
+    {
+        calculate_p_prior(k, l);
+        calculate_p_prior(k2, l);
+    }
+    calculate_drift_prior(k2);
+    calculate_population_prior();
+
+    const float new_llik = calc_new_likelihood();
+    const float new_prior = calc_new_prior();
+    const float log_ratio =
+        (new_llik - llik) * temp + (new_prior - prior) + log_q_ratio;
+
+    if (std::isnan(log_ratio) or sampler.sample_log_mh_acceptance() > log_ratio)
+    {
+        for (std::size_t idx = 0; idx < affected.size(); ++idx)
+        {
+            z[affected[idx]] = old_labels[idx];
+        }
+        p[k] = std::move(p_k_old);
+        p[k2] = std::move(p_k2_old);
+        drift[k2] = drift_k2_old;
+        pi = std::move(pi_old);
+        index_samples_by_population();
+        for (const int s : affected)
+        {
+            for (std::size_t l = 0; l < num_loci; ++l)
+            {
+                restore_genotype_likelihood(s, l);
+            }
+        }
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            restore_p_prior(k, l);
+            restore_p_prior(k2, l);
+        }
+        drift_prior_new[k2] = drift_prior_old[k2];
+        population_prior_new = population_prior_old;
+        return false;
+    }
+
+    llik = new_llik;
+    prior = new_prior;
+    for (const int s : affected)
+    {
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            save_genotype_likelihood(s, l);
+        }
+    }
+    for (std::size_t l = 0; l < num_loci; ++l)
+    {
+        save_p_prior(k, l);
+        save_p_prior(k2, l);
+    }
+    drift_prior_old[k2] = drift_prior_new[k2];
+    population_prior_old = population_prior_new;
+    return true;
 }
 
 void Chain::update_eps_pos(int iteration)
@@ -996,6 +1853,27 @@ float Chain::calc_new_likelihood()
     #endif
 }
 
+float Chain::calc_f_model_prior()
+{
+    if (!uses_f_model())
+    {
+        return 0.0f;
+    }
+    float sum = 0.0f;
+    for (const auto &pop_terms : p_prior_new)
+    {
+        for (const float term : pop_terms)
+        {
+            sum += term;
+        }
+    }
+    for (const float term : drift_prior_new)
+    {
+        sum += term;
+    }
+    return sum + drift_hyper_prior_new;
+}
+
 float Chain::calc_new_prior()
 {
     #ifdef HAS_EXECUTION
@@ -1007,7 +1885,8 @@ float Chain::calc_new_prior()
                            relatedness_prior_new.end(), 0.0f) +
                std::reduce(std::execution::unseq, coi_prior_new.begin(),
                            coi_prior_new.end(), 0.0f) +
-               mean_coi_hyper_prior_new;
+               mean_coi_hyper_prior_new + population_prior_new +
+               calc_f_model_prior();
     #else
         float sum = 0.0f;
         #pragma omp simd reduction(+:sum)
@@ -1027,6 +1906,8 @@ float Chain::calc_new_prior()
             sum += coi_prior_new[i];
         }
         sum += mean_coi_hyper_prior_new;
+        sum += population_prior_new;
+        sum += calc_f_model_prior();
         return sum;
     #endif
 }
@@ -1084,6 +1965,27 @@ void Chain::collect_nonfinite_prior_terms(
     {
         bump("mean_coi_hyper_prior");
     }
+    if (!std::isfinite(population_prior_new))
+    {
+        bump("population_prior");
+    }
+    for (const auto &pop_terms : p_prior_new)
+    {
+        for (const float term : pop_terms)
+        {
+            if (!std::isfinite(term))
+            {
+                bump("allele_freq_prior");
+            }
+        }
+    }
+    for (const float term : drift_prior_new)
+    {
+        if (!std::isfinite(term))
+        {
+            bump("drift_prior");
+        }
+    }
 }
 
 float Chain::get_llik(int sample) { 
@@ -1109,6 +2011,10 @@ float Chain::get_prior(int sample) {
     prior += coi_prior_new[sample];
     prior += eps_neg_prior_new[sample];
     prior += eps_pos_prior_new[sample];
+    if (params.num_populations > 1)
+    {
+        prior += std::log(pi[z[sample]]);
+    }
     return prior;
 }
 
@@ -1128,8 +2034,8 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
     {
         float res;
         const float transmission_prob = calc_transmission_process(
-            latent_genotypes_new[locus_idx][sample_idx], p[locus_idx],
-            m[sample_idx], r[sample_idx]);
+            latent_genotypes_new[locus_idx][sample_idx],
+            p[z[sample_idx]][locus_idx], m[sample_idx], r[sample_idx]);
         const float obs_prob = calc_observation_process(
             latent_genotypes_new[locus_idx][sample_idx],
             genotyping_data.get_observed_alleles(locus_idx, sample_idx),
@@ -1167,6 +2073,309 @@ void Chain::calculate_mean_coi_likelihood()
 {
     mean_coi_hyper_prior_new = sampler.get_coi_mean_log_hyper_prior(
         mean_coi, params.mean_coi_shape, params.mean_coi_scale);
+}
+
+/*
+ * Dirichlet concentration for population `pop`'s table at `locus`:
+ * offset + theta_k * p_anc, theta_k = (1 - F_k) / F_k. With offset 0 (the
+ * default) this is the F-model of Falush et al.: prior mean p_anc, variance
+ * F_k p_anc (1 - p_anc), so F_k is on the F_ST scale. Concentrations below
+ * one make the density unbounded at the boundary, which is a legitimate
+ * feature of the prior (an allele rare in the ancestor and unobserved in a
+ * population is probably near zero there) and which the logit random walk
+ * handles now that its Jacobian is right. offset 1 bounds the density but
+ * pulls the prior mean toward uniform.
+ */
+void Chain::f_model_concentration(int pop, int locus)
+{
+    const float theta = (1.0f - drift[pop]) / drift[pop];
+    const auto &anc = p_anc[locus];
+    dirichlet_alpha_scratch_.resize(anc.size());
+    for (std::size_t a = 0; a < anc.size(); ++a)
+    {
+        dirichlet_alpha_scratch_[a] = params.ancestral_offset + theta * anc[a];
+    }
+}
+
+/*
+ * The ancestral table enters the posterior only through the K tables'
+ * Dirichlet priors (and its own flat prior), so its conditional at a locus
+ * is the product of those K densities as functions of p_anc. Same
+ * one-allele logit random walk as the tables, with the Jacobian.
+ */
+void Chain::update_p_anc(int iteration)
+{
+    if (!uses_f_model() or !params.sample_ancestral)
+    {
+        return;
+    }
+    const int num_populations = params.num_populations;
+
+    for (std::size_t j = 0; j < genotyping_data.num_loci; ++j)
+    {
+        auto &anc = p_anc[j];
+        const int k = anc.size();
+        int rep = k;
+        while (--rep >= 0)
+        {
+            const int idx = sampler.sample_random_int(0, k - 1);
+            ++p_anc_attempt[j][idx];
+
+            auto logitProp = UtilFunctions::logitVec(anc);
+            const float logitCurr = logitProp[idx];
+            const float logitNew = sampler.sample_epsilon(logitCurr, p_anc_var[j][idx]);
+            const auto currLogPQ = UtilFunctions::log_pq(logitCurr);
+            const auto propLogPQ = UtilFunctions::log_pq(logitNew);
+            logitProp.erase(logitProp.begin() + idx);
+            const float ls = propLogPQ.second - UtilFunctions::logitSum(logitProp);
+            logitProp = UtilFunctions::logitScale(logitProp, ls);
+            logitProp.insert(logitProp.begin() + idx, logitNew);
+            const float logAdj = (propLogPQ.first - currLogPQ.first) +
+                                 (k - 1) * (propLogPQ.second - currLogPQ.second);
+            const auto prop_anc = UtilFunctions::expitVec(logitProp);
+            bool sub_threshold = false;
+            for (const float el : prop_anc)
+            {
+                if (el < 1e-12f)
+                {
+                    sub_threshold = true;
+                    break;
+                }
+            }
+            if (sub_threshold)
+            {
+                break;
+            }
+
+            const auto prev_anc = anc;
+            anc = prop_anc;
+            for (int pop = 0; pop < num_populations; ++pop)
+            {
+                calculate_p_prior(pop, j);
+            }
+            const float new_prior = calc_new_prior();
+            const float ratio = new_prior - prior + logAdj;
+            if (std::isnan(new_prior) or sampler.sample_log_mh_acceptance() > ratio)
+            {
+                anc = prev_anc;
+                for (int pop = 0; pop < num_populations; ++pop)
+                {
+                    restore_p_prior(pop, j);
+                }
+            }
+            else
+            {
+                prior = new_prior;
+                for (int pop = 0; pop < num_populations; ++pop)
+                {
+                    save_p_prior(pop, j);
+                }
+                ++p_anc_accept[j][idx];
+            }
+
+            if (iteration < params.burnin and p_anc_attempt[j][idx] > 15)
+            {
+                const float rate = (p_anc_accept[j][idx] + 1) /
+                                   (float(p_anc_attempt[j][idx]) + 1);
+                p_anc_var[j][idx] += (rate - .23) / std::pow(p_anc_attempt[j][idx], .5);
+                p_anc_var[j][idx] = std::max(p_anc_var[j][idx], .01f);
+            }
+        }
+    }
+}
+
+void Chain::calculate_p_prior(int pop, int locus)
+{
+    if (!uses_f_model())
+    {
+        return;
+    }
+    f_model_concentration(pop, locus);
+    p_prior_new[pop][locus] =
+        sampler.get_dirichlet_log_prior(p[pop][locus], dirichlet_alpha_scratch_);
+}
+
+/*
+ * With no members, a population's drift and tables have no data term and the
+ * block's full conditional is exactly the F-model prior, so draw the block
+ * directly: F_k from its Beta, then each table from its Dirichlet. This is
+ * exact where a random walk on the block would be slow, and it is what keeps
+ * an empty population's tables near the ancestral one so it can be
+ * reoccupied.
+ */
+void Chain::draw_empty_population_from_prior(int pop)
+{
+    drift[pop] = sampler.sample_beta_truncated(drift_a, drift_b, min_drift,
+                                               max_drift);
+    calculate_drift_prior(pop);
+    drift_prior_old[pop] = drift_prior_new[pop];
+
+    for (std::size_t j = 0; j < genotyping_data.num_loci; ++j)
+    {
+        f_model_concentration(pop, j);
+        p[pop][j] = sampler.sample_dirichlet(dirichlet_alpha_scratch_, 1e-12f);
+        calculate_p_prior(pop, j);
+        save_p_prior(pop, j);
+    }
+    prior = calc_new_prior();
+}
+
+// The drift prior is Beta(a, b) truncated to [min_drift, max_drift]. The
+// normalising constant matters once (a, b) are sampled: without it a prior
+// mean near either bound is penalised by the mass the truncation removes.
+float Chain::log_drift_density(float f, float a, float b)
+{
+    return sampler.dbeta_truncated(f, a, b, min_drift, max_drift);
+}
+
+void Chain::calculate_drift_prior(int pop)
+{
+    drift_prior_new[pop] =
+        log_drift_density(drift[pop], drift_a, drift_b);
+}
+
+// Hyperprior on the drift prior: mean ~ Uniform(0, 1) contributes nothing;
+// concentration ~ Gamma(shape 2, scale 10).
+void Chain::calculate_drift_hyper_prior()
+{
+    if (!params.hierarchical_drift)
+    {
+        drift_hyper_prior_new = 0.0f;
+        return;
+    }
+    drift_hyper_prior_new = sampler.dgamma(drift_a + drift_b, 2.0f, 10.0f, true);
+}
+
+/*
+ * The drift prior's (mean, concentration) see the drifts of the occupied
+ * populations only. An empty population's drift is a draw from the current
+ * prior with no data behind it; including it would anchor the
+ * hyperparameters where they were. It is marginalised out of this step and
+ * the population is redrawn from the updated prior immediately after, which
+ * keeps the pair of steps a valid partially collapsed Gibbs update.
+ */
+void Chain::update_drift_hyper(int iteration)
+{
+    if (!uses_f_model() or !params.hierarchical_drift)
+    {
+        return;
+    }
+
+    auto log_occupied = [&](float a, float b) {
+        float sum = 0.0f;
+        for (int pop = 0; pop < params.num_populations; ++pop)
+        {
+            if (!samples_by_population_[pop].empty())
+            {
+                sum += log_drift_density(drift[pop], a, b);
+            }
+        }
+        return sum;
+    };
+
+    bool changed = false;
+
+    // Mean, logit random walk. Uniform prior on the mean cancels; the
+    // adjustment is the logit Jacobian.
+    {
+        const float kappa = drift_a + drift_b;
+        const float mu = drift_a / kappa;
+        const auto prop_adj =
+            sampler.sample_constrained(mu, drift_mean_var, 1e-3f, 1.0f - 1e-3f);
+        const float prop_mu = std::get<0>(prop_adj);
+        const float a = prop_mu * kappa;
+        const float b = (1.0f - prop_mu) * kappa;
+        const float ratio = log_occupied(a, b) - log_occupied(drift_a, drift_b) +
+                            std::get<1>(prop_adj);
+        if (sampler.sample_log_mh_acceptance() <= ratio)
+        {
+            drift_a = a;
+            drift_b = b;
+            ++drift_mean_accept;
+            changed = true;
+        }
+    }
+
+    // Concentration, log random walk; the adjustment is log(prop / curr).
+    {
+        const float kappa = drift_a + drift_b;
+        const float mu = drift_a / kappa;
+        const float prop_kappa =
+            kappa * std::exp(sampler.sample_epsilon(0.0f, drift_conc_var));
+        const float a = mu * prop_kappa;
+        const float b = (1.0f - mu) * prop_kappa;
+        const float ratio =
+            log_occupied(a, b) - log_occupied(drift_a, drift_b) +
+            sampler.dgamma(prop_kappa, 2.0f, 10.0f, true) -
+            sampler.dgamma(kappa, 2.0f, 10.0f, true) +
+            std::log(prop_kappa) - std::log(kappa);
+        if (prop_kappa > 1e-3f and sampler.sample_log_mh_acceptance() <= ratio)
+        {
+            drift_a = a;
+            drift_b = b;
+            ++drift_conc_accept;
+            changed = true;
+        }
+    }
+
+    if (changed)
+    {
+        for (int pop = 0; pop < params.num_populations; ++pop)
+        {
+            if (samples_by_population_[pop].empty())
+            {
+                draw_empty_population_from_prior(pop);
+            }
+            else
+            {
+                calculate_drift_prior(pop);
+                drift_prior_old[pop] = drift_prior_new[pop];
+            }
+        }
+        calculate_drift_hyper_prior();
+        prior = calc_new_prior();
+    }
+
+    if (iteration < params.burnin and iteration > 15)
+    {
+        const float scale = std::pow(iteration + 1, .5f);
+        drift_mean_var += (drift_mean_accept / float(iteration) - .23f) / scale;
+        drift_mean_var = std::max(drift_mean_var, .01f);
+        drift_conc_var += (drift_conc_accept / float(iteration) - .23f) / scale;
+        drift_conc_var = std::max(drift_conc_var, .01f);
+    }
+}
+
+void Chain::save_p_prior(int pop, int locus)
+{
+    if (uses_f_model())
+    {
+        p_prior_old[pop][locus] = p_prior_new[pop][locus];
+    }
+}
+
+void Chain::restore_p_prior(int pop, int locus)
+{
+    if (uses_f_model())
+    {
+        p_prior_new[pop][locus] = p_prior_old[pop][locus];
+    }
+}
+
+void Chain::calculate_population_prior()
+{
+    if (params.num_populations == 1)
+    {
+        population_prior_new = 0.0f;
+        return;
+    }
+    float res = sampler.get_dirichlet_log_prior(pi, params.population_concentration);
+    for (int k = 0; k < params.num_populations; ++k)
+    {
+        res += static_cast<float>(samples_by_population_[k].size()) *
+               std::log(pi[k]);
+    }
+    population_prior_new = res;
 }
 
 void Chain::initialize_likelihood()
@@ -1223,6 +2432,23 @@ void Chain::initialize_likelihood()
         mean_coi, params.mean_coi_shape, params.mean_coi_scale);
     mean_coi_hyper_prior_new = sampler.get_coi_mean_log_hyper_prior(
         mean_coi, params.mean_coi_shape, params.mean_coi_scale);
+
+    calculate_population_prior();
+    population_prior_old = population_prior_new;
+
+    if (uses_f_model())
+    {
+        for (int k = 0; k < params.num_populations; ++k)
+        {
+            calculate_drift_prior(k);
+            drift_prior_old[k] = drift_prior_new[k];
+            for (std::size_t j = 0; j < num_loci; ++j)
+            {
+                calculate_p_prior(k, j);
+                p_prior_old[k][j] = p_prior_new[k][j];
+            }
+        }
+    }
 
     llik = calc_new_likelihood();
     prior = calc_new_prior();
@@ -1302,8 +2528,6 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     : genotyping_data(genotyping_data), params(params), sampler(seed)
 
 {
-    p_prop_var = std::vector<std::vector<float>>(genotyping_data.num_loci);
-    p_accept = std::vector<std::vector<int>>(genotyping_data.num_loci);
     mean_coi_accept = 0;
     mean_coi_var = 1;
     mean_coi =

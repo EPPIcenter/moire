@@ -48,7 +48,28 @@ class Parameters
     float r_alpha;
     float r_beta;
 
-    // float allele_freq_var;
+    // Population structure
+    int num_populations;
+    // Dirichlet concentration on the mixing weights, length num_populations
+    std::vector<float> population_concentration;
+    // Optional starting labels, 0-based, length num_samples; empty for random
+    std::vector<int> initial_population_labels;
+    // Beta prior on each population's drift F_k from the ancestral table.
+    // Only used when num_populations > 1.
+    float drift_alpha;
+    float drift_beta;
+    // Sample the drift prior's mean and concentration rather than fixing
+    // Beta(drift_alpha, drift_beta); the latter then only initialises them.
+    bool hierarchical_drift;
+    // F-model concentration is ancestral_offset + theta_k p_anc. 1 keeps the
+    // density bounded; 0 is Falush et al.'s form.
+    float ancestral_offset;
+    // Sample the ancestral table (flat Dirichlet prior) rather than fixing it
+    // at the pooled observed allele frequencies.
+    bool sample_ancestral;
+    // Attempt one split-merge move on the labels every this many sweeps;
+    // 0 disables. Only used when num_populations > 1.
+    int split_merge_interval;
 
     // constructors
     Parameters(const Rcpp::List &args);

@@ -27,6 +27,7 @@ Rcpp::List run_mcmc(Rcpp::List args)
                              params.pt_chains.size() > 1 ? "Yes" : "No");
         UtilFunctions::print("Adapt Temperature:",
                              params.adapt_temp ? "Yes" : "No");
+        UtilFunctions::print("Populations:", params.num_populations);
     }
 
     enum events {
@@ -107,6 +108,13 @@ Rcpp::List run_mcmc(Rcpp::List args)
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.m_r_accept));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.sample_accept));
         chain_acceptance_rates.push_back(Rcpp::wrap(chain.mean_coi_accept));
+        chain_acceptance_rates.push_back(Rcpp::wrap(chain.drift_accept));
+        chain_acceptance_rates.push_back(Rcpp::wrap(chain.p_anc_accept));
+        chain_acceptance_rates.push_back(Rcpp::IntegerVector::create(chain.drift_mean_accept, chain.drift_conc_accept));
+        chain_acceptance_rates.push_back(Rcpp::wrap(chain.split_accept));
+        chain_acceptance_rates.push_back(Rcpp::wrap(chain.split_attempt));
+        chain_acceptance_rates.push_back(Rcpp::wrap(chain.merge_accept));
+        chain_acceptance_rates.push_back(Rcpp::wrap(chain.merge_attempt));
 
         Rcpp::StringVector acceptance_rate_names;
         acceptance_rate_names.push_back("allele_freq_accept");
@@ -117,6 +125,13 @@ Rcpp::List run_mcmc(Rcpp::List args)
         acceptance_rate_names.push_back("m_r_accept");
         acceptance_rate_names.push_back("full_sample_accept");
         acceptance_rate_names.push_back("mean_coi_accept");
+        acceptance_rate_names.push_back("drift_accept");
+        acceptance_rate_names.push_back("ancestral_freq_accept");
+        acceptance_rate_names.push_back("drift_hyper_accept");
+        acceptance_rate_names.push_back("split_accept");
+        acceptance_rate_names.push_back("split_attempt");
+        acceptance_rate_names.push_back("merge_accept");
+        acceptance_rate_names.push_back("merge_attempt");
         chain_acceptance_rates.names() = acceptance_rate_names;
         acceptance_rates.push_back(chain_acceptance_rates);
 
@@ -127,10 +142,12 @@ Rcpp::List run_mcmc(Rcpp::List args)
         chain_sampling_variances.push_back(Rcpp::wrap(chain.r_var));
         chain_sampling_variances.push_back(Rcpp::wrap(chain.m_r_var));
         chain_sampling_variances.push_back(Rcpp::wrap(chain.mean_coi_var));
+        chain_sampling_variances.push_back(Rcpp::wrap(chain.drift_var));
 
         Rcpp::StringVector sampling_variance_names{
             "allele_freq_var", "eps_neg_var", "eps_pos_var",
-            "r_var",           "m_r_var",     "mean_coi_var"};
+            "r_var",           "m_r_var",     "mean_coi_var",
+            "drift_var"};
         chain_sampling_variances.names() = sampling_variance_names;
         sampling_variances.push_back(chain_sampling_variances);
     }
@@ -150,6 +167,13 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.push_back(Rcpp::wrap(mcmc.eps_pos_store));
     res.push_back(Rcpp::wrap(mcmc.r_store));
     res.push_back(Rcpp::wrap(mcmc.latent_genotypes_store));
+    res.push_back(Rcpp::wrap(mcmc.z_store));
+    res.push_back(Rcpp::wrap(mcmc.membership_store));
+    res.push_back(Rcpp::wrap(mcmc.pi_store));
+    res.push_back(Rcpp::wrap(mcmc.drift_store));
+    res.push_back(Rcpp::wrap(mcmc.p_anc_store));
+    res.push_back(Rcpp::wrap(mcmc.drift_mean_store));
+    res.push_back(Rcpp::wrap(mcmc.drift_conc_store));
     res.push_back(Rcpp::wrap(mcmc.genotyping_data.observed_coi));
     res.push_back(Rcpp::wrap(mcmc.swap_store));
     res.push_back(Rcpp::wrap(mcmc.swap_acceptances));
@@ -176,6 +200,13 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res_names.push_back("eps_pos");
     res_names.push_back("relatedness");
     res_names.push_back("latent_genotypes");
+    res_names.push_back("population_labels");
+    res_names.push_back("population_membership");
+    res_names.push_back("population_weights");
+    res_names.push_back("population_drift");
+    res_names.push_back("ancestral_freqs");
+    res_names.push_back("population_drift_mean");
+    res_names.push_back("population_drift_concentration");
     res_names.push_back("observed_coi");
     res_names.push_back("swap_store");
     res_names.push_back("swap_acceptances");

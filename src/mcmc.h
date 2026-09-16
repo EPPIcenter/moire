@@ -24,7 +24,21 @@ class MCMC
     InitializationDiagnostics initialization_diagnostics{};
 
     std::vector<std::vector<int>> m_store{};
-    std::vector<std::vector<std::vector<float>>> p_store{};
+    // [population][locus][step] -> allele frequency vector
+    std::vector<std::vector<std::vector<std::vector<float>>>> p_store{};
+    // [sample][step] -> 1-based population label
+    std::vector<std::vector<int>> z_store{};
+    // [sample][step] -> membership probability vector over populations
+    std::vector<std::vector<std::vector<float>>> membership_store{};
+    // [step] -> mixing weight vector
+    std::vector<std::vector<float>> pi_store{};
+    // F-model only. [population][step] -> drift
+    std::vector<std::vector<float>> drift_store{};
+    // F-model with hierarchical drift only. [step] -> mean, concentration
+    std::vector<float> drift_mean_store{};
+    std::vector<float> drift_conc_store{};
+    // F-model with a sampled ancestral table only. [locus][step] -> table
+    std::vector<std::vector<std::vector<float>>> p_anc_store{};
     std::vector<std::vector<std::vector<std::vector<int>>>> latent_genotypes_store{};
     std::vector<std::vector<float>> data_llik_store{};
     std::vector<std::vector<float>> eps_pos_store{};

@@ -27,8 +27,16 @@ class Chain
 
     CombinationIndicesGenerator allele_index_generator_;
 
+    // Sample indices grouped by current label, indexed [population].
+    std::vector<std::vector<int>> samples_by_population_{};
+    // Scratch for update_z: per-population transmission terms and log weights.
+    std::vector<std::vector<float>> z_tx_scratch_{};
+    std::vector<float> z_obs_scratch_{};
+    std::vector<float> z_log_weights_{};
+
     void initialize_latent_genotypes();
     void initialize_p();
+    void initialize_populations();
     void initialize_m();
     void initialize_eps_neg();
     void initialize_eps_pos();
@@ -65,6 +73,76 @@ class Chain
     void calculate_coi_likelihood(int sample_idx);
     void calculate_relatedness_likelihood(int sample_idx);
     void calculate_mean_coi_likelihood();
+    /// sum_i log pi[z_i] + log Dirichlet(pi | concentration). Zero when
+    /// there is a single population.
+    void calculate_population_prior();
+    /// Rebuild samples_by_population_ from z.
+    void index_samples_by_population();
+    /// SALT updates of one population's allele-frequency tables, touching
+    /// only the samples currently labelled with that population.
+    void update_p_for_population(int pop, int iteration);
+
+    /// Writes offset + theta_pop * p_anc[locus] into dirichlet_alpha_scratch_.
+    void f_model_concentration(int pop, int locus);
+    /// log Dirichlet(p[pop][locus] | offset + theta_pop * p_anc[locus]) into
+    /// p_prior_new. No-op without the F-model.
+    void calculate_p_prior(int pop, int locus);
+    /// Sum of the Dirichlet and drift prior terms; zero without the F-model.
+    float calc_f_model_prior();
+    void calculate_drift_prior(int pop);
+    /// Exact Gibbs draw of an empty population's drift and tables from the
+    /// F-model prior.
+    void draw_empty_population_from_prior(int pop);
+    void save_p_prior(int pop, int locus);
+    void restore_p_prior(int pop, int locus);
+    /// Scratch for Dirichlet concentration vectors.
+    std::vector<float> dirichlet_alpha_scratch_{};
+    /// Empirical allele frequencies at `locus` over `samples`, with a
+    /// pseudocount of one per allele.
+    std::vector<float> empirical_allele_frequencies(
+        int locus, std::vector<int> const &samples) const;
+
+    // Split-merge move helpers. Tables here are [locus][allele].
+    using Tables = std::vector<std::vector<float>>;
+    /// Effective allele counts over `samples`: each sample spreads its
+    /// effective COI over the alleles of its current latent genotype at each
+    /// locus. Missing loci skipped.
+    Tables effective_allele_counts(std::vector<int> const &samples) const;
+    void add_effective_alleles(Tables &counts, int sample) const;
+    /// Dirichlet shape 1 + theta p_anc + counts, the near-conjugate
+    /// conditional of a population's tables given its members.
+    Tables table_proposal_shape(Tables const &counts, float theta) const;
+    Tables sample_tables(Tables const &shape);
+    float log_tables_density(Tables const &tables, Tables const &shape);
+    /// Transmission log-likelihood of `sample` under `tables`, given its
+    /// current latent genotypes, COI and relatedness. Missing loci skipped.
+    float transmission_llik(int sample, Tables const &tables);
+    /// Sequential allocation of `others` between k and k2, seeded with one
+    /// anchor each. With `sample` the labels are drawn and written to
+    /// `labels`; otherwise `labels` is read and the log-probability of that
+    /// allocation is returned. `labels` is parallel to `others`.
+    float sequential_allocation(int k, int k2, float theta_k, float theta_k2,
+                                int anchor_k, int anchor_k2,
+                                std::vector<int> const &others,
+                                std::vector<int> &labels, bool sample);
+    void propose_split(int i, int j);
+    void propose_merge(int i, int j);
+    /// Applies a proposed (labels, tables, drift, weights) block for
+    /// populations k and k2, decides by MH with `log_q_ratio` = log q(reverse)
+    /// - log q(forward), and restores the state on rejection. Returns
+    /// acceptance.
+    bool accept_split_merge(int k, int k2, std::vector<int> const &affected,
+                            std::vector<int> const &new_labels,
+                            Tables p_k_new, Tables p_k2_new, float drift_k2_new,
+                            std::vector<float> pi_new, float log_q_ratio);
+    float log_pi_proposal_density(std::vector<float> const &pi_value,
+                                  std::vector<int> const &counts);
+    std::vector<int> population_counts() const;
+    std::vector<float> pi_proposal_shape(std::vector<int> const &counts) const;
+    float drift_to_theta(float drift_value) const
+    {
+        return (1.0f - drift_value) / drift_value;
+    }
 
     void save_genotype_likelihood(int sample_idx, int locus_idx);
     void save_eps_neg_likelihood(int sample_idx);
@@ -121,12 +199,58 @@ class Chain
     std::vector<int> m_r_accept{};
     std::vector<float> m_r_var{};
 
-    // Allele Frequencies
-    std::vector<std::vector<float>> p{};
+    // Allele Frequencies, indexed [population][locus][allele]
+    std::vector<std::vector<std::vector<float>>> p{};
     std::vector<float> prop_p{};
-    std::vector<std::vector<float>> p_prop_var{};
-    std::vector<std::vector<int>> p_accept{};
-    std::vector<std::vector<int>> p_attempt{};
+    std::vector<std::vector<std::vector<float>>> p_prop_var{};
+    std::vector<std::vector<std::vector<int>>> p_accept{};
+    std::vector<std::vector<std::vector<int>>> p_attempt{};
+
+    // Correlated allele frequencies (F-model), active when
+    // num_populations > 1: p[k][l] ~ Dirichlet(offset + theta_k * p_anc[l])
+    // with theta_k = (1 - drift[k]) / drift[k] and offset
+    // params.ancestral_offset (1 by default; 0 is Falush et al.'s form).
+    // Ancestral table, indexed [locus][allele]. Initialised at the pooled
+    // observed allele frequencies; sampled under a flat Dirichlet prior when
+    // params.sample_ancestral, otherwise fixed. See initialize_p.
+    std::vector<std::vector<float>> p_anc{};
+    std::vector<std::vector<float>> p_anc_var{};
+    std::vector<std::vector<int>> p_anc_accept{};
+    std::vector<std::vector<int>> p_anc_attempt{};
+    // Drift per population, in (0, 1)
+    std::vector<float> drift{};
+    std::vector<float> drift_var{};
+    std::vector<int> drift_accept{};
+    // Beta(drift_a, drift_b) prior on each drift. Fixed at
+    // params.drift_alpha/beta, or with params.hierarchical_drift sampled
+    // through mean mu = a / (a + b) ~ Uniform(0, 1) and concentration
+    // kappa = a + b ~ Gamma(shape 2, scale 10), with drift_alpha/beta as
+    // the starting point.
+    float drift_a{1.0f};
+    float drift_b{1.0f};
+    float drift_mean_var{1.0f};
+    float drift_conc_var{1.0f};
+    int drift_mean_accept{0};
+    int drift_conc_accept{0};
+    // log hyperprior of (mu, kappa); 0 when fixed
+    float drift_hyper_prior_new{0.0f};
+    // log Dirichlet(p[k][l] | offset + theta_k p_anc[l]), indexed [population][locus]
+    std::vector<std::vector<float>> p_prior_new{};
+    std::vector<std::vector<float>> p_prior_old{};
+    // log Beta(drift[k] | drift_alpha, drift_beta), indexed [population]
+    std::vector<float> drift_prior_new{};
+    std::vector<float> drift_prior_old{};
+
+    // Population structure
+    // Label per sample, in [0, num_populations)
+    std::vector<int> z{};
+    // Mixing weights, indexed [population]
+    std::vector<float> pi{};
+    // Rao-Blackwellized P(z_i = k | rest) from the most recent label update,
+    // indexed [sample][population]. All ones when num_populations == 1.
+    std::vector<std::vector<float>> membership{};
+    float population_prior_new = 0.0f;
+    float population_prior_old = 0.0f;
 
     // Epsilon Positive
     // float eps_pos;
@@ -154,6 +278,30 @@ class Chain
     void update_eps_neg(int iteration);
     void update_samples(int iteration);
     void update_mean_coi(int iteration);
+    /// Gibbs update of every sample's population label.
+    void update_z(int iteration);
+    /// Gibbs update of the mixing weights given the labels.
+    void update_pi(int iteration);
+    /// True when the correlated allele-frequency prior is in effect.
+    bool uses_f_model() const { return params.num_populations > 1; }
+    /// One split-merge proposal on the labels (K > 1 only).
+    void update_split_merge(int iteration);
+    int split_attempt = 0;
+    int split_accept = 0;
+    int merge_attempt = 0;
+    int merge_accept = 0;
+    /// Logit random-walk update of each population's drift (F-model only).
+    void update_drift(int iteration);
+    /// MH updates of the drift prior's mean and concentration given the
+    /// occupied populations' drifts (F-model with params.hierarchical_drift
+    /// only). Empty populations are redrawn from the updated prior.
+    void update_drift_hyper(int iteration);
+    void calculate_drift_hyper_prior();
+    /// log Beta(f | a, b) truncated to the drift bounds.
+    float log_drift_density(float f, float a, float b);
+    /// Logit random-walk update of the ancestral table, one allele at a time
+    /// (F-model with params.sample_ancestral only).
+    void update_p_anc(int iteration);
     void initialize_parameters();
     float get_llik();
     float get_prior();

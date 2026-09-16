@@ -36,4 +36,25 @@ Parameters::Parameters(const Rcpp::List &args)
     eps_neg_beta = UtilFunctions::r_to_float(args["eps_neg_beta"]);
     r_alpha = UtilFunctions::r_to_float(args["r_alpha"]);
     r_beta = UtilFunctions::r_to_float(args["r_beta"]);
+
+    // Population structure
+    num_populations = UtilFunctions::r_to_int(args["num_populations"]);
+    population_concentration =
+        UtilFunctions::r_to_vector_float(args["population_concentration"]);
+    drift_alpha = UtilFunctions::r_to_float(args["drift_alpha"]);
+    drift_beta = UtilFunctions::r_to_float(args["drift_beta"]);
+    hierarchical_drift = UtilFunctions::r_to_bool(args["hierarchical_drift"]);
+    split_merge_interval = UtilFunctions::r_to_int(args["split_merge_interval"]);
+    ancestral_offset = UtilFunctions::r_to_float(args["ancestral_offset"]);
+    sample_ancestral = UtilFunctions::r_to_bool(args["sample_ancestral"]);
+    // R passes 1-based labels or NULL.
+    SEXP labels = args["initial_population_labels"];
+    if (!Rf_isNull(labels))
+    {
+        initial_population_labels = UtilFunctions::r_to_vector_int(labels);
+        for (int &label : initial_population_labels)
+        {
+            --label;
+        }
+    }
 };

@@ -85,6 +85,27 @@ std::vector<float> Sampler::rdirichlet(std::vector<float> const &shape_vec)
         res_sum += res[i];
     }
 
+    if (!(res_sum > 0.0f))
+    {
+        // Every gamma draw underflowed (all shapes tiny). The limit of the
+        // Dirichlet is a vertex chosen with probability proportional to the
+        // shapes; return that rather than 0 / 0.
+        std::fill(res.begin(), res.end(), 0.0f);
+        float shape_sum = 0.0f;
+        for (const float a : shape_vec)
+        {
+            shape_sum += a;
+        }
+        float u = sample_unif() * shape_sum;
+        int idx = 0;
+        while (idx < n - 1 and (u -= shape_vec[idx]) > 0.0f)
+        {
+            ++idx;
+        }
+        res[idx] = 1.0f;
+        return res;
+    }
+
     float res_sum_inv = 1.0 / res_sum;
     for (size_t i = 0; i < res.size(); i++)
     {
@@ -93,6 +114,100 @@ std::vector<float> Sampler::rdirichlet(std::vector<float> const &shape_vec)
 
     return res;
 };
+
+float Sampler::sample_beta(float alpha, float beta, float min_value,
+                           float max_value)
+{
+    const float x = rgamma(alpha, 1.0);
+    const float y = rgamma(beta, 1.0);
+    return std::min(std::max(x / (x + y), min_value), max_value);
+}
+
+float Sampler::sample_beta_truncated(float alpha, float beta, float lower,
+                                     float upper)
+{
+    const double p_lower = R::pbeta(lower, alpha, beta, 1, 0);
+    const double p_upper = R::pbeta(upper, alpha, beta, 1, 0);
+    const double p = p_lower + sample_unif() * (p_upper - p_lower);
+    const double q = R::qbeta(p, alpha, beta, 1, 0);
+    return std::min(std::max(float(q), lower), upper);
+}
+
+float Sampler::dbeta_truncated(float x, float alpha, float beta, float lower,
+                               float upper)
+{
+    const double mass = R::pbeta(upper, alpha, beta, 1, 0) -
+                        R::pbeta(lower, alpha, beta, 1, 0);
+    return R::dbeta(x, alpha, beta, 1) - std::log(std::max(mass, 1e-30));
+}
+
+std::vector<float> Sampler::sample_dirichlet(std::vector<float> const &shape_vec,
+                                             float min_value)
+{
+    std::vector<float> res = rdirichlet(shape_vec);
+    float total = 0.0f;
+    for (float &v : res)
+    {
+        v = std::max(v, min_value);
+        total += v;
+    }
+    for (float &v : res)
+    {
+        v /= total;
+    }
+    return res;
+}
+
+float Sampler::get_dirichlet_log_prior(std::vector<float> const &x,
+                                       std::vector<float> const &alpha)
+{
+    float res = 0.0f;
+    float alpha_sum = 0.0f;
+    for (std::size_t i = 0; i < x.size(); ++i)
+    {
+        res += (alpha[i] - 1.0f) * std::log(x[i]) - std::lgamma(alpha[i]);
+        alpha_sum += alpha[i];
+    }
+    return res + std::lgamma(alpha_sum);
+}
+
+int Sampler::sample_categorical_log(std::vector<float> const &log_weights,
+                                    std::vector<float> &probs_out)
+{
+    const std::size_t n = log_weights.size();
+    probs_out.resize(n);
+    float max_lw = -std::numeric_limits<float>::infinity();
+    for (float lw : log_weights)
+    {
+        if (std::isfinite(lw) && lw > max_lw)
+        {
+            max_lw = lw;
+        }
+    }
+    float total = 0.0f;
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        probs_out[i] = std::isfinite(log_weights[i])
+                           ? std::exp(log_weights[i] - max_lw)
+                           : 0.0f;
+        total += probs_out[i];
+    }
+    for (float &p : probs_out)
+    {
+        p /= total;
+    }
+    const float u = unif_distr(eng);
+    float cum = 0.0f;
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        cum += probs_out[i];
+        if (u < cum)
+        {
+            return static_cast<int>(i);
+        }
+    }
+    return static_cast<int>(n - 1);
+}
 
 float Sampler::sample_mean_coi(float mean_shape, float mean_scale)
 {
