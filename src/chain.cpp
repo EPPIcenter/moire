@@ -494,9 +494,15 @@ void Chain::update_p(int iteration)
             logitPropP = UtilFunctions::logitScale(logitPropP, ls);
             logitPropP.insert(logitPropP.begin() + idx, logitProp);
 
+            // Jacobian of the logit random walk on p[idx] with the other
+            // k - 1 entries rescaled to fill 1 - p[idx]: the target density
+            // in these coordinates picks up p (1 - p)^(k - 1), so moves
+            // toward the boundary must be penalized. Versions through 3.7.0
+            // had this with the opposite sign, which biased frequencies
+            // toward 0 and 1 (rare alleles were driven to the floor).
             const float logAdj =
-                (currLogPQ.first - propLogPQ.first) +
-                (k - 1) * (currLogPQ.second - propLogPQ.second);
+                (propLogPQ.first - currLogPQ.first) +
+                (k - 1) * (propLogPQ.second - currLogPQ.second);
 
             const auto prop_p = UtilFunctions::expitVec(logitPropP);
             // check to make sure the proposed simplex is within a bounded range
