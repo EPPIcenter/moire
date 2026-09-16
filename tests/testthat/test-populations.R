@@ -340,19 +340,19 @@ test_that("split-merge moves are attempted, counted and switchable", {
   sim <- two_population_data(n_loci = 8, n_per_pop = 10)
   res <- run_pops(sim$data, num_populations = 3, burnin = 50, samples_per_chain = 50)
   acc <- res$chains[[1]]$acceptance_rates[[1]]
-  expect_equal(acc$split_attempt + acc$merge_attempt, 100)
+  expect_equal(acc$split_attempt + acc$split_blocked + acc$merge_attempt, 100)
   expect_lte(acc$split_accept, acc$split_attempt)
   expect_lte(acc$merge_accept, acc$merge_attempt)
 
   off <- run_pops(sim$data, num_populations = 3, burnin = 50, samples_per_chain = 50,
                   split_merge_interval = 0)
   acc_off <- off$chains[[1]]$acceptance_rates[[1]]
-  expect_equal(acc_off$split_attempt + acc_off$merge_attempt, 0)
+  expect_equal(acc_off$split_attempt + acc_off$split_blocked + acc_off$merge_attempt, 0)
 
   every5 <- run_pops(sim$data, num_populations = 3, burnin = 50, samples_per_chain = 50,
                      split_merge_interval = 5)
   acc5 <- every5$chains[[1]]$acceptance_rates[[1]]
-  expect_equal(acc5$split_attempt + acc5$merge_attempt, 20)
+  expect_equal(acc5$split_attempt + acc5$split_blocked + acc5$merge_attempt, 20)
 
   single <- run_pops(sim$data, burnin = 5, samples_per_chain = 5)
   expect_equal(single$chains[[1]]$acceptance_rates[[1]]$split_attempt, 0)

@@ -161,7 +161,11 @@
 #' population in two, or combining two into one, together with new
 #' allele-frequency tables and mixing weights, so that a whole group can
 #' change population at once. `acceptance_rates` reports `split_accept`,
-#' `split_attempt`, `merge_accept` and `merge_attempt` as counts.
+#' `split_attempt`, `merge_accept` and `merge_attempt` as counts, and
+#' `split_blocked`, the number of times a split was drawn while every
+#' population was occupied, so nothing could be proposed. A run in which
+#' `split_blocked` dominates and every population stays occupied has hit
+#' `num_populations`; raise it so that the surplus populations can empty.
 #'
 #' @section Initialization failure:
 #' If every Initialization retry yields a non-finite genotyping log-likelihood,

@@ -236,7 +236,9 @@ label at each recorded step), \code{population_membership} (per sample, the
 conditional probability of each population at each recorded step), and
 \code{population_weights} (the mixing weights at each recorded step). Population
 labels are exchangeable, so labels can switch between steps and between
-chains; align them before summarising across steps or chains.
+chains; \code{\link[=relabel_populations]{relabel_populations()}} aligns them, and the population
+summaries (\code{\link[=summarize_population_assignments]{summarize_population_assignments()}} and relatives) do so
+before summarising.
 
 Population allele frequencies share the correlated prior of the F-model
 of Falush, Stephens and Pritchard (2003): at each locus population
@@ -262,7 +264,11 @@ by a split-merge move (Jain and Neal 2007; Dahl 2003) every
 population in two, or combining two into one, together with new
 allele-frequency tables and mixing weights, so that a whole group can
 change population at once. \code{acceptance_rates} reports \code{split_accept},
-\code{split_attempt}, \code{merge_accept} and \code{merge_attempt} as counts.
+\code{split_attempt}, \code{merge_accept} and \code{merge_attempt} as counts, and
+\code{split_blocked}, the number of times a split was drawn while every
+population was occupied, so nothing could be proposed. A run in which
+\code{split_blocked} dominates and every population stays occupied has hit
+\code{num_populations}; raise it so that the surplus populations can empty.
 }
 
 \section{Initialization failure}{

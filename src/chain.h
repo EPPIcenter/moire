@@ -288,6 +288,10 @@ class Chain
     void update_split_merge(int iteration);
     int split_attempt = 0;
     int split_accept = 0;
+    /// Splits chosen when no population was empty, so nothing was proposed.
+    /// Persistently large relative to split_attempt means every population
+    /// is occupied and num_populations is the binding constraint.
+    int split_blocked = 0;
     int merge_attempt = 0;
     int merge_accept = 0;
     /// Logit random-walk update of each population's drift (F-model only).

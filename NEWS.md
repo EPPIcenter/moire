@@ -40,7 +40,12 @@
   Neal 2007; Dahl 2003) that proposes dividing or combining whole
   populations together with their tables and mixing weights, every
   `split_merge_interval` sweeps (default 1; 0 disables). `acceptance_rates`
-  gains `split_accept`, `split_attempt`, `merge_accept` and `merge_attempt`.
+  gains `split_accept`, `split_attempt`, `merge_accept`, `merge_attempt`
+  and `split_blocked`, the number of splits drawn while every population
+  was occupied; when that dominates, `num_populations` is the binding
+  constraint. A partition supplied through `initial_population_labels`
+  now starts with mixing weights drawn from their conditional given the
+  labels rather than uniform ones, so the first sweep does not scatter it.
 * Population summaries. `relabel_populations()` aligns population labels
   across recorded steps and chains (Papastamoulis and Iliopoulos 2010:
   each step is matched to the allocation of highest posterior, or a

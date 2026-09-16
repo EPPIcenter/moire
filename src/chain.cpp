@@ -201,6 +201,15 @@ void Chain::initialize_populations()
     z_log_weights_.assign(num_populations, 0.0f);
 
     index_samples_by_population();
+
+    // A supplied partition is a state, so give it weights from their
+    // conditional; under uniform weights the first label sweep would
+    // scatter samples into populations the partition left empty.
+    if (num_populations > 1 and !params.initial_population_labels.empty())
+    {
+        pi = sampler.sample_dirichlet(pi_proposal_shape(population_counts()),
+                                      1e-12f);
+    }
 }
 
 void Chain::index_samples_by_population()
@@ -1032,6 +1041,31 @@ float Chain::transmission_llik(int sample, Tables const &tables)
     return res;
 }
 
+namespace
+{
+// Normalised count-based table 1 + theta p_anc + counts, the proposal
+// tables the sequential allocation scores samples against.
+void build_count_table(std::vector<std::vector<float>> const &counts,
+                       std::vector<std::vector<float>> const &p_anc, float theta,
+                       std::vector<std::vector<float>> &out)
+{
+    for (std::size_t l = 0; l < counts.size(); ++l)
+    {
+        out[l].resize(counts[l].size());
+        float total = 0.0f;
+        for (std::size_t a = 0; a < counts[l].size(); ++a)
+        {
+            out[l][a] = 1.0f + theta * p_anc[l][a] + counts[l][a];
+            total += out[l][a];
+        }
+        for (float &v : out[l])
+        {
+            v /= total;
+        }
+    }
+}
+}  // namespace
+
 float Chain::sequential_allocation(int k, int k2, float theta_k, float theta_k2,
                                    int anchor_k, int anchor_k2,
                                    std::vector<int> const &others,
@@ -1048,29 +1082,12 @@ float Chain::sequential_allocation(int k, int k2, float theta_k, float theta_k2,
         labels.assign(others.size(), k);
     }
 
-    auto build_table = [&](Tables const &counts, float theta, Tables &out) {
-        for (std::size_t l = 0; l < counts.size(); ++l)
-        {
-            out[l].resize(counts[l].size());
-            float total = 0.0f;
-            for (std::size_t a = 0; a < counts[l].size(); ++a)
-            {
-                out[l][a] = 1.0f + theta * p_anc[l][a] + counts[l][a];
-                total += out[l][a];
-            }
-            for (float &v : out[l])
-            {
-                v /= total;
-            }
-        }
-    };
-
     float log_q = 0.0f;
     for (std::size_t idx = 0; idx < others.size(); ++idx)
     {
         const int s = others[idx];
-        build_table(counts_k, theta_k, table_k);
-        build_table(counts_k2, theta_k2, table_k2);
+        build_count_table(counts_k, p_anc, theta_k, table_k);
+        build_count_table(counts_k2, p_anc, theta_k2, table_k2);
         const float lw_k =
             std::log(static_cast<float>(n_k)) + temp * transmission_llik(s, table_k);
         const float lw_k2 = std::log(static_cast<float>(n_k2)) +
@@ -1129,7 +1146,6 @@ float Chain::log_pi_proposal_density(std::vector<float> const &pi_value,
 void Chain::propose_split(int i, int j)
 {
     const int k = z[i];
-    ++split_attempt;
     std::vector<int> empties;
     for (int kk = 0; kk < params.num_populations; ++kk)
     {
@@ -1140,8 +1156,10 @@ void Chain::propose_split(int i, int j)
     }
     if (empties.empty())
     {
+        ++split_blocked;
         return;
     }
+    ++split_attempt;
     const int k2 =
         empties[sampler.sample_random_int(0, static_cast<int>(empties.size()) - 1)];
 
@@ -1287,7 +1305,7 @@ void Chain::propose_merge(int i, int j)
         }
     }
     std::vector<int> others;
-    std::vector<int> other_labels;
+    std::vector<int> current_labels;
     others.reserve(merged.size());
     for (const int s : merged)
     {
@@ -1297,14 +1315,14 @@ void Chain::propose_merge(int i, int j)
         }
     }
     sampler.shuffle_vec(others);
-    other_labels.reserve(others.size());
+    current_labels.reserve(others.size());
     for (const int s : others)
     {
-        other_labels.push_back(z[s]);
+        current_labels.push_back(z[s]);
     }
     const float theta_k2_old = drift_to_theta(drift[k2]);
     const float log_q_alloc = sequential_allocation(
-        k, k2, theta_k, theta_k2_old, i, j, others, other_labels, false);
+        k, k2, theta_k, theta_k2_old, i, j, others, current_labels, false);
 
     const Tables shape_k_old =
         table_proposal_shape(effective_allele_counts(set_k), theta_k);
