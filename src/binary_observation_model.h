@@ -15,9 +15,12 @@ class BinaryObservationModel : public ObservationModel
     {
     }
 
+    ObservationErrorTerms error_terms(float epsilon_neg, float epsilon_pos,
+                                      int num_alleles) const override;
     float log_likelihood(const std::vector<int> &latent_alleles,
-                         const std::vector<int> &observed, float epsilon_neg,
-                         float epsilon_pos) const override;
+                         const std::vector<int> &observed,
+                         const ObservationErrorTerms &terms) const override;
+    using ObservationModel::log_likelihood;
 
     // Draws the number of false negatives and false positives allele by
     // allele, then which alleles they are uniformly. The proposal uses the

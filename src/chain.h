@@ -27,6 +27,16 @@ class Chain
     // Error process from latent genotype to observation; stateless, so
     // shared between copies of the chain.
     std::shared_ptr<const ObservationModel> observation_model;
+    // Observation log terms per (sample, locus) at the current error rates,
+    // with the last accepted copy; recomputed only when a sample's rates
+    // are proposed.
+    std::vector<std::vector<ObservationErrorTerms>> obs_terms_new_{};
+    std::vector<std::vector<ObservationErrorTerms>> obs_terms_old_{};
+    void compute_obs_terms(int sample);
+    void save_obs_terms(int sample);
+    void restore_obs_terms(int sample);
+    float obs_log_likelihood(int sample, int locus,
+                             std::vector<int> const &latent) const;
     probAnyMissingFunctor probAnyMissing_;
     // Scratch for calc_transmission_process(), kept to avoid allocating in
     // the per-locus hot path.
@@ -112,11 +122,6 @@ class Chain
         std::vector<float> const &allele_frequencies, int coi,
         float relatedness);
 
-    float calc_genotype_log_pmf(std::vector<int> const &allele_index_vec,
-                                std::vector<int> const &obs_genotype,
-                                float epsilon_pos, float epsilon_neg, int coi,
-                                float relatedness,
-                                std::vector<float> const &allele_frequencies);
 
     std::vector<float> calc_obs_genotype_lliks(
         std::vector<int> const &obs_genotype,

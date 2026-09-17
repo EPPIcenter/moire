@@ -557,10 +557,7 @@ void Chain::eff_coi_commit(int sample, EffCoiTerms const &terms,
         {
             continue;
         }
-        const float obs = observation_model->log_likelihood(
-            latent_genotypes_new[l][i],
-            genotyping_data.get_observed_alleles(l, i), eps_neg[i],
-            eps_pos[i]);
+        const float obs = obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
         genotyping_llik_total_.set(genotyping_llik_new,
                                    i * genotyping_data.num_loci + l,
                                    terms.loglik[new_m - 1][l] + obs);
@@ -589,10 +586,8 @@ void Chain::eff_coi_commit_mono(int sample)
             {
                 continue;
             }
-            const float obs = observation_model->log_likelihood(
-                latent_genotypes_new[l][i],
-                genotyping_data.get_observed_alleles(l, i), eps_neg[i],
-                eps_pos[i]);
+            const float obs =
+                obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
             const float tx = static_cast<float>(ecoi_f_offset_[l] +
                                                 std::log(ecoi_f_[l][0]));
             genotyping_llik_total_.set(genotyping_llik_new,
@@ -1063,10 +1058,7 @@ void Chain::update_z_mh()
                 z_obs_scratch_[j] = 0.0f;
                 continue;
             }
-            z_obs_scratch_[j] = observation_model->log_likelihood(
-                latent_genotypes_new[j][i],
-                genotyping_data.get_observed_alleles(j, i), eps_neg[i],
-                eps_pos[i]);
+            z_obs_scratch_[j] = obs_log_likelihood(i, j, latent_genotypes_new[j][i]);
             ++label_schedule_.pass_obs_evals;
             z_tx_scratch_[0][j] = calc_transmission_process(
                 latent_genotypes_new[j][i], p[k_new][j], m[i], r[i]);
@@ -1121,10 +1113,7 @@ void Chain::update_z_gibbs()
                 }
                 continue;
             }
-            z_obs_scratch_[j] = observation_model->log_likelihood(
-                latent_genotypes_new[j][i],
-                genotyping_data.get_observed_alleles(j, i), eps_neg[i],
-                eps_pos[i]);
+            z_obs_scratch_[j] = obs_log_likelihood(i, j, latent_genotypes_new[j][i]);
             ++label_schedule_.pass_obs_evals;
             for (int k = 0; k < num_populations; ++k)
             {
@@ -1919,6 +1908,7 @@ void Chain::update_eps_pos(int iteration)
             const float prev_eps_pos = eps_pos[i];
             eps_pos[i] = prop_eps_pos;
             calculate_eps_pos_likelihood(i);
+            compute_obs_terms(i);
 
             for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
             {
@@ -1934,6 +1924,7 @@ void Chain::update_eps_pos(int iteration)
             {
                 eps_pos[i] = prev_eps_pos;
                 restore_eps_pos_likelihood(i);
+                restore_obs_terms(i);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     restore_genotype_likelihood(i, jj);
@@ -1944,6 +1935,7 @@ void Chain::update_eps_pos(int iteration)
                 llik = new_llik;
                 prior = new_prior;
                 save_eps_pos_likelihood(i);
+                save_obs_terms(i);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     save_genotype_likelihood(i, jj);
@@ -1983,6 +1975,7 @@ void Chain::update_eps_neg(int iteration)
             const float prev_eps_neg = eps_neg[i];
             eps_neg[i] = prop_eps_neg;
             calculate_eps_neg_likelihood(i);
+            compute_obs_terms(i);
 
             for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
             {
@@ -1998,6 +1991,7 @@ void Chain::update_eps_neg(int iteration)
             {
                 eps_neg[i] = prev_eps_neg;
                 restore_eps_neg_likelihood(i);
+                restore_obs_terms(i);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     restore_genotype_likelihood(i, jj);
@@ -2008,6 +2002,7 @@ void Chain::update_eps_neg(int iteration)
                 llik = new_llik;
                 prior = new_prior;
                 save_eps_neg_likelihood(i);
+                save_obs_terms(i);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     save_genotype_likelihood(i, jj);
@@ -2076,6 +2071,7 @@ void Chain::update_samples(int iteration)
             const float prev_eps_neg = eps_neg[ii];
             eps_neg[ii] = prop_eps_neg;
             calculate_eps_neg_likelihood(ii);
+            compute_obs_terms(ii);
 
             const float prev_r = r[ii];
             r[ii] = prop_r;
@@ -2110,6 +2106,7 @@ void Chain::update_samples(int iteration)
                 prior = new_prior;
                 save_eps_neg_likelihood(ii);
                 save_eps_pos_likelihood(ii);
+                save_obs_terms(ii);
                 save_relatedness_likelihood(ii);
                 save_coi_likelihood(ii);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
@@ -2128,6 +2125,7 @@ void Chain::update_samples(int iteration)
                 r[ii] = prev_r;
                 restore_eps_neg_likelihood(ii);
                 restore_eps_pos_likelihood(ii);
+                restore_obs_terms(ii);
                 restore_relatedness_likelihood(ii);
                 restore_coi_likelihood(ii);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
@@ -2335,14 +2333,11 @@ float Chain::calc_transmission_process(
     float constrained_set_total_prob = 0;
     const size_t total_alleles = allele_index_vec.size();
 
-    prVec_.clear();
-    prVec_.reserve(total_alleles);
-    tx_terms_.clear();
-    tx_terms_.reserve(coi - total_alleles + 1);
+    prVec_.resize(total_alleles);
     for (size_t j = 0; j < total_alleles; j++)
     {
-        prVec_.push_back(allele_frequencies[allele_index_vec[j]]);
-        constrained_set_total_prob += prVec_.back();
+        prVec_[j] = allele_frequencies[allele_index_vec[j]];
+        constrained_set_total_prob += prVec_[j];
     }
 
     float log_constrained_set_total_prob = std::log(constrained_set_total_prob);
@@ -2369,37 +2364,28 @@ float Chain::calc_transmission_process(
     // Only go up to coi - total_alleles because there must be at least
     // total_alleles unrelated strains at this locus
     probAnyMissing_.vectorized(prVec_, 1, coi, pamVec_);
+    // Binomial log terms shared by every count of related strains.
+    const float log_rel = std::log(relatedness);
+    const float log_unrel = std::log(1 - relatedness);
+    // Fixed-capacity scratch (sized once to max_coi + 1); only the first
+    // coi - total_alleles + 1 entries are used.
     for (size_t i = 0; i <= coi - total_alleles; ++i)
     {
         // Calculate the probability of `i` related strains being present, where
         // there are at most coi - total_alleles related strains
 
         // prob of i related strains
-        const float pr = sampler.dbinom(i, coi - 1, relatedness);
+        const float pr = sampler.dbinom_from_logs(i, coi - 1, log_rel, log_unrel);
 
         const float pam = clamp_pam(pamVec_[coi - i - 1]);
         const float i_res = std::log1p(-pam) +
                             log_constrained_set_total_prob * (coi - i);
 
-        tx_terms_.push_back(pr + i_res);
+        tx_terms_[i] = pr + i_res;
     }
 
-    return UtilFunctions::logSumExp(tx_terms_);
-}
-
-float Chain::calc_genotype_log_pmf(const std::vector<int> &allele_index_vec,
-                                   const std::vector<int> &obs_genotype,
-                                   float epsilon_pos, float epsilon_neg,
-                                   int coi, float relatedness,
-                                   const std::vector<float> &allele_frequencies)
-{
-    float res = 0.0;
-    res += calc_transmission_process(allele_index_vec, allele_frequencies, coi,
-                                     relatedness);
-    res += observation_model->log_likelihood(allele_index_vec, obs_genotype,
-                                             epsilon_neg, epsilon_pos);
-
-    return res;
+    return UtilFunctions::logSumExp(
+        tx_terms_.begin(), tx_terms_.begin() + (coi - total_alleles + 1));
 }
 
 // One MH decision. A NaN ratio (a proposal that fell outside the parameter
@@ -2408,6 +2394,35 @@ bool Chain::mh_reject(double log_ratio)
 {
     return std::isnan(log_ratio) or
            sampler.sample_log_mh_acceptance() > log_ratio;
+}
+
+void Chain::compute_obs_terms(int sample)
+{
+    auto &row = obs_terms_new_[sample];
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        row[l] = observation_model->error_terms(
+            eps_neg[sample], eps_pos[sample],
+            static_cast<int>(genotyping_data.get_observed_alleles(l, sample).size()));
+    }
+}
+
+void Chain::save_obs_terms(int sample)
+{
+    obs_terms_old_[sample] = obs_terms_new_[sample];
+}
+
+void Chain::restore_obs_terms(int sample)
+{
+    obs_terms_new_[sample] = obs_terms_old_[sample];
+}
+
+float Chain::obs_log_likelihood(int sample, int locus,
+                                std::vector<int> const &latent) const
+{
+    return observation_model->log_likelihood(
+        latent, genotyping_data.get_observed_alleles(locus, sample),
+        obs_terms_new_[sample][locus]);
 }
 
 double Chain::calc_new_likelihood() { return genotyping_llik_total_.value(); }
@@ -2583,10 +2598,8 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
         const float transmission_prob = calc_transmission_process(
             latent_genotypes_new[locus_idx][sample_idx],
             p[z[sample_idx]][locus_idx], m[sample_idx], r[sample_idx]);
-        const float obs_prob = observation_model->log_likelihood(
-            latent_genotypes_new[locus_idx][sample_idx],
-            genotyping_data.get_observed_alleles(locus_idx, sample_idx),
-            eps_neg[sample_idx], eps_pos[sample_idx]);
+        const float obs_prob = obs_log_likelihood(
+            sample_idx, locus_idx, latent_genotypes_new[locus_idx][sample_idx]);
         res = transmission_prob + obs_prob;
         genotyping_llik_total_.set(genotyping_llik_new, idx, res);
     }
@@ -2939,6 +2952,15 @@ void Chain::initialize_likelihood()
     const int num_samples = genotyping_data.num_samples;
     const int num_loci = genotyping_data.num_loci;
 
+    obs_terms_new_.assign(num_samples,
+                          std::vector<ObservationErrorTerms>(num_loci));
+    obs_terms_old_ = obs_terms_new_;
+    for (int i = 0; i < num_samples; ++i)
+    {
+        compute_obs_terms(i);
+        save_obs_terms(i);
+    }
+
     genotyping_llik_new.resize(num_samples * num_loci);
     genotyping_llik_old.resize(num_samples * num_loci);
 
@@ -3094,6 +3116,7 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
       observation_model(make_observation_model(params))
 
 {
+    tx_terms_.assign(params.max_coi + 1, 0.0f);
     mean_coi_accept.assign(num_coi_groups(), 0);
     mean_coi_var.assign(num_coi_groups(), 1.0f);
     mean_coi.resize(num_coi_groups());

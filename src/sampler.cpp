@@ -45,7 +45,13 @@ float Sampler::dztpois(int x, float lambda)
 
 float Sampler::dbinom(int x, int size, float prob)
 {
-    float log_p = x * std::log(prob) + (size - x) * std::log(1 - prob);
+    return dbinom_from_logs(x, size, std::log(prob), std::log(1 - prob));
+}
+
+float Sampler::dbinom_from_logs(int x, int size, float log_prob,
+                                float log_not_prob)
+{
+    float log_p = x * log_prob + (size - x) * log_not_prob;
     float log_coef = lgamma_lut[size] - lgamma_lut[x] - lgamma_lut[size - x];
 
     return log_p + log_coef;

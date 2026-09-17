@@ -84,6 +84,9 @@ class Sampler
     float dbeta(float x, float alpha, float beta, bool return_log);
     float dpois(int x, float mean, bool return_log);
     float dbinom(int x, int size, float prob);
+    /// dbinom with log(prob) and log(1 - prob) supplied, for loops over x.
+    float dbinom_from_logs(int x, int size, float log_prob,
+                           float log_not_prob);
     float dztpois(int x, float mean);
     float dgamma(float x, float shape, float scale, bool return_log);
     float rgamma(float alpha, float beta);

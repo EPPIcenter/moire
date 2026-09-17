@@ -26,8 +26,18 @@ struct probAnyMissingFunctor
                     unsigned int minNumEvents, unsigned int maxNumEvents,
                     std::vector<float> &out);
 
-    std::vector<float> baseVec{};
     CombinationIndicesGenerator c;
+
+    // Inclusion-exclusion over subsets as bitmasks. ie_base_[mask] is
+    // 1 - sum of the subset's probabilities, built by stripping the highest
+    // bit so the subtractions run in ascending index order; ie_order_[k]
+    // lists the masks of k events by (size, lexicographic), the order the
+    // combination generator produces. Together these reproduce the
+    // generator-based sums bit for bit without its per-subset work.
+    std::vector<float> ie_base_{};
+    std::vector<std::vector<unsigned>> ie_order_{};
+    void prepare_bases(const std::vector<float> &eventProbs);
+    const std::vector<unsigned> &mask_order(int k);
 
     // Scratch for EGF coverage path (avoids per-call allocation).
     std::vector<double> egf_a{};

@@ -12,15 +12,44 @@ class Sampler;
 // process, which gives the latent genotype's probability under a
 // population's allele frequencies, is separate and shared by every
 // observation model.
+// The per-outcome log terms of an observation model at one sample's error
+// rates and one locus's allele count. They depend on nothing else, so the
+// chain caches them per (sample, locus) and refreshes them only when an
+// error rate changes.
+struct ObservationErrorTerms
+{
+    float log_true_positive = 0.0f;
+    float log_false_negative = 0.0f;
+    float log_true_negative = 0.0f;
+    float log_false_positive = 0.0f;
+};
+
 class ObservationModel
 {
    public:
     virtual ~ObservationModel() = default;
 
-    // log P(observed | latent alleles, sample error rates).
+    // The log terms for a locus with `num_alleles` alleles at these rates.
+    virtual ObservationErrorTerms error_terms(float epsilon_neg,
+                                              float epsilon_pos,
+                                              int num_alleles) const = 0;
+
+    // log P(observed | latent alleles) given the terms for this sample and
+    // locus.
     virtual float log_likelihood(const std::vector<int> &latent_alleles,
                                  const std::vector<int> &observed,
-                                 float epsilon_neg, float epsilon_pos) const = 0;
+                                 const ObservationErrorTerms &terms) const = 0;
+
+    // log P(observed | latent alleles, sample error rates).
+    float log_likelihood(const std::vector<int> &latent_alleles,
+                         const std::vector<int> &observed, float epsilon_neg,
+                         float epsilon_pos) const
+    {
+        return log_likelihood(
+            latent_alleles, observed,
+            error_terms(epsilon_neg, epsilon_pos,
+                        static_cast<int>(observed.size())));
+    }
 
     // Draw a latent genotype of at most `coi` alleles given the observation
     // into `latent` (sorted allele indices; previous contents are discarded

@@ -17,42 +17,46 @@ std::shared_ptr<const ObservationModel> make_observation_model(
                                                     params.max_eps_pos);
 }
 
+ObservationErrorTerms BinaryObservationModel::error_terms(
+    float epsilon_neg, float epsilon_pos, int num_alleles) const
+{
+    const float norm_factor = 1.0f / num_alleles;
+    ObservationErrorTerms terms;
+    terms.log_true_positive =
+        std::log(1 - (epsilon_neg * max_eps_neg * norm_factor));
+    terms.log_false_negative = std::log(epsilon_neg * max_eps_neg * norm_factor);
+    terms.log_true_negative =
+        std::log(1 - (epsilon_pos * max_eps_pos * norm_factor));
+    terms.log_false_positive = std::log(epsilon_pos * max_eps_pos * norm_factor);
+    return terms;
+}
+
 float BinaryObservationModel::log_likelihood(
     const std::vector<int> &latent_alleles, const std::vector<int> &observed,
-    float epsilon_neg, float epsilon_pos) const
+    const ObservationErrorTerms &terms) const
 {
-    float res = 0;
-    unsigned int fp = 0;
-    unsigned int tp = 0;
-    unsigned int fn = 0;
-    unsigned int tn = 0;
-
-    unsigned int total_alleles = latent_alleles.size();
-    unsigned int vec_pointer = 0;
-    int j = 0;
+    // Confusion counts from the latent alleles alone: every latent allele
+    // is a true positive or a false negative according to its observation,
+    // and the remaining observed positives are false positives.
+    unsigned int observed_positives = 0;
     for (const auto &e : observed)
     {
-        auto next_allele_index = -1;
-        if (vec_pointer < total_alleles)
-        {
-            next_allele_index = latent_alleles[vec_pointer];
-        }
-
-        const auto mask = (j == next_allele_index);
-        fp += (e & 1) & !mask;
-        tp += (e & 1) & mask;
-        fn += !(e & 1) & mask;
-        tn += !(e & 1) & !mask;
-        vec_pointer += mask;
-
-        ++j;
+        observed_positives += (e & 1);
     }
+    unsigned int tp = 0;
+    for (const int a : latent_alleles)
+    {
+        tp += (observed[a] & 1);
+    }
+    const unsigned int fn = latent_alleles.size() - tp;
+    const unsigned int fp = observed_positives - tp;
+    const unsigned int tn = observed.size() - observed_positives - fn;
 
-    const float norm_factor = 1.0f / observed.size();
-    res += std::log(1 - (epsilon_neg * max_eps_neg * norm_factor)) * tp;
-    res += std::log(epsilon_neg * max_eps_neg * norm_factor) * fn;
-    res += std::log(1 - (epsilon_pos * max_eps_pos * norm_factor)) * tn;
-    res += std::log(epsilon_pos * max_eps_pos * norm_factor) * fp;
+    float res = 0;
+    res += terms.log_true_positive * tp;
+    res += terms.log_false_negative * fn;
+    res += terms.log_true_negative * tn;
+    res += terms.log_false_positive * fp;
 
     return res;
 }

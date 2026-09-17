@@ -10,44 +10,34 @@ namespace
 // Larger k uses EGF product (stable, O(k n^2), much faster than 2^k).
 constexpr int k_ie_max = 10;
 
+// Sign of a subset's inclusion-exclusion term: + for odd sizes.
+inline float ie_sign(unsigned mask)
+{
+    return (__builtin_popcount(mask) & 1) ? 1.0f : -1.0f;
+}
+
 float inclusion_exclusion_float(probAnyMissingFunctor &self,
                                 const std::vector<float> &eventProbs,
                                 int numEvents)
 {
-    const int totalEvents = static_cast<int>(eventProbs.size());
+    const int k = static_cast<int>(eventProbs.size());
+    self.prepare_bases(eventProbs);
     float prob = 0.0f;
-    int sign = -1;
-    for (int i = 1; i <= totalEvents; ++i)
+    for (const unsigned mask : self.mask_order(k))
     {
-        sign = -sign;
-        self.c.reset(totalEvents, i);
-        self.baseVec.resize(0);
-        while (!self.c.completed)
+        float base = self.ie_base_[mask];
+        float r = ie_sign(mask);
+        int multCounter = numEvents;
+        while (multCounter > 0)
         {
-            float base = 1.0f;
-            for (const auto j : self.c.curr)
+            if (multCounter & 1)
             {
-                base -= eventProbs[j];
+                r *= base;
             }
-            self.baseVec.push_back(base);
-            self.c.next();
+            base = (base * base);
+            multCounter >>= 1;
         }
-
-        for (float base : self.baseVec)
-        {
-            float r = static_cast<float>(sign);
-            int multCounter = numEvents;
-            while (multCounter > 0)
-            {
-                if (multCounter & 1)
-                {
-                    r *= base;
-                }
-                base = (base * base);
-                multCounter >>= 1;
-            }
-            prob += r;
-        }
+        prob += r;
     }
     return prob;
 }
@@ -176,7 +166,7 @@ void probAnyMissingFunctor::vectorized(const std::vector<float> &eventProbs,
     const std::size_t totalEvents = eventProbs.size();
     const int k = static_cast<int>(totalEvents);
 
-    probVec.assign(maxNumEvents - minNumEvents + 1, 0.0f);
+    probVec.resize(maxNumEvents - minNumEvents + 1);
 
     if (maxNumEvents < static_cast<unsigned int>(k))
     {
@@ -184,42 +174,63 @@ void probAnyMissingFunctor::vectorized(const std::vector<float> &eventProbs,
         return;
     }
 
-    // Small-k: keep the existing float IE vectorized path (hot relatedness path).
-    if (k <= k_ie_max)
+    // Small-k: float inclusion-exclusion, every subset's power series at
+    // once. Indexed as n = j + 1 draws, so only minNumEvents = 1 is served
+    // here; the chain's callers use nothing else.
+    if (k <= k_ie_max and minNumEvents == 1)
     {
         std::fill_n(probVec.begin(), totalEvents - 1, 1.0f);
-
-        int sign = -1;
-        for (std::size_t i = minNumEvents; i <= totalEvents; ++i)
+        std::fill(probVec.begin() + (totalEvents - 1), probVec.end(), 0.0f);
+        prepare_bases(eventProbs);
+        const auto &order = mask_order(k);
+        const std::size_t first = totalEvents - 1;
+        // Each subset's power series is a serial multiply chain. Four
+        // subsets are advanced together so the chains overlap in the
+        // pipeline; the terms still land in probVec in subset order.
+        std::size_t s = 0;
+        for (; s + 4 <= order.size(); s += 4)
         {
-            sign = -sign;
-            c.reset(totalEvents, static_cast<int>(i));
-            baseVec.clear();
-            baseVec.reserve(c.numCombinations);
-
-            for (std::size_t kk = 0; kk < c.numCombinations; ++kk)
+            const float b0 = ie_base_[order[s]];
+            const float b1 = ie_base_[order[s + 1]];
+            const float b2 = ie_base_[order[s + 2]];
+            const float b3 = ie_base_[order[s + 3]];
+            float r0 = ie_sign(order[s]);
+            float r1 = ie_sign(order[s + 1]);
+            float r2 = ie_sign(order[s + 2]);
+            float r3 = ie_sign(order[s + 3]);
+            for (std::size_t j = 0; j < first; ++j)
             {
-                float base = 1.0f;
-                for (const auto j : c.curr)
-                {
-                    base -= eventProbs[j];
-                }
-                baseVec.push_back(base);
-                c.next();
+                r0 *= b0;
+                r1 *= b1;
+                r2 *= b2;
+                r3 *= b3;
             }
-
-            for (const float base : baseVec)
+            for (std::size_t j = first; j < maxNumEvents; ++j)
             {
-                float r = static_cast<float>(sign);
-                for (std::size_t j = 0; j < totalEvents - 1; ++j)
-                {
-                    r *= base;
-                }
-                for (std::size_t j = totalEvents - 1; j < maxNumEvents; ++j)
-                {
-                    r *= base;
-                    probVec[j] += r;
-                }
+                r0 *= b0;
+                r1 *= b1;
+                r2 *= b2;
+                r3 *= b3;
+                float acc = probVec[j];
+                acc += r0;
+                acc += r1;
+                acc += r2;
+                acc += r3;
+                probVec[j] = acc;
+            }
+        }
+        for (; s < order.size(); ++s)
+        {
+            const float base = ie_base_[order[s]];
+            float r = ie_sign(order[s]);
+            for (std::size_t j = 0; j < first; ++j)
+            {
+                r *= base;
+            }
+            for (std::size_t j = first; j < maxNumEvents; ++j)
+            {
+                r *= base;
+                probVec[j] += r;
             }
         }
         return;
@@ -240,4 +251,44 @@ void probAnyMissingFunctor::vectorized(const std::vector<float> &eventProbs,
                 pam_from_coverage(egf_a[static_cast<size_t>(n)]);
         }
     }
+}
+
+void probAnyMissingFunctor::prepare_bases(const std::vector<float> &eventProbs)
+{
+    const int k = static_cast<int>(eventProbs.size());
+    const unsigned n = 1u << k;
+    ie_base_.resize(n);
+    ie_base_[0] = 1.0f;
+    for (unsigned mask = 1; mask < n; ++mask)
+    {
+        const int hi = 31 - __builtin_clz(mask);
+        ie_base_[mask] = ie_base_[mask ^ (1u << hi)] - eventProbs[hi];
+    }
+}
+
+const std::vector<unsigned> &probAnyMissingFunctor::mask_order(int k)
+{
+    if (static_cast<int>(ie_order_.size()) <= k)
+    {
+        ie_order_.resize(k + 1);
+    }
+    auto &order = ie_order_[k];
+    if (order.empty())
+    {
+        for (int size = 1; size <= k; ++size)
+        {
+            c.reset(k, size);
+            while (!c.completed)
+            {
+                unsigned mask = 0;
+                for (const auto j : c.curr)
+                {
+                    mask |= 1u << j;
+                }
+                order.push_back(mask);
+                c.next();
+            }
+        }
+    }
+    return order;
 }
