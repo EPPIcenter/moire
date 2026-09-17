@@ -205,8 +205,10 @@
   the same shifted binomial by different arithmetic. Draws are unchanged and
   a sweep is about 5% faster (0.0219/0.0254/0.0285 to 0.0207/0.0241/0.0270 s
   on the 400-sample Namibia subset at 1/6/12 populations), the effective-COI
-  sum no longer taking an `exp` per weight. Groundwork for a co-transmission
-  model, which differs from COI and relatedness only in that law.
+  sum no longer taking an `exp` per weight. The law is the only thing about
+  a within-host model the likelihood reads, so this is the seam a
+  co-transmission model plugs into, with the COI model and the COI plus
+  relatedness model as two instances of the same family.
 
 ## Breaking Changes
 

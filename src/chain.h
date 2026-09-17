@@ -6,7 +6,7 @@
 #include <cstdint>
 #include "combination_indices_generator.h"
 #include "genotyping_data.h"
-#include "lineage_weights.h"
+#include "lineage_law.h"
 #include "observation_model.h"
 #include "parameters.h"
 #include "mcmc_utils.h"

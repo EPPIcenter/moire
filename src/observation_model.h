@@ -51,14 +51,18 @@ class ObservationModel
                         static_cast<int>(observed.size())));
     }
 
-    // Draw a latent genotype of at most `coi` alleles given the observation
-    // into `latent` (sorted allele indices; previous contents are discarded
-    // and the storage reused) and return the log probability of the draw.
-    // This is a proposal: the chain corrects for it in the MH ratio, so it
-    // need not match log_likelihood.
+    // Draw a latent genotype of at most `max_lineages` alleles given the
+    // observation into `latent` (sorted allele indices; previous contents
+    // are discarded and the storage reused) and return the log probability
+    // of the draw. This is a proposal: the chain corrects for it in the MH
+    // ratio, so it need not match log_likelihood.
+    //
+    // The bound is the top of the lineage law's support (LineageLaw::
+    // max_lineages), which is the COI under both models that have one but
+    // is J + B under the co-transmission model, not J.
     virtual float sample_latent_genotype(Sampler &sampler,
                                          const std::vector<int> &observed,
-                                         int coi, float epsilon_pos,
+                                         int max_lineages, float epsilon_pos,
                                          float epsilon_neg,
                                          std::vector<int> &latent) const = 0;
 };

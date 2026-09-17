@@ -728,8 +728,8 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
         {
             continue;
         }
-        // d = 1 + Binom(mm - 1, q) lineages at a locus.
-        lineage_weights_.fill(1, mm - 1, q, ecoi_w_);
+        lineage_weights_.fill(
+            LineageLaw::related_strains_by_rate(mm, q), ecoi_w_);
 
         // Per-locus sums, and their log-product kept as a mantissa in
         // [0.5, 1) and a binary exponent so that one log serves all loci.
@@ -2399,6 +2399,10 @@ float Chain::calc_transmission_process(
 
     if (!params.allow_relatedness)
     {
+        // LineageLaw::independent_strains(coi): a point mass at d = coi, so
+        // the sum below has the one term f(coi) and needs no weights and no
+        // pam vector. Kept as its own path for that saving, not because the
+        // model is outside the family.
         const float pam = clamp_pam(probAnyMissing_(prVec_, coi));
         return std::log1p(-pam) + log_constrained_set_total_prob * coi;
     }
@@ -2415,7 +2419,8 @@ float Chain::calc_transmission_process(
     {
         pow_total_[i] = pow_total_[i - 1] * total;
     }
-    lineage_weights_.fill(1, coi - 1, 1.0 - relatedness, tx_w_);
+    lineage_weights_.fill(LineageLaw::related_strains(coi, relatedness),
+                          tx_w_);
     // Descending d, equivalently ascending count of duplicated strains, the
     // order the weights were summed in before the law was factored out.
     // Stops at total_alleles: covering the latent genotype takes that many

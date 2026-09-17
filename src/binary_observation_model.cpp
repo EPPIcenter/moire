@@ -62,7 +62,7 @@ float BinaryObservationModel::log_likelihood(
 }
 
 float BinaryObservationModel::sample_latent_genotype(
-    Sampler &sampler, const std::vector<int> &obs_genotype, int coi,
+    Sampler &sampler, const std::vector<int> &obs_genotype, int max_lineages,
     float epsilon_pos, float epsilon_neg, std::vector<int> &latent) const
 {
     const int total_alleles = obs_genotype.size();
@@ -95,7 +95,7 @@ float BinaryObservationModel::sample_latent_genotype(
     int min_false_negatives = total_obs_positives == 0;
 
     int max_false_negatives =
-        std::max(min_false_negatives, std::min(coi, total_obs_negatives));
+        std::max(min_false_negatives, std::min(max_lineages, total_obs_negatives));
 
     int total_false_negatives = min_false_negatives;
     for (int ii = total_false_negatives; ii < max_false_negatives; ++ii)
@@ -114,20 +114,20 @@ float BinaryObservationModel::sample_latent_genotype(
             std::log(1 - (epsilon_neg / obs_genotype.size()));
 
     // Latent genotype size is (obs_pos - fp) + fn. Enforce
-    // 1 <= |latent| <= coi, which implies:
-    //   min_fp = max(0, obs_pos + fn - coi)
+    // 1 <= |latent| <= max_lineages, which implies:
+    //   min_fp = max(0, obs_pos + fn - max_lineages)
     //   max_fp = min(obs_pos, obs_pos + fn - 1)
     // The old max_fp = fn/2 bound was stricter than this and left an empty
     // feasible region when m ≈ obs_pos and fn >= 1, producing non-finite llik.
     int min_false_positives =
-        std::max(0, (total_obs_positives + total_false_negatives) - coi);
+        std::max(0, (total_obs_positives + total_false_negatives) - max_lineages);
 
     int max_false_positives = std::min(
         total_obs_positives, total_obs_positives + total_false_negatives - 1);
 
     if (max_false_positives < min_false_positives)
     {
-        // Should be unreachable when fn <= coi and coi >= 1; avoid NaN.
+        // Unreachable when fn <= max_lineages and max_lineages >= 1; avoid NaN.
         latent.clear();
         return -std::numeric_limits<float>::infinity();
     }
