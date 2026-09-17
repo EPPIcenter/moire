@@ -21,6 +21,15 @@ multinomial distribution}
 
 \item{internal_relatedness}{numeric 0-1 indicating the probability for a
 strain's allele to come from an existing lineage within host}
+
+\item{co_transmitting}{Numeric vector of co-transmitting inoculations
+\eqn{B} per sample, or \code{NULL} (default) to draw lineage counts under
+relatedness instead. When given, \code{sample_cois} is the inoculation count
+\eqn{J} and a locus sees \eqn{J + \mathrm{Binom}(B, \psi)} lineages.}
+
+\item{duplication}{Probability \eqn{\psi} that a co-transmitting
+inoculation shows a second lineage at a locus. Only used with
+\code{co_transmitting}.}
 }
 \value{
 List with one element per sample, each a 1-row integer matrix

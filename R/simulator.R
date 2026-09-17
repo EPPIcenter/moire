@@ -75,6 +75,13 @@ simulate_sample_coi <- function(num_samples, mean_coi) {
 #'   for each biological sample
 #' @param locus_allele_dist Allele frequencies -- simplex parameter of a
 #'   multinomial distribution
+#' @param co_transmitting Numeric vector of co-transmitting inoculations
+#'  \eqn{B} per sample, or `NULL` (default) to draw lineage counts under
+#'  relatedness instead. When given, `sample_cois` is the inoculation count
+#'  \eqn{J} and a locus sees \eqn{J + \mathrm{Binom}(B, \psi)} lineages.
+#' @param duplication Probability \eqn{\psi} that a co-transmitting
+#'  inoculation shows a second lineage at a locus. Only used with
+#'  `co_transmitting`.
 #' @param internal_relatedness numeric 0-1 indicating the probability for a
 #'   strain's allele to come from an existing lineage within host
 #'
