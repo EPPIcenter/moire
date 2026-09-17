@@ -47,6 +47,7 @@ Parameters::Parameters(const Rcpp::List &args)
     population_coi = UtilFunctions::r_to_bool(args["population_coi"]);
     split_merge_interval = UtilFunctions::r_to_int(args["split_merge_interval"]);
     label_gibbs_interval = UtilFunctions::r_to_int(args["label_gibbs_interval"]);
+    label_gibbs_auto = UtilFunctions::r_to_bool(args["label_gibbs_auto"]);
     ancestral_offset = UtilFunctions::r_to_float(args["ancestral_offset"]);
     sample_ancestral = UtilFunctions::r_to_bool(args["sample_ancestral"]);
     // R passes 1-based labels or NULL.

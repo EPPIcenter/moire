@@ -191,8 +191,28 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.push_back(Rcpp::wrap(mcmc.swap_acceptances));
     res.push_back(Rcpp::wrap(mcmc.swap_barriers));
     res.push_back(Rcpp::wrap(mcmc.temp_gradient));
+    // Label sweep schedule per chain: the Gibbs cadence in force after
+    // burn-in and, with label_gibbs_interval = "auto", the two velocities
+    // (expected label switches per unit cost) it was chosen from.
+    Rcpp::List label_schedule;
+    for (const auto &chain : mcmc.chains)
+    {
+        label_schedule.push_back(Rcpp::NumericVector::create(
+            Rcpp::Named("gibbs_interval") = chain.label_gibbs_interval_used(),
+            Rcpp::Named("velocity_gibbs") =
+                chain.label_schedule_.velocity_gibbs,
+            Rcpp::Named("velocity_mixed") =
+                chain.label_schedule_.velocity_mixed,
+            Rcpp::Named("switches_gibbs") =
+                chain.label_schedule_.switches_gibbs,
+            Rcpp::Named("switches_mh") = chain.label_schedule_.switches_mh,
+            Rcpp::Named("cost_gibbs") = chain.label_schedule_.cost_gibbs,
+            Rcpp::Named("cost_mh") = chain.label_schedule_.cost_mh,
+            Rcpp::Named("cost_other") = chain.label_schedule_.cost_other));
+    }
     res.push_back(Rcpp::wrap(acceptance_rates));
     res.push_back(Rcpp::wrap(sampling_variances));
+    res.push_back(label_schedule);
     res.push_back(Rcpp::wrap(max_runtime_reached));
     res.push_back(Rcpp::wrap(runtime));
 
@@ -226,6 +246,7 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res_names.push_back("temp_gradient");
     res_names.push_back("acceptance_rates");
     res_names.push_back("sampling_variances");
+    res_names.push_back("label_schedule");
     res_names.push_back("max_runtime_reached");
     res_names.push_back("total_runtime");
 

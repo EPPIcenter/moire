@@ -43,7 +43,7 @@ run_mcmc(
   drift_beta = 9,
   hierarchical_drift = TRUE,
   split_merge_interval = 1,
-  label_gibbs_interval = 1,
+  label_gibbs_interval = "auto",
   ancestral_offset = 0,
   sample_ancestral = TRUE,
   population_coi = FALSE
@@ -196,15 +196,18 @@ the prior when its scale is known. Ignored when \code{num_populations = 1}.}
 move on the population labels every this many sweeps; 0 disables the
 move. Ignored when \code{num_populations = 1}. See Population structure.}
 
-\item{label_gibbs_interval}{Positive integer. Resample every population
-label by Gibbs, scoring each sample against all \code{num_populations}
-tables, every this many sweeps; in the sweeps between, each label gets
-one Metropolized move that proposes a population from the mixing
-weights and scores the sample against that table alone, so those sweeps
-cost the same whatever \code{num_populations} is. 1 makes every sweep a
-Gibbs pass. \code{population_membership} holds the conditional probabilities
-on Gibbs sweeps and the sampled label on the others. Ignored when
-\code{num_populations = 1}. See Population structure.}
+\item{label_gibbs_interval}{\code{"auto"} (default) or a positive integer.
+Resample every population label by Gibbs, scoring each sample against
+all \code{num_populations} tables, every this many sweeps; in the sweeps
+between, each label gets one Metropolized move that proposes a
+population from the mixing weights and scores the sample against that
+table alone, so those sweeps cost the same whatever \code{num_populations}
+is. 1 makes every sweep a Gibbs pass. \code{"auto"} chooses during burn-in
+between 1 and 10 by the expected label movement per unit of work of
+each, then holds the choice (see Population structure); each chain
+reports it in \code{label_schedule}. \code{population_membership} holds the
+conditional probabilities on Gibbs sweeps and the sampled label on the
+others. Ignored when \code{num_populations = 1}.}
 
 \item{ancestral_offset}{Non-negative numeric. A constant added to every
 concentration of the population table prior,
@@ -298,7 +301,20 @@ mixing weights and scores the sample against that table alone, which
 holds the sweep flat in \code{num_populations} (1.3x faster at 12, 1.5x at 20
 on 300 samples and 60 loci) at some cost to how fast ambiguous labels
 move; \code{acceptance_rates} reports \code{label_accept} and \code{label_attempt} for
-it. Worth it for \code{num_populations} of 10 or more.
+it. With \code{label_gibbs_interval = "auto"} each Gibbs pass also yields,
+for every sample, the probability that a Gibbs pass and that a
+Metropolized pass would move its label next (both follow from the
+conditional the pass has computed), and the work of each pass and of
+the rest of the sweep is counted in transmission-process evaluations.
+The schedule with more expected label switches per unit of work wins:
+Gibbs every sweep, or Metropolized with a Gibbs pass every 10 sweeps,
+the best schedule always being one of these two. The choice is remade
+at each Gibbs pass of burn-in and held from the first sample on, so the
+chain that is recorded has a fixed kernel. When neither pass moves any
+label (well-separated populations) the cheaper sweep wins. Counting work
+rather than timing it keeps the choice, and the draws, reproducible for
+a seed. Each chain's \code{label_schedule} reports the interval in force and
+the two velocities.
 }
 
 \section{Initialization failure}{

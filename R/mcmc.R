@@ -111,15 +111,18 @@
 #' @param split_merge_interval Non-negative integer. Attempt one split-merge
 #'  move on the population labels every this many sweeps; 0 disables the
 #'  move. Ignored when `num_populations = 1`. See Population structure.
-#' @param label_gibbs_interval Positive integer. Resample every population
-#'  label by Gibbs, scoring each sample against all `num_populations`
-#'  tables, every this many sweeps; in the sweeps between, each label gets
-#'  one Metropolized move that proposes a population from the mixing
-#'  weights and scores the sample against that table alone, so those sweeps
-#'  cost the same whatever `num_populations` is. 1 makes every sweep a
-#'  Gibbs pass. `population_membership` holds the conditional probabilities
-#'  on Gibbs sweeps and the sampled label on the others. Ignored when
-#'  `num_populations = 1`. See Population structure.
+#' @param label_gibbs_interval `"auto"` (default) or a positive integer.
+#'  Resample every population label by Gibbs, scoring each sample against
+#'  all `num_populations` tables, every this many sweeps; in the sweeps
+#'  between, each label gets one Metropolized move that proposes a
+#'  population from the mixing weights and scores the sample against that
+#'  table alone, so those sweeps cost the same whatever `num_populations`
+#'  is. 1 makes every sweep a Gibbs pass. `"auto"` chooses during burn-in
+#'  between 1 and 10 by the expected label movement per unit of work of
+#'  each, then holds the choice (see Population structure); each chain
+#'  reports it in `label_schedule`. `population_membership` holds the
+#'  conditional probabilities on Gibbs sweeps and the sampled label on the
+#'  others. Ignored when `num_populations = 1`.
 #' @param ancestral_offset Non-negative numeric. A constant added to every
 #'  concentration of the population table prior,
 #'  \eqn{\mathrm{Dirichlet}(\text{offset} + \theta_k p^{anc})}. The default
@@ -191,7 +194,20 @@
 #' holds the sweep flat in `num_populations` (1.3x faster at 12, 1.5x at 20
 #' on 300 samples and 60 loci) at some cost to how fast ambiguous labels
 #' move; `acceptance_rates` reports `label_accept` and `label_attempt` for
-#' it. Worth it for `num_populations` of 10 or more.
+#' it. With `label_gibbs_interval = "auto"` each Gibbs pass also yields,
+#' for every sample, the probability that a Gibbs pass and that a
+#' Metropolized pass would move its label next (both follow from the
+#' conditional the pass has computed), and the work of each pass and of
+#' the rest of the sweep is counted in transmission-process evaluations.
+#' The schedule with more expected label switches per unit of work wins:
+#' Gibbs every sweep, or Metropolized with a Gibbs pass every 10 sweeps,
+#' the best schedule always being one of these two. The choice is remade
+#' at each Gibbs pass of burn-in and held from the first sample on, so the
+#' chain that is recorded has a fixed kernel. When neither pass moves any
+#' label (well-separated populations) the cheaper sweep wins. Counting work
+#' rather than timing it keeps the choice, and the draws, reproducible for
+#' a seed. Each chain's `label_schedule` reports the interval in force and
+#' the two velocities.
 #'
 #' @section Initialization failure:
 #' If every Initialization retry yields a non-finite genotyping log-likelihood,
@@ -276,7 +292,7 @@ run_mcmc <-
            drift_beta = 9,
            hierarchical_drift = TRUE,
            split_merge_interval = 1,
-           label_gibbs_interval = 1,
+           label_gibbs_interval = "auto",
            ancestral_offset = 0,
            sample_ancestral = TRUE,
            population_coi = FALSE) {
@@ -374,12 +390,18 @@ run_mcmc <-
       stop("`split_merge_interval` must be a single non-negative integer")
     }
     mcmc_args$split_merge_interval <- split_merge_interval
-    label_gibbs_interval <- as.integer(label_gibbs_interval)
-    if (length(label_gibbs_interval) != 1L || is.na(label_gibbs_interval) ||
-      label_gibbs_interval < 1L) {
-      stop("`label_gibbs_interval` must be a single positive integer")
+    if (identical(label_gibbs_interval, "auto")) {
+      mcmc_args$label_gibbs_auto <- TRUE
+      mcmc_args$label_gibbs_interval <- 1L
+    } else {
+      label_gibbs_interval <- suppressWarnings(as.integer(label_gibbs_interval))
+      if (length(label_gibbs_interval) != 1L || is.na(label_gibbs_interval) ||
+        label_gibbs_interval < 1L) {
+        stop("`label_gibbs_interval` must be \"auto\" or a single positive integer")
+      }
+      mcmc_args$label_gibbs_auto <- FALSE
+      mcmc_args$label_gibbs_interval <- label_gibbs_interval
     }
-    mcmc_args$label_gibbs_interval <- label_gibbs_interval
     if (!is.logical(hierarchical_drift) || length(hierarchical_drift) != 1L ||
       is.na(hierarchical_drift)) {
       stop("`hierarchical_drift` must be TRUE or FALSE")

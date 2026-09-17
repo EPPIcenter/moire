@@ -897,20 +897,137 @@ void Chain::update_p_for_population(int pop, int iteration)
  * proposed as rarely as Gibbs would pick them; split-merge is what fills
  * them.
  */
+namespace
+{
+// Cost of one observation-likelihood call relative to one transmission
+// evaluation. The label passes are transmission evaluations plus one
+// observation term per locus, so counting those gives their cost; the rest
+// of the sweep carries about two transmission-equivalents of other work
+// (latent-genotype proposals and their shuffles, priors) per evaluation it
+// makes, so its count is scaled by other_work_factor. Calibrated against
+// measured sweep times on 80 samples x 20 loci at K = 4 and 12, where the
+// predicted Metropolized/Gibbs sweep-cost ratios then match the measured
+// 0.91 and 0.74.
+constexpr double obs_eval_cost = 0.25;
+constexpr double other_work_factor = 3.0;
+constexpr double schedule_ema_weight = 0.2;
+
+void ema(double &avg, double value)
+{
+    avg = std::isnan(avg) ? value
+                          : (1 - schedule_ema_weight) * avg +
+                                schedule_ema_weight * value;
+}
+}  // namespace
+
+int Chain::label_gibbs_interval_used() const
+{
+    if (params.num_populations == 1)
+    {
+        return 1;
+    }
+    if (params.label_gibbs_auto)
+    {
+        return label_schedule_.use_mh ? label_mh_cadence : 1;
+    }
+    return std::max(1, params.label_gibbs_interval);
+}
+
+void Chain::decide_label_schedule()
+{
+    auto &sch = label_schedule_;
+    if (std::isnan(sch.switches_gibbs) or std::isnan(sch.switches_mh) or
+        std::isnan(sch.cost_gibbs) or std::isnan(sch.cost_mh) or
+        std::isnan(sch.cost_other))
+    {
+        return;
+    }
+    // When nothing switches under either kernel the labels are not what
+    // limits mixing and the cheaper sweep should win; the floor makes the
+    // comparison one of cost alone there.
+    constexpr double floor = 1e-3;
+    const double sg = std::max(sch.switches_gibbs, floor);
+    const double sm = std::max(sch.switches_mh, floor);
+    const double f = 1.0 / label_mh_cadence;
+    // One unit keeps the velocities finite with no data at all.
+    sch.velocity_gibbs = sg / (1 + sch.cost_other + sch.cost_gibbs);
+    sch.velocity_mixed =
+        (f * sg + (1 - f) * sm) /
+        (1 + sch.cost_other + f * sch.cost_gibbs + (1 - f) * sch.cost_mh);
+    // Hysteresis: 5% either way.
+    const double margin = sch.use_mh ? 0.95 : 1.05;
+    sch.use_mh = sch.velocity_mixed >= margin * sch.velocity_gibbs;
+}
+
 void Chain::update_z(int iteration)
 {
     if (params.num_populations == 1)
     {
         return;
     }
-    if (params.label_gibbs_interval <= 1 or
-        iteration % params.label_gibbs_interval == 0)
+    auto &sch = label_schedule_;
+    bool run_gibbs;
+    if (!params.label_gibbs_auto)
+    {
+        run_gibbs = params.label_gibbs_interval <= 1 or
+                    iteration % params.label_gibbs_interval == 0;
+    }
+    else if (sch.use_mh)
+    {
+        run_gibbs = iteration % label_mh_cadence == 0;
+    }
+    else
+    {
+        // While on Gibbs during burn-in, one Metropolized pass in every
+        // label_mh_cadence keeps its cost estimate current.
+        run_gibbs = iteration >= params.burnin or
+                    iteration % label_mh_cadence != label_mh_cadence / 2;
+    }
+
+    if (params.label_gibbs_auto)
+    {
+        // The sweep since the last label pass, less that pass, is the rest
+        // of the sweep's cost.
+        if (sch.sweep_mark >= 0)
+        {
+            ema(sch.cost_other,
+                other_work_factor *
+                    static_cast<double>(tx_evals_ - sch.sweep_mark -
+                                        sch.last_label_tx));
+        }
+        sch.sweep_mark = tx_evals_;
+        sch.pass_switches_gibbs = 0.0;
+        sch.pass_switches_mh = 0.0;
+        sch.pass_obs_evals = 0;
+    }
+
+    if (run_gibbs)
     {
         update_z_gibbs();
     }
     else
     {
         update_z_mh();
+    }
+
+    if (params.label_gibbs_auto)
+    {
+        sch.last_label_tx = tx_evals_ - sch.sweep_mark;
+        const double cost = sch.last_label_tx + obs_eval_cost * sch.pass_obs_evals;
+        if (run_gibbs)
+        {
+            ema(sch.cost_gibbs, cost);
+            ema(sch.switches_gibbs, sch.pass_switches_gibbs);
+            ema(sch.switches_mh, sch.pass_switches_mh);
+            if (iteration < params.burnin)
+            {
+                decide_label_schedule();
+            }
+        }
+        else
+        {
+            ema(sch.cost_mh, cost);
+        }
     }
     index_samples_by_population();
     calculate_population_prior();
@@ -950,6 +1067,7 @@ void Chain::update_z_mh()
                 latent_genotypes_new[j][i],
                 genotyping_data.get_observed_alleles(j, i), eps_neg[i],
                 eps_pos[i]);
+            ++label_schedule_.pass_obs_evals;
             z_tx_scratch_[0][j] = calc_transmission_process(
                 latent_genotypes_new[j][i], p[k_new][j], m[i], r[i]);
             delta += z_tx_scratch_[0][j] -
@@ -1007,6 +1125,7 @@ void Chain::update_z_gibbs()
                 latent_genotypes_new[j][i],
                 genotyping_data.get_observed_alleles(j, i), eps_neg[i],
                 eps_pos[i]);
+            ++label_schedule_.pass_obs_evals;
             for (int k = 0; k < num_populations; ++k)
             {
                 z_tx_scratch_[k][j] = calc_transmission_process(
@@ -1035,6 +1154,30 @@ void Chain::update_z_gibbs()
         {
             calculate_coi_likelihood(i);
             save_coi_likelihood(i);
+        }
+        if (params.label_gibbs_auto)
+        {
+            // From the state just left: a Gibbs pass switches with the
+            // conditional mass off the label; a Metropolized pass proposes
+            // k' ~ pi and accepts on the ratio of the weights less their
+            // pi factors.
+            const int zi = z[i];
+            label_schedule_.pass_switches_gibbs += 1.0 - membership[i][zi];
+            const double base = z_log_weights_[zi] - std::log(pi[zi]);
+            for (int k = 0; k < num_populations; ++k)
+            {
+                if (k == zi)
+                {
+                    continue;
+                }
+                const double lr = (z_log_weights_[k] - std::log(pi[k])) - base;
+                if (std::isnan(lr))
+                {
+                    continue;
+                }
+                label_schedule_.pass_switches_mh +=
+                    pi[k] * std::min(1.0, std::exp(lr));
+            }
         }
 
         const int row_idx = i * num_loci;
@@ -2183,6 +2326,7 @@ float Chain::calc_transmission_process(
     std::vector<int> const &allele_index_vec,
     std::vector<float> const &allele_frequencies, int coi, float relatedness)
 {
+    ++tx_evals_;
     // transmission process - prob that after "coi" number of draws, all
     // alleles are drawn at least once conditional on all draws come
     // from the constrained set, where the constrained set is the set of

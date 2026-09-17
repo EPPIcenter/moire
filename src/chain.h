@@ -426,13 +426,54 @@ class Chain
     /// Gibbs update of every sample's population label.
     void update_z(int iteration);
     /// Gibbs pass over every label against all K tables; sets membership to
-    /// the conditional probabilities.
+    /// the conditional probabilities. With label_gibbs_auto it also
+    /// accumulates, for the state it leaves, the expected number of label
+    /// switches a Gibbs pass and a Metropolized pass would each make next.
     void update_z_gibbs();
     /// One Metropolized move per sample: k' ~ pi, the transmission term
     /// evaluated under k' only; sets membership to the label.
     void update_z_mh();
     int label_accept = 0;
     int label_attempt = 0;
+
+    /// Adaptive choice of label sweep (label_gibbs_auto). Both kernels'
+    /// expected switches per pass are read off each Gibbs pass; costs are
+    /// counted in transmission-process evaluations (plus a fraction per
+    /// observation-likelihood call) so that the decision, and so the draws,
+    /// are reproducible under a seed. The velocity of a schedule is
+    /// switches per unit cost of the whole sweep. It is a ratio of linear
+    /// functions of the Gibbs fraction, so the best schedule is an endpoint:
+    /// Gibbs every sweep, or the Metropolized move with a Gibbs pass every
+    /// label_mh_cadence sweeps (the memberships and these estimates need
+    /// it). Adapted at each Gibbs pass of burn-in; frozen after.
+    struct LabelSchedule
+    {
+        bool use_mh = false;
+        // Exponential moving averages.
+        double switches_gibbs = std::numeric_limits<double>::quiet_NaN();
+        double switches_mh = std::numeric_limits<double>::quiet_NaN();
+        double cost_gibbs = std::numeric_limits<double>::quiet_NaN();
+        double cost_mh = std::numeric_limits<double>::quiet_NaN();
+        double cost_other = std::numeric_limits<double>::quiet_NaN();
+        // Last decision's velocities, for reporting.
+        double velocity_gibbs = std::numeric_limits<double>::quiet_NaN();
+        double velocity_mixed = std::numeric_limits<double>::quiet_NaN();
+        // Bookkeeping across sweeps.
+        long long sweep_mark = -1;
+        long long last_label_tx = 0;
+        // Accumulators for the pass in progress.
+        double pass_switches_gibbs = 0.0;
+        double pass_switches_mh = 0.0;
+        long long pass_obs_evals = 0;
+    };
+    LabelSchedule label_schedule_{};
+    static constexpr int label_mh_cadence = 10;
+    /// The Gibbs cadence in force after burn-in: 1, label_mh_cadence, or
+    /// the fixed label_gibbs_interval.
+    int label_gibbs_interval_used() const;
+    void decide_label_schedule();
+    // Transmission-process evaluations so far; the cost unit.
+    long long tx_evals_ = 0;
     /// Gibbs update of the mixing weights given the labels.
     void update_pi(int iteration);
     /// True when the correlated allele-frequency prior is in effect.

@@ -394,6 +394,34 @@ test_that("the Metropolized label move targets the same distribution as Gibbs", 
   expect_lt(max(abs(sapply(mixed$membership[[1]], sum) - 1)), 1e-5)
 })
 
+test_that("the label sweep is chosen from the two kernels' velocities", {
+  # Well-separated populations: no label moves under either kernel, so the
+  # cheaper Metropolized schedule wins once its cost has been measured.
+  sim <- two_population_data(n_loci = 12, n_per_pop = 15)
+  res <- run_pops(sim$data, num_populations = 8, burnin = 200, samples_per_chain = 20)
+  schedule <- res$chains[[1]]$label_schedule[[1]]
+  expect_equal(unname(schedule["gibbs_interval"]), 10)
+  expect_true(all(is.finite(schedule[c("velocity_gibbs", "velocity_mixed")])))
+  expect_gt(schedule["velocity_mixed"], schedule["velocity_gibbs"])
+  expect_lt(schedule["switches_gibbs"], 0.5)
+  expect_lt(schedule["cost_mh"], schedule["cost_gibbs"])
+  # The choice is frozen after burn-in: sampling sweeps use both kernels.
+  acc <- res$chains[[1]]$acceptance_rates[[1]]
+  expect_gt(acc$label_attempt, 0)
+
+  # A fixed interval reports itself and no velocities.
+  fixed <- run_pops(sim$data, num_populations = 3, burnin = 20, samples_per_chain = 10,
+                    label_gibbs_interval = 1)
+  schedule <- fixed$chains[[1]]$label_schedule[[1]]
+  expect_equal(unname(schedule["gibbs_interval"]), 1)
+  expect_true(is.na(schedule["velocity_gibbs"]))
+  expect_equal(fixed$chains[[1]]$acceptance_rates[[1]]$label_attempt, 0)
+
+  # One population: nothing to choose.
+  single <- run_pops(sim$data, burnin = 5, samples_per_chain = 5)
+  expect_equal(unname(single$chains[[1]]$label_schedule[[1]]["gibbs_interval"]), 1)
+})
+
 test_that("the allele-frequency update targets its prior", {
   # No data at all: every observation is missing, so the tables are draws
   # from the flat Dirichlet prior and each frequency is marginally
@@ -586,5 +614,7 @@ test_that("population arguments are validated", {
   expect_error(run_pops(sim$data, num_populations = 2, population_coi = NA),
     "population_coi")
   expect_error(run_pops(sim$data, num_populations = 2, label_gibbs_interval = 0),
+    "label_gibbs_interval")
+  expect_error(run_pops(sim$data, num_populations = 2, label_gibbs_interval = "fast"),
     "label_gibbs_interval")
 })

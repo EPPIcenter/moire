@@ -54,9 +54,19 @@
   whatever `num_populations` is. On 300 samples and 60 loci, `M = 10` is
   1.3x faster at 12 populations and 1.5x at 20, with the same posterior
   (checked against the prior with no data) and somewhat slower movement of
-  ambiguous labels. The default `M = 1` is the Gibbs pass every sweep, as
-  before. `acceptance_rates` gains `label_accept` and `label_attempt`;
+  ambiguous labels. The default, `"auto"`, chooses between `M = 1` and
+  `M = 10` during burn-in from the expected label switches per unit of
+  work of each schedule (both follow from the conditionals the Gibbs pass
+  computes; work is counted in transmission evaluations, so the choice and
+  the draws stay reproducible for a seed) and holds the choice from the
+  first recorded sweep. It takes the Metropolized schedule where labels are
+  settled and `num_populations` is large, and the Gibbs pass where labels
+  are ambiguous or `num_populations` is small; on 80 samples the predicted
+  switch rates were within 10% of those measured. Each chain reports the
+  interval in force and the two velocities in `label_schedule`.
+  `acceptance_rates` gains `label_accept` and `label_attempt`;
   `population_membership` holds the sampled label on Metropolized sweeps.
+  `label_gibbs_interval = 1` reproduces earlier draws exactly.
 * Per-population mean COI. `run_mcmc(population_coi = TRUE)` gives each
   population its own mean COI \(\lambda_k\), each with the
   Gamma(`mean_coi_shape`, `mean_coi_scale`) hyperprior, in place of one

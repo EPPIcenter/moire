@@ -76,6 +76,10 @@ class Parameters
     // Full Gibbs pass over the labels every this many sweeps; the others use
     // the Metropolized single-sample move (1: always Gibbs).
     int label_gibbs_interval;
+    // Choose between the Gibbs pass and the Metropolized move from their
+    // estimated label movement per unit cost, during burn-in; overrides
+    // label_gibbs_interval.
+    bool label_gibbs_auto;
 
     // constructors
     Parameters(const Rcpp::List &args);
