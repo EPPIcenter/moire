@@ -558,9 +558,10 @@ void Chain::eff_coi_commit(int sample, EffCoiTerms const &terms,
             continue;
         }
         const float obs = obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
+        const float tx = static_cast<float>(
+            terms.offset[l] + std::log(terms.lik[new_m - 1][l]));
         genotyping_llik_total_.set(genotyping_llik_new,
-                                   i * genotyping_data.num_loci + l,
-                                   terms.loglik[new_m - 1][l] + obs);
+                                   i * genotyping_data.num_loci + l, tx + obs);
         save_genotype_likelihood(i, l);
     }
     llik = calc_new_likelihood();
@@ -609,6 +610,7 @@ int Chain::eff_coi_locus_factors(int sample)
     ecoi_min_draws_.assign(num_loci, 1);
     ecoi_max_latent_ = 1;
     ecoi_loglik_mono_ = 0.0;
+    ecoi_f_offset_sum_ = 0.0;
     int min_m = 2;
     constexpr float max_pam = 1.f - std::numeric_limits<float>::epsilon();
 
@@ -638,28 +640,65 @@ int Chain::eff_coi_locus_factors(int sample)
         {
             v /= total;
         }
-        const double log_total = std::log(static_cast<double>(total));
         probAnyMissing_.vectorized(prVec_, 1, max_coi, pamVec_);
 
-        // log f(d) for d = num_alleles..max_coi; the offset is its maximum.
+        // f(d) = (1 - pam(d)) total^d for d = num_alleles..max_coi, in
+        // linear space, then scaled by its maximum; the offset is the log
+        // of that maximum. One log per locus instead of a log1p and an exp
+        // per d. Falls back to log space if the maximum is near the double
+        // floor.
         row.assign(max_coi, 0.0);
-        double offset = -std::numeric_limits<double>::infinity();
+        double pow_total = 1.0;
+        for (int d = 1; d < num_alleles; ++d)
+        {
+            pow_total *= total;
+        }
+        double f_max = 0.0;
         for (int d = num_alleles; d <= max_coi; ++d)
         {
+            pow_total *= total;
             const float pam = std::min(max_pam, std::max(0.f, pamVec_[d - 1]));
-            const double logf = std::log1p(-static_cast<double>(pam)) +
-                                d * log_total;
-            row[d - 1] = logf;
-            offset = std::max(offset, logf);
+            const double f = (1.0 - static_cast<double>(pam)) * pow_total;
+            row[d - 1] = f;
+            f_max = std::max(f_max, f);
         }
-        ecoi_f_offset_[l] = offset;
-        ecoi_loglik_mono_ += num_alleles == 1
-                                 ? row[0]
-                                 : -std::numeric_limits<double>::infinity();
-        for (int d = num_alleles; d <= max_coi; ++d)
+        constexpr double min_linear_max = 1e-250;
+        if (f_max >= min_linear_max)
         {
-            row[d - 1] = std::exp(row[d - 1] - offset);
+            const double offset = std::log(f_max);
+            ecoi_f_offset_[l] = offset;
+            ecoi_loglik_mono_ += num_alleles == 1
+                                     ? std::log(row[0])
+                                     : -std::numeric_limits<double>::infinity();
+            const double scale = 1.0 / f_max;
+            for (int d = num_alleles; d <= max_coi; ++d)
+            {
+                row[d - 1] *= scale;
+            }
         }
+        else
+        {
+            const double log_total = std::log(static_cast<double>(total));
+            double offset = -std::numeric_limits<double>::infinity();
+            for (int d = num_alleles; d <= max_coi; ++d)
+            {
+                const float pam =
+                    std::min(max_pam, std::max(0.f, pamVec_[d - 1]));
+                const double logf =
+                    std::log1p(-static_cast<double>(pam)) + d * log_total;
+                row[d - 1] = logf;
+                offset = std::max(offset, logf);
+            }
+            ecoi_f_offset_[l] = offset;
+            ecoi_loglik_mono_ += num_alleles == 1
+                                     ? row[0]
+                                     : -std::numeric_limits<double>::infinity();
+            for (int d = num_alleles; d <= max_coi; ++d)
+            {
+                row[d - 1] = std::exp(row[d - 1] - offset);
+            }
+        }
+        ecoi_f_offset_sum_ += ecoi_f_offset_[l];
     }
     return min_m;
 }
@@ -670,8 +709,9 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
     const int max_coi = params.max_coi;
     const std::size_t num_loci = genotyping_data.num_loci;
     out.log_rest.assign(max_coi, -std::numeric_limits<double>::infinity());
-    out.loglik.resize(max_coi);
+    out.lik.resize(max_coi);
     out.r.assign(max_coi, 0.0f);
+    out.offset = ecoi_f_offset_;
     ecoi_w_.resize(max_coi + 1);
 
     // m must reach e for r to be non-negative.
@@ -700,14 +740,18 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
             ecoi_w_[d] = std::exp(log_w);
         }
 
-        auto &loglik = out.loglik[mm - 1];
-        loglik.assign(num_loci, 0.0f);
-        double total = 0.0;
+        // Per-locus sums, and their log-product kept as a mantissa in
+        // [0.5, 1) and a binary exponent so that one log serves all loci.
+        auto &lik = out.lik[mm - 1];
+        lik.resize(num_loci);
+        double mantissa = 1.0;
+        long exponent = 0;
         for (std::size_t l = 0; l < num_loci; ++l)
         {
             const auto &row = ecoi_f_[l];
             if (row.empty())
             {
+                lik[l] = 1.0;
                 continue;
             }
             double sum = 0.0;
@@ -715,10 +759,13 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
             {
                 sum += ecoi_w_[d] * row[d - 1];
             }
-            const double ll = ecoi_f_offset_[l] + std::log(sum);
-            loglik[l] = static_cast<float>(ll);
-            total += ll;
+            lik[l] = sum;
+            int ex = 0;
+            mantissa = std::frexp(mantissa * sum, &ex);
+            exponent += ex;
         }
+        const double total = ecoi_f_offset_sum_ + std::log(mantissa) +
+                             exponent * std::log(2.0);
 
         const float r_float = static_cast<float>(rr);
         out.r[mm - 1] = r_float;
@@ -2364,26 +2411,63 @@ float Chain::calc_transmission_process(
     // Only go up to coi - total_alleles because there must be at least
     // total_alleles unrelated strains at this locus
     probAnyMissing_.vectorized(prVec_, 1, coi, pamVec_);
-    // Binomial log terms shared by every count of related strains.
-    const float log_rel = std::log(relatedness);
-    const float log_unrel = std::log(1 - relatedness);
-    // Fixed-capacity scratch (sized once to max_coi + 1); only the first
-    // coi - total_alleles + 1 entries are used.
+
+    // Sum over the number i of related strains, in linear space in double:
+    // Binom(i | coi - 1, r) * (1 - pam(coi - i)) * total^(coi - i), then one
+    // log. The binomial weights come from a coefficient table and power
+    // tables so that a rate at 0 or 1 gives exact zeros rather than
+    // infinities. This is the quantity the log-space form computes, without
+    // a log and an exp per term.
+    const double rel = relatedness;
+    const double unrel = 1.0 - rel;
+    const double total = constrained_set_total_prob;
+    const int n_rel = coi - 1;
+    pow_rel_[0] = 1.0;
+    pow_unrel_[0] = 1.0;
+    pow_total_[0] = 1.0;
+    for (int i = 1; i <= coi; ++i)
+    {
+        pow_rel_[i] = pow_rel_[i - 1] * rel;
+        pow_unrel_[i] = pow_unrel_[i - 1] * unrel;
+        pow_total_[i] = pow_total_[i - 1] * total;
+    }
+    const auto &choose = choose_[n_rel];
+    double sum = 0.0;
     for (size_t i = 0; i <= coi - total_alleles; ++i)
     {
-        // Calculate the probability of `i` related strains being present, where
-        // there are at most coi - total_alleles related strains
+        const double weight = choose[i] * pow_rel_[i] * pow_unrel_[n_rel - i];
+        const double covered = 1.0 - clamp_pam(pamVec_[coi - i - 1]);
+        sum += weight * covered * pow_total_[coi - i];
+    }
+    // Far enough from the double floor that every term kept its precision.
+    constexpr double min_linear_sum = 1e-250;
+    if (sum >= min_linear_sum)
+    {
+        return static_cast<float>(std::log(sum));
+    }
+    return transmission_log_space(coi, relatedness,
+                                  log_constrained_set_total_prob);
+}
 
-        // prob of i related strains
-        const float pr = sampler.dbinom_from_logs(i, coi - 1, log_rel, log_unrel);
-
+float Chain::transmission_log_space(int coi, float relatedness,
+                                    float log_constrained_set_total_prob)
+{
+    const size_t total_alleles = prVec_.size();
+    auto clamp_pam = [](float x) {
+        constexpr float max_pam = 1.f - std::numeric_limits<float>::epsilon();
+        return std::min(max_pam, std::max(0.f, x));
+    };
+    const float log_rel = std::log(relatedness);
+    const float log_unrel = std::log(1 - relatedness);
+    for (size_t i = 0; i <= coi - total_alleles; ++i)
+    {
+        const float pr =
+            sampler.dbinom_from_logs(i, coi - 1, log_rel, log_unrel);
         const float pam = clamp_pam(pamVec_[coi - i - 1]);
-        const float i_res = std::log1p(-pam) +
-                            log_constrained_set_total_prob * (coi - i);
-
+        const float i_res =
+            std::log1p(-pam) + log_constrained_set_total_prob * (coi - i);
         tx_terms_[i] = pr + i_res;
     }
-
     return UtilFunctions::logSumExp(
         tx_terms_.begin(), tx_terms_.begin() + (coi - total_alleles + 1));
 }
@@ -3117,6 +3201,18 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
 
 {
     tx_terms_.assign(params.max_coi + 1, 0.0f);
+    pow_rel_.assign(params.max_coi + 1, 0.0);
+    pow_unrel_.assign(params.max_coi + 1, 0.0);
+    pow_total_.assign(params.max_coi + 1, 0.0);
+    choose_.assign(params.max_coi + 1, std::vector<double>(params.max_coi + 1, 0.0));
+    for (int n = 0; n <= params.max_coi; ++n)
+    {
+        choose_[n][0] = 1.0;
+        for (int i = 1; i <= n; ++i)
+        {
+            choose_[n][i] = choose_[n - 1][i - 1] + (i <= n - 1 ? choose_[n - 1][i] : 0.0);
+        }
+    }
     mean_coi_accept.assign(num_coi_groups(), 0);
     mean_coi_var.assign(num_coi_groups(), 1.0f);
     mean_coi.resize(num_coi_groups());

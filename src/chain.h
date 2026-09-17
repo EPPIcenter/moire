@@ -43,6 +43,16 @@ class Chain
     std::vector<float> prVec_{};
     std::vector<float> pamVec_{};
     std::vector<float> tx_terms_{};
+    // Binomial coefficients C(n, i) for n <= max_coi, and power tables, for
+    // the relatedness sum evaluated in linear space.
+    std::vector<std::vector<double>> choose_{};
+    std::vector<double> pow_rel_{};
+    std::vector<double> pow_unrel_{};
+    std::vector<double> pow_total_{};
+    /// The relatedness sum of calc_transmission_process in log space (its
+    /// original form); used when the linear-space sum underflows.
+    float transmission_log_space(int coi, float relatedness,
+                                 float log_constrained_set_total_prob);
 
     // update_eff_coi: log Gamma(k) for k = 0..max_coi + 1, and scratch.
     std::vector<double> lgamma_table_{};
@@ -57,17 +67,23 @@ class Chain
     // above one).
     int ecoi_max_latent_{1};
     double ecoi_loglik_mono_{0.0};
+    // Sum of the offsets over the sample's observed loci.
+    double ecoi_f_offset_sum_{0.0};
     std::vector<double> ecoi_w_{};
     // The terms of a sample's sum over m at one value of e, indexed [m - 1]:
     // everything but the COI prior (tempered likelihood over loci, Beta prior
     // of r(e, m), Jacobian), -inf where m is not admissible; r(e, m); and the
-    // log transmission likelihood per locus, [m - 1][locus].
+    // transmission likelihood per locus relative to the locus offset,
+    // [m - 1][locus], with the offsets (log lik + offset is the log
+    // likelihood). The offsets are copied in because the terms outlive the
+    // scratch: update_mean_coi commits from them after every sample's turn.
     struct EffCoiTerms
     {
         int first_m{0};
         std::vector<double> log_rest{};
         std::vector<float> r{};
-        std::vector<std::vector<float>> loglik{};
+        std::vector<std::vector<double>> lik{};
+        std::vector<double> offset{};
     };
     // ecoi_state_[i] describes sample i at its current e after
     // update_eff_coi (unused while m_i = 1); update_mean_coi reads it, so
