@@ -130,6 +130,12 @@
 
 ## Other Changes
 
+* The bundled `mcmc_results` dataset used by the MCMC demonstration vignette
+  is regenerated with this version's sampler from the unchanged
+  `simulated_data` and settings (`data-raw/mcmc_results.R`). Estimates and
+  coverage match the previous dataset; the cold chain mixes better (ESS of
+  the log-likelihood 90 to 290, of the mean COI 64 to 199 over 1000 draws)
+  and the run took 2.2 rather than 8 minutes.
 * The per-sample COI and relatedness updates are replaced by one move on the
   effective COI \(e = 1 + (m - 1)(1 - r)\), which the data identify. It
   proposes \(e\) by a logit random walk, accepts against the posterior with
