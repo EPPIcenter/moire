@@ -15,13 +15,18 @@
   at 200 samples and 100 eight-allele loci, with `summarize_co_transmission()`.
   Simulate under it with `simulate_data(co_transmission_fraction = )`.
 
-  Two things to know before using it. `coi` reports \(J\), the number of
+  Three things to know before using it. `coi` reports \(J\), the number of
   inoculations, **not the number of strains**, which is \(J + B\);
-  `relatedness` is derived rather than sampled. And it needs multiallelic
+  `relatedness` is derived rather than sampled. It needs multiallelic
   markers — on biallelic data \(\omega\) and the strain count are biased
   rather than merely imprecise, because \(B \le J\) ties the inoculation
   count to the effective COI where the default model can trade \(m\)
-  against \(r\) freely. A sweep costs about 1.6x the default.
+  against \(r\) freely. And population structure has to be modelled where
+  it exists, since drift produces allele sharing too and a single table
+  has nowhere but \(\omega\) to put it: at \(F_{ST} = 0.15\) a
+  one-population fit reads \(\omega = 0.4\) as 0.57, which
+  `num_populations = 2` brings back to 0.46. A sweep costs about 1.6x the
+  default.
 * Population structure. `run_mcmc(num_populations = K)` fits `K` latent
   populations, each with its own allele-frequency table. Every sample carries a
   population label that is resampled by Gibbs each sweep; the mixing weights

@@ -367,10 +367,14 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
 #'  `post_co_transmitting_mean` as an expected count, never as a call on
 #'  whether a given infection was co-transmitted.
 #'
-#'  Needs multiallelic markers. On biallelic data both this and the COI are
-#'  biased, because \eqn{B \le J} ties the strain count to the inoculation
-#'  count and the data cannot pin either; see the co-transmission section of
-#'  the design doc.
+#'  Two preconditions. Multiallelic markers: on biallelic data both this and
+#'  the COI are biased, because \eqn{B \le J} ties the strain count to the
+#'  inoculation count and the data cannot pin either. And population
+#'  structure must be modelled where it exists, since drift and within-host
+#'  co-transmission both make alleles co-occur and a single table has
+#'  nowhere but \eqn{\omega} to put the sharing: at \eqn{F_{ST} = 0.15} a
+#'  one-population fit reads \eqn{\omega = 0.4} as 0.57, which
+#'  `num_populations = 2` brings back to 0.46.
 #'
 #' @export
 #'
