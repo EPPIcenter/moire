@@ -257,7 +257,11 @@ void probAnyMissingFunctor::prepare_bases(const std::vector<float> &eventProbs)
 {
     const int k = static_cast<int>(eventProbs.size());
     const unsigned n = 1u << k;
-    ie_base_.resize(n);
+    // Never shrink: regrowing would zero-fill on every change of k.
+    if (ie_base_.size() < n)
+    {
+        ie_base_.resize(n);
+    }
     ie_base_[0] = 1.0f;
     for (unsigned mask = 1; mask < n; ++mask)
     {

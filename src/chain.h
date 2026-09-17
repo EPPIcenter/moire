@@ -8,6 +8,7 @@
 #include "genotyping_data.h"
 #include "observation_model.h"
 #include "parameters.h"
+#include "mcmc_utils.h"
 #include "prob_any_missing.h"
 #include "sampler.h"
 
@@ -42,6 +43,11 @@ class Chain
     // the per-locus hot path.
     std::vector<float> prVec_{};
     std::vector<float> pamVec_{};
+    // Scratch for the allele-frequency proposals.
+    std::vector<float> p_logit_{};
+    std::vector<float> p_prop_{};
+    std::vector<float> p_prev_{};
+    UtilFunctions::LogitSumScratch logit_sum_scratch_{};
     std::vector<float> tx_terms_{};
     // Binomial coefficients C(n, i) for n <= max_coi, and power tables, for
     // the relatedness sum evaluated in linear space.

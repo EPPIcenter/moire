@@ -833,7 +833,8 @@ void Chain::update_p_for_population(int pop, int iteration)
             const int idx = sampler.sample_random_int(0, k - 1);
             ++p_attempt_pop[j][idx];
 
-            auto logitPropP = UtilFunctions::logitVec(p_pop[j]);
+            auto &logitPropP = p_logit_;
+            UtilFunctions::logitVec(p_pop[j], logitPropP);
 
             const float logitCurr = logitPropP[idx];
             const float logitProp =
@@ -845,8 +846,9 @@ void Chain::update_p_for_population(int pop, int iteration)
             logitPropP.erase(logitPropP.begin() + idx);
 
             const float ls =
-                propLogPQ.second - UtilFunctions::logitSum(logitPropP);
-            logitPropP = UtilFunctions::logitScale(logitPropP, ls);
+                propLogPQ.second -
+                UtilFunctions::logitSum(logitPropP, logit_sum_scratch_);
+            UtilFunctions::logitScaleInPlace(logitPropP, ls);
             logitPropP.insert(logitPropP.begin() + idx, logitProp);
 
             // Jacobian of the logit random walk on p[idx] with the other
@@ -859,7 +861,8 @@ void Chain::update_p_for_population(int pop, int iteration)
                 (propLogPQ.first - currLogPQ.first) +
                 (k - 1) * (propLogPQ.second - currLogPQ.second);
 
-            const auto prop_p = UtilFunctions::expitVec(logitPropP);
+            auto &prop_p = p_prop_;
+            UtilFunctions::expitVec(logitPropP, prop_p);
             // check to make sure the proposed simplex is within a bounded range
             bool sub_threshold_flag = false;
             for (const auto el : prop_p)
@@ -878,7 +881,8 @@ void Chain::update_p_for_population(int pop, int iteration)
                 break;
             }
 
-            const auto prev_p = p_pop[j];
+            auto &prev_p = p_prev_;
+            prev_p = p_pop[j];
             p_pop[j] = prop_p;
 
             for (const int ii : members)

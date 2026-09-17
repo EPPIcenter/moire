@@ -216,6 +216,77 @@ inline std::pair<float, float> log_pq(const T x)
     return std::pair<float, float>(logp, logq);
 }
 
+/// logitVec into `out`.
+template <class T>
+inline void logitVec(const std::vector<T> &x, std::vector<float> &out)
+{
+    out.resize(x.size());
+    for (std::size_t i = 0; i < x.size(); ++i)
+    {
+        out[i] = UtilFunctions::logit<T>(x[i]);
+    }
+}
+
+/// Scratch for logitSum() so the hot path does not allocate.
+struct LogitSumScratch
+{
+    std::vector<float> sorted{};
+    std::vector<float> logp{};
+    std::vector<float> logq{};
+};
+
+/// logitSum() computing into scratch; the same arithmetic as the allocating
+/// form.
+inline float logitSum(const std::vector<float> &x, LogitSumScratch &scratch)
+{
+    auto &x_sorted = scratch.sorted;
+    x_sorted = x;
+    std::sort(x_sorted.rbegin(), x_sorted.rend());
+    auto &logp = scratch.logp;
+    auto &logq = scratch.logq;
+    logp.resize(x_sorted.size());
+    logq.resize(x_sorted.size());
+    for (std::size_t i = 0; i < x_sorted.size(); ++i)
+    {
+        const float el = x_sorted[i];
+        float ex = std::exp(el);
+        if (el < 0)
+        {
+            logq[i] = -std::log1p(ex);
+            logp[i] = logq[i] + el;
+        }
+        else
+        {
+            logp[i] = -std::log1p(1 / ex);
+            logq[i] = logp[i] - el;
+        }
+    }
+
+    float out;
+    float cumsum = 0;
+
+    if (x_sorted[0] < 0)
+    {
+        float lp1 = logp[0];
+        for (std::size_t i = 1; i < logp.size(); ++i)
+        {
+            cumsum += std::exp(logp[i] - lp1);
+        }
+        out = lp1 + std::log1p(cumsum);
+    }
+    else
+    {
+        float lq1 = logq[0];
+        for (std::size_t i = 1; i < logp.size(); ++i)
+        {
+            cumsum += std::exp(logp[i]);
+        }
+        out = std::log1p(-std::exp(lq1) + cumsum);
+    }
+
+    return out;
+}
+
 inline float logitSum(const std::vector<float> &x)
 {
     auto x_sorted = x;
@@ -296,6 +367,39 @@ inline std::vector<float> logitScale(std::vector<float> &x, float scale)
     return out;
 }
 
+/// logitScale() in place; the same arithmetic as the allocating form.
+inline void logitScaleInPlace(std::vector<float> &x, float scale)
+{
+    for (std::size_t ii = 0; ii < x.size(); ++ii)
+    {
+        const bool ok = (scale < std::log(2)) and
+                        (std::abs(scale) < std::abs(x[ii] + scale));
+        const float u = -scale - (!ok) * x[ii];
+        const float v = -scale - ok * x[ii];
+        const float ev = std::exp(v);
+        const float eumo = std::expm1(u);
+
+        float l2;
+        if (std::isinf(eumo))
+        {
+            l2 = std::max(u, v) + std::log1p(std::exp(-std::abs(u - v)));
+        }
+        else
+        {
+            l2 = std::log(eumo + ev);
+        }
+
+        if (v > std::log(2 * std::abs(eumo)))
+        {
+            x[ii] = -(v + std::log1p(eumo / ev));
+        }
+        else
+        {
+            x[ii] = -l2;
+        }
+    }
+}
+
 template <class T>
 inline float expit(const T x)
 {
@@ -310,6 +414,17 @@ inline std::vector<T> expitVec(std::vector<T> x)
     std::transform(x.begin(), x.end(), std::back_inserter(out),
                    UtilFunctions::expit<T>);
     return out;
+}
+
+/// expitVec into `out`.
+template <class T>
+inline void expitVec(const std::vector<T> &x, std::vector<float> &out)
+{
+    out.resize(x.size());
+    for (std::size_t i = 0; i < x.size(); ++i)
+    {
+        out[i] = UtilFunctions::expit<T>(x[i]);
+    }
 }
 
 template <typename Engine>
