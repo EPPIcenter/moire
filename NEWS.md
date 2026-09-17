@@ -176,6 +176,24 @@
   unchanged. With the running totals above, full Namibia at 12 populations
   goes from 1.39 to 0.41 s/sweep and the 400-sample subset from
   0.070/0.091/0.113 to 0.039/0.050/0.055 s/sweep at 1/6/12 populations.
+* The per-locus arithmetic itself is cheaper. The observation likelihood's
+  four log terms, which depend only on a sample's error rates and a locus's
+  allele count, are cached per sample and locus and refreshed when an error
+  rate changes; its confusion counts come from the latent alleles rather
+  than a pass over the locus. Inclusion-exclusion enumerates subsets as
+  bitmasks in the order the combination generator used, with each subset's
+  term built by the same subtractions, so its values are unchanged. The
+  relatedness sum of the transmission process and the per-locus factors of
+  the effective-COI move are evaluated in linear space in double precision
+  with one log per call instead of a log or exp per term (values agree with
+  the log-space form to single-precision rounding; the log-space form
+  remains as a fallback near the double floor). The allele-frequency
+  proposal no longer allocates. The latent-genotype proposal draws only the
+  prefix it keeps of each allele segment (a partial Fisher-Yates), which
+  changes the random stream but not the distribution. On the 400-sample
+  subset a sweep takes 0.020/0.022/0.026 s instead of 0.039/0.050/0.055 s
+  at 1/6/12 populations, all with `label_gibbs_interval = 1`; posterior
+  summaries on simulated data agree with the previous development version.
 
 ## Breaking Changes
 
