@@ -87,11 +87,24 @@ simulate_sample_coi <- function(num_samples, mean_coi) {
 #'   locus_allele_dist = c(0.5, 0.3, 0.2),
 #'   internal_relatedness = c(0, 0, 0.5)
 #' )
-simulate_sample_genotype <- function(sample_cois, locus_allele_dist, internal_relatedness) {
-  purrr::map2(sample_cois, internal_relatedness, function(coi, r) {
-    related_strains <- rbinom(1, coi - 1, r)
-    genotypes <- rmultinom(1, coi - related_strains, locus_allele_dist)
-    t(genotypes)
+simulate_sample_genotype <- function(sample_cois, locus_allele_dist,
+                                     internal_relatedness,
+                                     co_transmitting = NULL,
+                                     duplication = NULL) {
+  # A locus sees d lineages, drawn from the sample's lineage law, and those
+  # d draws are what the multinomial spreads over alleles. Relatedness gives
+  # d = 1 + Binom(m - 1, 1 - r); co-transmission gives d = J + Binom(B, psi),
+  # with `sample_cois` holding J. One line apart, as the models are.
+  if (is.null(co_transmitting)) {
+    return(purrr::map2(sample_cois, internal_relatedness, function(coi, r) {
+      related_strains <- rbinom(1, coi - 1, r)
+      genotypes <- rmultinom(1, coi - related_strains, locus_allele_dist)
+      t(genotypes)
+    }))
+  }
+  purrr::map2(sample_cois, co_transmitting, function(j, b) {
+    lineages <- j + rbinom(1, b, duplication)
+    t(rmultinom(1, lineages, locus_allele_dist))
   })
 }
 
@@ -194,6 +207,19 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  the random relatedness draws for each sample
 #' @param internal_relatedness List of internal relatedness values to be used
 #'  instead of simulating
+#' @param co_transmission_fraction Simulate under the co-transmission model
+#'  rather than under relatedness: `sample_cois` is then the number of
+#'  inoculations \eqn{J}, and \eqn{B \sim \mathrm{Binom}(J,
+#'  \omega)} of them carried co-transmitted siblings at this fraction
+#'  \eqn{\omega}. `sample_relatedness` is returned as the relatedness those
+#'  draws imply, so it stays comparable. `NULL` (default) simulates under
+#'  relatedness.
+#' @param co_transmission_duplication Probability \eqn{\psi} that a
+#'  co-transmitting inoculation shows a second lineage at a locus. Only used
+#'  when simulating co-transmission; the default 1/3 is what meiotic
+#'  siblings imply.
+#' @param co_transmitting Per-sample \eqn{B} to use instead of drawing it
+#'  from `co_transmission_fraction`.
 #' @param missingness probability of data being missing
 #' @return List structured for [run_mcmc()], with elements `data`,
 #'  `sample_ids`, `loci`, and `is_missing`, along with the simulated truth
@@ -220,6 +246,9 @@ simulate_data <- function(mean_coi = NULL,
                           internal_relatedness_alpha = 0,
                           internal_relatedness_beta = 1,
                           internal_relatedness = NULL,
+                          co_transmission_fraction = NULL,
+                          co_transmission_duplication = 1 / 3,
+                          co_transmitting = NULL,
                           missingness = 0) {
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
@@ -241,8 +270,25 @@ simulate_data <- function(mean_coi = NULL,
     internal_relatedness <- rbeta(num_samples, internal_relatedness_alpha, internal_relatedness_beta)
   }
 
+  # Under co-transmission `sample_cois` is J, the number of inoculations,
+  # and B of them carried siblings. Relatedness is then a consequence
+  # rather than a parameter: report the r a COI of J + B would need to
+  # reach the same effective COI, which is what the fitted model reports.
+  if (!is.null(co_transmission_fraction) || !is.null(co_transmitting)) {
+    if (is.null(co_transmitting)) {
+      co_transmitting <- rbinom(num_samples, sample_cois,
+                                co_transmission_fraction)
+    }
+    strains <- sample_cois + co_transmitting
+    effective <- sample_cois + co_transmitting * co_transmission_duplication
+    internal_relatedness <- ifelse(
+      strains > 1, 1 - (effective - 1) / (strains - 1), 0
+    )
+  }
+
   true_sample_genotypes <- lapply(allele_freqs, function(dist) {
-    simulate_sample_genotype(sample_cois, dist, internal_relatedness)
+    simulate_sample_genotype(sample_cois, dist, internal_relatedness,
+                             co_transmitting, co_transmission_duplication)
   })
 
   observed_sample_genotypes <- lapply(
@@ -265,6 +311,7 @@ simulate_data <- function(mean_coi = NULL,
     allele_freqs = allele_freqs,
     sample_cois = sample_cois,
     sample_relatedness = internal_relatedness,
+    sample_co_transmitting = co_transmitting,
     true_genotypes = true_sample_genotypes,
     input = as.list(environment())
   )

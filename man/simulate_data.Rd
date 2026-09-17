@@ -15,6 +15,9 @@ simulate_data(
   internal_relatedness_alpha = 0,
   internal_relatedness_beta = 1,
   internal_relatedness = NULL,
+  co_transmission_fraction = NULL,
+  co_transmission_duplication = 1/3,
+  co_transmitting = NULL,
   missingness = 0
 )
 }
@@ -43,6 +46,22 @@ the random relatedness draws for each sample}
 
 \item{internal_relatedness}{List of internal relatedness values to be used
 instead of simulating}
+
+\item{co_transmission_fraction}{Simulate under the co-transmission model
+rather than under relatedness: \code{sample_cois} is then the number of
+inoculations \eqn{J}, and \eqn{B \sim \mathrm{Binom}(J,
+ \omega)} of them carried co-transmitted siblings at this fraction
+\eqn{\omega}. \code{sample_relatedness} is returned as the relatedness those
+draws imply, so it stays comparable. \code{NULL} (default) simulates under
+relatedness.}
+
+\item{co_transmission_duplication}{Probability \eqn{\psi} that a
+co-transmitting inoculation shows a second lineage at a locus. Only used
+when simulating co-transmission; the default 1/3 is what meiotic
+siblings imply.}
+
+\item{co_transmitting}{Per-sample \eqn{B} to use instead of drawing it
+from \code{co_transmission_fraction}.}
 
 \item{missingness}{probability of data being missing}
 }

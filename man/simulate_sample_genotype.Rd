@@ -4,7 +4,13 @@
 \alias{simulate_sample_genotype}
 \title{Simulate sample genotype}
 \usage{
-simulate_sample_genotype(sample_cois, locus_allele_dist, internal_relatedness)
+simulate_sample_genotype(
+  sample_cois,
+  locus_allele_dist,
+  internal_relatedness,
+  co_transmitting = NULL,
+  duplication = NULL
+)
 }
 \arguments{
 \item{sample_cois}{Numeric vector indicating the multiplicity of infection

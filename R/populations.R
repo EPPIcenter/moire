@@ -353,6 +353,78 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
   }, merge_chains)
 }
 
+#' Summarize co-transmission
+#'
+#' @details The co-transmission fraction \eqn{\omega_k}: the probability
+#'  that an inoculation carried co-transmitted siblings rather than a single
+#'  strain, per population. This is the reportable output of
+#'  `run_mcmc(co_transmission = TRUE)`; with one population it is one row.
+#'  The shared duplication probability \eqn{\psi} is carried alongside,
+#'  since the two trade off in the mean lineage count and the pair should be
+#'  read together.
+#'
+#'  Per-sample evidence is much weaker than the population fraction: report
+#'  `post_co_transmitting_mean` as an expected count, never as a call on
+#'  whether a given infection was co-transmitted.
+#'
+#'  Needs multiallelic markers. On biallelic data both this and the COI are
+#'  biased, because \eqn{B \le J} ties the strain count to the inoculation
+#'  count and the data cannot pin either; see the co-transmission section of
+#'  the design doc.
+#'
+#' @export
+#'
+#' @inheritParams summarize_population_weights
+#'
+#' @return Data frame with one row per population (per chain if
+#'  `merge_chains` is `FALSE`): `population`, posterior quantiles and mean
+#'  of the co-transmission fraction, of the shared duplication probability,
+#'  and `n_steps_occupied`.
+#'
+#' @examples
+#' \dontrun{
+#' res <- run_mcmc(sim, co_transmission = TRUE,
+#'                 burnin = 500, samples_per_chain = 500)
+#' summarize_co_transmission(res)
+#' }
+summarize_co_transmission <- function(mcmc_results, lower_quantile = .025,
+                                      upper_quantile = .975,
+                                      merge_chains = TRUE) {
+  if (is.null(mcmc_results$chains[[1]]$co_transmission_fraction)) {
+    stop("these results were not fit with `co_transmission = TRUE`")
+  }
+  num_populations <- population_count(mcmc_results)
+  if (num_populations > 1) {
+    mcmc_results <- ensure_relabeled(mcmc_results)
+  }
+  per_chain(mcmc_results, function(chains) {
+    omega <- do.call(rbind, lapply(chains, function(chain) {
+      do.call(cbind, chain$co_transmission_fraction)
+    }))
+    draws <- lapply(seq_len(num_populations), function(k) omega[, k])
+    if (num_populations > 1) {
+      labels <- do.call(rbind, lapply(chains, label_matrix))
+      draws <- lapply(seq_len(num_populations), function(k) {
+        d <- omega[, k]
+        d[rowSums(labels == k) == 0] <- NA
+        d
+      })
+    }
+    psi <- unlist(lapply(chains, `[[`, "co_transmission_duplication"))
+    out <- cbind(
+      data.frame(population = seq_len(num_populations)),
+      summarize_draws(draws, "co_transmission_fraction",
+                      lower_quantile, upper_quantile),
+      summarize_draws(list(psi), "duplication",
+                      lower_quantile, upper_quantile)[
+        rep(1, num_populations), , drop = FALSE],
+      n_steps_occupied = sapply(draws, function(d) sum(!is.na(d)))
+    )
+    rownames(out) <- NULL
+    out
+  }, merge_chains)
+}
+
 #' Summarize complexity of infection by population
 #'
 #' @details At each recorded step, the mean COI of the samples currently in

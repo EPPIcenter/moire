@@ -2,6 +2,26 @@
 
 ## New Features
 
+* A co-transmission model, `run_mcmc(co_transmission = TRUE)`. Within-host
+  relatedness is modelled through the mechanism that produces it rather
+  than as a per-sample rate: a host takes \(J\) inoculations, \(B\) of them
+  carrying co-transmitted siblings, and each of those shows a second
+  lineage at a locus with probability \(\psi\). This generalises the
+  default model, which is the case \(J = 1\) with \(m = B + 1\) and
+  \(r = 1 - \psi\); \(B = 0\) is the model without relatedness. The point
+  of it is `co_transmission_fraction` (\(\omega_k\)), the share of
+  inoculations that co-transmitted, per population, which is the axis the
+  mechanism varies along and is now reportable: posterior sd 0.018–0.027
+  at 200 samples and 100 eight-allele loci, with `summarize_co_transmission()`.
+  Simulate under it with `simulate_data(co_transmission_fraction = )`.
+
+  Two things to know before using it. `coi` reports \(J\), the number of
+  inoculations, **not the number of strains**, which is \(J + B\);
+  `relatedness` is derived rather than sampled. And it needs multiallelic
+  markers — on biallelic data \(\omega\) and the strain count are biased
+  rather than merely imprecise, because \(B \le J\) ties the inoculation
+  count to the effective COI where the default model can trade \(m\)
+  against \(r\) freely. A sweep costs about 1.6x the default.
 * Population structure. `run_mcmc(num_populations = K)` fits `K` latent
   populations, each with its own allele-frequency table. Every sample carries a
   population label that is resampled by Gibbs each sweep; the mixing weights
