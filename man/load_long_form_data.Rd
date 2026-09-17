@@ -4,21 +4,37 @@
 \alias{load_long_form_data}
 \title{Load long form data}
 \usage{
-load_long_form_data(df, warn_uninformative = TRUE)
+load_long_form_data(
+  df,
+  warn_uninformative = TRUE,
+  reads_col = NULL,
+  min_depth = 0
+)
 }
 \arguments{
-\item{df}{data frame with 3 columns: \code{sample_id}, \code{locus}, \code{allele}.
+\item{df}{data frame with 3 columns: \code{sample_id}, \code{locus}, \code{allele}, and
+optionally a column of read counts (see \code{reads_col}).
 Each row is a single observation of an allele at a particular
 locus for a given sample.}
 
 \item{warn_uninformative}{boolean whether or not to print message when
 removing uninformative loci}
+
+\item{reads_col}{name of the column holding per-allele read counts, or
+\code{NULL} to use a column named \code{reads} (ignoring case) if one is present.
+Use \code{NA} to ignore read counts entirely.}
+
+\item{min_depth}{minimum total reads for a sample and locus to count as
+observed. Below it the observation is marked missing and its alleles
+cleared. Ignored without read counts.}
 }
 \value{
 List structured for \code{\link[=run_mcmc]{run_mcmc()}} with elements \code{sample_ids},
 \code{data} (list of per-locus lists of binary allele vectors), \code{loci},
 \code{is_missing} (loci by samples logical matrix), and \code{uninformative_loci}
-(loci removed for having a single allele).
+(loci removed for having a single allele). With read counts it also
+carries \code{read_counts} (shaped like \code{data}), \code{depth} (loci by samples),
+and \code{detection_floor}.
 }
 \description{
 Load long form data
@@ -28,6 +44,27 @@ Long form data is a data frame with
 3 columns: \code{sample_id}, \code{locus}, \code{allele}. Returned data contains
 vectors \code{sample_ids} and \code{loci} that are ordered as the results
 will be ordered from running the MCMC algorithm.
+
+Sequencing data that carries per-allele read counts can supply a fourth
+column, named through \code{reads_col} or called \code{reads} (matched ignoring
+case). The counts are returned as \code{read_counts}, shaped exactly like
+\code{data}, alongside a \code{depth} matrix of per sample and locus totals. The
+presence/absence \code{data} is built either way, so count data can be fitted
+with the current observation model; the counts are carried for models
+that read them.
+
+Depth is what makes an observation informative, so with counts present
+\code{min_depth} marks a sample and locus missing when its total falls below
+the threshold, rather than letting a two-read call stand beside a
+two-thousand-read one. Reads at an allele already excluded from the
+locus's allele set do not contribute to depth.
+
+Read-count data have usually been through an upstream filter that
+dropped alleles below some read count or within-locus fraction, and a
+model that reads the counts has to condition on that floor or it will
+take the absence of minor alleles as evidence of low COI. What the
+filter left is reported as \code{detection_floor} for that purpose; it is a
+description of the input, not a threshold this function applies.
 }
 \examples{
 df <- data.frame(
@@ -38,6 +75,12 @@ df <- data.frame(
 dat <- load_long_form_data(df)
 dat$loci
 dat$data[["L1"]]
+
+# With read counts
+df$reads <- c(900, 100, 1000, 50, 800)
+dat <- load_long_form_data(df, min_depth = 100)
+dat$read_counts[["L1"]]
+dat$depth
 
 # A subset of the bundled Namibia data
 ids <- unique(namibia_data$sample_id)[1:20]

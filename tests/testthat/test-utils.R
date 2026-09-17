@@ -15,6 +15,73 @@ test_that("loading long form data works", {
   expect_equal(sum(res$is_missing), 1)
 })
 
+test_that("read counts are carried alongside presence/absence", {
+  data <- data.frame(
+    sample_id = c("S1", "S1", "S1", "S2", "S3", "S3"),
+    locus = c("A", "A", "B", "A", "A", "B"),
+    allele = c("1", "2", "1", "1", "2", "2"),
+    Reads = c(900, 100, 1000, 50, 5, 900)
+  ) |> dplyr::slice_sample(prop = 1)
+
+  res <- moire::load_long_form_data(data)
+
+  # Column found by name, ignoring case
+  expect_equal(res$read_counts[[1]][[1]], c(900, 100))
+  expect_equal(res$read_counts[[1]][[2]], c(50, 0))
+  expect_equal(res$read_counts[[1]][[3]], c(0, 5))
+  # A genuinely missing sample-locus carries zeros of the full allele length
+  expect_true(res$is_missing[2, 2])
+  expect_equal(res$read_counts[[2]][[2]], c(0, 0))
+  expect_equal(res$depth, matrix(c(1000, 1000, 50, 0, 5, 900), nrow = 2))
+  # counts > 0 is exactly the barcode
+  for (l in seq_along(res$data)) {
+    for (i in seq_along(res$data[[l]])) {
+      expect_equal(
+        as.integer(res$read_counts[[l]][[i]] > 0),
+        as.integer(res$data[[l]][[i]]), ignore_attr = TRUE
+      )
+    }
+  }
+  expect_equal(res$detection_floor$min_reads, 5)
+  expect_equal(res$detection_floor$min_fraction, 100 / 1000)
+
+  # Counts do not disturb the presence/absence result
+  plain <- moire::load_long_form_data(data[, -4])
+  expect_identical(res$data, plain$data)
+  expect_identical(res$is_missing, plain$is_missing)
+  expect_null(plain$read_counts)
+  expect_null(moire::load_long_form_data(data, reads_col = NA)$read_counts)
+})
+
+test_that("min_depth marks shallow observations missing", {
+  data <- data.frame(
+    sample_id = c("S1", "S1", "S1", "S2", "S3", "S3"),
+    locus = c("A", "A", "B", "A", "A", "B"),
+    allele = c("1", "2", "1", "1", "2", "2"),
+    reads = c(900, 100, 1000, 50, 5, 900)
+  )
+
+  res <- moire::load_long_form_data(data, min_depth = 100)
+
+  expect_equal(res$is_missing, matrix(
+    c(FALSE, FALSE, TRUE, TRUE, TRUE, FALSE), nrow = 2
+  ))
+  # The shallow calls are cleared, not left standing
+  expect_equal(res$data[[1]][[2]], c(0, 0), ignore_attr = TRUE)
+  expect_equal(res$read_counts[[1]][[3]], c(0, 0))
+  # Depth is reported before the threshold is applied
+  expect_equal(res$depth[1, 2], 50)
+  expect_equal(res$detection_floor$min_depth, 100)
+
+  expect_error(
+    moire::load_long_form_data(data[, -4], min_depth = 100),
+    "requires read counts"
+  )
+  expect_error(
+    moire::load_long_form_data(data, reads_col = "nope"), "not found"
+  )
+})
+
 test_that("loading delimited data works", {
   data <- data.frame(
     sample_id = c("S1", "S2", "S3"),

@@ -5,18 +5,48 @@
 #'  vectors `sample_ids` and `loci` that are ordered as the results
 #'  will be ordered from running the MCMC algorithm.
 #'
+#'  Sequencing data that carries per-allele read counts can supply a fourth
+#'  column, named through `reads_col` or called `reads` (matched ignoring
+#'  case). The counts are returned as `read_counts`, shaped exactly like
+#'  `data`, alongside a `depth` matrix of per sample and locus totals. The
+#'  presence/absence `data` is built either way, so count data can be fitted
+#'  with the current observation model; the counts are carried for models
+#'  that read them.
+#'
+#'  Depth is what makes an observation informative, so with counts present
+#'  `min_depth` marks a sample and locus missing when its total falls below
+#'  the threshold, rather than letting a two-read call stand beside a
+#'  two-thousand-read one. Reads at an allele already excluded from the
+#'  locus's allele set do not contribute to depth.
+#'
+#'  Read-count data have usually been through an upstream filter that
+#'  dropped alleles below some read count or within-locus fraction, and a
+#'  model that reads the counts has to condition on that floor or it will
+#'  take the absence of minor alleles as evidence of low COI. What the
+#'  filter left is reported as `detection_floor` for that purpose; it is a
+#'  description of the input, not a threshold this function applies.
+#'
 #' @export
 #'
-#' @param df data frame with 3 columns: `sample_id`, `locus`, `allele`.
+#' @param df data frame with 3 columns: `sample_id`, `locus`, `allele`, and
+#' optionally a column of read counts (see `reads_col`).
 #' Each row is a single observation of an allele at a particular
 #' locus for a given sample.
 #' @param warn_uninformative boolean whether or not to print message when
 #'  removing uninformative loci
+#' @param reads_col name of the column holding per-allele read counts, or
+#'  `NULL` to use a column named `reads` (ignoring case) if one is present.
+#'  Use `NA` to ignore read counts entirely.
+#' @param min_depth minimum total reads for a sample and locus to count as
+#'  observed. Below it the observation is marked missing and its alleles
+#'  cleared. Ignored without read counts.
 #'
 #' @return List structured for [run_mcmc()] with elements `sample_ids`,
 #'  `data` (list of per-locus lists of binary allele vectors), `loci`,
 #'  `is_missing` (loci by samples logical matrix), and `uninformative_loci`
-#'  (loci removed for having a single allele).
+#'  (loci removed for having a single allele). With read counts it also
+#'  carries `read_counts` (shaped like `data`), `depth` (loci by samples),
+#'  and `detection_floor`.
 #'
 #' @importFrom rlang .data
 #'
@@ -30,11 +60,33 @@
 #' dat$loci
 #' dat$data[["L1"]]
 #'
+#' # With read counts
+#' df$reads <- c(900, 100, 1000, 50, 800)
+#' dat <- load_long_form_data(df, min_depth = 100)
+#' dat$read_counts[["L1"]]
+#' dat$depth
+#'
 #' # A subset of the bundled Namibia data
 #' ids <- unique(namibia_data$sample_id)[1:20]
 #' dat <- load_long_form_data(namibia_data[namibia_data$sample_id %in% ids, ])
 #' str(dat, max.level = 1)
-load_long_form_data <- function(df, warn_uninformative = TRUE) {
+load_long_form_data <- function(df, warn_uninformative = TRUE,
+                                reads_col = NULL, min_depth = 0) {
+  reads_col <- resolve_reads_col(df, reads_col)
+  if (!is.null(reads_col)) {
+    if (!is.numeric(df[[reads_col]])) {
+      stop("Read counts in column '", reads_col, "' must be numeric.")
+    }
+    if (anyNA(df[[reads_col]]) || any(df[[reads_col]] < 0)) {
+      stop("Read counts must be non-negative and non-missing.")
+    }
+    if (!is.numeric(min_depth) || length(min_depth) != 1 || min_depth < 0) {
+      stop("min_depth must be a single non-negative number.")
+    }
+    df$.reads <- as.numeric(df[[reads_col]])
+  } else if (!identical(min_depth, 0)) {
+    stop("min_depth requires read counts; none were found in `df`.")
+  }
   uninformative_loci <- df |>
     dplyr::ungroup() |>
     dplyr::group_by(.data$locus) |>
@@ -58,13 +110,50 @@ load_long_form_data <- function(df, warn_uninformative = TRUE) {
     dplyr::pull(.data$locus) |>
     dplyr::n_distinct()
 
-  sample_locus_barcodes <- df |>
-    dplyr::group_by(.data$sample_id, .data$locus) |>
-    dplyr::summarize(alleles_grp = list(.data$allele), .groups = "drop") |>
-    dplyr::mutate(missing = FALSE) |>
+  grouped <- df |>
+    dplyr::group_by(.data$sample_id, .data$locus)
+  grouped <- if (is.null(reads_col)) {
+    grouped |>
+      dplyr::summarize(alleles_grp = list(.data$allele), .groups = "drop") |>
+      dplyr::mutate(missing = FALSE, reads_grp = list(NULL))
+  } else {
+    grouped |>
+      dplyr::summarize(
+        alleles_grp = list(.data$allele), reads_grp = list(.data$.reads),
+        .groups = "drop"
+      ) |>
+      dplyr::mutate(missing = FALSE)
+  }
+  sample_locus_barcodes <- grouped |>
     tidyr::complete(.data$sample_id, .data$locus,
-      fill = list(alleles_grp = list(c(NULL)), missing = TRUE)
+      fill = list(
+        alleles_grp = list(c(NULL)), reads_grp = list(c(NULL)), missing = TRUE
+      )
     )
+
+  # Depth, in the same sample-major order the missingness vector is read in.
+  depth_vec <- if (is.null(reads_col)) {
+    NULL
+  } else {
+    sample_locus_barcodes |>
+      dplyr::arrange(.data$sample_id, .data$locus) |>
+      dplyr::mutate(depth = vapply(.data$reads_grp, function(x) {
+        if (length(x) == 0) 0 else sum(x)
+      }, numeric(1))) |>
+      dplyr::pull(.data$depth)
+  }
+
+  # A sample and locus under the depth threshold is an observation the assay
+  # did not really make, so it joins the missing ones rather than standing as
+  # a confident call on a handful of reads.
+  if (!is.null(depth_vec) && min_depth > 0) {
+    sample_locus_barcodes <- sample_locus_barcodes |>
+      dplyr::arrange(.data$sample_id, .data$locus)
+    drop <- depth_vec < min_depth
+    sample_locus_barcodes$missing <- sample_locus_barcodes$missing | drop
+    sample_locus_barcodes$alleles_grp[drop] <- list(NULL)
+    sample_locus_barcodes$reads_grp[drop] <- list(NULL)
+  }
 
   missing_vec <- sample_locus_barcodes |>
     dplyr::arrange(.data$sample_id, .data$locus) |>
@@ -79,11 +168,25 @@ load_long_form_data <- function(df, warn_uninformative = TRUE) {
         function(x) {
           as.integer(x %in% .data$alleles_grp)
         }
-      )), .groups = "drop"
+      )),
+      # Counts against the same allele set and in the same order as the
+      # barcode, so that read_counts[[l]][[i]] > 0 is data[[l]][[i]]. Reads
+      # at an allele the locus dropped are not carried.
+      counts = list(if (is.null(reads_col)) {
+        NULL
+      } else {
+        out <- numeric(length(unique_alleles))
+        idx <- match(.data$alleles_grp, unique_alleles)
+        keep <- !is.na(idx)
+        out[idx[keep]] <- .data$reads_grp[keep]
+        out
+      }), .groups = "drop"
     ) |>
     dplyr::group_by(.data$locus) |>
     dplyr::arrange(.data$sample_id, by_group = TRUE) |>
-    dplyr::summarise(locus_barcodes = list(.data$barcode))
+    dplyr::summarise(
+      locus_barcodes = list(.data$barcode), locus_counts = list(.data$counts)
+    )
 
 
   sample_ids <- df |>
@@ -94,13 +197,58 @@ load_long_form_data <- function(df, warn_uninformative = TRUE) {
 
   is_missing <- matrix(missing_vec, nrow = num_loci)
 
-  return(list(
+  res <- list(
     sample_ids = sample_ids,
     data = sample_locus_barcodes$locus_barcodes,
     loci = sample_locus_barcodes$locus,
     is_missing = is_missing,
     uninformative_loci = uninformative_loci
-  ))
+  )
+  if (!is.null(reads_col)) {
+    res$read_counts <- sample_locus_barcodes$locus_counts
+    res$depth <- matrix(depth_vec, nrow = num_loci)
+    within_locus <- df$.reads / ave(df$.reads, df$sample_id, df$locus,
+      FUN = sum
+    )
+    res$detection_floor <- list(
+      min_reads = min(df$.reads[df$.reads > 0]),
+      min_fraction = min(within_locus[is.finite(within_locus) &
+        within_locus > 0]),
+      min_depth = min_depth
+    )
+  }
+  res
+}
+
+#' Which column holds read counts
+#'
+#' @param df data frame to inspect
+#' @param reads_col name given by the caller, `NULL` to look for `reads`, or
+#'  `NA` to decline read counts
+#'
+#' @return column name, or `NULL` for none
+#' @noRd
+resolve_reads_col <- function(df, reads_col) {
+  if (length(reads_col) == 1 && is.na(reads_col)) {
+    return(NULL)
+  }
+  if (!is.null(reads_col)) {
+    if (!is.character(reads_col) || length(reads_col) != 1) {
+      stop("reads_col must be a single column name, NULL or NA.")
+    }
+    if (!reads_col %in% names(df)) {
+      stop("Column '", reads_col, "' not found in `df`.")
+    }
+    return(reads_col)
+  }
+  hit <- names(df)[tolower(names(df)) == "reads"]
+  if (length(hit) > 1) {
+    stop(
+      "Several columns could be read counts (", paste(hit, collapse = ", "),
+      "); name one through reads_col."
+    )
+  }
+  if (length(hit) == 1) hit else NULL
 }
 
 #' Load delimited data

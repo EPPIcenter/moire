@@ -44,6 +44,17 @@
   likeliest missing ingredients are unequal within-host strain proportions
   and per-locus assay efficiency, neither of which presence/absence data
   can identify. `coi` and the strain count are not affected by this.
+* `load_long_form_data()` reads per-allele read counts. Give it a `reads`
+  column (any case, or name one with `reads_col`) and the result carries
+  `read_counts`, shaped like `data` and aligned to the same allele order,
+  a `depth` matrix of per sample and locus totals, and `detection_floor`,
+  the smallest read count and within-locus fraction the upstream filter
+  let through. `min_depth` marks a sample and locus missing when its total
+  reads fall below the threshold, clearing its alleles rather than letting
+  a two-read call stand beside a two-thousand-read one. Presence/absence
+  `data` is built as before, so count data fit with the existing
+  observation model today; nothing in `run_mcmc()` reads the counts yet.
+  Without a read-count column the output is unchanged.
 * Population structure. `run_mcmc(num_populations = K)` fits `K` latent
   populations, each with its own allele-frequency table. Every sample carries a
   population label that is resampled by Gibbs each sweep; the mixing weights
