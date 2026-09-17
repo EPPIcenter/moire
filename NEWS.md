@@ -32,6 +32,18 @@
   locus, under which a simulated \(\omega = 0.6\) with 1% false positives
   reads as 0.38 (bounded to 0.1 and 0.5 it reads as 0.59). A sweep costs
   about 1.6x the default.
+
+  Treat `co_transmission_fraction` as exploratory. On the one real dataset
+  it has been checked against (26 microsatellites, 2585 samples), a
+  posterior predictive check shows that neither this model nor the
+  relatedness model reproduces the across-locus variance of the observed
+  allele count -- both miss it by 30-40%, and this model is the further of
+  the two. That variance is what distinguishes co-transmission from
+  superinfection, so \(\omega\) may be absorbing dispersion the model
+  cannot express; it is precisely estimated rather than validated. The
+  likeliest missing ingredients are unequal within-host strain proportions
+  and per-locus assay efficiency, neither of which presence/absence data
+  can identify. `coi` and the strain count are not affected by this.
 * Population structure. `run_mcmc(num_populations = K)` fits `K` latent
   populations, each with its own allele-frequency table. Every sample carries a
   population label that is resampled by Gibbs each sweep; the mixing weights
