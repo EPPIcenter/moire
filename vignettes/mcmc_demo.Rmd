@@ -57,7 +57,7 @@ simulated_data <- moire::simulate_data(
 simulated_data <- moire::simulated_data
 ```
 
-Now that we have our data, let's go ahead and run the MCMC. Here we run 20 parallel tempered chains with a temperature gradient ranging from $[0, 1]$. We also place a weak prior on relatedness that favors low relatedness.
+Now that we have our data, let's go ahead and run the MCMC. Here we run 80 parallel tempered chains with temperatures spaced over $[0, 1]$ and adapted during burn-in (`adapt_temp = TRUE`), spread across 20 threads; set `pt_num_threads` to the number of cores you have. The relatedness prior is left at its default, a flat $\mathrm{Beta}(1, 1)$. With the settings below this run takes a few minutes; the results shipped with the package (`moire::mcmc_results`) were produced by this code.
 
 ```{r run_mcmc, eval=FALSE, include=TRUE}
 burnin <- 1e3
