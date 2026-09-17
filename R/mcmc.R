@@ -333,16 +333,6 @@ run_mcmc <-
     seeds <- resolve_mcmc_seeds(seed, num_chains, n_pt)
     seed <- seeds$seed
     chain_seeds <- seeds$chain_seeds
-
-    run_completed <- FALSE
-    on.exit({
-      if (!run_completed) {
-        message(sprintf(
-          "moire::run_mcmc() did not complete. Re-run with seed = %d to reproduce.",
-          seed
-        ))
-      }
-    }, add = TRUE)
     args <- mget(names(formals()), envir = environment(), inherits = FALSE)
     mcmc_args <- args
     mcmc_args$data <- data$data
@@ -476,6 +466,21 @@ run_mcmc <-
     mcmc_args$psi_alpha <- as.numeric(psi_alpha)
     mcmc_args$psi_beta <- as.numeric(psi_beta)
     mcmc_args$fixed_psi <- fixed_psi
+
+    # Registered here, after every argument check, so that it fires only
+    # for a run that started and did not finish -- an initialization
+    # failure, an error in the sampler, an interrupt -- where the seed is
+    # what reproduces it. A bad argument is deterministic and already has
+    # its own message.
+    run_completed <- FALSE
+    on.exit({
+      if (!run_completed) {
+        message(sprintf(
+          "moire::run_mcmc() did not complete. Re-run with seed = %d to reproduce.",
+          seed
+        ))
+      }
+    }, add = TRUE)
 
     res <- list()
     chains <- list()
