@@ -228,6 +228,15 @@ simulate_observed_genotype <- function(true_genotypes,
 #' @param co_transmitting Per-sample \eqn{B} to use instead of drawing it
 #'  from `co_transmission_fraction`.
 #' @param missingness probability of data being missing
+#' @param within_host_evenness Simulate per-allele read counts as well as
+#'  presence/absence, with the host\'s strain proportions drawn from a
+#'  Dirichlet at this concentration (one number, or one per sample).
+#'  `NULL`, the default, simulates presence/absence only and leaves the
+#'  output exactly as it was.
+#' @param read_depth Reads per sample and locus when `within_host_evenness`
+#'  is given: one number, or a pair bounding a uniform draw.
+#' @param detection_floor Fraction of a locus\'s reads below which an
+#'  allele is dropped, standing for the filter upstream of a real dataset.
 #' @return List structured for [run_mcmc()], with elements `data`,
 #'  `sample_ids`, `loci`, and `is_missing`, along with the simulated truth
 #'  (`allele_freqs`, `sample_cois`, `sample_relatedness`, `true_genotypes`)
@@ -256,7 +265,10 @@ simulate_data <- function(mean_coi = NULL,
                           co_transmission_fraction = NULL,
                           co_transmission_duplication = 1 / 3,
                           co_transmitting = NULL,
-                          missingness = 0) {
+                          missingness = 0,
+                          within_host_evenness = NULL,
+                          read_depth = c(300, 3000),
+                          detection_floor = 0.01) {
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
     allele_freq_names <- paste0("L", 1:length(locus_freq_alphas))
@@ -310,7 +322,7 @@ simulate_data <- function(mean_coi = NULL,
     }))
   })
 
-  list(
+  res <- list(
     data = observed_sample_genotypes,
     sample_ids = paste0("S", seq.int(1, num_samples)),
     loci = paste0("L", seq.int(1, length(allele_freqs))),
@@ -322,4 +334,100 @@ simulate_data <- function(mean_coi = NULL,
     true_genotypes = true_sample_genotypes,
     input = as.list(environment())
   )
+
+  if (!is.null(within_host_evenness)) {
+    res <- simulate_read_counts(
+      res, within_host_evenness, read_depth, detection_floor, epsilon_pos
+    )
+  }
+  res
+}
+
+#' Add read counts to simulated data
+#'
+#' @details Runs the assay forward from the genotypes `simulate_data()`
+#'  already produced: a host\'s strains sit in the sample at proportions
+#'  Dirichlet(kappa_i), spurious alleles at a small fraction of that,
+#'  reads are drawn multinomially at the locus\'s depth, and any allele
+#'  under `detection_floor` of the locus\'s reads is dropped the way an
+#'  upstream filter would drop it. The presence/absence `data` is rebuilt
+#'  from what survives, so it agrees with the counts.
+#'
+#'  The order matters and is the assay\'s: the false negatives and
+#'  positives of `simulate_data()` happen first, in the sample, and the
+#'  floor happens last, in the analysis. An allele lost to the floor is
+#'  therefore one the host really carried, which is the thing a read-count
+#'  model can recognise and a presence/absence model cannot.
+#'
+#' @param sim Output of [simulate_data()]
+#' @param within_host_evenness Dirichlet concentration on the within-host
+#'  strain proportions: one number, or one per sample. Small is an uneven
+#'  host whose minor strains fall under the floor.
+#' @param read_depth Depth per sample and locus: one number, or a pair
+#'  giving the bounds of a uniform draw.
+#' @param detection_floor Fraction of a locus\'s reads below which an
+#'  allele is dropped.
+#' @param epsilon_pos The false-positive rate the genotypes were drawn
+#'  with, which sets how small a spurious allele\'s read fraction is.
+#'
+#' @return `sim` with `read_counts`, `depth`, `detection_floor` and
+#'  `sample_evenness` added, and `data` and `is_missing` rebuilt.
+#'
+#' @importFrom stats rgamma rmultinom runif
+#' @noRd
+simulate_read_counts <- function(sim, within_host_evenness, read_depth,
+                                 detection_floor, epsilon_pos) {
+  num_samples <- length(sim$sample_ids)
+  num_loci <- length(sim$loci)
+  kappa <- rep_len(as.numeric(within_host_evenness), num_samples)
+  depth_range <- rep_len(as.numeric(read_depth), 2)
+
+  read_counts <- vector("list", num_loci)
+  depth <- matrix(0, nrow = num_loci, ncol = num_samples)
+  for (l in seq_len(num_loci)) {
+    n_alleles <- length(sim$data[[l]][[1]])
+    # Spurious alleles get a small share of the same concentration, which
+    # is what makes a low-fraction call ambiguous rather than impossible.
+    rho <- max(epsilon_pos / n_alleles, 1e-4)
+    locus <- vector("list", num_samples)
+    for (i in seq_len(num_samples)) {
+      called <- sim$data[[l]][[i]] == 1
+      y <- numeric(n_alleles)
+      if (any(called)) {
+        # `true_genotypes` counts how many of the host's strains carry
+        # each allele. Strain proportions are Dirichlet(kappa) over the
+        # strains, so by Dirichlet aggregation an allele carried by c of
+        # them has concentration kappa * c: two strains sharing an allele
+        # make it twice the size, which is what the reads show. A called
+        # allele no strain carries is spurious and gets a sliver.
+        carried <- sim$true_genotypes[[l]][[i]]
+        alpha <- ifelse(carried > 0, kappa[i] * carried, kappa[i] * rho)[called]
+        props <- rgamma(length(alpha), alpha)
+        props <- if (sum(props) > 0) {
+          props / sum(props)
+        } else {
+          rep(1, length(alpha)) / length(alpha)
+        }
+        d <- round(runif(1, depth_range[1], depth_range[2]))
+        drawn <- as.vector(stats::rmultinom(1, d, props))
+        # The floor, applied as the filter would. A locus that loses
+        # everything is a locus the assay failed at.
+        drawn[drawn / d < detection_floor] <- 0
+        y[called] <- drawn
+      }
+      locus[[i]] <- y
+      depth[l, i] <- sum(y)
+      sim$data[[l]][[i]] <- as.integer(y > 0)
+    }
+    read_counts[[l]] <- locus
+  }
+
+  sim$read_counts <- read_counts
+  sim$depth <- depth
+  sim$sample_evenness <- kappa
+  sim$detection_floor <- list(
+    min_reads = 1, min_fraction = detection_floor, min_depth = 0
+  )
+  sim$is_missing <- sim$is_missing | (depth == 0)
+  sim
 }

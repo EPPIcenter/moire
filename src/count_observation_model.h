@@ -1,0 +1,109 @@
+#ifndef COUNT_OBSERVATION_MODEL_H_
+#define COUNT_OBSERVATION_MODEL_H_
+
+#include "observation_model.h"
+
+// Read counts from a host whose strains are present in unequal proportions.
+//
+// The presence/absence model gives a sample one false-negative rate and
+// treats every unreported allele alike, which leaves the dropout rate free
+// to absorb real lineages; bounding it is the third precondition ADR-0009
+// had to impose before omega could be reported at all. Here dropout is not
+// a parameter but a consequence: a host's strain proportions are
+// Dirichlet(kappa_i) and an allele goes unreported when its read fraction
+// falls under the floor the upstream filter applied. One latent per sample,
+// kappa_i, sets how uneven the host is, and the reads say what it is.
+//
+// The observation is the pair (which alleles were reported, their counts)
+// and the model factorises along it, which is what keeps the existing seam:
+//
+//   P(reported set | latent) -- per allele, the same four terms as the
+//     presence/absence model, except that a present allele's dropout
+//     probability is P(Beta(kappa, kappa(a-1)) < floor), which depends on
+//     the latent genotype's size a and on depth through where the floor
+//     falls. Absent alleles keep the presence/absence false-positive rate.
+//
+//   P(counts | reported set, latent) -- Dirichlet-multinomial over the
+//     reported alleles at the observed depth, with concentration kappa for
+//     the ones the latent carries and kappa * rho for the ones it does not.
+//     This is what separates a reported allele at 40% from one at 1.2%.
+//
+// Both factors are proper, so their product is a distribution over
+// observations, and the presence/absence model is the case where the first
+// factor's dropout is a constant and the second is dropped. A locus
+// reporting a single allele contributes nothing through the second factor,
+// which is why the counts cost little: it is the polyallelic loci that
+// carry the information, and they are the minority.
+class CountObservationModel : public ObservationModel
+{
+   public:
+    CountObservationModel(float max_eps_neg, float max_eps_pos,
+                          float floor_fraction, float floor_reads)
+        : max_eps_neg(max_eps_neg),
+          max_eps_pos(max_eps_pos),
+          floor_fraction(floor_fraction),
+          floor_reads(floor_reads)
+    {
+    }
+
+    bool uses_reads() const override { return true; }
+
+    void compute_sample_cache(const SampleErrorState &state,
+                              const std::vector<float> &bucket_depths,
+                              const std::vector<Observation> &observations,
+                              ObservationSampleCache &cache) const override;
+
+    ObservationErrorTerms error_terms(
+        const SampleErrorState &state, const Observation &obs,
+        const ObservationSampleCache &cache) const override;
+
+    float log_likelihood(const std::vector<int> &latent_alleles,
+                         const Observation &obs,
+                         const ObservationErrorTerms &terms) const override;
+    using ObservationModel::log_likelihood;
+
+    // Proposes from the read fractions rather than from a flat error rate:
+    // a reported allele at 40% of the reads is a lineage, one at 1.2% might
+    // be either, and an unreported allele is a candidate only in as much as
+    // the floor could have hidden it. The chain corrects for the mismatch
+    // with log_likelihood through the returned log probability.
+    float sample_latent_genotype(Sampler &sampler, const Observation &obs,
+                                 int max_lineages,
+                                 const SampleErrorState &state,
+                                 std::vector<int> &latent) const override;
+
+    float latent_genotype_log_density(
+        const Observation &obs, int max_lineages,
+        const SampleErrorState &state,
+        const std::vector<int> &latent) const override;
+
+    // The dropout probability of one of `size` equally concentrated
+    // alleles at this depth, from the floor and from the assay's own rate
+    // `q_neg`. Exposed for the tests, which check it against a direct
+    // quadrature.
+    float dropout_probability(float kappa, int size, float depth,
+                              float q_neg) const;
+
+   private:
+    // Per-allele inclusion probability of the proposal, which both the draw
+    // and its density are built from. Written once so the two cannot drift.
+    // The overload taking `hidden` is the one the loops call: the Beta tail
+    // it stands for is the same at every allele of a locus and costs more
+    // than everything else here put together.
+    float proposal_probability(const Observation &obs, int allele,
+                               const SampleErrorState &state) const;
+    float proposal_probability(const Observation &obs, int allele,
+                               const SampleErrorState &state,
+                               float hidden) const;
+    float hidden_probability(const Observation &obs,
+                             const SampleErrorState &state) const;
+
+    float max_eps_neg;
+    float max_eps_pos;
+    // The fraction, and the read count, below which the upstream filter
+    // dropped an allele. The effective floor at a locus is whichever binds.
+    float floor_fraction;
+    float floor_reads;
+};
+
+#endif  // COUNT_OBSERVATION_MODEL_H_

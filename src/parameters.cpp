@@ -34,6 +34,14 @@ Parameters::Parameters(const Rcpp::List &args)
     max_eps_neg = UtilFunctions::r_to_float(args["max_eps_neg"]);
     eps_neg_alpha = UtilFunctions::r_to_float(args["eps_neg_alpha"]);
     eps_neg_beta = UtilFunctions::r_to_float(args["eps_neg_beta"]);
+    count_observation = UtilFunctions::r_to_bool(args["count_observation"]);
+    floor_fraction = UtilFunctions::r_to_float(args["floor_fraction"]);
+    floor_reads = UtilFunctions::r_to_float(args["floor_reads"]);
+    kappa_mu_mean = UtilFunctions::r_to_float(args["kappa_mu_mean"]);
+    kappa_mu_sd = UtilFunctions::r_to_float(args["kappa_mu_sd"]);
+    kappa_sigma_shape = UtilFunctions::r_to_float(args["kappa_sigma_shape"]);
+    kappa_sigma_scale = UtilFunctions::r_to_float(args["kappa_sigma_scale"]);
+
     r_alpha = UtilFunctions::r_to_float(args["r_alpha"]);
     r_beta = UtilFunctions::r_to_float(args["r_beta"]);
 

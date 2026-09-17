@@ -12,16 +12,89 @@ class Sampler;
 // process, which gives the latent genotype's probability under a
 // population's allele frequencies, is separate and shared by every
 // observation model.
+
+// What the assay reported at one sample and locus. `calls` is the
+// presence/absence vector every model reads; a read-count model also reads
+// the per-allele counts, the total depth, and the fraction below which the
+// upstream filter would have dropped an allele. `reads` is null and `depth`
+// zero for data loaded without counts.
+struct Observation
+{
+    const std::vector<int> *calls = nullptr;
+    const std::vector<float> *reads = nullptr;
+    float depth = 0.0f;
+    // Index into the data's depth buckets, which is how a model looks up
+    // per-sample quantities that depend on depth without caching them at
+    // every locus.
+    int depth_bucket = 0;
+    // Which locus this is, so that a model can find the locus's block in
+    // the per-sample cache.
+    int locus = 0;
+
+    int num_alleles() const { return static_cast<int>(calls->size()); }
+    const std::vector<int> &operator*() const { return *calls; }
+};
+
+// A sample's error parameters, as the chain currently holds them. Not every
+// model reads every field: the presence/absence model ignores `kappa`, and
+// the count model derives its dropout from `kappa` rather than `eps_neg`.
+struct SampleErrorState
+{
+    float eps_neg = 0.0f;
+    float eps_pos = 0.0f;
+    // Dirichlet concentration on the sample's within-host strain
+    // proportions: small is an uneven host whose minor lineages drop out.
+    float kappa = 0.0f;
+    // Largest latent genotype the per-allele-count tables are filled for.
+    int max_latent = 1;
+};
+
+// Per-sample quantities shared by every locus, which a model recomputes
+// when the sample's error parameters change. The chain owns it (one live
+// and one saved copy per sample) so that the model itself stays stateless
+// and can be shared across the tempering ladder. Its layout is the model's
+// business; the presence/absence model leaves it empty.
+struct ObservationSampleCache
+{
+    std::vector<float> values;
+    // Start of each locus's block within `values`, or -1 where the model
+    // keeps nothing for that locus.
+    std::vector<int> offsets;
+};
+
 // The per-outcome log terms of an observation model at one sample's error
-// rates and one locus's allele count. They depend on nothing else, so the
-// chain caches them per (sample, locus) and refreshes them only when an
-// error rate changes.
+// parameters and one locus. They depend on nothing else, so the chain
+// caches them per (sample, locus) and refreshes them only when an error
+// parameter changes.
+//
+// The two positive-allele terms come in a constant form and a per-size
+// form. A presence/absence model has a per-allele false-negative rate and
+// fills only the constants; a count model's dropout depends on how many
+// alleles the latent genotype carries, since that is what sets each one's
+// expected read fraction, and fills the tables instead. `by_size` points
+// into the sample cache and is indexed by latent genotype size minus one,
+// clamped at `max_size`.
 struct ObservationErrorTerms
 {
     float log_true_positive = 0.0f;
     float log_false_negative = 0.0f;
     float log_true_negative = 0.0f;
     float log_false_positive = 0.0f;
+
+    const float *log_true_positive_by_size = nullptr;
+    const float *log_false_negative_by_size = nullptr;
+    int max_size = 0;
+
+    // Read-count terms for this locus, pointing into the sample cache:
+    // `log_dm_alleles` holds, for each allele, the Dirichlet-multinomial
+    // contribution of its count under the latent and under the error
+    // concentration (two entries per allele, latent first), and
+    // `log_dm_norm` the normaliser indexed by (present, spurious) reported
+    // counts. Null when the locus reports fewer than two alleles, where the
+    // counts carry no information.
+    const float *log_dm_alleles = nullptr;
+    const float *log_dm_norm = nullptr;
+    int num_reported = 0;
 };
 
 class ObservationModel
@@ -29,26 +102,50 @@ class ObservationModel
    public:
     virtual ~ObservationModel() = default;
 
-    // The log terms for a locus with `num_alleles` alleles at these rates.
-    virtual ObservationErrorTerms error_terms(float epsilon_neg,
-                                              float epsilon_pos,
-                                              int num_alleles) const = 0;
+    // Whether the model reads `Observation::reads`. The chain uses this to
+    // decide whether to sample the parameters only a count model has.
+    virtual bool uses_reads() const { return false; }
+
+    // Fill the per-sample cache `error_terms` will point into. Called once
+    // per sample whenever its error parameters change, before the sample's
+    // per-locus terms are recomputed.
+    // `observations` is the sample's locus-ordered observations, with a
+    // null `calls` where the sample is missing that locus.
+    virtual void compute_sample_cache(const SampleErrorState &state,
+                                      const std::vector<float> &bucket_depths,
+                                      const std::vector<Observation> &observations,
+                                      ObservationSampleCache &cache) const
+    {
+        (void)state;
+        (void)bucket_depths;
+        (void)observations;
+        cache.values.clear();
+        cache.offsets.clear();
+    }
+
+    // The log terms for one locus at these error parameters.
+    virtual ObservationErrorTerms error_terms(
+        const SampleErrorState &state, const Observation &obs,
+        const ObservationSampleCache &cache) const = 0;
 
     // log P(observed | latent alleles) given the terms for this sample and
     // locus.
     virtual float log_likelihood(const std::vector<int> &latent_alleles,
-                                 const std::vector<int> &observed,
+                                 const Observation &obs,
                                  const ObservationErrorTerms &terms) const = 0;
 
-    // log P(observed | latent alleles, sample error rates).
+    // log P(observed | latent alleles, sample error parameters).
     float log_likelihood(const std::vector<int> &latent_alleles,
-                         const std::vector<int> &observed, float epsilon_neg,
-                         float epsilon_pos) const
+                         const Observation &obs,
+                         const SampleErrorState &state) const
     {
-        return log_likelihood(
-            latent_alleles, observed,
-            error_terms(epsilon_neg, epsilon_pos,
-                        static_cast<int>(observed.size())));
+        ObservationSampleCache cache;
+        Observation local = obs;
+        local.depth_bucket = 0;
+        local.locus = 0;
+        compute_sample_cache(state, {obs.depth}, {local}, cache);
+        return log_likelihood(latent_alleles, local,
+                              error_terms(state, local, cache));
     }
 
     // Draw a latent genotype of at most `max_lineages` alleles given the
@@ -61,22 +158,23 @@ class ObservationModel
     // max_lineages), which is the COI under both models that have one but
     // is J + B under the co-transmission model, not J.
     virtual float sample_latent_genotype(Sampler &sampler,
-                                         const std::vector<int> &observed,
-                                         int max_lineages, float epsilon_pos,
-                                         float epsilon_neg,
+                                         const Observation &obs,
+                                         int max_lineages,
+                                         const SampleErrorState &state,
                                          std::vector<int> &latent) const = 0;
 
     // The log probability that sample_latent_genotype, called with these
     // arguments, would draw exactly `latent`; -inf if it could not. The
     // reverse-proposal density in the MH ratio, evaluated at the current
-    // bound and error rates rather than the ones in force when `latent`
-    // was drawn, which other moves may since have changed.
+    // bound and error parameters rather than the ones in force when
+    // `latent` was drawn, which other moves may since have changed.
     virtual float latent_genotype_log_density(
-        const std::vector<int> &observed, int max_lineages, float epsilon_pos,
-        float epsilon_neg, const std::vector<int> &latent) const = 0;
+        const Observation &obs, int max_lineages,
+        const SampleErrorState &state,
+        const std::vector<int> &latent) const = 0;
 };
 
 std::shared_ptr<const ObservationModel> make_observation_model(
-    const Parameters &params);
+    const Parameters &params, bool have_reads);
 
 #endif  // OBSERVATION_MODEL_H_

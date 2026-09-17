@@ -43,9 +43,12 @@ void Chain::initialize_latent_genotypes()
             std::vector<int> latent{};
             if (!genotyping_data.is_missing(jj, ii))
             {
+                SampleErrorState init_state = error_state(ii);
+                init_state.eps_neg = .2f;
+                init_state.eps_pos = .2f;
                 observation_model->sample_latent_genotype(
-                    sampler, genotyping_data.get_observed_alleles(jj, ii),
-                    sample_law(ii).max_lineages(), .2, .2, latent);
+                    sampler, observation_at(jj, ii),
+                    sample_law(ii).max_lineages(), init_state, latent);
             }
 
             latent_genotypes_new.back().push_back(latent);
@@ -259,6 +262,33 @@ void Chain::initialize_eps_neg()
     eps_neg_var.resize(genotyping_data.num_samples, 1);
 }
 
+// kappa starts at the hierarchy's prior mean, jittered. The scale that
+// matters is around 1: below it a host is dominated by one strain, above
+// it the strains are near equal.
+void Chain::initialize_kappa()
+{
+    kappa.clear();
+    kappa_accept.clear();
+    kappa_var.clear();
+    kappa_mu = params.kappa_mu_mean;
+    kappa_sigma = std::sqrt(params.kappa_sigma_scale /
+                            std::max(1.0f, params.kappa_sigma_shape));
+    kappa.reserve(genotyping_data.num_samples);
+    for (size_t i = 0; i < genotyping_data.num_samples; ++i)
+    {
+        // Without the count model this parameter is never read, and
+        // jittering it would spend draws the presence/absence path did not
+        // spend before, moving every later draw with it.
+        kappa.push_back(params.count_observation
+                            ? std::exp(kappa_mu +
+                                       kappa_sigma *
+                                           (sampler.sample_unif() - .5f))
+                            : std::exp(kappa_mu));
+    }
+    kappa_accept.resize(genotyping_data.num_samples, 0);
+    kappa_var.resize(genotyping_data.num_samples, .25f);
+}
+
 void Chain::initialize_eps_pos()
 {
     eps_pos.clear();
@@ -345,6 +375,7 @@ void Chain::initialize_parameters()
 {
     initialize_m();
     initialize_eps_neg();
+    initialize_kappa();
     initialize_eps_pos();
     initialize_r();
     initialize_latent_genotypes();
@@ -365,8 +396,8 @@ float Chain::latent_reverse_log_density(int sample, int lo_bound) const
             continue;
         }
         total += observation_model->latent_genotype_log_density(
-            genotyping_data.get_observed_alleles(jj, sample), bound,
-            eps_pos[sample], eps_neg[sample], latent_genotypes_new[jj][sample]);
+            observation_at(jj, sample), bound, error_state(sample),
+            latent_genotypes_new[jj][sample]);
     }
     return total;
 }
@@ -377,20 +408,21 @@ void Chain::update_latent_genotypes(int iteration)
     for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
     {
         const int bound = sample_law(i).max_lineages();
+        const SampleErrorState state = error_state(i);
         for (std::size_t l = 0; l < num_loci; ++l)
         {
             if (genotyping_data.is_missing(l, i))
             {
                 continue;
             }
-            const auto &observed = genotyping_data.get_observed_alleles(l, i);
+            const Observation observed = observation_at(l, i);
             auto &latent = latent_genotypes_new[l][i];
             const int idx = i * num_loci + l;
             const float curr_llik = genotyping_llik_new[idx];
             const float log_q_curr = observation_model->latent_genotype_log_density(
-                observed, bound, eps_pos[i], eps_neg[i], latent);
+                observed, bound, state, latent);
             const float log_q_prop = observation_model->sample_latent_genotype(
-                sampler, observed, bound, eps_pos[i], eps_neg[i], latent_prop_);
+                sampler, observed, bound, state, latent_prop_);
             std::swap(latent, latent_prop_);
             calculate_genotype_likelihood(i, l);
             const double log_ratio =
@@ -463,8 +495,8 @@ void Chain::update_m(int iteration)
                 if (redraw_locus(ii, jj, lo_bound))
                 {
                     adj_ratio -= observation_model->sample_latent_genotype(
-                        sampler, genotyping_data.get_observed_alleles(jj, ii),
-                        sample_law(ii).max_lineages(), eps_pos[ii], eps_neg[ii],
+                        sampler, observation_at(jj, ii),
+                        sample_law(ii).max_lineages(), error_state(ii),
                         latent_genotypes_new[jj][ii]);
                 }
                 calculate_genotype_likelihood(ii, jj);
@@ -2795,6 +2827,131 @@ void Chain::update_eps_neg(int iteration)
     }
 }
 
+// Within-host evenness, one per sample, on the log scale because kappa
+// spans orders of magnitude and the data pin down its order rather than
+// its value. This is the count model's replacement for update_eps_neg:
+// dropout follows from kappa instead of being sampled beside the lineage
+// count, which is what breaks the error-rate/lineage confound.
+void Chain::update_kappa(int iteration)
+{
+    if (!observation_model->uses_reads())
+    {
+        return;
+    }
+    auto indices = std::vector<int>(genotyping_data.num_samples);
+    std::iota(indices.begin(), indices.end(), 0);
+    sampler.shuffle_vec(indices);
+
+    for (const auto i : indices)
+    {
+        const float prev_kappa = kappa[i];
+        const float prop_kappa =
+            std::exp(std::log(prev_kappa) +
+                     sampler.sample_normal(0.0f, std::sqrt(kappa_var[i])));
+        // Symmetric in log kappa; the Jacobian of the transform is already
+        // in the prior, which is a density over kappa.
+        const float adj = std::log(prop_kappa) - std::log(prev_kappa);
+        if (!(prop_kappa > 1e-6f and prop_kappa < 1e6f))
+        {
+            continue;
+        }
+
+        kappa[i] = prop_kappa;
+        calculate_kappa_likelihood(i);
+        compute_obs_terms(i);
+        for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
+        {
+            calculate_genotype_likelihood(i, jj);
+        }
+
+        const double new_llik = calc_new_likelihood();
+        const double new_prior = calc_new_prior();
+        const double new_post = new_llik * temp + new_prior;
+
+        if (mh_reject(new_post - get_posterior() + adj))
+        {
+            kappa[i] = prev_kappa;
+            restore_kappa_likelihood(i);
+            restore_obs_terms(i);
+            for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
+            {
+                restore_genotype_likelihood(i, jj);
+            }
+        }
+        else
+        {
+            llik = new_llik;
+            prior = new_prior;
+            save_kappa_likelihood(i);
+            save_obs_terms(i);
+            for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
+            {
+                save_genotype_likelihood(i, jj);
+            }
+            ++kappa_accept[i];
+        }
+
+        if (iteration < params.burnin and iteration > 15)
+        {
+            const float acceptance_rate = kappa_accept[i] / float(iteration);
+            const float update =
+                (acceptance_rate - .23) / std::pow(iteration + 1, .5);
+            kappa_var[i] = std::max(kappa_var[i] + update, .01f);
+        }
+    }
+
+    update_kappa_hyper();
+}
+
+// The hierarchy's mean and scale, both conjugate given log kappa: a normal
+// mean under a normal prior and an inverse-gamma variance. Neither enters
+// the likelihood, so no genotype likelihood moves with them.
+void Chain::update_kappa_hyper()
+{
+    const int n = static_cast<int>(kappa.size());
+    if (n == 0)
+    {
+        return;
+    }
+    double sum = 0.0;
+    for (const float k : kappa)
+    {
+        sum += std::log(k);
+    }
+
+    const double prior_prec =
+        1.0 / (params.kappa_mu_sd * params.kappa_mu_sd);
+    const double data_prec = n / (kappa_sigma * kappa_sigma);
+    const double post_var = 1.0 / (prior_prec + data_prec);
+    const double post_mean =
+        post_var * (prior_prec * params.kappa_mu_mean +
+                    sum / (kappa_sigma * kappa_sigma));
+    kappa_mu = sampler.sample_normal(static_cast<float>(post_mean),
+                                     static_cast<float>(std::sqrt(post_var)));
+
+    double ss = 0.0;
+    for (const float k : kappa)
+    {
+        const double d = std::log(k) - kappa_mu;
+        ss += d * d;
+    }
+    const double shape = params.kappa_sigma_shape + 0.5 * n;
+    const double scale = params.kappa_sigma_scale + 0.5 * ss;
+    // sigma^2 ~ InvGamma(shape, scale), drawn as the reciprocal of a gamma.
+    const float precision =
+        sampler.sample_gamma(static_cast<float>(shape),
+                             static_cast<float>(1.0 / scale));
+    kappa_sigma = std::sqrt(1.0f / std::max(precision, 1e-12f));
+    kappa_sigma = std::min(std::max(kappa_sigma, 1e-3f), 10.0f);
+
+    for (int i = 0; i < n; ++i)
+    {
+        calculate_kappa_likelihood(i);
+        save_kappa_likelihood(i);
+    }
+    prior = calc_new_prior();
+}
+
 void Chain::update_samples(int iteration)
 {
     auto indices = std::vector<int>(genotyping_data.num_samples);
@@ -2888,8 +3045,8 @@ void Chain::update_samples(int iteration)
                 if (redraw_locus(ii, jj, lo_bound))
                 {
                     adj_ratio -= observation_model->sample_latent_genotype(
-                        sampler, genotyping_data.get_observed_alleles(jj, ii),
-                        sample_law(ii).max_lineages(), eps_pos[ii], eps_neg[ii],
+                        sampler, observation_at(jj, ii),
+                        sample_law(ii).max_lineages(), error_state(ii),
                         latent_genotypes_new[jj][ii]);
                 }
                 calculate_genotype_likelihood(ii, jj);
@@ -3264,33 +3421,83 @@ bool Chain::mh_reject(double log_ratio)
            sampler.sample_log_mh_acceptance() > log_ratio;
 }
 
+Observation Chain::observation_at(int locus, int sample) const
+{
+    Observation obs = genotyping_data.get_observation(locus, sample);
+    obs.locus = locus;
+    return obs;
+}
+
+SampleErrorState Chain::error_state(int sample) const
+{
+    SampleErrorState state;
+    state.eps_neg = eps_neg[sample];
+    state.eps_pos = eps_pos[sample];
+    state.kappa = kappa.empty() ? 1.0f : kappa[sample];
+    // How far the per-size dropout tables are filled. The latent genotype
+    // can in principle run to the lineage bound, but it stays close to what
+    // the sample reports, and the tables cost a Beta tail per entry.
+    state.max_latent = std::min(params.max_coi,
+                                GenotypingData::max_reported[sample] + 3);
+    return state;
+}
+
 void Chain::compute_obs_terms(int sample)
 {
+    const SampleErrorState state = error_state(sample);
     auto &row = obs_terms_new_[sample];
+    if (observation_model->uses_reads())
+    {
+        obs_row_.assign(genotyping_data.num_loci, Observation{});
+        for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+        {
+            if (genotyping_data.is_missing(l, sample))
+            {
+                continue;
+            }
+            obs_row_[l] = genotyping_data.get_observation(l, sample);
+            obs_row_[l].locus = static_cast<int>(l);
+        }
+        observation_model->compute_sample_cache(
+            state, GenotypingData::bucket_depths, obs_row_,
+            obs_cache_new_[sample]);
+    }
     for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
     {
-        row[l] = observation_model->error_terms(
-            eps_neg[sample], eps_pos[sample],
-            static_cast<int>(genotyping_data.get_observed_alleles(l, sample).size()));
+        Observation obs = genotyping_data.get_observation(l, sample);
+        obs.locus = static_cast<int>(l);
+        row[l] = observation_model->error_terms(state, obs,
+                                                obs_cache_new_[sample]);
     }
 }
 
 void Chain::save_obs_terms(int sample)
 {
     obs_terms_old_[sample] = obs_terms_new_[sample];
+    obs_cache_old_[sample] = obs_cache_new_[sample];
 }
 
 void Chain::restore_obs_terms(int sample)
 {
-    obs_terms_new_[sample] = obs_terms_old_[sample];
+    if (!observation_model->uses_reads())
+    {
+        obs_terms_new_[sample] = obs_terms_old_[sample];
+        return;
+    }
+    // A count model's terms hold pointers into the sample cache, and
+    // copying the saved numbers back would leave them aimed at a buffer
+    // the recompute may have moved. The caller restores the parameters
+    // first, so rebuilding from them lands on exactly the saved state.
+    compute_obs_terms(sample);
 }
 
 float Chain::obs_log_likelihood(int sample, int locus,
                                 std::vector<int> const &latent) const
 {
-    return observation_model->log_likelihood(
-        latent, genotyping_data.get_observed_alleles(locus, sample),
-        obs_terms_new_[sample][locus]);
+    Observation obs = genotyping_data.get_observation(locus, sample);
+    obs.locus = locus;
+    return observation_model->log_likelihood(latent, obs,
+                                             obs_terms_new_[sample][locus]);
 }
 
 double Chain::calc_new_likelihood() { return genotyping_llik_total_.value(); }
@@ -3322,8 +3529,8 @@ void Chain::resync_totals()
 {
     genotyping_llik_total_.reset(genotyping_llik_new);
     sample_prior_total_.reset(eps_neg_prior_new);
-    for (const auto *terms :
-         {&eps_pos_prior_new, &relatedness_prior_new, &coi_prior_new})
+    for (const auto *terms : {&eps_pos_prior_new, &relatedness_prior_new,
+                              &coi_prior_new, &kappa_prior_new})
     {
         for (const float t : *terms)
         {
@@ -3481,6 +3688,24 @@ void Chain::calculate_eps_neg_likelihood(int sample_idx)
         eps_neg_prior_new, sample_idx,
         sampler.get_epsilon_log_prior(eps_neg[sample_idx], params.eps_neg_alpha,
                                       params.eps_neg_beta));
+}
+
+// log kappa_i ~ N(kappa_mu, kappa_sigma^2), with the Jacobian of the log
+// so that the density is over kappa itself.
+void Chain::calculate_kappa_likelihood(int sample_idx)
+{
+    if (!observation_model->uses_reads())
+    {
+        // Exactly zero, so that the prior total is untouched by a
+        // parameter the presence/absence model never reads.
+        sample_prior_total_.set(kappa_prior_new, sample_idx, 0.0f);
+        return;
+    }
+    const float k = kappa[sample_idx];
+    const float z = (std::log(k) - kappa_mu) / kappa_sigma;
+    sample_prior_total_.set(
+        kappa_prior_new, sample_idx,
+        -0.5f * z * z - std::log(kappa_sigma) - std::log(k));
 }
 
 void Chain::calculate_eps_pos_likelihood(int sample_idx)
@@ -3836,6 +4061,8 @@ void Chain::initialize_likelihood()
     obs_terms_new_.assign(num_samples,
                           std::vector<ObservationErrorTerms>(num_loci));
     obs_terms_old_ = obs_terms_new_;
+    obs_cache_new_.assign(num_samples, ObservationSampleCache{});
+    obs_cache_old_ = obs_cache_new_;
     for (int i = 0; i < num_samples; ++i)
     {
         compute_obs_terms(i);
@@ -3848,6 +4075,8 @@ void Chain::initialize_likelihood()
     eps_neg_prior_new.resize(num_samples);
     eps_neg_prior_old.resize(num_samples);
     eps_pos_prior_new.resize(num_samples);
+    kappa_prior_new.resize(num_samples);
+    kappa_prior_old.resize(num_samples);
     eps_pos_prior_old.resize(num_samples);
     relatedness_prior_new.resize(num_samples);
     relatedness_prior_old.resize(num_samples);
@@ -3885,6 +4114,8 @@ void Chain::initialize_likelihood()
 
         eps_neg_prior_old[ii] = eps_neg_prior;
         eps_neg_prior_new[ii] = eps_neg_prior;
+        calculate_kappa_likelihood(ii);
+        kappa_prior_old[ii] = kappa_prior_new[ii];
         eps_pos_prior_old[ii] = eps_pos_prior;
         eps_pos_prior_new[ii] = eps_pos_prior;
         relatedness_prior_old[ii] = relatedness_prior;
@@ -3933,6 +4164,11 @@ void Chain::save_eps_neg_likelihood(int sample_idx)
     eps_neg_prior_old[sample_idx] = eps_neg_prior_new[sample_idx];
 }
 
+void Chain::save_kappa_likelihood(int sample_idx)
+{
+    kappa_prior_old[sample_idx] = kappa_prior_new[sample_idx];
+}
+
 void Chain::save_eps_pos_likelihood(int sample_idx)
 {
     eps_pos_prior_old[sample_idx] = eps_pos_prior_new[sample_idx];
@@ -3972,6 +4208,12 @@ void Chain::restore_eps_pos_likelihood(int sample_idx)
                             eps_pos_prior_old[sample_idx]);
 }
 
+void Chain::restore_kappa_likelihood(int sample_idx)
+{
+    sample_prior_total_.set(kappa_prior_new, sample_idx,
+                            kappa_prior_old[sample_idx]);
+}
+
 void Chain::restore_relatedness_likelihood(int sample_idx)
 {
     sample_prior_total_.set(relatedness_prior_new, sample_idx,
@@ -4000,7 +4242,8 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     : genotyping_data(genotyping_data),
       params(params),
       sampler(seed),
-      observation_model(make_observation_model(params))
+      observation_model(
+          make_observation_model(params, GenotypingData::has_reads))
 
 {
     tx_terms_.assign(params.max_coi + 1, 0.0f);

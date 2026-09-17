@@ -375,4 +375,17 @@ void Sampler::shuffle_prefix(std::vector<int> &vec, std::size_t from,
 
 float Sampler::sample_unif() { return unif_distr(eng); };
 
+float Sampler::sample_normal(float mean, float sd)
+{
+    norm_distr.param(std::normal_distribution<float>::param_type(mean, sd));
+    return norm_distr(eng);
+}
+
+float Sampler::sample_gamma(float shape, float scale)
+{
+    gamma_distr.param(
+        std::gamma_distribution<float>::param_type(shape, scale));
+    return gamma_distr(eng);
+}
+
 float Sampler::sample_log_mh_acceptance() { return std::log(unif_distr(eng)); };

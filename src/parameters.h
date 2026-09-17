@@ -44,6 +44,23 @@ class Parameters
     float eps_neg_alpha;  // Alpha parameter prior on beta distribution
     float eps_neg_beta;   // Beta parameter prior on beta distribution
 
+    // Read-count observation model (slice 10). Dropout stops being a free
+    // per-sample rate and becomes a consequence of how uneven the host is:
+    // strain proportions are Dirichlet(kappa_i) and an allele goes
+    // unreported when its read fraction falls under the floor the upstream
+    // filter applied. Requires read counts in the data.
+    bool count_observation;
+    // The fraction, and the read count, below which that filter dropped an
+    // allele. Taken from the loader's detection_floor.
+    float floor_fraction;
+    float floor_reads;
+    // Lognormal hierarchy on kappa_i: log kappa_i ~ N(mu, sigma^2), with a
+    // Normal prior on mu and an inverse-gamma on sigma^2, both conjugate.
+    float kappa_mu_mean;
+    float kappa_mu_sd;
+    float kappa_sigma_shape;
+    float kappa_sigma_scale;
+
     // Relatedness
     float r_alpha;
     float r_beta;

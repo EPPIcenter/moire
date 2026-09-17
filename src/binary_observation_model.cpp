@@ -10,17 +10,14 @@
 #include <cmath>
 #include <limits>
 
-std::shared_ptr<const ObservationModel> make_observation_model(
-    const Parameters &params)
-{
-    return std::make_shared<BinaryObservationModel>(params.max_eps_neg,
-                                                    params.max_eps_pos);
-}
-
 ObservationErrorTerms BinaryObservationModel::error_terms(
-    float epsilon_neg, float epsilon_pos, int num_alleles) const
+    const SampleErrorState &state, const Observation &obs,
+    const ObservationSampleCache &cache) const
 {
-    const float norm_factor = 1.0f / num_alleles;
+    (void)cache;
+    const float epsilon_neg = state.eps_neg;
+    const float epsilon_pos = state.eps_pos;
+    const float norm_factor = 1.0f / obs.num_alleles();
     ObservationErrorTerms terms;
     terms.log_true_positive =
         std::log(1 - (epsilon_neg * max_eps_neg * norm_factor));
@@ -32,9 +29,10 @@ ObservationErrorTerms BinaryObservationModel::error_terms(
 }
 
 float BinaryObservationModel::log_likelihood(
-    const std::vector<int> &latent_alleles, const std::vector<int> &observed,
+    const std::vector<int> &latent_alleles, const Observation &obs,
     const ObservationErrorTerms &terms) const
 {
+    const std::vector<int> &observed = *obs.calls;
     // Confusion counts from the latent alleles alone: every latent allele
     // is a true positive or a false negative according to its observation,
     // and the remaining observed positives are false positives.
@@ -134,9 +132,12 @@ float BinaryObservationModel::log_density_of_counts(
 }
 
 float BinaryObservationModel::sample_latent_genotype(
-    Sampler &sampler, const std::vector<int> &obs_genotype, int max_lineages,
-    float epsilon_pos, float epsilon_neg, std::vector<int> &latent) const
+    Sampler &sampler, const Observation &obs, int max_lineages,
+    const SampleErrorState &state, std::vector<int> &latent) const
 {
+    const std::vector<int> &obs_genotype = *obs.calls;
+    const float epsilon_pos = state.eps_pos;
+    const float epsilon_neg = state.eps_neg;
     const int total_alleles = obs_genotype.size();
 
     // `latent` doubles as the workspace: the observed-positive allele
@@ -208,9 +209,12 @@ float BinaryObservationModel::sample_latent_genotype(
 }
 
 float BinaryObservationModel::latent_genotype_log_density(
-    const std::vector<int> &obs_genotype, int max_lineages, float epsilon_pos,
-    float epsilon_neg, const std::vector<int> &latent) const
+    const Observation &obs, int max_lineages, const SampleErrorState &state,
+    const std::vector<int> &latent) const
 {
+    const std::vector<int> &obs_genotype = *obs.calls;
+    const float epsilon_pos = state.eps_pos;
+    const float epsilon_neg = state.eps_neg;
     const int total_alleles = obs_genotype.size();
     int obs_positives = 0;
     for (const auto &e : obs_genotype)

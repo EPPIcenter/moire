@@ -34,11 +34,26 @@ class Chain
     // are proposed.
     std::vector<std::vector<ObservationErrorTerms>> obs_terms_new_{};
     std::vector<std::vector<ObservationErrorTerms>> obs_terms_old_{};
+    // Per-sample quantities the terms above point into. A count model keeps
+    // its dropout table and read-count terms here; the presence/absence
+    // model leaves it empty.
+    std::vector<ObservationSampleCache> obs_cache_new_{};
+    std::vector<ObservationSampleCache> obs_cache_old_{};
+    // The sample's locus-ordered observations, rebuilt in place rather than
+    // stored: three words each, and the cache needs the whole row.
+    std::vector<Observation> obs_row_{};
     void compute_obs_terms(int sample);
     void save_obs_terms(int sample);
     void restore_obs_terms(int sample);
     float obs_log_likelihood(int sample, int locus,
                              std::vector<int> const &latent) const;
+    // The error parameters an observation model reads for one sample. The
+    // single place the chain's state is handed to the seam, so that adding
+    // one is a change here and not at twenty call sites.
+    SampleErrorState error_state(int sample) const;
+    // The observation at one sample and locus, tagged with the locus so
+    // that a model can find its block in the sample cache.
+    Observation observation_at(int locus, int sample) const;
     probAnyMissingFunctor probAnyMissing_;
     // Scratch for calc_transmission_process(), kept to avoid allocating in
     // the per-locus hot path.
@@ -188,6 +203,7 @@ class Chain
     void initialize_m();
     void initialize_eps_neg();
     void initialize_eps_pos();
+    void initialize_kappa();
     void initialize_r();
     void initialize_likelihood();
 
@@ -210,6 +226,7 @@ class Chain
     void calculate_genotype_likelihood(int sample_idx, int locux_idx);
     void calculate_eps_neg_likelihood(int sample_idx);
     void calculate_eps_pos_likelihood(int sample_idx);
+    void calculate_kappa_likelihood(int sample_idx);
     void calculate_coi_likelihood(int sample_idx);
     void calculate_relatedness_likelihood(int sample_idx);
     void calculate_mean_coi_likelihood(int group);
@@ -287,6 +304,7 @@ class Chain
     void save_genotype_likelihood(int sample_idx, int locus_idx);
     void save_eps_neg_likelihood(int sample_idx);
     void save_eps_pos_likelihood(int sample_idx);
+    void save_kappa_likelihood(int sample_idx);
     void save_coi_likelihood(int sample_idx);
     void save_relatedness_likelihood(int sample_idx);
     void save_mean_coi_likelihood(int group);
@@ -294,6 +312,7 @@ class Chain
     void restore_genotype_likelihood(int sample_idx, int locus_idx);
     void restore_eps_neg_likelihood(int sample_idx);
     void restore_eps_pos_likelihood(int sample_idx);
+    void restore_kappa_likelihood(int sample_idx);
     void restore_coi_likelihood(int sample_idx);
     void restore_relatedness_likelihood(int sample_idx);
     void restore_mean_coi_likelihood(int group);
@@ -307,6 +326,8 @@ class Chain
     std::vector<float> eps_neg_prior_new{};
     std::vector<float> eps_pos_prior_old{};
     std::vector<float> eps_pos_prior_new{};
+    std::vector<float> kappa_prior_old{};
+    std::vector<float> kappa_prior_new{};
     std::vector<float> coi_prior_new{};
     std::vector<float> coi_prior_old{};
     std::vector<float> relatedness_prior_new{};
@@ -552,6 +573,18 @@ class Chain
     std::vector<int> eps_neg_accept{};
     std::vector<float> eps_neg_var{};
 
+    // Within-host evenness under the count observation model: the
+    // Dirichlet concentration on a host's strain proportions. Small is an
+    // uneven host, whose minor lineages fall under the reporting floor.
+    // Unused, and left at its initial value, under the presence/absence
+    // model.
+    std::vector<float> kappa{};
+    std::vector<int> kappa_accept{};
+    std::vector<float> kappa_var{};
+    // Lognormal hierarchy: log kappa_i ~ N(kappa_mu, kappa_sigma^2).
+    float kappa_mu{};
+    float kappa_sigma{};
+
     std::vector<int> sample_accept{};
 
     Chain(GenotypingData genotyping_data, Parameters params, float temp,
@@ -610,6 +643,9 @@ class Chain
     void update_eps(int iteration);
     void update_eps_pos(int iteration);
     void update_eps_neg(int iteration);
+    void update_kappa(int iteration);
+    // Conjugate draws for the lognormal hierarchy's mean and scale.
+    void update_kappa_hyper();
     void update_samples(int iteration);
     void update_mean_coi(int iteration);
     /// Gibbs update of every sample's population label.

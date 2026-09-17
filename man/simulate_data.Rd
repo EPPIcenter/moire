@@ -18,7 +18,10 @@ simulate_data(
   co_transmission_fraction = NULL,
   co_transmission_duplication = 1/3,
   co_transmitting = NULL,
-  missingness = 0
+  missingness = 0,
+  within_host_evenness = NULL,
+  read_depth = c(300, 3000),
+  detection_floor = 0.01
 )
 }
 \arguments{
@@ -64,6 +67,18 @@ siblings imply.}
 from \code{co_transmission_fraction}.}
 
 \item{missingness}{probability of data being missing}
+
+\item{within_host_evenness}{Simulate per-allele read counts as well as
+presence/absence, with the host\'s strain proportions drawn from a
+Dirichlet at this concentration (one number, or one per sample).
+\code{NULL}, the default, simulates presence/absence only and leaves the
+output exactly as it was.}
+
+\item{read_depth}{Reads per sample and locus when \code{within_host_evenness}
+is given: one number, or a pair bounding a uniform draw.}
+
+\item{detection_floor}{Fraction of a locus\'s reads below which an
+allele is dropped, standing for the filter upstream of a real dataset.}
 }
 \value{
 List structured for \code{\link[=run_mcmc]{run_mcmc()}}, with elements \code{data},

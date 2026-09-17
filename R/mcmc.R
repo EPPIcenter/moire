@@ -138,6 +138,23 @@
 #'  list with one vector per population (`population_coi = FALSE` returns
 #'  the usual vector). An empty population's mean is redrawn from the
 #'  hyperprior each sweep. Ignored when `num_populations = 1`.
+#' @param count_observation Logical or `NULL`. Model the per-allele read
+#'  counts rather than presence/absence alone. Under the presence/absence
+#'  model a sample has one false-negative rate, free to absorb real
+#'  lineages as noise, which is why `max_eps_neg` has to be set from what
+#'  the assay can do. Here dropout is instead a consequence: a host's
+#'  strain proportions are \eqn{\mathrm{Dirichlet}(\kappa_i)} and an allele
+#'  goes unreported when its read fraction falls under the floor the
+#'  upstream filter applied, so the reads say how uneven the host is and
+#'  the dropout rate follows. `NULL`, the default, turns it on when `data`
+#'  carries `read_counts` (see [load_long_form_data()]). Adds
+#'  `within_host_evenness` (\eqn{\kappa_i}) to each chain, and leaves
+#'  `eps_neg` unsampled.
+#' @param kappa_mu_mean,kappa_mu_sd Normal prior on the log of the mean
+#'  within-host evenness. The default centres \eqn{\kappa} near 0.5, an
+#'  uneven host whose second strain is a minority, with a unit log sd.
+#' @param kappa_sigma_shape,kappa_sigma_scale Inverse-gamma prior on the
+#'  variance of log \eqn{\kappa} across samples.
 #' @param co_transmission Logical. Model within-host relatedness through the
 #'  mechanism that produces it rather than as a per-sample rate. A host takes
 #'  \eqn{J} inoculations, \eqn{B} of which carried co-transmitted siblings,
@@ -323,7 +340,12 @@ run_mcmc <-
            omega_beta = 1,
            psi_alpha = 2,
            psi_beta = 4,
-           fixed_psi = FALSE) {
+           fixed_psi = FALSE,
+           count_observation = NULL,
+           kappa_mu_mean = -0.7,
+           kappa_mu_sd = 1,
+           kappa_sigma_shape = 2,
+           kappa_sigma_scale = 0.5) {
     start_time <- Sys.time()
     n_pt <- if (length(pt_chains) == 1L) {
       as.integer(pt_chains)
@@ -460,6 +482,48 @@ run_mcmc <-
         stop("`", nm, "` must be a single positive number")
       }
     }
+    for (nm in c(
+      "kappa_mu_mean", "kappa_mu_sd", "kappa_sigma_shape", "kappa_sigma_scale"
+    )) {
+      value <- get(nm)
+      if (!is.numeric(value) || length(value) != 1L || !is.finite(value)) {
+        stop("`", nm, "` must be a single finite number")
+      }
+      if (nm != "kappa_mu_mean" && value <= 0) {
+        stop("`", nm, "` must be positive")
+      }
+    }
+    have_reads <- !is.null(data$read_counts)
+    if (is.null(count_observation)) {
+      count_observation <- have_reads
+    }
+    if (!is.logical(count_observation) || length(count_observation) != 1L ||
+      is.na(count_observation)) {
+      stop("`count_observation` must be TRUE, FALSE or NULL")
+    }
+    if (count_observation && !have_reads) {
+      stop(
+        "`count_observation = TRUE` needs read counts; load the data with ",
+        "`load_long_form_data()` on a table that has a `reads` column"
+      )
+    }
+    mcmc_args$count_observation <- count_observation
+    mcmc_args$read_counts <- if (count_observation) data$read_counts else NULL
+    floor <- data$detection_floor
+    mcmc_args$floor_fraction <- if (is.null(floor$min_fraction)) {
+      0
+    } else {
+      as.numeric(floor$min_fraction)
+    }
+    mcmc_args$floor_reads <- if (is.null(floor$min_reads)) {
+      0
+    } else {
+      as.numeric(floor$min_reads)
+    }
+    mcmc_args$kappa_mu_mean <- as.numeric(kappa_mu_mean)
+    mcmc_args$kappa_mu_sd <- as.numeric(kappa_mu_sd)
+    mcmc_args$kappa_sigma_shape <- as.numeric(kappa_sigma_shape)
+    mcmc_args$kappa_sigma_scale <- as.numeric(kappa_sigma_scale)
     mcmc_args$co_transmission <- co_transmission
     mcmc_args$omega_alpha <- as.numeric(omega_alpha)
     mcmc_args$omega_beta <- as.numeric(omega_beta)

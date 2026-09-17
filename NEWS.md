@@ -44,6 +44,39 @@
   likeliest missing ingredients are unequal within-host strain proportions
   and per-locus assay efficiency, neither of which presence/absence data
   can identify. `coi` and the strain count are not affected by this.
+* A read-count observation model, on by default when the data carry
+  counts (`run_mcmc(count_observation = )`). Under the presence/absence
+  model a sample has one false-negative rate, free to absorb real lineages
+  as noise, which is why `max_eps_neg` had to be set from what the assay
+  can do before \(\omega_k\) could be reported at all. Here dropout is a
+  consequence instead: a host's strain proportions are
+  \(\mathrm{Dirichlet}(\kappa_i)\), an allele goes unreported when its
+  read fraction falls under the floor the upstream filter applied, and the
+  reads say how uneven the host is. The observation factors into which
+  alleles were reported -- the same four terms as before, with a present
+  allele's dropout now depending on the genotype's size and the locus's
+  depth -- and a Dirichlet-multinomial for the counts of those that were,
+  which is what separates a reported allele at 40% of a locus from one at
+  1.2%. The presence/absence model is the case where the first factor's
+  dropout is constant and the second is dropped. `within_host_evenness`
+  (\(\kappa_i\)) is added to each chain, with a lognormal hierarchy across
+  samples (`kappa_mu_mean`, `kappa_sigma_shape` and friends), and
+  `simulate_data(within_host_evenness = )` generates reads and applies a
+  floor. Costs about 2.3x a presence/absence sweep.
+
+  What it buys, measured on simulated data at 80 samples and 50
+  eight-allele loci: `eps_pos` comes back at 0.014 against a truth of 0.01
+  where the presence/absence model says 0.042, because a reported allele's
+  read fraction says whether it is a lineage and its presence does not.
+
+  Two limits to know. \(\kappa\) is recovered where the floor is not
+  biting hard -- at a truth of 1 the 95% interval is [0.98, 1.13] -- but
+  reads high when it is, 0.45 against a truth of 0.3, because the surviving
+  read fractions are censored below and the model's count term is not; it
+  errs toward calling an uneven host even. And the model is unphased: it
+  gives every allele of a genotype the same concentration rather than
+  tracking which lineage is the minor one across loci, so it explains the
+  level of a host's minor fraction but not its identity.
 * `load_long_form_data()` reads per-allele read counts. Give it a `reads`
   column (any case, or name one with `reads_col`) and the result carries
   `read_counts`, shaped like `data` and aligned to the same allele order,

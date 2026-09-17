@@ -43,6 +43,11 @@ class MCMC
     std::vector<std::vector<float>> data_llik_store{};
     std::vector<std::vector<float>> eps_pos_store{};
     std::vector<std::vector<float>> eps_neg_store{};
+    // Within-host evenness, and its hierarchy's mean and scale on the log
+    // scale. Empty unless the count observation model is on.
+    std::vector<std::vector<float>> kappa_store{};
+    std::vector<float> kappa_mu_store{};
+    std::vector<float> kappa_sigma_store{};
     std::vector<std::vector<float>> r_store{};
     // Co-transmission model only. [sample][step] co-transmitting
     // inoculations, [population][step] co-transmission fractions, and the

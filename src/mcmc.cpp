@@ -73,6 +73,8 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     omega_store.resize(
         params.co_transmission ? (params.num_populations > 1 ? params.num_populations : 1) : 0);
     eps_neg_store.resize(genotyping_data.num_samples);
+    kappa_store.resize(
+        params.count_observation ? genotyping_data.num_samples : 0);
     eps_pos_store.resize(genotyping_data.num_samples);
     data_llik_store.resize(genotyping_data.num_samples);
     swap_acceptances.resize(params.pt_chains.size() - 1, 0);
@@ -217,6 +219,7 @@ void MCMC::burnin(int step)
         chain.resync_totals();
         chain.update_eps_neg(step);
         chain.update_eps_pos(step);
+        chain.update_kappa(step);
         chain.update_p(step);
         chain.update_drift(step);
         chain.update_drift_hyper(step);
@@ -379,6 +382,7 @@ void MCMC::sample(int step)
         chain.resync_totals();
         chain.update_eps_neg(params.burnin + step);
         chain.update_eps_pos(params.burnin + step);
+        chain.update_kappa(params.burnin + step);
         chain.update_p(params.burnin + step);
         chain.update_drift(params.burnin + step);
         chain.update_drift_hyper(params.burnin + step);
@@ -430,6 +434,10 @@ void MCMC::sample(int step)
             {
                 m_store[jj].push_back(chain.m[jj]);
                 eps_neg_store[jj].push_back(chain.eps_neg[jj]);
+                if (!kappa_store.empty())
+                {
+                    kappa_store[jj].push_back(chain.kappa[jj]);
+                }
                 eps_pos_store[jj].push_back(chain.eps_pos[jj]);
                 r_store[jj].push_back(chain.r[jj]);
                 if (params.co_transmission)
@@ -458,6 +466,11 @@ void MCMC::sample(int step)
                     omega_store[k].push_back(chain.omega[k]);
                 }
                 psi_store.push_back(chain.psi);
+            }
+            if (params.count_observation)
+            {
+                kappa_mu_store.push_back(chain.kappa_mu);
+                kappa_sigma_store.push_back(chain.kappa_sigma);
             }
         }
     }

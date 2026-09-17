@@ -3,6 +3,8 @@
 #ifndef DATA_H_
 #define DATA_H_
 
+#include "observation_model.h"
+
 #include <Rcpp.h>
 #include <vector>
 
@@ -20,12 +22,38 @@ class GenotypingData
     static std::size_t num_loci;
     static int max_alleles;
 
+    // Per-allele read counts, shaped like observed_alleles, and the depth
+    // per (locus, sample). Empty for data loaded without counts, which is
+    // what `has_reads` reports.
+    static std::vector<std::vector<std::vector<float>>> read_counts;
+    static std::vector<std::vector<float>> depth;
+    static bool has_reads;
+    // The fraction below which the upstream filter dropped an allele, and
+    // the smallest read count it kept. A count model needs both: an allele
+    // under the floor was removed, not absent.
+    static float floor_fraction;
+    static float floor_reads;
+    // Depth bucket per (locus, sample), and one representative depth per
+    // bucket. Dropout depends on depth only through the floor's position
+    // in the read distribution, which moves slowly, so a model caches its
+    // depth-dependent quantities per bucket rather than per locus.
+    static std::vector<std::vector<int>> depth_bucket;
+    static std::vector<float> bucket_depths;
+    // Largest number of alleles reported at any one locus, per sample. The
+    // latent genotype rarely runs far above it, so it sizes the per-size
+    // tables a count model fills.
+    static std::vector<int> max_reported;
+
     // constructors
     GenotypingData(){};
     GenotypingData(const Rcpp::List &args);
 
     const std::vector<int> &get_observed_alleles(int locus, int sample) const;
+    Observation get_observation(int locus, int sample) const;
     bool is_missing(int locus, int sample) const;
+
+   private:
+    void build_read_counts(const Rcpp::List &args);
 };
 
 #endif  // DATA_H_

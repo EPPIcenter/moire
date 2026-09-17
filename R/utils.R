@@ -207,7 +207,7 @@ load_long_form_data <- function(df, warn_uninformative = TRUE,
   if (!is.null(reads_col)) {
     res$read_counts <- sample_locus_barcodes$locus_counts
     res$depth <- matrix(depth_vec, nrow = num_loci)
-    within_locus <- df$.reads / ave(df$.reads, df$sample_id, df$locus,
+    within_locus <- df$.reads / stats::ave(df$.reads, df$sample_id, df$locus,
       FUN = sum
     )
     res$detection_floor <- list(

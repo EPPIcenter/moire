@@ -52,7 +52,12 @@ run_mcmc(
   omega_beta = 1,
   psi_alpha = 2,
   psi_beta = 4,
-  fixed_psi = FALSE
+  fixed_psi = FALSE,
+  count_observation = NULL,
+  kappa_mu_mean = -0.7,
+  kappa_mu_sd = 1,
+  kappa_sigma_shape = 2,
+  kappa_sigma_scale = 0.5
 )
 }
 \arguments{
@@ -264,6 +269,26 @@ with \code{co_transmission = TRUE}.}
 \item{fixed_psi}{Logical. Hold \eqn{\psi} at its prior mean instead of
 sampling it, which removes that trade-off at the cost of assuming the
 duplication probability. Only used with \code{co_transmission = TRUE}.}
+
+\item{count_observation}{Logical or \code{NULL}. Model the per-allele read
+counts rather than presence/absence alone. Under the presence/absence
+model a sample has one false-negative rate, free to absorb real
+lineages as noise, which is why \code{max_eps_neg} has to be set from what
+the assay can do. Here dropout is instead a consequence: a host's
+strain proportions are \eqn{\mathrm{Dirichlet}(\kappa_i)} and an allele
+goes unreported when its read fraction falls under the floor the
+upstream filter applied, so the reads say how uneven the host is and
+the dropout rate follows. \code{NULL}, the default, turns it on when \code{data}
+carries \code{read_counts} (see \code{\link[=load_long_form_data]{load_long_form_data()}}). Adds
+\code{within_host_evenness} (\eqn{\kappa_i}) to each chain, and leaves
+\code{eps_neg} unsampled.}
+
+\item{kappa_mu_mean, kappa_mu_sd}{Normal prior on the log of the mean
+within-host evenness. The default centres \eqn{\kappa} near 0.5, an
+uneven host whose second strain is a minority, with a unit log sd.}
+
+\item{kappa_sigma_shape, kappa_sigma_scale}{Inverse-gamma prior on the
+variance of log \eqn{\kappa} across samples.}
 }
 \value{
 List with elements:

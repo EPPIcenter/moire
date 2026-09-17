@@ -178,6 +178,12 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.push_back(Rcpp::wrap(mcmc.eps_neg_store));
     res.push_back(Rcpp::wrap(mcmc.eps_pos_store));
     res.push_back(Rcpp::wrap(mcmc.r_store));
+    if (params.count_observation)
+    {
+        res.push_back(Rcpp::wrap(mcmc.kappa_store));
+        res.push_back(Rcpp::wrap(mcmc.kappa_mu_store));
+        res.push_back(Rcpp::wrap(mcmc.kappa_sigma_store));
+    }
     // Only under the co-transmission model, so that a default run returns
     // exactly the fields it always has.
     if (params.co_transmission)
@@ -239,6 +245,12 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res_names.push_back("eps_neg");
     res_names.push_back("eps_pos");
     res_names.push_back("relatedness");
+    if (params.count_observation)
+    {
+        res_names.push_back("within_host_evenness");
+        res_names.push_back("evenness_log_mean");
+        res_names.push_back("evenness_log_sd");
+    }
     if (params.co_transmission)
     {
         res_names.push_back("co_transmitting");

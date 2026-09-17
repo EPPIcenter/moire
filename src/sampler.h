@@ -74,6 +74,11 @@ class Sampler
     /// not be normalised).
     int sample_categorical(std::vector<float> const &weights);
 
+    /// Draw from Normal(mean, sd).
+    float sample_normal(float mean, float sd);
+    /// Draw from Gamma(shape, scale).
+    float sample_gamma(float shape, float scale);
+
     float sample_log_mh_acceptance();
     float sample_unif();
     void shuffle_vec(std::vector<int> &vec);

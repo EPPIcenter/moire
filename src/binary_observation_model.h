@@ -15,10 +15,11 @@ class BinaryObservationModel : public ObservationModel
     {
     }
 
-    ObservationErrorTerms error_terms(float epsilon_neg, float epsilon_pos,
-                                      int num_alleles) const override;
+    ObservationErrorTerms error_terms(
+        const SampleErrorState &state, const Observation &obs,
+        const ObservationSampleCache &cache) const override;
     float log_likelihood(const std::vector<int> &latent_alleles,
-                         const std::vector<int> &observed,
+                         const Observation &obs,
                          const ObservationErrorTerms &terms) const override;
     using ObservationModel::log_likelihood;
 
@@ -26,16 +27,15 @@ class BinaryObservationModel : public ObservationModel
     // allele, then which alleles they are uniformly. The proposal uses the
     // unscaled rates epsilon / (number of alleles); the chain corrects for
     // the mismatch with log_likelihood through the returned log probability.
-    float sample_latent_genotype(Sampler &sampler,
-                                 const std::vector<int> &observed,
-                                 int max_lineages, float epsilon_pos,
-                                 float epsilon_neg,
+    float sample_latent_genotype(Sampler &sampler, const Observation &obs,
+                                 int max_lineages,
+                                 const SampleErrorState &state,
                                  std::vector<int> &latent) const override;
 
-    float latent_genotype_log_density(const std::vector<int> &observed,
-                                      int max_lineages, float epsilon_pos,
-                                      float epsilon_neg,
-                                      const std::vector<int> &latent) const override;
+    float latent_genotype_log_density(
+        const Observation &obs, int max_lineages,
+        const SampleErrorState &state,
+        const std::vector<int> &latent) const override;
 
    private:
     // The feasible range of false-negative and false-positive counts for a
