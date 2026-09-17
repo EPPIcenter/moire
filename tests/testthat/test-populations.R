@@ -587,7 +587,21 @@ test_that("population summaries agree across chains after relabelling", {
 })
 
 test_that("results saved before population structure still summarise", {
+  # Results from before slice 1 store allele_freqs as list[locus][step],
+  # which the summaries detect by shape and wrap as one population. The
+  # bundled dataset used to be such a fixture and no longer is (regenerated
+  # 2026-09-16 with the current sampler), so build the old shape here
+  # instead of relying on it.
   legacy <- moire::mcmc_results
+  legacy$chains <- lapply(legacy$chains, function(chain) {
+    chain$allele_freqs <- chain$allele_freqs[[1]]
+    chain[setdiff(names(chain),
+                  c("population_labels", "population_membership",
+                    "population_weights", "population_drift",
+                    "ancestral_freqs", "population_drift_mean",
+                    "population_drift_concentration"))]
+  })
+  legacy$args$num_populations <- NULL
   expect_true(is.numeric(legacy$chains[[1]]$allele_freqs[[1]][[1]]))
   af <- moire::summarize_allele_freqs(legacy)
   expect_false("population" %in% names(af))
