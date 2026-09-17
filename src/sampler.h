@@ -80,6 +80,11 @@ class Sampler
     /// Shuffle vec[from, to) in place.
     void shuffle_range(std::vector<int> &vec, std::size_t from,
                        std::size_t to);
+    /// Partial Fisher-Yates: after this, [from, from + keep) holds a
+    /// uniformly random ordered subset of [from, to), at a cost of `keep`
+    /// draws rather than the range's length.
+    void shuffle_prefix(std::vector<int> &vec, std::size_t from,
+                        std::size_t to, std::size_t keep);
 
     float dbeta(float x, float alpha, float beta, bool return_log);
     float dpois(int x, float mean, bool return_log);

@@ -361,6 +361,18 @@ void Sampler::shuffle_range(std::vector<int> &vec, std::size_t from,
     std::shuffle(vec.begin() + from, vec.begin() + to, eng);
 }
 
+void Sampler::shuffle_prefix(std::vector<int> &vec, std::size_t from,
+                             std::size_t to, std::size_t keep)
+{
+    using dist_t = std::uniform_int_distribution<std::ptrdiff_t>;
+    const std::size_t stop = std::min(from + keep, to - 1);
+    for (std::size_t i = from; i < stop; ++i)
+    {
+        const std::size_t j = i + dist_t(0, static_cast<std::ptrdiff_t>(to - 1 - i))(eng);
+        std::swap(vec[i], vec[j]);
+    }
+}
+
 float Sampler::sample_unif() { return unif_distr(eng); };
 
 float Sampler::sample_log_mh_acceptance() { return std::log(unif_distr(eng)); };

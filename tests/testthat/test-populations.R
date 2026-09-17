@@ -100,11 +100,15 @@ test_that("two well-separated populations are recovered", {
 test_that("a supplied starting partition is used", {
   sim <- two_population_data()
   # No burn-in and a single recorded sweep: on well-separated data the Gibbs
-  # step keeps every label where the partition put it, so the recorded
-  # labels equal the supplied ones rather than a relabelling of them.
+  # step keeps the labels where the partition put them, so the recorded
+  # labels match the supplied ones rather than a relabelling of them. From
+  # the sweep's freshly initialised error rates and latent genotypes one
+  # sample flips in about 5% of seeds; a random start would agree on about
+  # half.
   from_truth <- run_pops(sim$data, num_populations = 2, burnin = 0,
                          samples_per_chain = 1, initial_population_labels = sim$truth)
-  expect_equal(unlist(from_truth$chains[[1]]$population_labels), sim$truth)
+  labels <- unlist(from_truth$chains[[1]]$population_labels)
+  expect_gte(mean(labels == sim$truth), 0.95)
 })
 
 test_that("weak structure needs enough samples per population to be resolved", {

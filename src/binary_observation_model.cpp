@@ -68,9 +68,10 @@ float BinaryObservationModel::sample_latent_genotype(
     const int total_alleles = obs_genotype.size();
 
     // `latent` doubles as the workspace: the observed-positive allele
-    // indices first, then the observed-negative ones. Each segment is
-    // shuffled in place and a prefix of each kept, which draws the same
-    // uniform subsets as shuffling two separate lists would.
+    // indices first, then the observed-negative ones. A random prefix of
+    // each segment is kept (a partial shuffle, since only the prefix is
+    // read), which draws the same uniform subsets as shuffling two separate
+    // lists would.
     latent.clear();
     for (int ii = 0; ii < total_alleles; ++ii)
     {
@@ -147,8 +148,10 @@ float BinaryObservationModel::sample_latent_genotype(
         total_true_positives *
             std::log(1 - (epsilon_pos / obs_genotype.size()));
 
-    sampler.shuffle_range(latent, 0, total_obs_positives);
-    sampler.shuffle_range(latent, total_obs_positives, total_alleles);
+    sampler.shuffle_prefix(latent, 0, total_obs_positives,
+                           total_true_positives);
+    sampler.shuffle_prefix(latent, total_obs_positives, total_alleles,
+                           total_false_negatives);
 
     // Keep the first total_true_positives of the positives and the first
     // total_false_negatives of the negatives.
