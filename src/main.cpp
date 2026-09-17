@@ -178,6 +178,14 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.push_back(Rcpp::wrap(mcmc.eps_neg_store));
     res.push_back(Rcpp::wrap(mcmc.eps_pos_store));
     res.push_back(Rcpp::wrap(mcmc.r_store));
+    // Only under the co-transmission model, so that a default run returns
+    // exactly the fields it always has.
+    if (params.co_transmission)
+    {
+        res.push_back(Rcpp::wrap(mcmc.b_store));
+        res.push_back(Rcpp::wrap(mcmc.omega_store));
+        res.push_back(Rcpp::wrap(mcmc.psi_store));
+    }
     res.push_back(Rcpp::wrap(mcmc.latent_genotypes_store));
     res.push_back(Rcpp::wrap(mcmc.z_store));
     res.push_back(Rcpp::wrap(mcmc.membership_store));
@@ -231,6 +239,12 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res_names.push_back("eps_neg");
     res_names.push_back("eps_pos");
     res_names.push_back("relatedness");
+    if (params.co_transmission)
+    {
+        res_names.push_back("co_transmitting");
+        res_names.push_back("co_transmission_fraction");
+        res_names.push_back("co_transmission_duplication");
+    }
     res_names.push_back("latent_genotypes");
     res_names.push_back("population_labels");
     res_names.push_back("population_membership");

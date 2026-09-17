@@ -50,7 +50,7 @@ void Chain::initialize_latent_genotypes()
                     ? 0.0f
                     : observation_model->sample_latent_genotype(
                           sampler, genotyping_data.get_observed_alleles(jj, ii),
-                          m[ii], .2, .2, latent);
+                          sample_law(ii).max_lineages(), .2, .2, latent);
 
             latent_genotypes_new.back().push_back(latent);
             lg_adj_new.back().push_back(log_prob);
@@ -303,6 +303,48 @@ void Chain::initialize_r()
     eff_coi_accept.resize(genotyping_data.num_samples, 0);
     eff_coi_var.resize(genotyping_data.num_samples, 1);
     ecoi_state_.assign(genotyping_data.num_samples, EffCoiTerms{});
+    initialize_co_transmission();
+}
+
+void Chain::initialize_co_transmission()
+{
+    // Sized either way so that nothing indexes past the end, but drawn only
+    // when the model is on: consuming the stream otherwise would move every
+    // default-path draw.
+    b.assign(genotyping_data.num_samples, 0);
+    omega.assign(num_omega_groups(), 0.0f);
+    jb_state_.assign(genotyping_data.num_samples, JbTerms{});
+    if (!params.co_transmission)
+    {
+        return;
+    }
+
+    psi = params.fixed_psi
+              ? params.psi_alpha / (params.psi_alpha + params.psi_beta)
+              : sampler.sample_beta(params.psi_alpha, params.psi_beta,
+                                    min_sampled,
+                                    1.0f -
+                                        std::numeric_limits<float>::epsilon());
+    for (int k = 0; k < num_omega_groups(); ++k)
+    {
+        omega[k] = sampler.sample_beta(
+            params.omega_alpha, params.omega_beta, min_sampled,
+            1.0f - std::numeric_limits<float>::epsilon());
+    }
+    for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
+    {
+        // J starts where initialize_m put it and B at a draw the grid
+        // admits, so that J + B lineages can still cover what was observed.
+        const int top = max_b(m[i]);
+        int draw = 0;
+        for (int t = 0; t < top; ++t)
+        {
+            draw += sampler.sample_unif() < omega[0];
+        }
+        b[i] = draw;
+        r[i] = implied_relatedness(static_cast<int>(i));
+    }
+    calculate_co_transmission_hyper_prior();
 }
 
 void Chain::initialize_parameters()
@@ -327,10 +369,26 @@ void Chain::update_m(int iteration)
     for (const auto ii : indices)
     {
         const int prop_m = m[ii] + sampler.sample_coi_delta(2);
-        if (prop_m > 0 and prop_m <= params.max_coi)
+        // Under co-transmission the latent bound is J + B, so B has to
+        // come along: the Gibbs move on (J, B) holds the latent genotypes
+        // fixed and cannot enlarge them, which is the same reason
+        // update_m exists next to the eff-COI move. Both proposals are
+        // symmetric and an out-of-range pair is simply not attempted.
+        const int prop_b =
+            params.co_transmission ? b[ii] + sampler.sample_coi_delta(1) : 0;
+        const bool valid_b =
+            !params.co_transmission or
+            (prop_b >= 0 and prop_m > 0 and prop_b <= max_b(prop_m));
+        if (prop_m > 0 and prop_m <= params.max_coi and valid_b)
         {
             const float prev_m = m[ii];
+            const int prev_b = b[ii];
             m[ii] = prop_m;
+            if (params.co_transmission)
+            {
+                b[ii] = prop_b;
+                calculate_relatedness_likelihood(ii);
+            }
             calculate_coi_likelihood(ii);
 
             float adj_ratio = 0;
@@ -343,7 +401,7 @@ void Chain::update_m(int iteration)
                 }
                 lg_adj_new[jj][ii] = observation_model->sample_latent_genotype(
                     sampler, genotyping_data.get_observed_alleles(jj, ii),
-                    m[ii], eps_pos[ii], eps_neg[ii],
+                    sample_law(ii).max_lineages(), eps_pos[ii], eps_neg[ii],
                     latent_genotypes_new[jj][ii]);
                 adj_ratio = adj_ratio + lg_adj_new[jj][ii] - lg_adj_old[jj][ii];
                 calculate_genotype_likelihood(ii, jj);
@@ -357,6 +415,11 @@ void Chain::update_m(int iteration)
                 llik = new_llik;
                 prior = new_prior;
                 save_coi_likelihood(ii);
+                if (params.co_transmission)
+                {
+                    save_relatedness_likelihood(ii);
+                    r[ii] = implied_relatedness(ii);
+                }
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     save_genotype_likelihood(ii, jj);
@@ -369,6 +432,11 @@ void Chain::update_m(int iteration)
             {
                 m[ii] = prev_m;
                 restore_coi_likelihood(ii);
+                if (params.co_transmission)
+                {
+                    b[ii] = prev_b;
+                    restore_relatedness_likelihood(ii);
+                }
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     restore_genotype_likelihood(ii, jj);
@@ -785,6 +853,327 @@ double Chain::eff_coi_log_sum(EffCoiTerms const &terms, float lambda)
     return res;
 }
 
+// --------------------------------------------------------------------------
+// The co-transmission model (ADR-0009). A host takes J ~ ZTPois(lambda)
+// inoculations, B ~ Binom(J, omega_k) of which carried co-transmitted
+// siblings, and each of those shows a second lineage at a locus with
+// probability psi, so d = J + Binom(B, psi). Everything below the law is
+// shared with the relatedness model: these moves read the same per-locus
+// factors eff_coi_locus_factors builds, and the likelihood reaches the
+// model only through Chain::sample_law.
+// --------------------------------------------------------------------------
+
+double Chain::log_b_prior(int j, int bb, float omega_k) const
+{
+    if (bb < 0 or bb > j)
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+    const double w = omega_k;
+    double res = std::lgamma(j + 1.0) - std::lgamma(bb + 1.0) -
+                 std::lgamma(j - bb + 1.0);
+    // Guarded rather than written as bb * log(w) + (j - bb) * log1p(-w):
+    // omega is clamped inside (0, 1), but an exponent of zero against a log
+    // of zero would still be NaN if it ever reached the boundary.
+    if (bb > 0)
+    {
+        res += bb * std::log(w);
+    }
+    if (j - bb > 0)
+    {
+        res += (j - bb) * std::log1p(-w);
+    }
+    return res;
+}
+
+double Chain::jb_log_marginal(int sample, JbTerms &out)
+{
+    const int max_coi = params.max_coi;
+    const std::size_t num_loci = genotyping_data.num_loci;
+    constexpr double neg_inf = -std::numeric_limits<double>::infinity();
+    out.log_jb.resize(max_coi);
+    out.log_j.assign(max_coi, neg_inf);
+    const float omega_k = omega[omega_group(sample)];
+    ecoi_w_.resize(max_coi);
+
+    for (int j = 1; j <= max_coi; ++j)
+    {
+        auto &row_jb = out.log_jb[j - 1];
+        row_jb.assign(max_b(j) + 1, neg_inf);
+        for (int bb = 0; bb <= max_b(j); ++bb)
+        {
+            // Fewer lineages than the widest latent genotype cannot have
+            // produced it.
+            if (j + bb < ecoi_max_latent_)
+            {
+                continue;
+            }
+            lineage_weights_.fill(LineageLaw::co_transmission(j, bb, psi),
+                                  ecoi_w_);
+
+            // Per-locus sums, and their log-product kept as a mantissa in
+            // [0.5, 1) and a binary exponent so that one log serves all
+            // loci, as in eff_coi_log_marginal.
+            double mantissa = 1.0;
+            long exponent = 0;
+            bool vanished = false;
+            for (std::size_t l = 0; l < num_loci; ++l)
+            {
+                const auto &row = ecoi_f_[l];
+                if (row.empty())
+                {
+                    continue;
+                }
+                double sum = 0.0;
+                for (int d = std::max(j, ecoi_min_draws_[l]); d <= j + bb; ++d)
+                {
+                    sum += ecoi_w_[d - 1] * row[d - 1];
+                }
+                if (!(sum > 0.0))
+                {
+                    vanished = true;
+                    break;
+                }
+                int ex = 0;
+                mantissa = std::frexp(mantissa * sum, &ex);
+                exponent += ex;
+            }
+            if (vanished)
+            {
+                continue;
+            }
+            const double total = ecoi_f_offset_sum_ + std::log(mantissa) +
+                                 exponent * std::log(2.0);
+            row_jb[bb] = total * temp + log_b_prior(j, bb, omega_k);
+            out.log_j[j - 1] = log_add(out.log_j[j - 1], row_jb[bb]);
+        }
+    }
+
+    return jb_log_sum(out, coi_mean(sample));
+}
+
+double Chain::jb_log_sum(JbTerms const &terms, float lambda)
+{
+    double res = -std::numeric_limits<double>::infinity();
+    for (int j = 1; j <= params.max_coi; ++j)
+    {
+        if (terms.log_j[j - 1] == -std::numeric_limits<double>::infinity())
+        {
+            continue;
+        }
+        res = log_add(res,
+                      terms.log_j[j - 1] + sampler.get_coi_log_prior(j, lambda));
+    }
+    return res;
+}
+
+void Chain::jb_commit(int sample, JbTerms const &terms, float lambda,
+                      double log_marginal)
+{
+    constexpr double neg_inf = -std::numeric_limits<double>::infinity();
+    // J from its marginal, then B given J: two inverse-CDF draws rather
+    // than one over the flattened grid, which keeps the scan O(max_coi)
+    // in each direction. The running index lands on the last admissible
+    // value if rounding leaves the accumulator just short of u.
+    const double u = std::log(sampler.sample_unif()) + log_marginal;
+    int new_j = 1;
+    double acc = neg_inf;
+    for (int j = 1; j <= params.max_coi; ++j)
+    {
+        if (terms.log_j[j - 1] == neg_inf)
+        {
+            continue;
+        }
+        acc = log_add(acc,
+                      terms.log_j[j - 1] + sampler.get_coi_log_prior(j, lambda));
+        new_j = j;
+        if (acc >= u)
+        {
+            break;
+        }
+    }
+
+    const auto &row = terms.log_jb[new_j - 1];
+    const double u_b = std::log(sampler.sample_unif()) + terms.log_j[new_j - 1];
+    int new_b = 0;
+    double acc_b = neg_inf;
+    for (int bb = 0; bb < static_cast<int>(row.size()); ++bb)
+    {
+        if (row[bb] == neg_inf)
+        {
+            continue;
+        }
+        acc_b = log_add(acc_b, row[bb]);
+        new_b = bb;
+        if (acc_b >= u_b)
+        {
+            break;
+        }
+    }
+
+    m[sample] = new_j;
+    b[sample] = new_b;
+    r[sample] = implied_relatedness(sample);
+    calculate_coi_likelihood(sample);
+    calculate_relatedness_likelihood(sample);
+    save_coi_likelihood(sample);
+    save_relatedness_likelihood(sample);
+    refresh_sample_likelihood(sample);
+    llik = calc_new_likelihood();
+    prior = calc_new_prior();
+}
+
+void Chain::refresh_sample_likelihood(int sample)
+{
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        calculate_genotype_likelihood(sample, l);
+        save_genotype_likelihood(sample, l);
+    }
+}
+
+void Chain::update_jb(int iteration)
+{
+    auto indices = std::vector<int>(genotyping_data.num_samples);
+    std::iota(indices.begin(), indices.end(), 0);
+    sampler.shuffle_vec(indices);
+
+    for (const int i : indices)
+    {
+        eff_coi_locus_factors(i);
+        const double log_marginal = jb_log_marginal(i, jb_state_[i]);
+        if (!std::isfinite(log_marginal))
+        {
+            // No admissible state, which the latent genotypes rule out
+            // only transiently; leave the sample where it is and let the
+            // joint moves on (J, B, latent) find their way out.
+            continue;
+        }
+        jb_commit(i, jb_state_[i], coi_mean(i), log_marginal);
+    }
+}
+
+std::vector<int> const &Chain::omega_group_members(int group) const
+{
+    return params.num_populations > 1 ? samples_by_population_[group]
+                                      : all_samples_;
+}
+
+void Chain::update_omega(int iteration)
+{
+    // Exact Gibbs: B_i ~ Binom(J_i, omega_k) over the population's members
+    // against a Beta prior, so the conditional is Beta in closed form.
+    const int groups = num_omega_groups();
+    for (int k = 0; k < groups; ++k)
+    {
+        double carried = 0.0;
+        double not_carried = 0.0;
+        for (const int i : omega_group_members(k))
+        {
+            carried += b[i];
+            not_carried += m[i] - b[i];
+        }
+        omega[k] = sampler.sample_beta(
+            params.omega_alpha + static_cast<float>(carried),
+            params.omega_beta + static_cast<float>(not_carried), min_sampled,
+            1.0f - std::numeric_limits<float>::epsilon());
+    }
+    for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
+    {
+        calculate_relatedness_likelihood(i);
+        save_relatedness_likelihood(i);
+    }
+    calculate_co_transmission_hyper_prior();
+    prior = calc_new_prior();
+}
+
+void Chain::calculate_co_transmission_hyper_prior()
+{
+    if (!params.co_transmission)
+    {
+        co_transmission_hyper_prior_ = 0.0;
+        return;
+    }
+    double sum = sampler.get_relatedness_log_prior(psi, params.psi_alpha,
+                                                   params.psi_beta);
+    for (int k = 0; k < num_omega_groups(); ++k)
+    {
+        sum += sampler.get_relatedness_log_prior(omega[k], params.omega_alpha,
+                                                 params.omega_beta);
+    }
+    co_transmission_hyper_prior_ = sum;
+}
+
+void Chain::update_psi(int iteration)
+{
+    if (params.fixed_psi)
+    {
+        return;
+    }
+    // psi sits in every sample's law, so there is nothing cheaper to
+    // condition on than the whole likelihood: one move per sweep, which is
+    // enough mixing for a scalar shared by every sample.
+    const auto prop_adj = sampler.sample_constrained(
+        psi, psi_var, min_sampled, 1.0f - std::numeric_limits<float>::epsilon());
+    const float prop_psi = std::get<0>(prop_adj);
+    const float adj = std::get<1>(prop_adj);
+    if (!(prop_psi > 0.0f) or !(prop_psi < 1.0f))
+    {
+        return;
+    }
+
+    const float prev_psi = psi;
+    const double prev_hyper = co_transmission_hyper_prior_;
+    psi = prop_psi;
+    for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
+    {
+        for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+        {
+            calculate_genotype_likelihood(i, l);
+        }
+    }
+    calculate_co_transmission_hyper_prior();
+    const double new_llik = calc_new_likelihood();
+    const double new_prior = calc_new_prior();
+
+    if (!mh_reject(new_llik * temp + new_prior - get_posterior() + adj))
+    {
+        llik = new_llik;
+        prior = new_prior;
+        for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
+        {
+            for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+            {
+                save_genotype_likelihood(i, l);
+            }
+            r[i] = implied_relatedness(i);
+        }
+        ++psi_accept;
+    }
+    else
+    {
+        psi = prev_psi;
+        co_transmission_hyper_prior_ = prev_hyper;
+        for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
+        {
+            for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+            {
+                restore_genotype_likelihood(i, l);
+            }
+        }
+        llik = calc_new_likelihood();
+        prior = calc_new_prior();
+    }
+
+    if (iteration < params.burnin and iteration > 15)
+    {
+        const float acceptance_rate = psi_accept / float(iteration + 1);
+        const float update =
+            (acceptance_rate - .23) / std::pow(iteration + 1, .5);
+        psi_var = std::max(psi_var + update, .01f);
+    }
+}
+
 /*
  * SALT Sampler approach.
  * https://doi.org/10.1080/00949655.2017.1376063
@@ -1103,7 +1492,7 @@ void Chain::update_z_mh()
             z_obs_scratch_[j] = obs_log_likelihood(i, j, latent_genotypes_new[j][i]);
             ++label_schedule_.pass_obs_evals;
             z_tx_scratch_[0][j] = calc_transmission_process(
-                latent_genotypes_new[j][i], p[k_new][j], m[i], r[i]);
+                latent_genotypes_new[j][i], p[k_new][j], sample_law(i));
             delta += z_tx_scratch_[0][j] -
                      (genotyping_llik_new[row_idx + j] - z_obs_scratch_[j]);
         }
@@ -1160,7 +1549,7 @@ void Chain::update_z_gibbs()
             for (int k = 0; k < num_populations; ++k)
             {
                 z_tx_scratch_[k][j] = calc_transmission_process(
-                    latent_genotypes_new[j][i], p[k][j], m[i], r[i]);
+                    latent_genotypes_new[j][i], p[k][j], sample_law(i));
             }
         }
 
@@ -1378,8 +1767,15 @@ Chain::Tables Chain::effective_allele_counts(std::vector<int> const &samples) co
  */
 void Chain::add_effective_alleles(Tables &counts, int sample) const
 {
+    // The law's mean. Computed in float on the relatedness path, which is
+    // what LineageLaw::effective_coi does in double; keeping the float form
+    // here holds master's draws, and the two agree to rounding.
     float effective_coi = static_cast<float>(m[sample]);
-    if (params.allow_relatedness)
+    if (params.co_transmission)
+    {
+        effective_coi = static_cast<float>(sample_law(sample).effective_coi());
+    }
+    else if (params.allow_relatedness)
     {
         effective_coi = 1.0f + (effective_coi - 1.0f) * (1.0f - r[sample]);
     }
@@ -1462,7 +1858,7 @@ float Chain::transmission_llik(int sample, Tables const &tables)
             continue;
         }
         res += calc_transmission_process(latent_genotypes_new[l][sample],
-                                         tables[l], m[sample], r[sample]);
+                                         tables[l], sample_law(sample));
     }
     return res;
 }
@@ -2091,7 +2487,7 @@ void Chain::update_samples(int iteration)
         float prop_r = 0;
         float r_adj = 0;
         bool valid_prop_r = true;
-        if (params.allow_relatedness)
+        if (params.allow_relatedness and !params.co_transmission)
         {
             auto r_prop_adj =
                 sampler.sample_constrained(r[ii], r_var[ii], min_sampled, .99);
@@ -2101,7 +2497,15 @@ void Chain::update_samples(int iteration)
         }
 
         const int prop_m = m[ii] + sampler.sample_coi_delta(2);
-        const bool valid_prop_m = prop_m > 0 && prop_m <= params.max_coi;
+        // The co-transmission model's counterpart of the r proposal: B
+        // moves with J and the error rates, symmetrically, so it carries
+        // no adjustment.
+        const int prop_b =
+            params.co_transmission ? b[ii] + sampler.sample_coi_delta(1) : 0;
+        const bool valid_prop_m =
+            prop_m > 0 && prop_m <= params.max_coi &&
+            (!params.co_transmission or
+             (prop_b >= 0 and prop_b <= max_b(prop_m)));
 
         if (valid_prop_eps_neg && valid_prop_eps_pos && valid_prop_r &&
             valid_prop_m)
@@ -2116,11 +2520,18 @@ void Chain::update_samples(int iteration)
             compute_obs_terms(ii);
 
             const float prev_r = r[ii];
-            r[ii] = prop_r;
-            calculate_relatedness_likelihood(ii);
-
+            const int prev_b = b[ii];
             const float prev_m = m[ii];
             m[ii] = prop_m;
+            if (params.co_transmission)
+            {
+                b[ii] = prop_b;
+            }
+            else
+            {
+                r[ii] = prop_r;
+            }
+            calculate_relatedness_likelihood(ii);
             calculate_coi_likelihood(ii);
 
             float adj_ratio = eps_neg_adj + eps_pos_adj + r_adj;
@@ -2133,7 +2544,7 @@ void Chain::update_samples(int iteration)
                 }
                 lg_adj_new[jj][ii] = observation_model->sample_latent_genotype(
                     sampler, genotyping_data.get_observed_alleles(jj, ii),
-                    m[ii], eps_pos[ii], eps_neg[ii],
+                    sample_law(ii).max_lineages(), eps_pos[ii], eps_neg[ii],
                     latent_genotypes_new[jj][ii]);
                 adj_ratio = adj_ratio + lg_adj_new[jj][ii] - lg_adj_old[jj][ii];
                 calculate_genotype_likelihood(ii, jj);
@@ -2151,6 +2562,10 @@ void Chain::update_samples(int iteration)
                 save_obs_terms(ii);
                 save_relatedness_likelihood(ii);
                 save_coi_likelihood(ii);
+                if (params.co_transmission)
+                {
+                    r[ii] = implied_relatedness(ii);
+                }
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     save_genotype_likelihood(ii, jj);
@@ -2165,6 +2580,7 @@ void Chain::update_samples(int iteration)
                 eps_pos[ii] = prev_eps_pos;
                 eps_neg[ii] = prev_eps_neg;
                 r[ii] = prev_r;
+                b[ii] = prev_b;
                 restore_eps_neg_likelihood(ii);
                 restore_eps_pos_likelihood(ii);
                 restore_obs_terms(ii);
@@ -2239,7 +2655,7 @@ void Chain::update_mean_coi(int iteration)
             prior = calc_new_prior();
             continue;
         }
-        if (params.allow_relatedness)
+        if (params.allow_relatedness or params.co_transmission)
         {
             update_mean_coi_collapsed(g, iteration);
         }
@@ -2316,9 +2732,19 @@ void Chain::update_mean_coi_collapsed(int group, int iteration)
                                              params.mean_coi_shape,
                                              params.mean_coi_scale) -
         mean_coi_hyper_prior_new[g];
+    // The same move under either model: both leave behind a per-sample
+    // table of the target with the COI summed out, so lambda is proposed
+    // against the marginal and the COI redrawn from the accepted one.
+    // Co-transmission has no atom to special-case, (J, B) = (1, 0) being
+    // an ordinary point of its grid.
     for (const int i : members)
     {
-        if (m[i] == 1)
+        if (params.co_transmission)
+        {
+            log_ratio += jb_log_sum(jb_state_[i], prop_mean_coi) -
+                         jb_log_sum(jb_state_[i], mean_coi[g]);
+        }
+        else if (m[i] == 1)
         {
             log_ratio += sampler.get_coi_log_prior(1, prop_mean_coi) -
                          sampler.get_coi_log_prior(1, mean_coi[g]);
@@ -2337,7 +2763,12 @@ void Chain::update_mean_coi_collapsed(int group, int iteration)
         save_mean_coi_likelihood(g);
         for (const int i : members)
         {
-            if (m[i] == 1)
+            if (params.co_transmission)
+            {
+                jb_commit(i, jb_state_[i], mean_coi[g],
+                          jb_log_sum(jb_state_[i], mean_coi[g]));
+            }
+            else if (m[i] == 1)
             {
                 calculate_coi_likelihood(i);
                 save_coi_likelihood(i);
@@ -2364,13 +2795,14 @@ void Chain::update_mean_coi_collapsed(int group, int iteration)
 
 float Chain::calc_transmission_process(
     std::vector<int> const &allele_index_vec,
-    std::vector<float> const &allele_frequencies, int coi, float relatedness)
+    std::vector<float> const &allele_frequencies, LineageLaw const &law)
 {
     ++tx_evals_;
-    // transmission process - prob that after "coi" number of draws, all
-    // alleles are drawn at least once conditional on all draws come
-    // from the constrained set, where the constrained set is the set of
-    // positive alleles in the latent genotype
+    // transmission process - prob that after d draws, all alleles are drawn
+    // at least once conditional on all draws coming from the constrained
+    // set (the positive alleles of the latent genotype), averaged over the
+    // lineage count d under `law`. The only place a within-host model
+    // reaches the likelihood.
 
     float constrained_set_total_prob = 0;
     const size_t total_alleles = allele_index_vec.size();
@@ -2397,36 +2829,41 @@ float Chain::calc_transmission_process(
         return std::min(max_pam, std::max(0.f, x));
     };
 
-    if (!params.allow_relatedness)
+    const int top = law.max_lineages();
+    // A law with no trials is a point mass at d = top, so the sum below
+    // has the one term f(top) and needs neither weights nor a pam vector.
+    // That is the whole of MOIRE without relatedness. The relatedness model
+    // reaches it too, at m = 1, but is held to the general path anyway: the
+    // two agree only to rounding (a scalar rather than a vectorised pam,
+    // and log1p(-pam) + d log(total) rather than one log of the product),
+    // and that path's draws are the reference every test compares against.
+    if (law.trials == 0 and
+        (params.co_transmission or !params.allow_relatedness))
     {
-        // LineageLaw::independent_strains(coi): a point mass at d = coi, so
-        // the sum below has the one term f(coi) and needs no weights and no
-        // pam vector. Kept as its own path for that saving, not because the
-        // model is outside the family.
-        const float pam = clamp_pam(probAnyMissing_(prVec_, coi));
-        return std::log1p(-pam) + log_constrained_set_total_prob * coi;
+        const float pam = clamp_pam(probAnyMissing_(prVec_, top));
+        return std::log1p(-pam) + log_constrained_set_total_prob * top;
     }
 
     // pam(d) for every lineage count the sum below reaches.
-    probAnyMissing_.vectorized(prVec_, 1, coi, pamVec_);
+    probAnyMissing_.vectorized(prVec_, 1, top, pamVec_);
 
     // Sum over the lineage count d, in linear space in double:
     // P(d) * (1 - pam(d)) * total^d, then one log. This is the quantity the
     // log-space form computes, without a log and an exp per term.
     const double total = constrained_set_total_prob;
     pow_total_[0] = 1.0;
-    for (int i = 1; i <= coi; ++i)
+    for (int i = 1; i <= top; ++i)
     {
         pow_total_[i] = pow_total_[i - 1] * total;
     }
-    lineage_weights_.fill(LineageLaw::related_strains(coi, relatedness),
-                          tx_w_);
-    // Descending d, equivalently ascending count of duplicated strains, the
-    // order the weights were summed in before the law was factored out.
-    // Stops at total_alleles: covering the latent genotype takes that many
-    // lineages.
+    lineage_weights_.fill(law, tx_w_);
+    // Descending d, the order the weights were summed in before the law was
+    // factored out. Stops at the larger of the law's floor and
+    // total_alleles: below the first the weights are not written, and below
+    // the second there are too few lineages to cover the latent genotype.
+    const int floor_d = std::max(law.base, static_cast<int>(total_alleles));
     double sum = 0.0;
-    for (int d = coi; d >= static_cast<int>(total_alleles); --d)
+    for (int d = top; d >= floor_d; --d)
     {
         const double covered = 1.0 - clamp_pam(pamVec_[d - 1]);
         sum += tx_w_[d - 1] * covered * pow_total_[d];
@@ -2437,11 +2874,10 @@ float Chain::calc_transmission_process(
     {
         return static_cast<float>(std::log(sum));
     }
-    return transmission_log_space(coi, relatedness,
-                                  log_constrained_set_total_prob);
+    return transmission_log_space(law, log_constrained_set_total_prob);
 }
 
-float Chain::transmission_log_space(int coi, float relatedness,
+float Chain::transmission_log_space(LineageLaw const &law,
                                     float log_constrained_set_total_prob)
 {
     const size_t total_alleles = prVec_.size();
@@ -2449,19 +2885,26 @@ float Chain::transmission_log_space(int coi, float relatedness,
         constexpr float max_pam = 1.f - std::numeric_limits<float>::epsilon();
         return std::min(max_pam, std::max(0.f, x));
     };
-    const float log_rel = std::log(relatedness);
-    const float log_unrel = std::log(1 - relatedness);
-    for (size_t i = 0; i <= coi - total_alleles; ++i)
+    // The weight of d = top - i is Binom(i | trials, 1 - rate): i of the
+    // trials failed to add a lineage. Under relatedness that reads as i
+    // strains duplicating another, which is the form this had before the
+    // law was factored out.
+    const int top = law.max_lineages();
+    const float log_fail = std::log(static_cast<float>(1.0 - law.rate));
+    const float log_hit = std::log(static_cast<float>(law.rate));
+    const size_t terms =
+        top - std::max(law.base, static_cast<int>(total_alleles));
+    for (size_t i = 0; i <= terms; ++i)
     {
         const float pr =
-            sampler.dbinom_from_logs(i, coi - 1, log_rel, log_unrel);
-        const float pam = clamp_pam(pamVec_[coi - i - 1]);
+            sampler.dbinom_from_logs(i, law.trials, log_fail, log_hit);
+        const float pam = clamp_pam(pamVec_[top - i - 1]);
         const float i_res =
-            std::log1p(-pam) + log_constrained_set_total_prob * (coi - i);
+            std::log1p(-pam) + log_constrained_set_total_prob * (top - i);
         tx_terms_[i] = pr + i_res;
     }
-    return UtilFunctions::logSumExp(
-        tx_terms_.begin(), tx_terms_.begin() + (coi - total_alleles + 1));
+    return UtilFunctions::logSumExp(tx_terms_.begin(),
+                                    tx_terms_.begin() + (terms + 1));
 }
 
 // One MH decision. A NaN ratio (a proposal that fell outside the parameter
@@ -2512,6 +2955,8 @@ double Chain::calc_new_prior()
     }
     sum += population_prior_new;
     sum += calc_f_model_prior();
+    // Exactly zero unless the co-transmission model is on.
+    sum += co_transmission_hyper_prior_;
     return sum;
 }
 
@@ -2673,7 +3118,7 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
         float res;
         const float transmission_prob = calc_transmission_process(
             latent_genotypes_new[locus_idx][sample_idx],
-            p[z[sample_idx]][locus_idx], m[sample_idx], r[sample_idx]);
+            p[z[sample_idx]][locus_idx], sample_law(sample_idx));
         const float obs_prob = obs_log_likelihood(
             sample_idx, locus_idx, latent_genotypes_new[locus_idx][sample_idx]);
         res = transmission_prob + obs_prob;
@@ -2697,8 +3142,19 @@ void Chain::calculate_eps_pos_likelihood(int sample_idx)
                                       params.eps_pos_beta));
 }
 
+// The prior on a sample's within-host structure beyond its COI: Beta(r)
+// under the relatedness model, Binom(B | J, omega) under co-transmission.
+// One slot either way, so the running prior total is unchanged.
 void Chain::calculate_relatedness_likelihood(int sample_idx)
 {
+    if (params.co_transmission)
+    {
+        sample_prior_total_.set(
+            relatedness_prior_new, sample_idx,
+            static_cast<float>(log_b_prior(m[sample_idx], b[sample_idx],
+                                           omega[omega_group(sample_idx)])));
+        return;
+    }
     sample_prior_total_.set(
         relatedness_prior_new, sample_idx,
         sampler.get_relatedness_log_prior(r[sample_idx], params.r_alpha,

@@ -138,6 +138,28 @@
 #'  list with one vector per population (`population_coi = FALSE` returns
 #'  the usual vector). An empty population's mean is redrawn from the
 #'  hyperprior each sweep. Ignored when `num_populations = 1`.
+#' @param co_transmission Logical. Model within-host relatedness through the
+#'  mechanism that produces it rather than as a per-sample rate. A host takes
+#'  \eqn{J} inoculations, \eqn{B} of which carried co-transmitted siblings,
+#'  and each of those contributes a second lineage at a locus with
+#'  probability \eqn{\psi}, so a locus sees \eqn{J + \mathrm{Binom}(B, \psi)}
+#'  lineages. This generalises the default model, which is the case
+#'  \eqn{J = 1}. **`coi` then reports \eqn{J}, the number of inoculations,
+#'  not the number of strains** (that is \eqn{J + B}), and `relatedness` is
+#'  derived rather than sampled. Adds `co_transmitting` (\eqn{B} per
+#'  sample), `co_transmission_fraction` (\eqn{\omega_k} per population, the
+#'  reportable quantity) and `co_transmission_duplication` (\eqn{\psi}).
+#' @param omega_alpha,omega_beta Positive Numeric. Beta prior on each
+#'  population's co-transmission fraction \eqn{\omega_k}. Only used with
+#'  `co_transmission = TRUE`.
+#' @param psi_alpha,psi_beta Positive Numeric. Beta prior on \eqn{\psi}. The
+#'  default Beta(2, 4) has mean 1/3, the value meiotic siblings imply;
+#'  \eqn{\psi} and \eqn{\omega_k} trade off in the mean lineage count, so a
+#'  prior that says something is worth more here than elsewhere. Only used
+#'  with `co_transmission = TRUE`.
+#' @param fixed_psi Logical. Hold \eqn{\psi} at its prior mean instead of
+#'  sampling it, which removes that trade-off at the cost of assuming the
+#'  duplication probability. Only used with `co_transmission = TRUE`.
 #' @param sample_ancestral Logical. Sample the shared ancestral table under
 #'  a flat Dirichlet prior (default; returned per chain as
 #'  `ancestral_freqs`) or fix it at the pooled observed allele frequencies.
@@ -295,7 +317,13 @@ run_mcmc <-
            label_gibbs_interval = "auto",
            ancestral_offset = 0,
            sample_ancestral = TRUE,
-           population_coi = FALSE) {
+           population_coi = FALSE,
+           co_transmission = FALSE,
+           omega_alpha = 1,
+           omega_beta = 1,
+           psi_alpha = 2,
+           psi_beta = 4,
+           fixed_psi = FALSE) {
     start_time <- Sys.time()
     n_pt <- if (length(pt_chains) == 1L) {
       as.integer(pt_chains)
@@ -422,6 +450,32 @@ run_mcmc <-
       stop("`population_coi` must be TRUE or FALSE")
     }
     mcmc_args$population_coi <- population_coi && num_populations > 1
+    if (!is.logical(co_transmission) || length(co_transmission) != 1L ||
+      is.na(co_transmission)) {
+      stop("`co_transmission` must be TRUE or FALSE")
+    }
+    if (!is.logical(fixed_psi) || length(fixed_psi) != 1L || is.na(fixed_psi)) {
+      stop("`fixed_psi` must be TRUE or FALSE")
+    }
+    if (co_transmission && !allow_relatedness) {
+      stop(
+        "`co_transmission = TRUE` models within-host relatedness through ",
+        "(J, B), so `allow_relatedness` cannot be FALSE"
+      )
+    }
+    for (nm in c("omega_alpha", "omega_beta", "psi_alpha", "psi_beta")) {
+      value <- get(nm)
+      if (!is.numeric(value) || length(value) != 1L || is.na(value) ||
+        value <= 0) {
+        stop("`", nm, "` must be a single positive number")
+      }
+    }
+    mcmc_args$co_transmission <- co_transmission
+    mcmc_args$omega_alpha <- as.numeric(omega_alpha)
+    mcmc_args$omega_beta <- as.numeric(omega_beta)
+    mcmc_args$psi_alpha <- as.numeric(psi_alpha)
+    mcmc_args$psi_beta <- as.numeric(psi_beta)
+    mcmc_args$fixed_psi <- fixed_psi
 
     res <- list()
     chains <- list()

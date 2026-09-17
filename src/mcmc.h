@@ -44,6 +44,12 @@ class MCMC
     std::vector<std::vector<float>> eps_pos_store{};
     std::vector<std::vector<float>> eps_neg_store{};
     std::vector<std::vector<float>> r_store{};
+    // Co-transmission model only. [sample][step] co-transmitting
+    // inoculations, [population][step] co-transmission fractions, and the
+    // shared duplication probability per step.
+    std::vector<std::vector<int>> b_store{};
+    std::vector<std::vector<float>> omega_store{};
+    std::vector<float> psi_store{};
     // [group][step]: one group, or one per population with population_coi.
     std::vector<std::vector<float>> mean_coi_store{};
     std::vector<int> swap_store{};

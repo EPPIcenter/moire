@@ -69,6 +69,9 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     mean_coi_store.resize(params.population_coi ? params.num_populations : 1);
     m_store.resize(genotyping_data.num_samples);
     r_store.resize(genotyping_data.num_samples);
+    b_store.resize(params.co_transmission ? genotyping_data.num_samples : 0);
+    omega_store.resize(
+        params.co_transmission ? (params.num_populations > 1 ? params.num_populations : 1) : 0);
     eps_neg_store.resize(genotyping_data.num_samples);
     eps_pos_store.resize(genotyping_data.num_samples);
     data_llik_store.resize(genotyping_data.num_samples);
@@ -201,11 +204,18 @@ void MCMC::burnin(int step)
             chain.update_split_merge(step);
         }
         chain.update_m(step);
-        if (params.allow_relatedness)
+        if (params.co_transmission)
+        {
+            chain.update_jb(step);
+            chain.update_omega(step);
+            chain.update_psi(step);
+        }
+        else if (params.allow_relatedness)
         {
             chain.update_eff_coi(step);
         }
-        // Directly after update_eff_coi: it reads that move's per-sample terms.
+        // Directly after the within-host move: it reads that move's
+        // per-sample terms.
         chain.update_mean_coi(step);
         chain.update_samples(step);
     }
@@ -367,10 +377,18 @@ void MCMC::sample(int step)
             chain.update_split_merge(params.burnin + step);
         }
         chain.update_m(params.burnin + step);
-        if (params.allow_relatedness)
+        if (params.co_transmission)
+        {
+            chain.update_jb(params.burnin + step);
+            chain.update_omega(params.burnin + step);
+            chain.update_psi(params.burnin + step);
+        }
+        else if (params.allow_relatedness)
         {
             chain.update_eff_coi(params.burnin + step);
         }
+        // Directly after the within-host move: it reads that move's
+        // per-sample terms.
         chain.update_mean_coi(params.burnin + step);
         chain.update_samples(params.burnin + step);
 
@@ -411,6 +429,10 @@ void MCMC::sample(int step)
                 eps_neg_store[jj].push_back(chain.eps_neg[jj]);
                 eps_pos_store[jj].push_back(chain.eps_pos[jj]);
                 r_store[jj].push_back(chain.r[jj]);
+                if (params.co_transmission)
+                {
+                    b_store[jj].push_back(chain.b[jj]);
+                }
                 data_llik_store[jj].push_back(chain.get_llik(jj));
                 z_store[jj].push_back(chain.z[jj] + 1);
                 membership_store[jj].push_back(chain.membership[jj]);
@@ -425,6 +447,14 @@ void MCMC::sample(int step)
             for (std::size_t g = 0; g < chain.mean_coi.size(); ++g)
             {
                 mean_coi_store[g].push_back(chain.mean_coi[g]);
+            }
+            if (params.co_transmission)
+            {
+                for (std::size_t k = 0; k < omega_store.size(); ++k)
+                {
+                    omega_store[k].push_back(chain.omega[k]);
+                }
+                psi_store.push_back(chain.psi);
             }
         }
     }

@@ -48,6 +48,24 @@ class Parameters
     float r_alpha;
     float r_beta;
 
+    // Co-transmission (ADR-0009). Replaces (m, r) with (J, B): a host takes
+    // J ~ ZTPois(mean_coi) inoculations, B ~ Binom(J, omega_k) of which
+    // carried co-transmitted siblings, and each of those shows a second
+    // lineage at a locus with probability psi. The lineage-count law is then
+    // J + Binom(B, psi) rather than 1 + Binom(m - 1, 1 - r), so r_alpha and
+    // r_beta go unused.
+    bool co_transmission;
+    // Beta prior on each population's co-transmission fraction omega_k.
+    float omega_alpha;
+    float omega_beta;
+    // Beta prior on the shared psi. Defaults are centred near 1/3, the
+    // value meiotic siblings imply, because psi and omega trade off in the
+    // mean lineage count and omega is the quantity being reported.
+    float psi_alpha;
+    float psi_beta;
+    // Hold psi at its prior mean instead of sampling it.
+    bool fixed_psi;
+
     // Population structure
     int num_populations;
     // Dirichlet concentration on the mixing weights, length num_populations

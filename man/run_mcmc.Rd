@@ -46,7 +46,13 @@ run_mcmc(
   label_gibbs_interval = "auto",
   ancestral_offset = 0,
   sample_ancestral = TRUE,
-  population_coi = FALSE
+  population_coi = FALSE,
+  co_transmission = FALSE,
+  omega_alpha = 1,
+  omega_beta = 1,
+  psi_alpha = 2,
+  psi_beta = 4,
+  fixed_psi = FALSE
 )
 }
 \arguments{
@@ -232,6 +238,32 @@ sample's COI then also informs its label, and \code{lam_coi} is returned as a
 list with one vector per population (\code{population_coi = FALSE} returns
 the usual vector). An empty population's mean is redrawn from the
 hyperprior each sweep. Ignored when \code{num_populations = 1}.}
+
+\item{co_transmission}{Logical. Model within-host relatedness through the
+mechanism that produces it rather than as a per-sample rate. A host takes
+\eqn{J} inoculations, \eqn{B} of which carried co-transmitted siblings,
+and each of those contributes a second lineage at a locus with
+probability \eqn{\psi}, so a locus sees \eqn{J + \mathrm{Binom}(B, \psi)}
+lineages. This generalises the default model, which is the case
+\eqn{J = 1}. \strong{\code{coi} then reports \eqn{J}, the number of inoculations,
+not the number of strains} (that is \eqn{J + B}), and \code{relatedness} is
+derived rather than sampled. Adds \code{co_transmitting} (\eqn{B} per
+sample), \code{co_transmission_fraction} (\eqn{\omega_k} per population, the
+reportable quantity) and \code{co_transmission_duplication} (\eqn{\psi}).}
+
+\item{omega_alpha, omega_beta}{Positive Numeric. Beta prior on each
+population's co-transmission fraction \eqn{\omega_k}. Only used with
+\code{co_transmission = TRUE}.}
+
+\item{psi_alpha, psi_beta}{Positive Numeric. Beta prior on \eqn{\psi}. The
+default Beta(2, 4) has mean 1/3, the value meiotic siblings imply;
+\eqn{\psi} and \eqn{\omega_k} trade off in the mean lineage count, so a
+prior that says something is worth more here than elsewhere. Only used
+with \code{co_transmission = TRUE}.}
+
+\item{fixed_psi}{Logical. Hold \eqn{\psi} at its prior mean instead of
+sampling it, which removes that trade-off at the cost of assuming the
+duplication probability. Only used with \code{co_transmission = TRUE}.}
 }
 \value{
 List with elements:

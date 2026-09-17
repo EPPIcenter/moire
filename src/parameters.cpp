@@ -37,6 +37,13 @@ Parameters::Parameters(const Rcpp::List &args)
     r_alpha = UtilFunctions::r_to_float(args["r_alpha"]);
     r_beta = UtilFunctions::r_to_float(args["r_beta"]);
 
+    co_transmission = UtilFunctions::r_to_bool(args["co_transmission"]);
+    omega_alpha = UtilFunctions::r_to_float(args["omega_alpha"]);
+    omega_beta = UtilFunctions::r_to_float(args["omega_beta"]);
+    psi_alpha = UtilFunctions::r_to_float(args["psi_alpha"]);
+    psi_beta = UtilFunctions::r_to_float(args["psi_beta"]);
+    fixed_psi = UtilFunctions::r_to_bool(args["fixed_psi"]);
+
     // Population structure
     num_populations = UtilFunctions::r_to_int(args["num_populations"]);
     population_concentration =

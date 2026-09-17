@@ -56,9 +56,9 @@ class Chain
     LineageWeights lineage_weights_{};
     std::vector<double> tx_w_{};
     std::vector<double> pow_total_{};
-    /// The relatedness sum of calc_transmission_process in log space (its
+    /// The lineage sum of calc_transmission_process in log space (its
     /// original form); used when the linear-space sum underflows.
-    float transmission_log_space(int coi, float relatedness,
+    float transmission_log_space(LineageLaw const &law,
                                  float log_constrained_set_total_prob);
 
     // Per-locus draw-count factors exp(log f_l(d) - M_l), indexed
@@ -96,6 +96,48 @@ class Chain
     // the two run back to back. ecoi_prop_ is the proposal's.
     std::vector<EffCoiTerms> ecoi_state_{};
     EffCoiTerms ecoi_prop_{};
+
+    /// A sample's (J, B) grid, everything but the ZTPois prior on J, left
+    /// behind by update_jb so that the collapsed mean-COI move can reuse
+    /// it exactly as it reuses EffCoiTerms.
+    struct JbTerms
+    {
+        // Tempered log likelihood plus log Binom(B | J, omega), at
+        // [J - 1][B]; rows are empty where no B is admissible.
+        std::vector<std::vector<double>> log_jb{};
+        // Log-sum over B of the above, at [J - 1]; -inf for an empty row.
+        std::vector<double> log_j{};
+    };
+    std::vector<JbTerms> jb_state_{};
+    /// Fill `out` for `sample` from ecoi_f_ and return the log of the
+    /// (J, B)-summed target at the current mean COI.
+    double jb_log_marginal(int sample, JbTerms &out);
+    /// Log-sum over the grid under the COI prior with mean `lambda`.
+    double jb_log_sum(JbTerms const &terms, float lambda);
+    /// Draw (J, B) from `terms` (whose log-sum is `log_marginal`) and
+    /// install it, with its likelihoods and priors, as the state.
+    void jb_commit(int sample, JbTerms const &terms, float lambda,
+                   double log_marginal);
+    /// Recompute every locus of `sample`'s genotyping likelihood at its
+    /// current state and take it as accepted.
+    void refresh_sample_likelihood(int sample);
+    /// Largest B admissible with J inoculations: B <= J, and J + B lineages
+    /// must fit under max_coi.
+    int max_b(int j) const { return std::min(j, params.max_coi - j); }
+    /// log Binom(B | J, omega_k), the prior on a sample's co-transmitting
+    /// inoculations.
+    double log_b_prior(int j, int bb, float omega_k) const;
+    int num_omega_groups() const
+    {
+        return params.num_populations > 1 ? params.num_populations : 1;
+    }
+    /// Samples whose B is drawn under omega[group].
+    std::vector<int> const &omega_group_members(int group) const;
+    /// Sum of log Beta(psi) and the log Beta(omega_k); zero when the
+    /// co-transmission model is off.
+    void calculate_co_transmission_hyper_prior();
+    double co_transmission_hyper_prior_{0.0};
+    void initialize_co_transmission();
     /// Fill ecoi_f_ for `sample` from its latent genotypes and population
     /// table; returns the smallest m any locus allows.
     int eff_coi_locus_factors(int sample);
@@ -141,8 +183,7 @@ class Chain
 
     float calc_transmission_process(
         std::vector<int> const &allele_index_vec,
-        std::vector<float> const &allele_frequencies, int coi,
-        float relatedness);
+        std::vector<float> const &allele_frequencies, LineageLaw const &law);
 
 
     std::vector<float> calc_obs_genotype_lliks(
@@ -361,9 +402,60 @@ class Chain
     float split_mean_coi_scale(std::vector<int> const &members) const;
 
     // Relatedness, derived from m and the effective COI e = 1 + (m - 1)(1 - r)
-    // by update_eff_coi; proposed directly only by update_samples.
+    // by update_eff_coi; proposed directly only by update_samples. With
+    // params.co_transmission it is not a parameter: it is written from
+    // (J, B, psi) after every move as the relatedness a COI of J + B would
+    // need to give the same effective COI, for reporting only, and nothing
+    // reads it.
     std::vector<float> r{};
     std::vector<float> r_var{};
+
+    // Co-transmission model (ADR-0009), all unused unless
+    // params.co_transmission. m holds J, the number of inoculations.
+    // Co-transmitting inoculations per sample.
+    std::vector<int> b{};
+    // Co-transmission fraction per population; omega_group(i) is the one
+    // sample i's B is drawn under. Exact Gibbs from its Beta prior.
+    std::vector<float> omega{};
+    // Probability a co-transmitting inoculation shows a second lineage at a
+    // locus. One scalar shared by every sample.
+    float psi{0.0f};
+    float psi_var{1.0f};
+    int psi_accept{0};
+    /// The within-host model as the likelihood sees it: everything that
+    /// reads a sample's COI, relatedness or co-transmission state goes
+    /// through here, so that the three models differ in this one function
+    /// and nowhere else (design doc §2c).
+    LineageLaw sample_law(int sample) const
+    {
+        if (params.co_transmission)
+        {
+            return LineageLaw::co_transmission(m[sample], b[sample], psi);
+        }
+        if (!params.allow_relatedness)
+        {
+            return LineageLaw::independent_strains(m[sample]);
+        }
+        return LineageLaw::related_strains(m[sample], r[sample]);
+    }
+    /// Relatedness implied by (J, B, psi), for reporting: what r a COI of
+    /// J + B would need to reach the same effective COI. Exactly 1 - psi
+    /// at J = 1, where the model is master's.
+    float implied_relatedness(int sample) const
+    {
+        const LineageLaw law = sample_law(sample);
+        const int strains = law.max_lineages();
+        if (strains <= 1)
+        {
+            return 0.0f;
+        }
+        return static_cast<float>(1.0 - (law.effective_coi() - 1.0) /
+                                            (strains - 1));
+    }
+    int omega_group(int sample) const
+    {
+        return params.num_populations > 1 ? z[sample] : 0;
+    }
 
     // Effective COI move (update_eff_coi): logit random-walk variance and
     // acceptances per sample.
@@ -444,6 +536,16 @@ class Chain
     /// exact draw of m given the new value; replaces separate moves on r and
     /// on (m, r). See the definition for the derivation.
     void update_eff_coi(int iteration);
+    /// Exact Gibbs draw of every sample's (J, B) over the enumerated grid,
+    /// against the same per-locus factors the eff-COI move builds. Replaces
+    /// update_eff_coi under params.co_transmission.
+    void update_jb(int iteration);
+    /// Exact Gibbs draw of each population's co-transmission fraction from
+    /// Beta(a + sum B, b + sum (J - B)) over its members.
+    void update_omega(int iteration);
+    /// MH on the shared psi against the full likelihood; psi enters every
+    /// sample's law, so there is nothing cheaper to condition on.
+    void update_psi(int iteration);
     void update_p(int iteration);
     void update_eps(int iteration);
     void update_eps_pos(int iteration);
