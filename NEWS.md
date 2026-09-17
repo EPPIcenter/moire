@@ -200,6 +200,13 @@
   subset a sweep takes 0.020/0.022/0.026 s instead of 0.039/0.050/0.055 s
   at 1/6/12 populations, all with `label_gibbs_interval = 1`; posterior
   summaries on simulated data agree with the previous development version.
+* The per-locus lineage-count law is now one routine shared by the
+  transmission process and the effective-COI sum, which had been building
+  the same shifted binomial by different arithmetic. Draws are unchanged and
+  a sweep is about 5% faster (0.0219/0.0254/0.0285 to 0.0207/0.0241/0.0270 s
+  on the 400-sample Namibia subset at 1/6/12 populations), the effective-COI
+  sum no longer taking an `exp` per weight. Groundwork for a co-transmission
+  model, which differs from COI and relatedness only in that law.
 
 ## Breaking Changes
 

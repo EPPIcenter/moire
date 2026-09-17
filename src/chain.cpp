@@ -712,7 +712,7 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
     out.lik.resize(max_coi);
     out.r.assign(max_coi, 0.0f);
     out.offset = ecoi_f_offset_;
-    ecoi_w_.resize(max_coi + 1);
+    ecoi_w_.resize(max_coi);
 
     // m must reach e for r to be non-negative.
     const int first_m = std::max(min_m, static_cast<int>(std::ceil(e)));
@@ -728,17 +728,8 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
         {
             continue;
         }
-        const double log_q = std::log(q);
-        const double log_r = std::log(rr);
-        // Binom(d - 1 | mm - 1, q) for d = 1..mm.
-        for (int d = 1; d <= mm; ++d)
-        {
-            const double lchoose = lgamma_table_[mm] - lgamma_table_[d] -
-                                   lgamma_table_[mm - d + 1];
-            const double log_w = lchoose + (d - 1) * log_q +
-                                 (mm - d > 0 ? (mm - d) * log_r : 0.0);
-            ecoi_w_[d] = std::exp(log_w);
-        }
+        // d = 1 + Binom(mm - 1, q) lineages at a locus.
+        lineage_weights_.fill(1, mm - 1, q, ecoi_w_);
 
         // Per-locus sums, and their log-product kept as a mantissa in
         // [0.5, 1) and a binary exponent so that one log serves all loci.
@@ -757,7 +748,7 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
             double sum = 0.0;
             for (int d = ecoi_min_draws_[l]; d <= mm; ++d)
             {
-                sum += ecoi_w_[d] * row[d - 1];
+                sum += ecoi_w_[d - 1] * row[d - 1];
             }
             lik[l] = sum;
             int ex = 0;
@@ -2412,36 +2403,28 @@ float Chain::calc_transmission_process(
         return std::log1p(-pam) + log_constrained_set_total_prob * coi;
     }
 
-    // Only go up to coi - total_alleles because there must be at least
-    // total_alleles unrelated strains at this locus
+    // pam(d) for every lineage count the sum below reaches.
     probAnyMissing_.vectorized(prVec_, 1, coi, pamVec_);
 
-    // Sum over the number i of related strains, in linear space in double:
-    // Binom(i | coi - 1, r) * (1 - pam(coi - i)) * total^(coi - i), then one
-    // log. The binomial weights come from a coefficient table and power
-    // tables so that a rate at 0 or 1 gives exact zeros rather than
-    // infinities. This is the quantity the log-space form computes, without
-    // a log and an exp per term.
-    const double rel = relatedness;
-    const double unrel = 1.0 - rel;
+    // Sum over the lineage count d, in linear space in double:
+    // P(d) * (1 - pam(d)) * total^d, then one log. This is the quantity the
+    // log-space form computes, without a log and an exp per term.
     const double total = constrained_set_total_prob;
-    const int n_rel = coi - 1;
-    pow_rel_[0] = 1.0;
-    pow_unrel_[0] = 1.0;
     pow_total_[0] = 1.0;
     for (int i = 1; i <= coi; ++i)
     {
-        pow_rel_[i] = pow_rel_[i - 1] * rel;
-        pow_unrel_[i] = pow_unrel_[i - 1] * unrel;
         pow_total_[i] = pow_total_[i - 1] * total;
     }
-    const auto &choose = choose_[n_rel];
+    lineage_weights_.fill(1, coi - 1, 1.0 - relatedness, tx_w_);
+    // Descending d, equivalently ascending count of duplicated strains, the
+    // order the weights were summed in before the law was factored out.
+    // Stops at total_alleles: covering the latent genotype takes that many
+    // lineages.
     double sum = 0.0;
-    for (size_t i = 0; i <= coi - total_alleles; ++i)
+    for (int d = coi; d >= static_cast<int>(total_alleles); --d)
     {
-        const double weight = choose[i] * pow_rel_[i] * pow_unrel_[n_rel - i];
-        const double covered = 1.0 - clamp_pam(pamVec_[coi - i - 1]);
-        sum += weight * covered * pow_total_[coi - i];
+        const double covered = 1.0 - clamp_pam(pamVec_[d - 1]);
+        sum += tx_w_[d - 1] * covered * pow_total_[d];
     }
     // Far enough from the double floor that every term kept its precision.
     constexpr double min_linear_sum = 1e-250;
@@ -3205,18 +3188,9 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
 
 {
     tx_terms_.assign(params.max_coi + 1, 0.0f);
-    pow_rel_.assign(params.max_coi + 1, 0.0);
-    pow_unrel_.assign(params.max_coi + 1, 0.0);
     pow_total_.assign(params.max_coi + 1, 0.0);
-    choose_.assign(params.max_coi + 1, std::vector<double>(params.max_coi + 1, 0.0));
-    for (int n = 0; n <= params.max_coi; ++n)
-    {
-        choose_[n][0] = 1.0;
-        for (int i = 1; i <= n; ++i)
-        {
-            choose_[n][i] = choose_[n - 1][i - 1] + (i <= n - 1 ? choose_[n - 1][i] : 0.0);
-        }
-    }
+    lineage_weights_.resize(params.max_coi);
+    tx_w_.assign(params.max_coi + 1, 0.0);
     mean_coi_accept.assign(num_coi_groups(), 0);
     mean_coi_var.assign(num_coi_groups(), 1.0f);
     mean_coi.resize(num_coi_groups());
@@ -3228,11 +3202,6 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     }
     all_samples_.resize(genotyping_data.num_samples);
     std::iota(all_samples_.begin(), all_samples_.end(), 0);
-    lgamma_table_.resize(params.max_coi + 2);
-    for (std::size_t k = 0; k < lgamma_table_.size(); ++k)
-    {
-        lgamma_table_[k] = std::lgamma(static_cast<double>(k));
-    }
     llik = std::numeric_limits<float>::lowest();
     this->temp = temp;
 

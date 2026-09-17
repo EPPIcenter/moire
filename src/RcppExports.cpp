@@ -10,6 +10,19 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// lineage_weights
+Rcpp::NumericVector lineage_weights(int base, int n, double q);
+RcppExport SEXP _moire_lineage_weights(SEXP baseSEXP, SEXP nSEXP, SEXP qSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type base(baseSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< double >::type q(qSEXP);
+    rcpp_result_gen = Rcpp::wrap(lineage_weights(base, n, q));
+    return rcpp_result_gen;
+END_RCPP
+}
 // run_mcmc
 Rcpp::List run_mcmc(Rcpp::List args);
 RcppExport SEXP _moire_run_mcmc(SEXP argsSEXP) {
@@ -54,6 +67,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"_moire_lineage_weights", (DL_FUNC) &_moire_lineage_weights, 3},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},
     {"_moire_start_profiler", (DL_FUNC) &_moire_start_profiler, 1},

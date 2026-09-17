@@ -6,6 +6,7 @@
 #include <cstdint>
 #include "combination_indices_generator.h"
 #include "genotyping_data.h"
+#include "lineage_weights.h"
 #include "observation_model.h"
 #include "parameters.h"
 #include "mcmc_utils.h"
@@ -49,19 +50,17 @@ class Chain
     std::vector<float> p_prev_{};
     UtilFunctions::LogitSumScratch logit_sum_scratch_{};
     std::vector<float> tx_terms_{};
-    // Binomial coefficients C(n, i) for n <= max_coi, and power tables, for
-    // the relatedness sum evaluated in linear space.
-    std::vector<std::vector<double>> choose_{};
-    std::vector<double> pow_rel_{};
-    std::vector<double> pow_unrel_{};
+    // The lineage-count law shared by the transmission process and the
+    // eff-COI sum, with a weight set for each (they are live at the same
+    // time: committing the eff-COI move recomputes likelihoods).
+    LineageWeights lineage_weights_{};
+    std::vector<double> tx_w_{};
     std::vector<double> pow_total_{};
     /// The relatedness sum of calc_transmission_process in log space (its
     /// original form); used when the linear-space sum underflows.
     float transmission_log_space(int coi, float relatedness,
                                  float log_constrained_set_total_prob);
 
-    // update_eff_coi: log Gamma(k) for k = 0..max_coi + 1, and scratch.
-    std::vector<double> lgamma_table_{};
     // Per-locus draw-count factors exp(log f_l(d) - M_l), indexed
     // [locus][d - 1], with the offsets M_l; loci the sample is missing hold
     // an empty row.
@@ -75,6 +74,7 @@ class Chain
     double ecoi_loglik_mono_{0.0};
     // Sum of the offsets over the sample's observed loci.
     double ecoi_f_offset_sum_{0.0};
+    // One candidate state's lineage weights, indexed [d - 1].
     std::vector<double> ecoi_w_{};
     // The terms of a sample's sum over m at one value of e, indexed [m - 1]:
     // everything but the COI prior (tempered likelihood over loci, Beta prior
