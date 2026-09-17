@@ -102,18 +102,28 @@ class Chain
     /// it exactly as it reuses EffCoiTerms.
     struct JbTerms
     {
-        // Tempered log likelihood plus log Binom(B | J, omega), at
-        // [J - 1][B]; rows are empty where no B is admissible.
+        // Tempered log likelihood of the latents at [J - 1][B]; rows are
+        // empty where no B is admissible, -inf where the pair cannot have
+        // produced them. The prior is applied on top, so that the collapsed
+        // moves on lambda and omega can both read one grid.
+        std::vector<std::vector<double>> log_lik_jb{};
+        // The above plus log Binom(B | J, omega) at the omega last applied.
         std::vector<std::vector<double>> log_jb{};
-        // Log-sum over B of the above, at [J - 1]; -inf for an empty row.
+        // Log-sum over B of log_jb, at [J - 1]; -inf for an empty row.
         std::vector<double> log_j{};
     };
     std::vector<JbTerms> jb_state_{};
-    /// Fill `out` for `sample` from ecoi_f_ and return the log of the
-    /// (J, B)-summed target at the current mean COI.
+    /// Fill `out` for `sample` from ecoi_f_ (likelihood and, at the current
+    /// omega, prior) and return the log of the (J, B)-summed target at the
+    /// current mean COI.
     double jb_log_marginal(int sample, JbTerms &out);
+    /// Rewrite log_jb and log_j from log_lik_jb under omega_k.
+    void jb_apply_prior(JbTerms &terms, float omega_k) const;
     /// Log-sum over the grid under the COI prior with mean `lambda`.
     double jb_log_sum(JbTerms const &terms, float lambda);
+    /// The same at an omega other than the one applied, without touching
+    /// the grid: what the collapsed omega move proposes against.
+    double jb_log_sum_at(JbTerms const &terms, float lambda, float omega_k);
     /// Draw (J, B) from `terms` (whose log-sum is `log_marginal`) and
     /// install it, with its likelihoods and priors, as the state.
     void jb_commit(int sample, JbTerms const &terms, float lambda,
@@ -371,14 +381,15 @@ class Chain
     // Latent Genotypes
     std::vector<std::vector<std::vector<int>>> latent_genotypes_old{};
     std::vector<std::vector<std::vector<int>>> latent_genotypes_new{};
-    std::vector<std::vector<float>> lg_adj_old{};
-    std::vector<std::vector<float>> lg_adj_new{};
 
     // COI. mean_coi has one entry, or one per population with
     // params.population_coi; coi_mean(i) is the one sample i's COI is drawn
     // under.
     std::vector<int> m{};
     std::vector<int> m_accept{};
+    // Accepted per-locus latent-genotype proposals, per sample.
+    std::vector<int> latent_accept{};
+    std::vector<int> latent_prop_{};
     std::vector<float> mean_coi{};
     std::vector<float> mean_coi_var{};
     std::vector<int> mean_coi_accept{};
@@ -417,11 +428,25 @@ class Chain
     // Co-transmission fraction per population; omega_group(i) is the one
     // sample i's B is drawn under. Exact Gibbs from its Beta prior.
     std::vector<float> omega{};
+    std::vector<float> omega_var{};
+    std::vector<int> omega_accept{};
     // Probability a co-transmitting inoculation shows a second lineage at a
     // locus. One scalar shared by every sample.
     float psi{0.0f};
     float psi_var{1.0f};
     int psi_accept{0};
+    // Grids at a proposed psi, one per sample, adopted on acceptance.
+    std::vector<JbTerms> jb_scratch_{};
+    // Per-sample copy of the scaled per-locus factors f_l(d) the (J, B)
+    // grid was built from (flattened locus-major, max_coi wide), so that
+    // the psi update can evaluate its likelihood without recomputing them.
+    // Current from update_jb until the latents or tables next move.
+    std::vector<std::vector<float>> psi_factors_{};
+    /// Sum over samples and loci of log sum_d P(d | J_i, B_i, psi) f_il(d)
+    /// from the cached factors, up to a psi-independent constant.
+    double psi_log_likelihood(float psi_value);
+    /// Log target of the psi slice sampler on the logit scale.
+    double psi_log_target(double logit_psi);
     /// The within-host model as the likelihood sees it: everything that
     /// reads a sample's COI, relatedness or co-transmission state goes
     /// through here, so that the three models differ in this one function
@@ -532,6 +557,36 @@ class Chain
     Chain(GenotypingData genotyping_data, Parameters params, float temp,
           std::uint32_t seed);
     void update_m(int iteration);
+    /// Independence MH on one locus's latent genotype at a time, with the
+    /// COI, error rates and everything else fixed. The joint moves redraw
+    /// every locus of a sample at once and accept rarely, so without this
+    /// the latents of a sample can sit at their initial draw for the whole
+    /// run and whatever the initial draw got wrong shows up in the COI.
+    void update_latent_genotypes(int iteration);
+    /// Sum over the sample's loci of the log density under which the
+    /// latent-genotype proposal would draw the current latents at the
+    /// current lineage bound and error rates: the reverse-proposal term of
+    /// the joint moves on (COI, latents). Evaluated at move time because
+    /// other moves change the bound and the rates with the latents fixed.
+    float latent_reverse_log_density(int sample, int lo_bound) const;
+    // Observed allele count at [sample * num_loci + locus]; the joint moves
+    // decide which loci to redraw from it.
+    std::vector<int> observed_count_{};
+    /// Whether a joint move from one lineage bound to another redraws this
+    /// locus: only where the observation reaches the smaller bound could
+    /// the current latents be short of alleles the new bound admits, or
+    /// carry more than it allows. Elsewhere the latents are kept, which is
+    /// a symmetric (identity) proposal, so the set depends on the data and
+    /// the two bounds alone and the move stays reversible. Redrawing every
+    /// locus made the joint moves accept a few percent of the time and
+    /// left B trapped: no third allele can enter under bound J + B = 2,
+    /// and without one the grid will not raise B.
+    bool redraw_locus(int sample, int locus, int lo_bound) const
+    {
+        return !genotyping_data.is_missing(locus, sample) and
+               observed_count_[sample * genotyping_data.num_loci + locus] >=
+                   lo_bound;
+    }
     /// MH move on a sample's effective COI with m summed out, followed by an
     /// exact draw of m given the new value; replaces separate moves on r and
     /// on (m, r). See the definition for the derivation.
@@ -542,6 +597,11 @@ class Chain
     void update_jb(int iteration);
     /// Exact Gibbs draw of each population's co-transmission fraction from
     /// Beta(a + sum B, b + sum (J - B)) over its members.
+    /// Collapsed MH on omega_k with (J, B) summed out over the grid and
+    /// redrawn on acceptance, then exact Gibbs from the Beta conditional.
+    /// Gibbs alone walks the omega-B ridge a step at a time (an
+    /// autocorrelation time of over a hundred sweeps on sixty samples);
+    /// the collapsed move jumps along it.
     void update_omega(int iteration);
     /// MH on the shared psi against the full likelihood; psi enters every
     /// sample's law, so there is nothing cheaper to condition on.

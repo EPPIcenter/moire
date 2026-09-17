@@ -30,14 +30,10 @@ void Chain::initialize_latent_genotypes()
 {
     latent_genotypes_new.clear();
     latent_genotypes_old.clear();
-    lg_adj_old.clear();
-    lg_adj_new.clear();
     for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
     {
         latent_genotypes_new.push_back(std::vector<std::vector<int>>{});
         latent_genotypes_old.push_back(std::vector<std::vector<int>>{});
-        lg_adj_old.push_back(std::vector<float>{});
-        lg_adj_new.push_back(std::vector<float>{});
 
         for (std::size_t ii = 0; ii < genotyping_data.num_samples; ++ii)
         {
@@ -45,18 +41,15 @@ void Chain::initialize_latent_genotypes()
             // proposing one would add a term for an unconstrained variable to
             // every COI move's ratio.
             std::vector<int> latent{};
-            const float log_prob =
-                genotyping_data.is_missing(jj, ii)
-                    ? 0.0f
-                    : observation_model->sample_latent_genotype(
-                          sampler, genotyping_data.get_observed_alleles(jj, ii),
-                          sample_law(ii).max_lineages(), .2, .2, latent);
+            if (!genotyping_data.is_missing(jj, ii))
+            {
+                observation_model->sample_latent_genotype(
+                    sampler, genotyping_data.get_observed_alleles(jj, ii),
+                    sample_law(ii).max_lineages(), .2, .2, latent);
+            }
 
             latent_genotypes_new.back().push_back(latent);
-            lg_adj_new.back().push_back(log_prob);
-
             latent_genotypes_old.back().push_back(latent);
-            lg_adj_old.back().push_back(log_prob);
         }
     }
 }
@@ -248,6 +241,7 @@ void Chain::initialize_m()
     }
     m_accept.resize(genotyping_data.num_samples, 0);
     sample_accept.resize(genotyping_data.num_samples, 0);
+    latent_accept.assign(genotyping_data.num_samples, 0);
 }
 
 void Chain::initialize_eps_neg()
@@ -360,6 +354,64 @@ void Chain::initialize_parameters()
     initialize_likelihood();
 }
 
+float Chain::latent_reverse_log_density(int sample, int lo_bound) const
+{
+    const int bound = sample_law(sample).max_lineages();
+    float total = 0.0f;
+    for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
+    {
+        if (!redraw_locus(sample, jj, lo_bound))
+        {
+            continue;
+        }
+        total += observation_model->latent_genotype_log_density(
+            genotyping_data.get_observed_alleles(jj, sample), bound,
+            eps_pos[sample], eps_neg[sample], latent_genotypes_new[jj][sample]);
+    }
+    return total;
+}
+
+void Chain::update_latent_genotypes(int iteration)
+{
+    const std::size_t num_loci = genotyping_data.num_loci;
+    for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
+    {
+        const int bound = sample_law(i).max_lineages();
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            if (genotyping_data.is_missing(l, i))
+            {
+                continue;
+            }
+            const auto &observed = genotyping_data.get_observed_alleles(l, i);
+            auto &latent = latent_genotypes_new[l][i];
+            const int idx = i * num_loci + l;
+            const float curr_llik = genotyping_llik_new[idx];
+            const float log_q_curr = observation_model->latent_genotype_log_density(
+                observed, bound, eps_pos[i], eps_neg[i], latent);
+            const float log_q_prop = observation_model->sample_latent_genotype(
+                sampler, observed, bound, eps_pos[i], eps_neg[i], latent_prop_);
+            std::swap(latent, latent_prop_);
+            calculate_genotype_likelihood(i, l);
+            const double log_ratio =
+                (genotyping_llik_new[idx] - curr_llik) * temp + log_q_curr -
+                log_q_prop;
+            if (mh_reject(log_ratio))
+            {
+                std::swap(latent, latent_prop_);
+                restore_genotype_likelihood(i, l);
+            }
+            else
+            {
+                save_genotype_likelihood(i, l);
+                latent_genotypes_old[l][i] = latent;
+                ++latent_accept[i];
+            }
+        }
+    }
+    llik = calc_new_likelihood();
+}
+
 void Chain::update_m(int iteration)
 {
     auto indices = std::vector<int>(genotyping_data.num_samples);
@@ -381,6 +433,14 @@ void Chain::update_m(int iteration)
             (prop_b >= 0 and prop_m > 0 and prop_b <= max_b(prop_m));
         if (prop_m > 0 and prop_m <= params.max_coi and valid_b)
         {
+            const int lo_bound = std::min(
+                sample_law(ii).max_lineages(),
+                params.co_transmission ? prop_m + prop_b : prop_m);
+            // Reverse-proposal density of the current latents at the
+            // current bound, before it moves, over the loci about to be
+            // redrawn.
+            float adj_ratio = latent_reverse_log_density(ii, lo_bound);
+
             const float prev_m = m[ii];
             const int prev_b = b[ii];
             m[ii] = prop_m;
@@ -391,19 +451,22 @@ void Chain::update_m(int iteration)
             }
             calculate_coi_likelihood(ii);
 
-            float adj_ratio = 0;
-
+            // The law (and, in update_samples, the error rates) moved for
+            // the whole sample, so every locus's likelihood is recomputed;
+            // only the informative loci get new latents.
             for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
             {
                 if (genotyping_data.is_missing(jj, ii))
                 {
                     continue;
                 }
-                lg_adj_new[jj][ii] = observation_model->sample_latent_genotype(
-                    sampler, genotyping_data.get_observed_alleles(jj, ii),
-                    sample_law(ii).max_lineages(), eps_pos[ii], eps_neg[ii],
-                    latent_genotypes_new[jj][ii]);
-                adj_ratio = adj_ratio + lg_adj_new[jj][ii] - lg_adj_old[jj][ii];
+                if (redraw_locus(ii, jj, lo_bound))
+                {
+                    adj_ratio -= observation_model->sample_latent_genotype(
+                        sampler, genotyping_data.get_observed_alleles(jj, ii),
+                        sample_law(ii).max_lineages(), eps_pos[ii], eps_neg[ii],
+                        latent_genotypes_new[jj][ii]);
+                }
                 calculate_genotype_likelihood(ii, jj);
             }
 
@@ -423,7 +486,6 @@ void Chain::update_m(int iteration)
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     save_genotype_likelihood(ii, jj);
-                    lg_adj_old[jj][ii] = lg_adj_new[jj][ii];
                     latent_genotypes_old[jj][ii] = latent_genotypes_new[jj][ii];
                 }
                 ++m_accept[ii];
@@ -440,7 +502,6 @@ void Chain::update_m(int iteration)
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     restore_genotype_likelihood(ii, jj);
-                    lg_adj_new[jj][ii] = lg_adj_old[jj][ii];
                     latent_genotypes_new[jj][ii] = latent_genotypes_old[jj][ii];
                 }
             }
@@ -891,14 +952,12 @@ double Chain::jb_log_marginal(int sample, JbTerms &out)
     const int max_coi = params.max_coi;
     const std::size_t num_loci = genotyping_data.num_loci;
     constexpr double neg_inf = -std::numeric_limits<double>::infinity();
-    out.log_jb.resize(max_coi);
-    out.log_j.assign(max_coi, neg_inf);
-    const float omega_k = omega[omega_group(sample)];
+    out.log_lik_jb.resize(max_coi);
     ecoi_w_.resize(max_coi);
 
     for (int j = 1; j <= max_coi; ++j)
     {
-        auto &row_jb = out.log_jb[j - 1];
+        auto &row_jb = out.log_lik_jb[j - 1];
         row_jb.assign(max_b(j) + 1, neg_inf);
         for (int bb = 0; bb <= max_b(j); ++bb)
         {
@@ -944,12 +1003,62 @@ double Chain::jb_log_marginal(int sample, JbTerms &out)
             }
             const double total = ecoi_f_offset_sum_ + std::log(mantissa) +
                                  exponent * std::log(2.0);
-            row_jb[bb] = total * temp + log_b_prior(j, bb, omega_k);
-            out.log_j[j - 1] = log_add(out.log_j[j - 1], row_jb[bb]);
+            row_jb[bb] = total * temp;
         }
     }
 
+    jb_apply_prior(out, omega[omega_group(sample)]);
     return jb_log_sum(out, coi_mean(sample));
+}
+
+void Chain::jb_apply_prior(JbTerms &terms, float omega_k) const
+{
+    constexpr double neg_inf = -std::numeric_limits<double>::infinity();
+    const int max_coi = params.max_coi;
+    terms.log_jb.resize(max_coi);
+    terms.log_j.assign(max_coi, neg_inf);
+    for (int j = 1; j <= max_coi; ++j)
+    {
+        const auto &lik = terms.log_lik_jb[j - 1];
+        auto &row = terms.log_jb[j - 1];
+        row.assign(lik.size(), neg_inf);
+        for (std::size_t bb = 0; bb < lik.size(); ++bb)
+        {
+            if (lik[bb] == neg_inf)
+            {
+                continue;
+            }
+            row[bb] = lik[bb] + log_b_prior(j, static_cast<int>(bb), omega_k);
+            terms.log_j[j - 1] = log_add(terms.log_j[j - 1], row[bb]);
+        }
+    }
+}
+
+double Chain::jb_log_sum_at(JbTerms const &terms, float lambda,
+                            float omega_k)
+{
+    constexpr double neg_inf = -std::numeric_limits<double>::infinity();
+    double res = neg_inf;
+    for (int j = 1; j <= params.max_coi; ++j)
+    {
+        const auto &lik = terms.log_lik_jb[j - 1];
+        double row_sum = neg_inf;
+        for (std::size_t bb = 0; bb < lik.size(); ++bb)
+        {
+            if (lik[bb] == neg_inf)
+            {
+                continue;
+            }
+            row_sum = log_add(
+                row_sum, lik[bb] + log_b_prior(j, static_cast<int>(bb), omega_k));
+        }
+        if (row_sum == neg_inf)
+        {
+            continue;
+        }
+        res = log_add(res, row_sum + sampler.get_coi_log_prior(j, lambda));
+    }
+    return res;
 }
 
 double Chain::jb_log_sum(JbTerms const &terms, float lambda)
@@ -1038,9 +1147,27 @@ void Chain::update_jb(int iteration)
     std::iota(indices.begin(), indices.end(), 0);
     sampler.shuffle_vec(indices);
 
+    if (psi_factors_.size() != genotyping_data.num_samples)
+    {
+        psi_factors_.assign(genotyping_data.num_samples, std::vector<float>{});
+    }
     for (const int i : indices)
     {
         eff_coi_locus_factors(i);
+        // Kept for update_psi, which runs after (J, B) and lambda have moved
+        // but before anything the factors depend on does.
+        auto &cache = psi_factors_[i];
+        cache.assign(genotyping_data.num_loci * params.max_coi, 0.0f);
+        for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+        {
+            const auto &row = ecoi_f_[l];
+            if (row.empty())
+            {
+                continue;
+            }
+            std::copy(row.begin(), row.end(),
+                      cache.begin() + l * params.max_coi);
+        }
         const double log_marginal = jb_log_marginal(i, jb_state_[i]);
         if (!std::isfinite(log_marginal))
         {
@@ -1061,9 +1188,63 @@ std::vector<int> const &Chain::omega_group_members(int group) const
 
 void Chain::update_omega(int iteration)
 {
+    const int groups = num_omega_groups();
+    if (omega_var.size() != static_cast<std::size_t>(groups))
+    {
+        omega_var.assign(groups, 1.0f);
+        omega_accept.assign(groups, 0);
+    }
+    constexpr float upper = 1.0f - std::numeric_limits<float>::epsilon();
+
+    // Collapsed MH: omega_k against the latents with (J, B) summed out,
+    // reading the grid update_jb built this sweep (nothing it depends on
+    // has moved since), and (J, B) redrawn under the accepted omega, as the
+    // COI mean is under the accepted lambda.
+    for (int k = 0; k < groups; ++k)
+    {
+        const auto prop_adj = sampler.sample_constrained(
+            omega[k], omega_var[k], min_sampled, upper);
+        const float prop_omega = std::get<0>(prop_adj);
+        if (!(prop_omega > 0.0f) or !(prop_omega < 1.0f))
+        {
+            continue;
+        }
+        const auto &members = omega_group_members(k);
+        double log_ratio =
+            std::get<1>(prop_adj) +
+            sampler.get_relatedness_log_prior(prop_omega, params.omega_alpha,
+                                              params.omega_beta) -
+            sampler.get_relatedness_log_prior(omega[k], params.omega_alpha,
+                                              params.omega_beta);
+        for (const int i : members)
+        {
+            const float lambda = coi_mean(i);
+            log_ratio += jb_log_sum_at(jb_state_[i], lambda, prop_omega) -
+                         jb_log_sum_at(jb_state_[i], lambda, omega[k]);
+        }
+        if (!mh_reject(log_ratio))
+        {
+            omega[k] = prop_omega;
+            for (const int i : members)
+            {
+                jb_apply_prior(jb_state_[i], omega[k]);
+                jb_commit(i, jb_state_[i], coi_mean(i),
+                          jb_log_sum(jb_state_[i], coi_mean(i)));
+            }
+            ++omega_accept[k];
+        }
+        if (iteration < params.burnin and iteration > 15)
+        {
+            const float acceptance_rate =
+                omega_accept[k] / float(iteration + 1);
+            const float update =
+                (acceptance_rate - .23) / std::pow(iteration + 1, .5);
+            omega_var[k] = std::max(omega_var[k] + update, .01f);
+        }
+    }
+
     // Exact Gibbs: B_i ~ Binom(J_i, omega_k) over the population's members
     // against a Beta prior, so the conditional is Beta in closed form.
-    const int groups = num_omega_groups();
     for (int k = 0; k < groups; ++k)
     {
         double carried = 0.0;
@@ -1076,7 +1257,14 @@ void Chain::update_omega(int iteration)
         omega[k] = sampler.sample_beta(
             params.omega_alpha + static_cast<float>(carried),
             params.omega_beta + static_cast<float>(not_carried), min_sampled,
-            1.0f - std::numeric_limits<float>::epsilon());
+            upper);
+        // The grids' prior rows follow omega, so that the collapsed psi
+        // move, which reads them as its current-state marginal, compares
+        // like with like.
+        for (const int i : omega_group_members(k))
+        {
+            jb_apply_prior(jb_state_[i], omega[k]);
+        }
     }
     for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
     {
@@ -1104,74 +1292,219 @@ void Chain::calculate_co_transmission_hyper_prior()
     co_transmission_hyper_prior_ = sum;
 }
 
+double Chain::psi_log_likelihood(float psi_value)
+{
+    const int max_coi = params.max_coi;
+    const std::size_t num_loci = genotyping_data.num_loci;
+    ecoi_w_.resize(max_coi);
+    double mantissa = 1.0;
+    long exponent = 0;
+    for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
+    {
+        const int j = m[i];
+        const int bb = b[i];
+        lineage_weights_.fill(LineageLaw::co_transmission(j, bb, psi_value),
+                              ecoi_w_);
+        const auto &cache = psi_factors_[i];
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            if (genotyping_data.is_missing(l, i))
+            {
+                continue;
+            }
+            const float *row = cache.data() + l * max_coi;
+            const int lo = std::max(
+                j, static_cast<int>(latent_genotypes_new[l][i].size()));
+            double sum = 0.0;
+            for (int d = lo; d <= j + bb; ++d)
+            {
+                sum += ecoi_w_[d - 1] * row[d - 1];
+            }
+            if (!(sum > 0.0))
+            {
+                return -std::numeric_limits<double>::infinity();
+            }
+            int ex = 0;
+            mantissa = std::frexp(mantissa * sum, &ex);
+            exponent += ex;
+        }
+    }
+    return std::log(mantissa) + exponent * std::log(2.0);
+}
+
+double Chain::psi_log_target(double logit_psi)
+{
+    const double psi_value = 1.0 / (1.0 + std::exp(-logit_psi));
+    if (!(psi_value > 0.0) or !(psi_value < 1.0))
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+    // Beta prior and the logit Jacobian, psi (1 - psi).
+    return psi_log_likelihood(static_cast<float>(psi_value)) * temp +
+           sampler.get_relatedness_log_prior(static_cast<float>(psi_value),
+                                             params.psi_alpha,
+                                             params.psi_beta) +
+           std::log(psi_value) + std::log1p(-psi_value);
+}
+
 void Chain::update_psi(int iteration)
 {
-    if (params.fixed_psi)
-    {
-        return;
-    }
-    // psi sits in every sample's law, so there is nothing cheaper to
-    // condition on than the whole likelihood: one move per sweep, which is
-    // enough mixing for a scalar shared by every sample.
-    const auto prop_adj = sampler.sample_constrained(
-        psi, psi_var, min_sampled, 1.0f - std::numeric_limits<float>::epsilon());
-    const float prop_psi = std::get<0>(prop_adj);
-    const float adj = std::get<1>(prop_adj);
-    if (!(prop_psi > 0.0f) or !(prop_psi < 1.0f))
+    if (params.fixed_psi or psi_factors_.empty())
     {
         return;
     }
 
-    const float prev_psi = psi;
-    const double prev_hyper = co_transmission_hyper_prior_;
-    psi = prop_psi;
-    for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
+    // Collapsed MH along the (omega, psi) ridge first. Extra lineages at a
+    // locus are Binom(B, psi) with B ~ Binom(J, omega): marginally
+    // Binom(J, omega psi), so more co-transmission with fewer duplications
+    // fits about as well as the reverse, and the posterior runs along
+    // omega psi = const with only the across-locus variance of B to pin a
+    // point on it. Moving psi alone, or omega alone, crosses that ridge
+    // and crawls along it. Here psi moves and every omega_k follows so the
+    // product holds, with (J, B) summed out and redrawn under the accepted
+    // pair: the transverse direction is update_omega's. In (psi, u_k =
+    // omega_k psi) coordinates the target picks up a factor psi^-K, hence
+    // the K log(psi / psi') below. psi sets the lineage weights, so the
+    // grid is rebuilt at the proposal: one more pass of update_jb a sweep.
+    {
+        const auto prop_adj = sampler.sample_constrained(
+            psi, psi_var, min_sampled, 1.0f - std::numeric_limits<float>::epsilon());
+        const float prop_psi = std::get<0>(prop_adj);
+        const int groups = num_omega_groups();
+        std::vector<float> prop_omega(groups);
+        bool valid = prop_psi > 0.0f and prop_psi < 1.0f;
+        for (int k = 0; k < groups and valid; ++k)
+        {
+            prop_omega[k] = omega[k] * psi / prop_psi;
+            valid = prop_omega[k] > 0.0f and prop_omega[k] < 1.0f;
+        }
+        if (valid)
+        {
+            const std::size_t n = genotyping_data.num_samples;
+            jb_scratch_.resize(n);
+            double log_ratio =
+                std::get<1>(prop_adj) +
+                sampler.get_relatedness_log_prior(prop_psi, params.psi_alpha,
+                                                  params.psi_beta) -
+                sampler.get_relatedness_log_prior(psi, params.psi_alpha,
+                                                  params.psi_beta) +
+                groups * (std::log(psi) - std::log(prop_psi));
+            for (int k = 0; k < groups; ++k)
+            {
+                log_ratio +=
+                    sampler.get_relatedness_log_prior(
+                        prop_omega[k], params.omega_alpha, params.omega_beta) -
+                    sampler.get_relatedness_log_prior(
+                        omega[k], params.omega_alpha, params.omega_beta);
+            }
+            const float curr_psi = psi;
+            const std::vector<float> curr_omega = omega;
+            psi = prop_psi;
+            omega = prop_omega;
+            bool admissible = true;
+            for (std::size_t i = 0; i < n and admissible; ++i)
+            {
+                eff_coi_locus_factors(static_cast<int>(i));
+                const double prop_marginal =
+                    jb_log_marginal(static_cast<int>(i), jb_scratch_[i]);
+                const double curr_marginal =
+                    jb_log_sum(jb_state_[i], coi_mean(static_cast<int>(i)));
+                if (!std::isfinite(prop_marginal) or
+                    !std::isfinite(curr_marginal))
+                {
+                    admissible = false;
+                    break;
+                }
+                log_ratio += prop_marginal - curr_marginal;
+            }
+            psi = curr_psi;
+            omega = curr_omega;
+            if (admissible and !mh_reject(log_ratio))
+            {
+                psi = prop_psi;
+                omega = prop_omega;
+                std::swap(jb_state_, jb_scratch_);
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const int sample = static_cast<int>(i);
+                    jb_commit(sample, jb_state_[i], coi_mean(sample),
+                              jb_log_sum(jb_state_[i], coi_mean(sample)));
+                }
+                calculate_co_transmission_hyper_prior();
+                prior = calc_new_prior();
+                ++psi_accept;
+            }
+            if (iteration < params.burnin and iteration > 15)
+            {
+                const float acceptance_rate = psi_accept / float(iteration + 1);
+                const float update =
+                    (acceptance_rate - .23) / std::pow(iteration + 1, .5);
+                psi_var = std::max(psi_var + update, .01f);
+            }
+        }
+    }
+
+    // Slice sampling on the logit scale (Neal 2003, stepping out and
+    // shrinkage). psi sits in every sample's law, so one evaluation used
+    // to cost a pass over every genotype likelihood and a random walk got
+    // one step a sweep; against the cached factors an evaluation is a few
+    // thousand multiply-adds, and a slice step leaves psi close to
+    // independent of where it started. The full pass happens once, to
+    // commit.
+    constexpr double width = 1.0;
+    constexpr int max_steps = 20;
+    const double x0 = std::log(psi) - std::log1p(-psi);
+    const double log_y = psi_log_target(x0) + std::log(sampler.sample_unif());
+    double left = x0 - width * sampler.sample_unif();
+    double right = left + width;
+    int steps_left = static_cast<int>(max_steps * sampler.sample_unif());
+    int steps_right = max_steps - 1 - steps_left;
+    while (steps_left > 0 and psi_log_target(left) > log_y)
+    {
+        left -= width;
+        --steps_left;
+    }
+    while (steps_right > 0 and psi_log_target(right) > log_y)
+    {
+        right += width;
+        --steps_right;
+    }
+    double x1 = x0;
+    for (int attempt = 0; attempt < 100; ++attempt)
+    {
+        x1 = left + (right - left) * sampler.sample_unif();
+        if (psi_log_target(x1) > log_y)
+        {
+            break;
+        }
+        if (x1 < x0)
+        {
+            left = x1;
+        }
+        else
+        {
+            right = x1;
+        }
+        x1 = x0;
+    }
+    const float new_psi = static_cast<float>(1.0 / (1.0 + std::exp(-x1)));
+    if (new_psi == psi)
+    {
+        return;
+    }
+    psi = new_psi;
+    for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
     {
         for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
         {
             calculate_genotype_likelihood(i, l);
+            save_genotype_likelihood(i, l);
         }
+        r[i] = implied_relatedness(static_cast<int>(i));
     }
     calculate_co_transmission_hyper_prior();
-    const double new_llik = calc_new_likelihood();
-    const double new_prior = calc_new_prior();
-
-    if (!mh_reject(new_llik * temp + new_prior - get_posterior() + adj))
-    {
-        llik = new_llik;
-        prior = new_prior;
-        for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
-        {
-            for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
-            {
-                save_genotype_likelihood(i, l);
-            }
-            r[i] = implied_relatedness(i);
-        }
-        ++psi_accept;
-    }
-    else
-    {
-        psi = prev_psi;
-        co_transmission_hyper_prior_ = prev_hyper;
-        for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
-        {
-            for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
-            {
-                restore_genotype_likelihood(i, l);
-            }
-        }
-        llik = calc_new_likelihood();
-        prior = calc_new_prior();
-    }
-
-    if (iteration < params.burnin and iteration > 15)
-    {
-        const float acceptance_rate = psi_accept / float(iteration + 1);
-        const float update =
-            (acceptance_rate - .23) / std::pow(iteration + 1, .5);
-        psi_var = std::max(psi_var + update, .01f);
-    }
+    llik = calc_new_likelihood();
+    prior = calc_new_prior();
 }
 
 /*
@@ -2510,6 +2843,15 @@ void Chain::update_samples(int iteration)
         if (valid_prop_eps_neg && valid_prop_eps_pos && valid_prop_r &&
             valid_prop_m)
         {
+            const int prev_bound = sample_law(ii).max_lineages();
+            const int lo_bound = std::min(
+                prev_bound, params.co_transmission ? prop_m + prop_b : prop_m);
+            // Reverse-proposal density of the current latents at the
+            // current bound and error rates, before they move, over the
+            // loci about to be redrawn.
+            float adj_ratio = eps_neg_adj + eps_pos_adj + r_adj +
+                              latent_reverse_log_density(ii, lo_bound);
+
             const float prev_eps_pos = eps_pos[ii];
             eps_pos[ii] = prop_eps_pos;
             calculate_eps_pos_likelihood(ii);
@@ -2534,19 +2876,22 @@ void Chain::update_samples(int iteration)
             calculate_relatedness_likelihood(ii);
             calculate_coi_likelihood(ii);
 
-            float adj_ratio = eps_neg_adj + eps_pos_adj + r_adj;
-
+            // The law (and, in update_samples, the error rates) moved for
+            // the whole sample, so every locus's likelihood is recomputed;
+            // only the informative loci get new latents.
             for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
             {
                 if (genotyping_data.is_missing(jj, ii))
                 {
                     continue;
                 }
-                lg_adj_new[jj][ii] = observation_model->sample_latent_genotype(
-                    sampler, genotyping_data.get_observed_alleles(jj, ii),
-                    sample_law(ii).max_lineages(), eps_pos[ii], eps_neg[ii],
-                    latent_genotypes_new[jj][ii]);
-                adj_ratio = adj_ratio + lg_adj_new[jj][ii] - lg_adj_old[jj][ii];
+                if (redraw_locus(ii, jj, lo_bound))
+                {
+                    adj_ratio -= observation_model->sample_latent_genotype(
+                        sampler, genotyping_data.get_observed_alleles(jj, ii),
+                        sample_law(ii).max_lineages(), eps_pos[ii], eps_neg[ii],
+                        latent_genotypes_new[jj][ii]);
+                }
                 calculate_genotype_likelihood(ii, jj);
             }
 
@@ -2569,7 +2914,6 @@ void Chain::update_samples(int iteration)
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     save_genotype_likelihood(ii, jj);
-                    lg_adj_old[jj][ii] = lg_adj_new[jj][ii];
                     latent_genotypes_old[jj][ii] = latent_genotypes_new[jj][ii];
                 }
                 ++sample_accept[ii];
@@ -2589,7 +2933,6 @@ void Chain::update_samples(int iteration)
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     restore_genotype_likelihood(ii, jj);
-                    lg_adj_new[jj][ii] = lg_adj_old[jj][ii];
                     latent_genotypes_new[jj][ii] = latent_genotypes_old[jj][ii];
                 }
             }
@@ -2830,6 +3173,12 @@ float Chain::calc_transmission_process(
     };
 
     const int top = law.max_lineages();
+    // More latent alleles than lineages that could have carried them: a
+    // joint move that lowered the bound and kept this locus's latents.
+    if (static_cast<int>(total_alleles) > top)
+    {
+        return -std::numeric_limits<float>::infinity();
+    }
     // A law with no trials is a point mass at d = top, so the sum below
     // has the one term f(top) and needs neither weights nor a pam vector.
     // That is the whole of MOIRE without relatedness. The relatedness model
@@ -3523,8 +3872,14 @@ void Chain::initialize_likelihood()
         const float eps_pos_prior = sampler.get_epsilon_log_prior(
             eps_pos[ii], params.eps_pos_alpha, params.eps_pos_beta);
 
-        const float relatedness_prior = sampler.get_relatedness_log_prior(
-            r[ii], params.r_alpha, params.r_beta);
+        // Beta(r) under relatedness, Binom(B | J, omega) under
+        // co-transmission: the same slot, so let the accessor decide.
+        const float relatedness_prior =
+            params.co_transmission
+                ? static_cast<float>(log_b_prior(m[ii], b[ii],
+                                                 omega[omega_group(ii)]))
+                : sampler.get_relatedness_log_prior(r[ii], params.r_alpha,
+                                                    params.r_beta);
 
         const float coi_prior = sampler.get_coi_log_prior(m[ii], coi_mean(ii));
 
@@ -3652,6 +4007,17 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     pow_total_.assign(params.max_coi + 1, 0.0);
     lineage_weights_.resize(params.max_coi);
     tx_w_.assign(params.max_coi + 1, 0.0);
+    observed_count_.assign(
+        genotyping_data.num_samples * genotyping_data.num_loci, 0);
+    for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
+    {
+        for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+        {
+            const auto &observed = genotyping_data.get_observed_alleles(l, i);
+            observed_count_[i * genotyping_data.num_loci + l] =
+                std::accumulate(observed.begin(), observed.end(), 0);
+        }
+    }
     mean_coi_accept.assign(num_coi_groups(), 0);
     mean_coi_var.assign(num_coi_groups(), 1.0f);
     mean_coi.resize(num_coi_groups());

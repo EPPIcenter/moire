@@ -65,6 +65,15 @@ class ObservationModel
                                          int max_lineages, float epsilon_pos,
                                          float epsilon_neg,
                                          std::vector<int> &latent) const = 0;
+
+    // The log probability that sample_latent_genotype, called with these
+    // arguments, would draw exactly `latent`; -inf if it could not. The
+    // reverse-proposal density in the MH ratio, evaluated at the current
+    // bound and error rates rather than the ones in force when `latent`
+    // was drawn, which other moves may since have changed.
+    virtual float latent_genotype_log_density(
+        const std::vector<int> &observed, int max_lineages, float epsilon_pos,
+        float epsilon_neg, const std::vector<int> &latent) const = 0;
 };
 
 std::shared_ptr<const ObservationModel> make_observation_model(

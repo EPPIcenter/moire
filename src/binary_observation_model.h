@@ -32,7 +32,31 @@ class BinaryObservationModel : public ObservationModel
                                  float epsilon_neg,
                                  std::vector<int> &latent) const override;
 
+    float latent_genotype_log_density(const std::vector<int> &observed,
+                                      int max_lineages, float epsilon_pos,
+                                      float epsilon_neg,
+                                      const std::vector<int> &latent) const override;
+
    private:
+    // The feasible range of false-negative and false-positive counts for a
+    // proposal, and the log probability of a particular pair of counts
+    // together with the uniform choice of which alleles they fall on.
+    struct CountBounds
+    {
+        int lo;
+        int hi;
+    };
+    static CountBounds false_negative_bounds(int obs_positives,
+                                             int obs_negatives,
+                                             int max_lineages);
+    static CountBounds false_positive_bounds(int obs_positives,
+                                             int false_negatives,
+                                             int max_lineages);
+    static float log_density_of_counts(int obs_positives, int obs_negatives,
+                                       int max_lineages, int false_negatives,
+                                       int false_positives, float q_pos,
+                                       float q_neg);
+
     float max_eps_neg;
     float max_eps_pos;
 };

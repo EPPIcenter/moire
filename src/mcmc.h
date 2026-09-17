@@ -70,6 +70,7 @@ class MCMC
 
     void burnin(int step);
     void sample(int step);
+    void within_host_moves(Chain &chain, int step);
     // void add_chain(float temp);
     void swap_chains(int step, bool burnin = false);
     void finalize();

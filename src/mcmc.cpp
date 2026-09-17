@@ -184,6 +184,31 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     std::iota(swap_indices.begin(), swap_indices.end(), 0);
 };
 
+void MCMC::within_host_moves(Chain &chain, int step)
+{
+    // The collapsed lambda move reads the per-sample grid the within-host
+    // move leaves behind, and that grid is only the current conditional
+    // while nothing it depends on has moved. Under co-transmission the
+    // grid carries omega (through the B prior) and psi (through the
+    // weights), so lambda goes directly after the (J, B) draw and the
+    // hyperparameters after that. Running omega and psi in between drew
+    // (J, B) from a stale conditional whenever lambda was accepted, which
+    // tilted the joint toward high B and biased omega upward.
+    if (params.co_transmission)
+    {
+        chain.update_jb(step);
+        chain.update_mean_coi(step);
+        chain.update_omega(step);
+        chain.update_psi(step);
+        return;
+    }
+    if (params.allow_relatedness)
+    {
+        chain.update_eff_coi(step);
+    }
+    chain.update_mean_coi(step);
+}
+
 void MCMC::burnin(int step)
 {
 #pragma omp parallel for
@@ -203,20 +228,9 @@ void MCMC::burnin(int step)
         {
             chain.update_split_merge(step);
         }
+        chain.update_latent_genotypes(step);
         chain.update_m(step);
-        if (params.co_transmission)
-        {
-            chain.update_jb(step);
-            chain.update_omega(step);
-            chain.update_psi(step);
-        }
-        else if (params.allow_relatedness)
-        {
-            chain.update_eff_coi(step);
-        }
-        // Directly after the within-host move: it reads that move's
-        // per-sample terms.
-        chain.update_mean_coi(step);
+        within_host_moves(chain, step);
         chain.update_samples(step);
     }
     llik_burnin.push_back(get_llik());
@@ -376,20 +390,9 @@ void MCMC::sample(int step)
         {
             chain.update_split_merge(params.burnin + step);
         }
+        chain.update_latent_genotypes(params.burnin + step);
         chain.update_m(params.burnin + step);
-        if (params.co_transmission)
-        {
-            chain.update_jb(params.burnin + step);
-            chain.update_omega(params.burnin + step);
-            chain.update_psi(params.burnin + step);
-        }
-        else if (params.allow_relatedness)
-        {
-            chain.update_eff_coi(params.burnin + step);
-        }
-        // Directly after the within-host move: it reads that move's
-        // per-sample terms.
-        chain.update_mean_coi(params.burnin + step);
+        within_host_moves(chain, params.burnin + step);
         chain.update_samples(params.burnin + step);
 
         if ((params.thin == 0 or step % params.thin == 0) and
