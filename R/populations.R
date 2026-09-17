@@ -367,14 +367,20 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
 #'  `post_co_transmitting_mean` as an expected count, never as a call on
 #'  whether a given infection was co-transmitted.
 #'
-#'  Two preconditions. Multiallelic markers: on biallelic data both this and
-#'  the COI are biased, because \eqn{B \le J} ties the strain count to the
-#'  inoculation count and the data cannot pin either. And population
+#'  Three preconditions. Multiallelic markers: on biallelic data both this
+#'  and the COI are biased, because \eqn{B \le J} ties the strain count to
+#'  the inoculation count and the data cannot pin either. Population
 #'  structure must be modelled where it exists, since drift and within-host
 #'  co-transmission both make alleles co-occur and a single table has
 #'  nowhere but \eqn{\omega} to put the sharing: at \eqn{F_{ST} = 0.15} a
 #'  one-population fit reads \eqn{\omega = 0.4} as 0.57, which
-#'  `num_populations = 2` brings back to 0.46.
+#'  `num_populations = 2` brings back to 0.46. And the error-rate range
+#'  (`max_eps_pos`, `max_eps_neg`) must reflect the assay: an extra
+#'  observed allele is either a false positive or a lineage, and
+#'  presence/absence data cannot say which, so the prior decides. Under the
+#'  defaults, which allow up to two false calls per locus, a simulated
+#'  \eqn{\omega = 0.6} with 1% false positives reads as 0.38; bounded to
+#'  `max_eps_pos = 0.1, max_eps_neg = 0.5` it reads as 0.59.
 #'
 #' @export
 #'

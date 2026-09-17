@@ -25,8 +25,13 @@
   it exists, since drift produces allele sharing too and a single table
   has nowhere but \(\omega\) to put it: at \(F_{ST} = 0.15\) a
   one-population fit reads \(\omega = 0.4\) as 0.57, which
-  `num_populations = 2` brings back to 0.46. A sweep costs about 1.6x the
-  default.
+  `num_populations = 2` brings back to 0.46. And the error-rate range
+  (`max_eps_pos`, `max_eps_neg`) has to reflect the assay: an extra
+  observed allele is either a false positive or a lineage, presence/absence
+  data cannot say which, and the defaults allow up to two false calls per
+  locus, under which a simulated \(\omega = 0.6\) with 1% false positives
+  reads as 0.38 (bounded to 0.1 and 0.5 it reads as 0.59). A sweep costs
+  about 1.6x the default.
 * Population structure. `run_mcmc(num_populations = K)` fits `K` latent
   populations, each with its own allele-frequency table. Every sample carries a
   population label that is resampled by Gibbs each sweep; the mixing weights
@@ -117,6 +122,15 @@
 
 ## Bug Fixes
 
+* The latent-genotype proposal misstated its own density when the lineage
+  bound truncated the false-negative draw, and the joint COI and
+  full-sample moves entered that density into the acceptance ratio with
+  the wrong sign, so the chain targeted the posterior times the proposal
+  density rather than the posterior. Both affected every model. Pure
+  simulation-based calibration (all parameters drawn from the fit's
+  priors, 128 replicates) now passes for the default, relatedness and
+  co-transmission models: rank means within 0.03 of 0.5 for the mean COI,
+  error rates, COI, relatedness, \(\omega\) and \(\psi\).
 * The allele-frequency update applied the Jacobian of its logit random walk
   with the wrong sign, which rewarded moves toward 0 and 1 instead of
   penalizing them. In every version through 3.7.0 this biased frequencies
@@ -155,6 +169,21 @@
 
 ## Other Changes
 
+* Sampler moves for the co-transmission model. \(\omega_k\) gets a
+  collapsed MH move with \((J, B)\) summed out over the grid before its
+  conjugate Gibbs draw, and \(\psi\) a collapsed move along the
+  \((\omega, \psi)\) ridge (extra lineages are marginally
+  \(\mathrm{Binom}(J, \omega\psi)\), so \(\psi\) is proposed and every
+  \(\omega_k\) scaled to hold the product) before its slice step.
+  Autocorrelation times on 60 samples: \(\omega\) 172 to 73 sweeps,
+  \(\psi\) 82 to 64, total \(B\) 187 to 82.
+* The joint COI and full-sample moves redraw a sample's latent genotypes
+  only at loci whose observed allele count reaches the smaller of the old
+  and new lineage bounds, keeping the rest (an identity proposal, so the
+  move stays reversible), and the latents also get a per-locus
+  independence move each sweep. Acceptance of the joint COI move rose
+  from 5–9% to 18%. Draws for a given seed differ from the previous
+  development version under every model.
 * The bundled `mcmc_results` dataset used by the MCMC demonstration vignette
   is regenerated with this version's sampler from the unchanged
   `simulated_data` and settings (`data-raw/mcmc_results.R`). Estimates and
