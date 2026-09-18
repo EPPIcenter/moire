@@ -1,0 +1,137 @@
+---
+title: "Fit population structure"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Fit population structure}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup_options, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.align = "center"
+)
+```
+
+```{r setup, message=FALSE}
+library(moire)
+library(ggplot2)
+library(dplyr)
+```
+
+With `num_populations` greater than 1, each sample carries a latent
+population label and each population has its own allele-frequency table.
+The tables follow Falush's F-model: they drift from a shared ancestor at
+\(F_k\) on the \(F_{ST}\) scale. The genotyping CSV does not contain
+those labels. You recover them from the calls.
+
+## Long-form CSV
+
+The table is the same shape as in `vignette("relatedness")`: one row per
+observed allele. The following simulation stands in for two collection
+sites that drifted from a shared ancestor at \(F = 0.12\):
+
+```{r simulate}
+set.seed(42)
+n_per <- 25L
+freqs <- simulate_f_model_freqs(
+  num_loci = 18, num_alleles = 5, drift = 0.12, num_populations = 2
+)
+pop_a <- simulate_data(
+  mean_coi = 1.8, num_samples = n_per,
+  epsilon_pos = 0.005, epsilon_neg = 0.1,
+  allele_freqs = freqs[[1]],
+  sample_ids = paste0("A", seq_len(n_per))
+)
+pop_b <- simulate_data(
+  mean_coi = 2.6, num_samples = n_per,
+  epsilon_pos = 0.005, epsilon_neg = 0.1,
+  allele_freqs = freqs[[2]],
+  sample_ids = paste0("B", seq_len(n_per))
+)
+sim <- combine_simulated_data(pop_a, pop_b)
+
+calls_path <- tempfile(fileext = ".csv")
+write.csv(as_long_form_data(sim), calls_path, row.names = FALSE)
+calls <- read.csv(calls_path)
+head(calls)
+```
+
+There is no population column. Site names in `sample_id` are only for
+your bookkeeping.
+
+## Load the table
+
+```{r load}
+dat <- load_long_form_data(calls)
+length(dat$sample_ids)
+```
+
+## Fit with surplus populations
+
+Ask for more populations than you expect. The default mixing-weight
+concentration is sparse, so unused populations empty. Hierarchical drift
+is on by default, so the \(F_k\) prior is learned from the occupied
+populations.
+
+If you already have a grouping, such as clinic or region, pass it as
+`initial_population_labels`. The labels are still resampled from the
+first sweep. They only change where the chain starts. The third
+population starts empty. The chains below are short so the vignette
+knits quickly:
+
+```{r fit}
+site <- ifelse(startsWith(dat$sample_ids, "A"), 1L, 2L)
+table(site)
+fit <- run_mcmc(
+  dat, is_missing = dat$is_missing,
+  num_populations = 3L,
+  initial_population_labels = site,
+  burnin = 400, samples_per_chain = 200,
+  verbose = FALSE, seed = 42, pt_chains = 1L
+)
+fit$runtime
+```
+
+## Summarize assignments and drift
+
+Modal labels are arbitrary. Score them against a known grouping under
+either permutation. Occupancy near zero marks a surplus population that
+emptied:
+
+```{r summarize}
+assign <- summarize_population_assignments(fit) %>%
+  filter(modal)
+truth <- data.frame(sample_id = sim$sample_ids, truth = sim$group)
+hosts <- merge(assign, truth, by = "sample_id")
+mapped <- sapply(split(hosts$population, hosts$truth), function(m) {
+  as.integer(names(which.max(table(m))))
+})
+match_rate <- mean(hosts$population == mapped[as.character(hosts$truth)])
+
+weights <- summarize_population_weights(fit)
+drift <- summarize_population_drift(fit)
+weights
+drift
+```
+
+```{r plot_assign, fig.width=6.5, fig.height=3.6}
+ggplot(hosts, aes(factor(truth), fill = factor(population))) +
+  geom_bar(position = "fill") +
+  scale_y_continuous(labels = function(x) paste0(100 * x, "%")) +
+  labs(
+    x = "Simulated population",
+    y = "Share of samples",
+    fill = "Fitted",
+    caption = paste("Share matching after mapping each simulated",
+                    "population to its majority label:",
+                    round(match_rate, 3))
+  ) +
+  theme_classic()
+```
+
+If relatedness was produced by co-transmission rather than a per-sample
+rate, see `vignette("co_transmission")`. Structure still has to be
+modelled where it exists, because drift produces allele sharing too.

@@ -1,0 +1,131 @@
+---
+title: "Fit a count observation model"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Fit a count observation model}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup_options, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.align = "center"
+)
+```
+
+```{r setup, message=FALSE}
+library(moire)
+library(ggplot2)
+```
+
+Amplicon panels report how many reads each allele received. If that
+column is in the table, `run_mcmc()` uses the count observation model by
+default. Dropout is then a consequence of within-host evenness and the
+filter the pipeline already applied, rather than a free false-negative
+rate. For a head-to-head with presence/absence on the same calls, see
+`vignette("count_observation")`.
+
+## Long-form CSV with reads
+
+Each row is one observed allele, with a `reads` column. Alleles the
+pipeline dropped do not appear. Column names are matched ignoring case,
+so `Reads` and `reads` both work:
+
+```{r simulate}
+set.seed(42)
+sim <- simulate_data(
+  mean_coi = 2.5, num_samples = 40,
+  epsilon_pos = 0.005, epsilon_neg = 0.1,
+  locus_freq_alphas = replicate(18, rep(1, 6), simplify = FALSE),
+  within_host_evenness = 0.5,
+  read_depth = c(200, 4000),
+  detection_floor = 0.01,
+  detection_reads = 20
+)
+
+calls_path <- tempfile(fileext = ".csv")
+write.csv(as_long_form_data(sim), calls_path, row.names = FALSE)
+calls <- read.csv(calls_path)
+head(calls)
+```
+
+`simulate_data(within_host_evenness = )` already applied the 1% and
+20-read filter. Your real file should be the filtered export, not the
+raw pileup.
+
+## Load the table
+
+`min_depth` marks a sample and locus missing when its total reads fall
+below the threshold. Use it when a two-read call should not stand beside
+a two-thousand-read one:
+
+```{r load}
+dat <- load_long_form_data(calls, min_depth = 50)
+str(dat, max.level = 1)
+dat$detection_floor
+```
+
+`detection_floor` describes the filter that is already in the file. It
+is not a cut this function applies, other than `min_depth`.
+
+## Fit the model
+
+`count_observation` defaults to `TRUE` when `read_counts` is present.
+`detection_reads` is the assay threshold in expected reads, stacked with
+the pipeline fraction in `detection_floor`. Leave it at 20 unless you
+calibrated the assay. Set `count_observation = FALSE` to ignore the
+counts and fit presence/absence to the same calls:
+
+```{r fit}
+fit <- run_mcmc(
+  dat, is_missing = dat$is_missing,
+  burnin = 400, samples_per_chain = 200,
+  verbose = FALSE, seed = 42, pt_chains = 1L,
+  detection_reads = 20
+)
+fit$runtime
+```
+
+## Summarize evenness
+
+The chain adds `within_host_evenness` (\(\kappa_i\)). Small \(\kappa\)
+is an uneven host whose minor strains sit near the floor. Posterior
+means:
+
+```{r summarize}
+ecoi <- summarize_effective_coi(fit)
+kappa <- sapply(fit$chains[[1]]$within_host_evenness, mean)
+truth <- data.frame(
+  sample_id = sim$sample_ids,
+  true_kappa = sim$sample_evenness,
+  true_ecoi = 1 + (sim$sample_cois - 1) * (1 - sim$sample_relatedness)
+)
+hosts <- data.frame(
+  sample_id = dat$sample_ids,
+  kappa_mean = kappa,
+  ecoi_mean = ecoi$post_effective_coi_mean,
+  ecoi_lo = ecoi$post_effective_coi_lower,
+  ecoi_hi = ecoi$post_effective_coi_upper
+)
+hosts <- merge(hosts, truth, by = "sample_id")
+head(hosts)
+```
+
+```{r plot_ecoi, fig.width=5, fig.height=4.2}
+lim <- c(1, max(hosts$true_ecoi, hosts$ecoi_hi))
+ggplot(hosts, aes(true_ecoi, ecoi_mean)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed",
+              colour = "grey40") +
+  geom_pointrange(aes(ymin = ecoi_lo, ymax = ecoi_hi),
+                  alpha = 0.7, size = 0.3) +
+  coord_equal(xlim = lim, ylim = lim) +
+  labs(x = "True effective COI", y = "Posterior mean effective COI") +
+  theme_classic()
+```
+
+\(\kappa\) is recovered where the floor is not biting hard, and reads
+high when it is, because the surviving fractions are censored. The
+comparison vignette shows that effect in uneven hosts next to a
+presence/absence fit on the same calls.

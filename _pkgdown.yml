@@ -26,6 +26,7 @@ reference:
 - title : Simulate
 - contents:
   - starts_with("simulate_")
+  - combine_simulated_data
   - rdirichlet
 - title: Summaries
 - contents:
@@ -35,6 +36,7 @@ reference:
 - title: Utilities
 - contents:
   - starts_with("load_")
+  - starts_with("as_")
   - starts_with("plot_")
 - title: Data
 - contents:
@@ -42,5 +44,20 @@ reference:
   - mcmc_results
   - namibia_data
   - regional_allele_frequencies
+
+articles:
+- title: Get started
+  contents:
+  - mcmc_demo
+- title: Fit a model
+  contents:
+  - relatedness
+  - populations
+  - co_transmission
+  - count_data
+  - count_observation
+- title: Applications
+  contents:
+  - namibia
 
 

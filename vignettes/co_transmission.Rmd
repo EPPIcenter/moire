@@ -1,0 +1,121 @@
+---
+title: "Fit a co-transmission model"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Fit a co-transmission model}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup_options, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.align = "center"
+)
+```
+
+```{r setup, message=FALSE}
+library(moire)
+library(ggplot2)
+```
+
+The default model treats within-host relatedness as a per-sample rate
+\(r_i\). The co-transmission model replaces that rate with the mechanism
+that produces it. A host takes \(J\) inoculations, \(B\) of them carrying
+sibling lineages, and each of those shows a second allele at a locus
+with probability \(\psi\). The reportable quantity is the co-transmission
+fraction \(\omega_k\), the share of inoculations that co-transmitted.
+
+Treat \(\omega_k\) as exploratory. The posterior can be tight while the
+model still fails a predictive check on the across-locus variance of the
+allele count, which is what distinguishes co-transmission from
+superinfection. You also need multiallelic markers, and you need to
+model population structure where it exists, because drift produces
+allele sharing too.
+
+## Long-form CSV
+
+The table is presence/absence, the same three columns as
+`vignette("relatedness")`. Simulate a panel with a known co-transmission
+fraction of 0.3 and eight alleles per locus:
+
+```{r simulate}
+set.seed(42)
+sim <- simulate_data(
+  mean_coi = 2, num_samples = 40,
+  epsilon_pos = 0.005, epsilon_neg = 0.1,
+  locus_freq_alphas = replicate(20, rep(1, 8), simplify = FALSE),
+  co_transmission_fraction = 0.3
+)
+
+calls_path <- tempfile(fileext = ".csv")
+write.csv(as_long_form_data(sim), calls_path, row.names = FALSE)
+calls <- read.csv(calls_path)
+head(calls)
+```
+
+`mean_coi` here is the mean inoculation count \(J\), not the strain
+count. The strain count is \(J + B\).
+
+## Load the table
+
+```{r load}
+dat <- load_long_form_data(calls)
+```
+
+## Fit the model
+
+```{r fit}
+fit <- run_mcmc(
+  dat, is_missing = dat$is_missing,
+  co_transmission = TRUE,
+  burnin = 400, samples_per_chain = 200,
+  verbose = FALSE, seed = 42, pt_chains = 1L
+)
+fit$runtime
+```
+
+If the samples are structured, add `num_populations`. A single frequency
+table has nowhere but \(\omega\) to put allele sharing from drift.
+
+## Summarize co-transmission
+
+`summarize_coi()` reports \(J\), the number of inoculations.
+`summarize_co_transmission()` reports \(\omega_k\) and the shared
+duplication probability \(\psi\). Relatedness is derived, not sampled:
+
+```{r summarize}
+omega <- summarize_co_transmission(fit)
+omega
+coi <- summarize_coi(fit)
+ecoi <- summarize_effective_coi(fit)
+truth <- data.frame(
+  sample_id = sim$sample_ids,
+  true_j = sim$sample_cois,
+  true_b = sim$sample_co_transmitting,
+  true_ecoi = 1 + (sim$sample_cois - 1) * (1 - sim$sample_relatedness)
+)
+hosts <- data.frame(
+  sample_id = dat$sample_ids,
+  post_j = coi$post_coi_mean,
+  ecoi_mean = ecoi$post_effective_coi_mean
+)
+hosts <- merge(hosts, truth, by = "sample_id")
+head(hosts)
+```
+
+```{r plot_omega, fig.width=5.2, fig.height=3.6}
+ggplot(omega, aes(factor(population), post_co_transmission_fraction_mean)) +
+  geom_hline(yintercept = 0.3, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(
+    aes(ymin = post_co_transmission_fraction_lower,
+        ymax = post_co_transmission_fraction_upper)
+  ) +
+  labs(x = "Population", y = "Co-transmission fraction") +
+  theme_classic()
+```
+
+The dashed line is the simulated truth, 0.3. On a real panel there is no
+such line. Report the interval, and read the caveats in the package NEWS
+before treating \(\omega_k\) as a transmission parameter.

@@ -1,0 +1,134 @@
+---
+title: "Fit a relatedness model"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Fit a relatedness model}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup_options, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.align = "center"
+)
+```
+
+```{r setup, message=FALSE}
+library(moire)
+library(ggplot2)
+```
+
+The default model estimates complexity of infection and within-host
+relatedness from presence/absence calls in a single population. This
+vignette loads a long-form table of the shape a panel export uses, fits
+that model, and summarises effective COI. The table is simulated. Replace
+the `read.csv()` path with your file.
+
+## Long-form CSV
+
+Each row is one observed allele in one sample at one locus. Alleles that
+were not called do not appear:
+
+```{r simulate}
+set.seed(42)
+sim <- simulate_data(
+  mean_coi = 2.5, num_samples = 40,
+  epsilon_pos = 0.005, epsilon_neg = 0.1,
+  locus_freq_alphas = replicate(18, rep(1, 6), simplify = FALSE),
+  internal_relatedness_alpha = 1, internal_relatedness_beta = 3
+)
+
+calls_path <- tempfile(fileext = ".csv")
+write.csv(as_long_form_data(sim), calls_path, row.names = FALSE)
+calls <- read.csv(calls_path)
+head(calls)
+```
+
+`sample_id`, `locus`, and `allele` are the only required columns. The
+allele strings can be any labels your pipeline uses.
+
+## Load the table
+
+```{r load}
+dat <- load_long_form_data(calls)
+str(dat, max.level = 1)
+```
+
+`load_long_form_data()` builds the presence/absence list `run_mcmc()`
+expects and marks a sample and locus missing when that pair has no rows.
+
+## Optional: Delimited CSV
+
+Some microsatellite exports are wide: one row per sample, one column per
+locus, alleles in a cell separated by a character. Convert the same
+simulated panel and load it with `load_delimited_data()`:
+
+```{r delimited}
+wide_path <- tempfile(fileext = ".csv")
+write.csv(as_delimited_data(sim), wide_path, row.names = FALSE)
+wide <- read.csv(wide_path, check.names = FALSE)
+wide[1:4, 1:4]
+dat_wide <- load_delimited_data(wide, sep = ";")
+identical(dat$sample_ids, dat_wide$sample_ids)
+```
+
+## Fit the model
+
+The chains below are short so the vignette knits in a second. For a real
+panel, raise `burnin` and `samples_per_chain` into the thousands and add
+parallel-tempering chains if you need them. Leave the error-rate priors
+at the package defaults unless your assay is calibrated otherwise:
+
+```{r fit}
+fit <- run_mcmc(
+  dat, is_missing = dat$is_missing,
+  burnin = 400, samples_per_chain = 200,
+  verbose = FALSE, seed = 42, pt_chains = 1L
+)
+fit$runtime
+```
+
+## Summarize COI and relatedness
+
+Effective COI is \(1 + (m - 1)(1 - r)\), the number of lineages a host
+would show at a fully diverse locus. On a real panel you report posterior
+intervals. Because this table was simulated, you can also overlay the
+true values:
+
+```{r summarize}
+coi <- summarize_coi(fit)
+rel <- summarize_relatedness(fit)
+ecoi <- summarize_effective_coi(fit)
+truth <- data.frame(
+  sample_id = sim$sample_ids,
+  true_ecoi = 1 + (sim$sample_cois - 1) * (1 - sim$sample_relatedness)
+)
+hosts <- data.frame(
+  sample_id = dat$sample_ids,
+  ecoi_mean = ecoi$post_effective_coi_mean,
+  ecoi_lo = ecoi$post_effective_coi_lower,
+  ecoi_hi = ecoi$post_effective_coi_upper,
+  coi_mean = coi$post_coi_mean,
+  rel_mean = rel$post_relatedness_mean
+)
+hosts <- merge(hosts, truth, by = "sample_id")
+head(hosts)
+```
+
+```{r plot_ecoi, fig.width=5, fig.height=4.2}
+lim <- c(1, max(hosts$true_ecoi, hosts$ecoi_hi))
+ggplot(hosts, aes(true_ecoi, ecoi_mean)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed",
+              colour = "grey40") +
+  geom_pointrange(aes(ymin = ecoi_lo, ymax = ecoi_hi),
+                  alpha = 0.7, size = 0.3) +
+  coord_equal(xlim = lim, ylim = lim) +
+  labs(x = "True effective COI", y = "Posterior mean effective COI") +
+  theme_classic()
+```
+
+If the samples come from more than one population, fit population
+structure instead. See `vignette("populations")`. If the panel reports
+read counts, see `vignette("count_data")`.

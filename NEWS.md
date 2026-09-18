@@ -88,6 +88,18 @@
   `run_mcmc()` accepts. `simulate_data(within_host_evenness = )` now
   returns `pipeline`, a table of each called allele's fraction before
   the 1% / `detection_reads` filter, and takes `sample_ids`.
+* A worked vignette, `vignette("count_observation")`. It simulates two
+  F-model populations with amplicon depths, applies a 1% / 20-read
+  filter, and fits the count model and the presence/absence model on the
+  same calls. Effective COI is the comparison: presence/absence
+  underestimates it in uneven hosts after the filter, the count model
+  does not, and partitions and drift stay the same.
+* How-to vignettes for each model mode, each loading a simulated panel
+  through the CSV shape `load_long_form_data()` expects:
+  `vignette("relatedness")`, `vignette("populations")`,
+  `vignette("co_transmission")`, and `vignette("count_data")`.
+  `as_long_form_data()` and `as_delimited_data()` turn a simulated or
+  loaded data list back into those tables.
 * `load_long_form_data()` reads per-allele read counts. Give it a `reads`
   column (any case, or name one with `reads_col`) and the result carries
   `read_counts`, shaped like `data` and aligned to the same allele order,

@@ -1,0 +1,494 @@
+---
+title: "Count data and presence/absence"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Count data and presence/absence}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup_options, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.align = "center"
+)
+```
+
+```{r setup, message=FALSE}
+library(moire)
+library(ggplot2)
+library(dplyr)
+```
+
+Amplicon panels report how many reads each allele received, and most
+pipelines then drop any allele under a fraction of the locus's reads and
+under a minimum read count before the data reach an analyst. The filter
+controls false positives. It also removes real minor alleles from hosts whose
+strains are present at uneven proportions, and a presence/absence model has
+no way to tell a dropped minor allele from an allele that was never there.
+
+In this tutorial we simulate two structured populations with read counts,
+apply a typical 1% and 20-read filter, then fit the count observation model
+and the presence/absence model to the same filtered calls. Both fits run live
+and take a few seconds each. We finish with a replicate summary shipped with
+the package.
+
+## Two observation models
+
+The presence/absence model gives each sample one false-negative rate. A
+missing allele is noise at that rate whether the host carried it at 45% or at
+0.5% of its reads. The rate is close to unidentified from the data, so its
+prior does the work, and a filter that removes minor alleles pushes the
+posterior toward fewer lineages.
+
+The count observation model makes dropout a consequence of the reads. A
+host's strain proportions follow a Dirichlet with concentration \(\kappa_i\),
+its within-host evenness. An allele carried by \(c\) of the strains has
+concentration \(\kappa_i c\), so two strains sharing an allele make it twice
+the size. An allele goes unreported when its read fraction falls under the
+floor the pipeline applied. The surviving major and minor fractions say how
+uneven the host is, and the probability of losing an allele follows from
+that. The sampler fits this model when `run_mcmc()` is called with
+`count_observation = TRUE`, and adds `within_host_evenness` to each chain.
+
+## Simulate two populations
+
+The populations share ancestral allele frequencies and drift from them at
+\(F = 0.10\). Population A has a low mean COI and even hosts. Population B
+has a higher mean COI and uneven hosts, with \(\kappa = 0.4\), so its minor
+strains sit under the filter more often. The error rates and the relatedness
+prior are the same for both:
+
+```{r constants}
+n_per <- 40L
+n_loci <- 24L
+n_alleles <- 6L
+f_true <- 0.10
+
+pop_labs <- c("Even (\u03ba = 1.0)", "Uneven (\u03ba = 0.4)")
+pop_cols <- c("#0072B2", "#E69F00")
+names(pop_cols) <- pop_labs
+method_labs <- c("Count", "Presence/absence")
+
+theme_vig <- function() {
+  theme_classic(base_size = 12) +
+    theme(
+      strip.background = element_blank(),
+      legend.position = "bottom",
+      legend.title = element_blank()
+    )
+}
+```
+
+`simulate_f_model_freqs()` draws the ancestral table, then one table per
+population from a Dirichlet centred on it with concentration
+\((1 - F) / F\). That is the F-model `run_mcmc()` fits with
+`num_populations = 2`:
+
+```{r allele_freqs}
+set.seed(42)
+freqs <- simulate_f_model_freqs(
+  num_loci = n_loci, num_alleles = n_alleles, drift = f_true,
+  num_populations = 2
+)
+```
+
+`simulate_data()` draws each host's COI, relatedness, and true genotypes,
+applies the assay's false positives and false negatives, then, with
+`within_host_evenness` set, draws read counts and drops any allele under
+`max(0.01, (20 - 0.5) / depth)` of the locus's reads. The presence/absence
+calls are rebuilt from what survives, so both models see the same data.
+`pipeline` records each called allele's fraction before that cut:
+
+```{r simulate_hosts}
+sim_pop <- function(af, mean_coi, kappa, prefix) {
+  simulate_data(
+    mean_coi = mean_coi, num_samples = n_per,
+    epsilon_pos = 0.005, epsilon_neg = 0.1,
+    allele_freqs = af,
+    internal_relatedness_alpha = 2, internal_relatedness_beta = 1.6,
+    within_host_evenness = kappa,
+    read_depth = c(150, 8000),
+    detection_floor = 0.01,
+    detection_reads = 20,
+    sample_ids = paste0(prefix, seq_len(n_per))
+  )
+}
+
+pop_a <- sim_pop(freqs[[1]], 1.8, 1.0, "A")
+pop_b <- sim_pop(freqs[[2]], 2.8, 0.4, "B")
+sim <- combine_simulated_data(pop_a, pop_b)
+sim$truth <- sim$group
+sim$pipeline$pop <- pop_labs[sim$pipeline$group]
+sim$true_ecoi <- 1 + (sim$sample_cois - 1) * (1 - sim$sample_relatedness)
+```
+
+Effective COI is the number of lineages a host would show at a locus of
+infinite diversity, \(1 + (\mathrm{COI} - 1)(1 - r)\), where \(r\) is the
+within-host relatedness. It is the quantity we compare across models. The
+next plot shows the true effective COI of every host. Population B sits
+higher and spreads wider than population A:
+
+```{r plot_true_ecoi, fig.width=7, fig.height=3.6}
+hosts_true <- data.frame(
+  pop = pop_labs[sim$group],
+  true_ecoi = sim$true_ecoi
+)
+
+ggplot(hosts_true, aes(pop, true_ecoi, colour = pop)) +
+  geom_boxplot(outlier.shape = NA, width = 0.5, colour = "grey30") +
+  geom_jitter(width = 0.15, alpha = 0.6, size = 1.6) +
+  scale_colour_manual(values = pop_cols) +
+  labs(x = NULL, y = "True effective COI") +
+  theme_vig() +
+  theme(legend.position = "none")
+```
+
+## What the filter drops
+
+The next plot places every true allele by its read fraction before the
+filter and the depth of its locus. The dashed line is the 1% pipeline cut and
+the curve is the 20-read assay cut, which sits above 1% at depths under 1950.
+Dropped alleles are the orange points under the boundary. The uneven
+population should show many more of them, and they should be alleles that
+carried a real fraction of the host's reads:
+
+```{r plot_pipeline, fig.width=7, fig.height=3.8, warning=FALSE}
+true_alleles <- sim$pipeline %>%
+  filter(copies > 0) %>%
+  mutate(fate = factor(ifelse(kept, "Kept", "Dropped"),
+                       levels = c("Kept", "Dropped")))
+
+set.seed(1)
+kept <- true_alleles %>% filter(fate == "Kept")
+pipe_pts <- bind_rows(
+  kept %>% slice_sample(n = min(nrow(kept), 1500L)),
+  true_alleles %>% filter(fate == "Dropped")
+)
+
+depth_line <- data.frame(depth_pre = seq(150, 8000, length.out = 200))
+depth_line$frac_t <- pmax(0.01, (20 - 0.5) / depth_line$depth_pre)
+
+ggplot(pipe_pts, aes(depth_pre, pre_frac, colour = fate, size = fate)) +
+  geom_point(alpha = 0.5, stroke = 0) +
+  scale_size_manual(values = c(Kept = 0.9, Dropped = 1.8), guide = "none") +
+  geom_hline(yintercept = 0.01, linetype = "dashed", colour = "grey20") +
+  geom_line(data = depth_line, aes(depth_pre, frac_t),
+            colour = "grey20", inherit.aes = FALSE) +
+  scale_colour_manual(values = c(Kept = "grey55", Dropped = "#D55E00")) +
+  scale_x_log10(breaks = c(200, 500, 1000, 2000, 5000)) +
+  scale_y_continuous(labels = function(x) paste0(100 * x, "%")) +
+  coord_cartesian(ylim = c(0, 0.35)) +
+  facet_wrap(~pop) +
+  labs(x = "Read depth", y = "Allele fraction before the filter") +
+  theme_vig() +
+  guides(colour = guide_legend(override.aes = list(alpha = 1, size = 2.5)))
+```
+
+An even host with two strains splits its reads near 50/50, and every allele
+clears both cuts. An uneven host draws its strain proportions from a
+Dirichlet with a small concentration, so one strain takes most of the reads
+and the others share what is left. A minor strain at 3% of a 500-read locus
+gets about 15 reads, under the 20-read cut, and at 0.8% it is under the 1%
+cut at any depth. The alleles that only the minor strain carries vanish. The
+alleles it shares with the major strain survive, so the filter removes
+evidence of the second lineage without removing the lineage.
+
+The counts make the size of the effect concrete. We tabulate the true
+alleles at each sample and locus, how many of them the filter removed, and
+how many sample-locus pairs lost at least one:
+
+```{r dropped_counts}
+dropped <- true_alleles %>%
+  group_by(pop, sample_id, locus) %>%
+  summarise(n_true = n(), n_dropped = sum(!kept), .groups = "drop")
+
+dropped %>%
+  group_by(pop) %>%
+  summarise(
+    sample_loci = n(),
+    true = sum(n_true),
+    dropped = sum(n_dropped),
+    share = round(dropped / true, 3),
+    affected = sum(n_dropped > 0)
+  )
+```
+
+The bar chart shows the same numbers per population as the share of true
+alleles the filter removed. The uneven bar should be several times taller:
+
+```{r plot_dropped, fig.width=7, fig.height=3.6}
+dropped %>%
+  group_by(pop) %>%
+  summarise(share = sum(n_dropped) / sum(n_true)) %>%
+  ggplot(aes(pop, share, fill = pop)) +
+  geom_col(width = 0.5) +
+  scale_fill_manual(values = pop_cols) +
+  scale_y_continuous(labels = function(x) paste0(100 * x, "%")) +
+  labs(x = NULL, y = "True alleles dropped by the filter") +
+  theme_vig() +
+  theme(legend.position = "none")
+```
+
+## Fit both models
+
+We fit the same filtered data twice, once with `count_observation = TRUE`
+and once with `count_observation = FALSE`. Everything else is shared. The
+data list carries `read_counts`, `depth`, and `detection_floor`, and the
+presence/absence fit ignores them. We ask for two populations so the sampler
+also learns the structure. The error-rate priors stay at the package
+defaults, which centre false positives at 0.005 and false negatives at 0.1
+per locus. The chains are short at 400 burn-in and 200 recorded sweeps, which
+is enough for this comparison and takes a few seconds each:
+
+```{r fit, cache=FALSE}
+fit_model <- function(count_observation) {
+  run_mcmc(
+    sim, is_missing = sim$is_missing, burnin = 400, samples_per_chain = 200,
+    verbose = FALSE, seed = 42, pt_chains = 1L, num_populations = 2L,
+    detection_reads = 20, count_observation = count_observation
+  )
+}
+
+fit_count <- fit_model(TRUE)
+fit_binary <- fit_model(FALSE)
+c(count = fit_count$runtime, binary = fit_binary$runtime)
+```
+
+We now collect one row per host and method. Posterior means come from
+`summarize_effective_coi()` and `summarize_coi()`, and the count fit adds a
+posterior mean evenness from `within_host_evenness`:
+
+```{r host_rows}
+host_rows <- function(fit, method) {
+  ecoi <- summarize_effective_coi(fit)
+  coi <- summarize_coi(fit)
+  kappa_draws <- fit$chains[[1]]$within_host_evenness
+  data.frame(
+    sample_id = sim$sample_ids,
+    pop = factor(pop_labs[sim$truth], levels = pop_labs),
+    method = factor(method, levels = method_labs),
+    true_ecoi = sim$true_ecoi,
+    ecoi_mean = ecoi$post_effective_coi_mean,
+    coi_mean = coi$post_coi_mean,
+    kappa_mean = if (is.null(kappa_draws)) {
+      NA_real_
+    } else {
+      sapply(kappa_draws, mean)
+    },
+    stringsAsFactors = FALSE
+  )
+}
+
+hosts <- bind_rows(
+  host_rows(fit_count, method_labs[1]),
+  host_rows(fit_binary, method_labs[2])
+)
+```
+
+## Compare effective COI
+
+The recovery plot puts true effective COI against the posterior mean, one
+panel per method, with a dashed 1:1 line and a fitted line per population.
+Under the count model both populations stay close to the diagonal. Under
+presence/absence the uneven population's line falls under the diagonal and
+bends further away as effective COI grows:
+
+```{r plot_recovery, fig.width=7, fig.height=4.2, warning=FALSE}
+lim <- c(1, ceiling(max(hosts$true_ecoi, hosts$ecoi_mean)))
+
+ggplot(hosts, aes(true_ecoi, ecoi_mean, colour = pop)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed",
+              colour = "grey40") +
+  geom_point(alpha = 0.6, size = 1.4, stroke = 0) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, linewidth = 0.7) +
+  scale_colour_manual(values = pop_cols) +
+  coord_equal(xlim = lim, ylim = lim) +
+  facet_wrap(~method) +
+  labs(x = "True effective COI", y = "Posterior mean effective COI") +
+  theme_vig() +
+  guides(colour = guide_legend(override.aes = list(alpha = 1, size = 2.5)))
+```
+
+The presence/absence model sees a host that carries two alleles at most
+loci and one allele at the rest. Its false-negative rate is held near 0.1
+by the prior, so the one-allele loci read as loci where the second lineage
+matched the first, which is relatedness. Relatedness lowers effective COI.
+The count model sees the same one-allele loci but also sees that the host's
+two-allele loci split 90/10 rather than 50/50. A host that uneven loses its
+minor allele under the floor at a predictable rate, so the one-allele loci
+are explained by the filter and the lineage count stays put. The even
+population does not lose alleles to begin with, so both models agree on it.
+
+The residuals show the bias directly. Each box is estimated minus true
+effective COI for one method and population, and the dashed line is zero.
+The uneven population's presence/absence box sits well under zero, and
+its count box sits closer to zero:
+
+```{r plot_residuals, fig.width=7, fig.height=3.8}
+ggplot(hosts, aes(method, ecoi_mean - true_ecoi, fill = pop)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_boxplot(outlier.shape = NA, width = 0.7, alpha = 0.6,
+               position = position_dodge(0.8), colour = "grey20") +
+  geom_point(aes(colour = pop),
+             position = position_jitterdodge(jitter.width = 0.12,
+                                             dodge.width = 0.8),
+             alpha = 0.35, size = 0.8, stroke = 0) +
+  scale_fill_manual(values = pop_cols) +
+  scale_colour_manual(values = pop_cols) +
+  labs(x = NULL, y = "Estimated - true effective COI") +
+  theme_vig() +
+  guides(colour = "none")
+```
+
+```{r bias_table}
+hosts %>%
+  group_by(method, pop) %>%
+  summarise(
+    bias = round(mean(ecoi_mean - true_ecoi), 3),
+    rmse = round(sqrt(mean((ecoi_mean - true_ecoi)^2)), 3),
+    .groups = "drop"
+  )
+```
+
+Since both fits saw the same hosts, we can pair them. The next plot puts each
+host's count-model estimate against its presence/absence estimate. Even hosts
+stay near the diagonal. Uneven hosts with a high effective COI sit under it,
+because that is where the filter removed the most evidence:
+
+```{r plot_paired, fig.width=5, fig.height=4.6}
+paired <- data.frame(
+  pop = hosts$pop[hosts$method == method_labs[1]],
+  count = hosts$ecoi_mean[hosts$method == method_labs[1]],
+  binary = hosts$ecoi_mean[hosts$method == method_labs[2]]
+)
+
+ggplot(paired, aes(count, binary, colour = pop)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed",
+              colour = "grey40") +
+  geom_point(alpha = 0.7, size = 1.6, stroke = 0) +
+  scale_colour_manual(values = pop_cols) +
+  coord_equal(xlim = lim, ylim = lim) +
+  labs(x = "Count-model effective COI",
+       y = "Presence/absence effective COI") +
+  theme_vig() +
+  guides(colour = guide_legend(override.aes = list(alpha = 1, size = 2.5)))
+```
+
+## Population structure
+
+Both fits were asked for two populations, and the observation model should
+not change what they recover. Each sample's modal population comes from
+`summarize_population_assignments()`, and labels are arbitrary, so we score
+the match against the truth under either labelling. Each population's
+posterior drift from the ancestral table comes from
+`summarize_population_drift()`, and we simulated it at 0.10:
+
+```{r structure}
+structure_summary <- function(fit, method) {
+  modal <- summarize_population_assignments(fit) %>%
+    filter(modal) %>%
+    arrange(match(sample_id, sim$sample_ids))
+  labels <- modal$population
+  drift <- summarize_population_drift(fit)
+  data.frame(
+    method = method,
+    match_rate = max(mean(labels == sim$truth),
+                     mean(labels == 3 - sim$truth)),
+    drift_pop1 = round(drift$post_drift_mean[1], 3),
+    drift_pop2 = round(drift$post_drift_mean[2], 3)
+  )
+}
+
+bind_rows(
+  structure_summary(fit_count, method_labs[1]),
+  structure_summary(fit_binary, method_labs[2])
+)
+```
+
+Both fits place nearly every sample with its own population and put the
+drift near the simulated 0.10. Structure is driven by which alleles a host
+carries, and the filter changes little of that for hosts as different as
+these two populations.
+
+## Within-host evenness
+
+The count model estimates \(\kappa_i\) for each host under a hierarchical
+prior, so individual estimates shrink toward a common mean. With 24 loci per
+host the shrinkage is strong. The next plot shows the posterior mean evenness
+by population with the simulated value as a dashed line. The uneven
+population should sit under the even one, and both should sit closer to each
+other than the truth does:
+
+```{r plot_kappa, fig.width=5, fig.height=4}
+kappa_truth <- data.frame(pop = factor(pop_labs, levels = pop_labs),
+                          kappa = c(1.0, 0.4))
+
+hosts %>%
+  filter(method == method_labs[1]) %>%
+  ggplot(aes(pop, kappa_mean, fill = pop)) +
+  geom_errorbar(data = kappa_truth,
+                aes(x = pop, ymin = kappa, ymax = kappa, colour = pop),
+                width = 0.5, linetype = "dashed", inherit.aes = FALSE) +
+  geom_boxplot(width = 0.5, outlier.shape = NA, alpha = 0.5,
+               colour = "grey20") +
+  geom_jitter(width = 0.12, alpha = 0.4, size = 0.9) +
+  scale_fill_manual(values = pop_cols) +
+  scale_colour_manual(values = pop_cols) +
+  labs(x = NULL, y = "Posterior mean within-host evenness") +
+  theme_vig() +
+  theme(legend.position = "none")
+```
+
+Read the population-level ordering, not the per-host values. A host with a
+COI of 1 has no strain proportions to learn from, and one with two strains
+at 24 loci offers a handful of fractions. The evenness estimate matters for
+what it does to the dropout rate, and the effective COI comparison above is
+where that shows.
+
+## Replicate summary
+
+One simulation at teaching scale shows the direction of the effect. The
+package ships a summary of eight replicates at 80 samples per population, 50
+loci, and 1000 burn-in sweeps, generated with the same pipeline. Each row is
+the effective COI bias and RMSE for one replicate, method, and population:
+
+```{r replicates}
+reps <- read.csv(
+  system.file("extdata", "count_observation_replicates.csv",
+              package = "moire"),
+  fileEncoding = "UTF-8"
+)
+reps$method <- factor(reps$method, levels = method_labs)
+reps$pop <- factor(reps$pop, levels = pop_labs)
+
+reps %>%
+  group_by(method, pop) %>%
+  summarise(bias = round(mean(ecoi_bias), 3),
+            rmse = round(mean(ecoi_rmse), 3), .groups = "drop")
+```
+
+The next plot connects each replicate's RMSE under the two methods. For the
+even population the lines are nearly flat. For the uneven population every
+line rises from count to presence/absence:
+
+```{r plot_replicates, fig.width=6, fig.height=3.8}
+ggplot(reps, aes(method, ecoi_rmse, colour = pop,
+                 group = interaction(rep, pop))) +
+  geom_line(alpha = 0.4) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = pop_cols) +
+  labs(x = NULL, y = "Effective COI RMSE") +
+  theme_vig()
+```
+
+## Using the count model
+
+When the data arrive as read counts that a pipeline has already filtered,
+load them with `load_long_form_data()`, which records the smallest fraction
+the filter left as `detection_floor`, and leave `count_observation` at its
+default so `run_mcmc()` uses the counts. Set `detection_reads` to the assay's
+read threshold. The presence/absence model remains the right choice for data
+with no counts, and its error-rate prior then carries the information the
+counts would have carried.
