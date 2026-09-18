@@ -291,6 +291,133 @@ load_delimited_data <- function(data, sep = ";", warn_uninformative = TRUE) {
 }
 
 
+#' Convert genotyping data to long form
+#'
+#' @details The inverse of [load_long_form_data()]. One row per observed
+#'  allele: `sample_id`, `locus`, `allele`, and `reads` when counts are
+#'  present. Missing sample-locus pairs are omitted, which is the CSV
+#'  shape a typical panel export uses. Write the result with
+#'  `write.csv()` and read it back with `read.csv()` before loading.
+#'
+#' @export
+#'
+#' @param data A list from [simulate_data()], [load_long_form_data()], or
+#'  [load_delimited_data()].
+#'
+#' @return A data frame with columns `sample_id`, `locus`, `allele`, and
+#'  `reads` when `data` carries read counts.
+#'
+#' @examples
+#' sim <- simulate_data(
+#'   mean_coi = 2, num_samples = 3,
+#'   epsilon_pos = 0.01, epsilon_neg = 0.1,
+#'   locus_freq_alphas = list(rep(1, 4), rep(1, 4))
+#' )
+#' head(as_long_form_data(sim))
+as_long_form_data <- function(data) {
+  if (is.null(data$data) || is.null(data$sample_ids) || is.null(data$loci)) {
+    stop("`data` must be a result of `simulate_data()` or a `load_*_data()` function")
+  }
+  has_counts <- !is.null(data$read_counts)
+  n_loci <- length(data$loci)
+  n_samp <- length(data$sample_ids)
+  rows <- vector("list", n_loci * n_samp)
+  n <- 0L
+  for (l in seq_len(n_loci)) {
+    for (i in seq_len(n_samp)) {
+      if (!is.null(data$is_missing) && isTRUE(data$is_missing[l, i])) {
+        next
+      }
+      vec <- data$data[[l]][[i]]
+      alleles <- names(vec)
+      if (is.null(alleles) || any(alleles == "")) {
+        alleles <- as.character(seq_along(vec))
+      }
+      present <- which(as.integer(vec) == 1L)
+      if (length(present) == 0L) {
+        next
+      }
+      n <- n + 1L
+      row <- data.frame(
+        sample_id = data$sample_ids[i],
+        locus = data$loci[l],
+        allele = alleles[present],
+        stringsAsFactors = FALSE
+      )
+      if (has_counts) {
+        row$reads <- as.numeric(data$read_counts[[l]][[i]][present])
+      }
+      rows[[n]] <- row
+    }
+  }
+  if (n == 0L) {
+    out <- data.frame(
+      sample_id = character(),
+      locus = character(),
+      allele = character(),
+      stringsAsFactors = FALSE
+    )
+    if (has_counts) {
+      out$reads <- numeric()
+    }
+    return(out)
+  }
+  out <- do.call(rbind, rows[seq_len(n)])
+  rownames(out) <- NULL
+  out
+}
+
+
+#' Convert genotyping data to delimited form
+#'
+#' @details The inverse of [load_delimited_data()]. One row per sample,
+#'  one column per locus, alleles in a cell separated by `sep`. Presence
+#'  and absence only; if `data` carries read counts, use
+#'  [as_long_form_data()] instead.
+#'
+#' @export
+#'
+#' @param data A list from [simulate_data()] or [load_long_form_data()]
+#'  without read counts.
+#' @param sep String used to separate alleles in a cell.
+#'
+#' @return A data frame with a `sample_id` column and one column per locus.
+#'
+#' @examples
+#' sim <- simulate_data(
+#'   mean_coi = 2, num_samples = 3,
+#'   epsilon_pos = 0.01, epsilon_neg = 0.1,
+#'   locus_freq_alphas = list(rep(1, 3), rep(1, 3))
+#' )
+#' as_delimited_data(sim)
+as_delimited_data <- function(data, sep = ";") {
+  if (!is.null(data$read_counts)) {
+    stop("delimited data is presence/absence; use `as_long_form_data()` for counts")
+  }
+  long <- as_long_form_data(data)
+  if (nrow(long) == 0L) {
+    wide <- data.frame(sample_id = data$sample_ids, stringsAsFactors = FALSE)
+    for (loc in data$loci) {
+      wide[[loc]] <- NA_character_
+    }
+    return(wide)
+  }
+  long$sample_id <- factor(long$sample_id, levels = data$sample_ids)
+  long$locus <- factor(long$locus, levels = data$loci)
+  grouped <- long |>
+    dplyr::group_by(.data$sample_id, .data$locus, .drop = FALSE) |>
+    dplyr::summarise(
+      allele = paste(.data$allele, collapse = sep),
+      .groups = "drop"
+    )
+  grouped$allele[grouped$allele == ""] <- NA_character_
+  wide <- grouped |>
+    tidyr::pivot_wider(names_from = "locus", values_from = "allele")
+  wide$sample_id <- as.character(wide$sample_id)
+  as.data.frame(wide, stringsAsFactors = FALSE)
+}
+
+
 #' Plot chain swap acceptance rates
 #'
 #' @details Plot the swap acceptance rates for each chain.

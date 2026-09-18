@@ -98,3 +98,57 @@ test_that("loading delimited data works", {
   expect_equal(res$data[[1]][[3]], c(1, 0, 1), ignore_attr = TRUE)
   expect_equal(sum(res$is_missing), 1)
 })
+
+test_that("as_long_form_data round-trips presence/absence and counts", {
+  set.seed(3)
+  sim <- moire::simulate_data(
+    mean_coi = 2, num_samples = 6,
+    epsilon_pos = 0.01, epsilon_neg = 0.05,
+    locus_freq_alphas = replicate(4, rep(1, 5), simplify = FALSE),
+    missingness = 0.05
+  )
+  long <- moire::as_long_form_data(sim)
+  expect_equal(names(long), c("sample_id", "locus", "allele"))
+  loaded <- moire::load_long_form_data(long, warn_uninformative = FALSE)
+  back <- moire::as_long_form_data(loaded)
+  key <- c("sample_id", "locus", "allele")
+  expect_equal(
+    unname(as.matrix(long[order(long$sample_id, long$locus, long$allele), key])),
+    unname(as.matrix(back[order(back$sample_id, back$locus, back$allele), key]))
+  )
+
+  counted <- moire::simulate_data(
+    mean_coi = 2, num_samples = 5,
+    epsilon_pos = 0.01, epsilon_neg = 0.05,
+    locus_freq_alphas = replicate(3, rep(1, 4), simplify = FALSE),
+    within_host_evenness = 0.8, read_depth = c(200, 400)
+  )
+  clong <- moire::as_long_form_data(counted)
+  expect_equal(names(clong), c("sample_id", "locus", "allele", "reads"))
+  expect_true(all(clong$reads > 0))
+  cloaded <- moire::load_long_form_data(clong, warn_uninformative = FALSE)
+  expect_equal(cloaded$sample_ids, counted$sample_ids)
+})
+
+test_that("as_delimited_data round-trips and rejects counts", {
+  set.seed(4)
+  sim <- moire::simulate_data(
+    mean_coi = 2, num_samples = 5,
+    epsilon_pos = 0.01, epsilon_neg = 0.05,
+    locus_freq_alphas = replicate(3, rep(1, 4), simplify = FALSE),
+    missingness = 0.1
+  )
+  wide <- moire::as_delimited_data(sim)
+  expect_equal(wide$sample_id, sim$sample_ids)
+  expect_equal(names(wide)[-1], sim$loci)
+  loaded <- moire::load_delimited_data(wide, warn_uninformative = FALSE)
+  expect_equal(loaded$sample_ids, sim$sample_ids)
+
+  counted <- moire::simulate_data(
+    mean_coi = 2, num_samples = 3,
+    epsilon_pos = 0.01, epsilon_neg = 0.05,
+    locus_freq_alphas = replicate(2, rep(1, 3), simplify = FALSE),
+    within_host_evenness = 1
+  )
+  expect_error(moire::as_delimited_data(counted), "presence/absence")
+})
