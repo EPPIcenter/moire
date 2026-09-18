@@ -225,6 +225,21 @@
 
 ## Other Changes
 
+* Guidance on the genotyping error rate priors, in `?run_mcmc` under
+  "Error rate priors". The rates are close to unidentified: the posterior
+  for `eps_neg` sits at 0.136–0.152 across a 180-fold range of true rates
+  under either observation model, and weakening the prior tenfold barely
+  moves it, because a dropped allele leaves no trace to learn from. An
+  informative prior is therefore the intended way to use these arguments.
+  With the prior at the truth, effective COI bias is within 0.02 at true
+  rates of 0.01, 0.1 and 0.4, where a flat prior costs -0.27 at the high
+  end. Misspecification is tolerable and asymmetric: centring 4x low costs
+  0.02 in effective COI but 4x high costs 0.14, since overstating dropout
+  makes the model posit extra lineages to carry the alleles it believes
+  were lost. Prefer to err low; within 2x of the truth keeps the bias
+  under 0.05. This is a gentler replacement for tightening `max_eps_pos`
+  and `max_eps_neg`, which was the previously documented control.
+
 * Sampler moves for the co-transmission model. \(\omega_k\) gets a
   collapsed MH move with \((J, B)\) summed out over the grid before its
   conjugate Gibbs draw, and \(\psi\) a collapsed move along the

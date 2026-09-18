@@ -18,11 +18,14 @@
 #' @param verbose Logical indicating if progress is printed
 #' @param use_message Logical indicating if progress is printed using message or print
 #' @param eps_pos_alpha Positive Numeric. Alpha parameter in
-#'  Beta distribution for eps_pos prior
+#'  Beta distribution for eps_pos prior. The prior is on the unit scale,
+#'  so an expected number of false calls per locus of `e` corresponds to a
+#'  mean of `e / max_eps_pos`. See the note on error rate priors below.
 #' @param eps_pos_beta Positive Numeric. Beta parameter in
 #'  Beta distribution for eps_pos prior
 #' @param eps_neg_alpha Positive Numeric. Alpha parameter in
-#'  Beta distribution for eps_neg prior
+#'  Beta distribution for eps_neg prior. See the note on error rate
+#'  priors below.
 #' @param eps_neg_beta Positive Numeric. Beta parameter in
 #'  Beta distribution for eps_neg prior
 #' @param r_alpha Positive Numeric. Alpha parameter in Beta
@@ -255,6 +258,32 @@
 #' and whose `$diagnostics` field has Failure-locus counts and classification
 #' (Consistent failure cause vs Hard starting set). Inspect with
 #' `tryCatch(run_mcmc(...), error = function(e) e$diagnostics)`.
+#'
+#' @section Error rate priors:
+#' The genotyping error rates are close to unidentified: the data carry
+#' little information about how many alleles were missed, because a dropped
+#' allele leaves no trace. Across a 180-fold range of true false-negative
+#' rates the posterior barely moves, under either observation model. An
+#' informative prior is therefore the intended way to use these arguments,
+#' not a fallback.
+#'
+#' The priors are on the unit scale and are multiplied by `max_eps_pos` and
+#' `max_eps_neg` to reach an expected number of false calls per locus. To
+#' centre `eps_neg` on `e` expected false negatives per locus with `n`
+#' pseudo-observations of strength, set `eps_neg_alpha = (e / max_eps_neg)
+#' * n` and `eps_neg_beta = (1 - e / max_eps_neg) * n`.
+#'
+#' For a typical amplicon or microsatellite panel, false positives are rare
+#' (an expected 0.005 per locus is a reasonable centre) and false negatives
+#' moderately rare (0.1 or so, higher for low-depth data). With a prior at
+#' the truth, effective COI bias is within 0.02; with a flat prior it
+#' reaches -0.27 when true dropout is high. Misspecification is tolerable
+#' but asymmetric: centring 2x low or high costs about 0.01 and 0.05 in
+#' effective COI, while 4x high costs 0.14 and 4x low only 0.02.
+#' Overstating dropout is the expensive direction, since the model then
+#' posits extra lineages to carry the alleles it believes were lost, so
+#' prefer to err low. Staying within 2x of the truth keeps the bias
+#' under 0.05.
 #'
 #' @return List with elements:
 #' \describe{

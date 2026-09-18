@@ -385,13 +385,15 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
 #'  co-transmission both make alleles co-occur and a single table has
 #'  nowhere but \eqn{\omega} to put the sharing: at \eqn{F_{ST} = 0.15} a
 #'  one-population fit reads \eqn{\omega = 0.4} as 0.57, which
-#'  `num_populations = 2` brings back to 0.46. And the error-rate range
-#'  (`max_eps_pos`, `max_eps_neg`) must reflect the assay: an extra
-#'  observed allele is either a false positive or a lineage, and
-#'  presence/absence data cannot say which, so the prior decides. Under the
-#'  defaults, which allow up to two false calls per locus, a simulated
-#'  \eqn{\omega = 0.6} with 1% false positives reads as 0.38; bounded to
-#'  `max_eps_pos = 0.1, max_eps_neg = 0.5` it reads as 0.59.
+#'  `num_populations = 2` brings back to 0.46. And the error rates must
+#'  reflect the assay: an extra observed allele is either a false positive
+#'  or a lineage, and the data cannot say which, so the prior decides.
+#'  Under the defaults, which allow up to two false calls per locus, a
+#'  simulated \eqn{\omega = 0.6} with 1% false positives reads as 0.38;
+#'  bounded to `max_eps_pos = 0.1, max_eps_neg = 0.5` it reads as 0.59.
+#'  Centring the rate priors on what the assay does is the better form of
+#'  the same control; see "Error rate priors" in [run_mcmc()], and prefer
+#'  understating dropout to overstating it.
 #'
 #' @export
 #'
