@@ -25,13 +25,10 @@
   it exists, since drift produces allele sharing too and a single table
   has nowhere but \(\omega\) to put it: at \(F_{ST} = 0.15\) a
   one-population fit reads \(\omega = 0.4\) as 0.57, which
-  `num_populations = 2` brings back to 0.46. And the error-rate range
-  (`max_eps_pos`, `max_eps_neg`) has to reflect the assay: an extra
-  observed allele is either a false positive or a lineage, presence/absence
-  data cannot say which, and the defaults allow up to two false calls per
-  locus, under which a simulated \(\omega = 0.6\) with 1% false positives
-  reads as 0.38 (bounded to 0.1 and 0.5 it reads as 0.59). A sweep costs
-  about 1.6x the default.
+  `num_populations = 2` brings back to 0.46. The error-rate priors decide
+  whether extra alleles are noise or lineages; the defaults centre on
+  0.005 false positives and 0.1 false negatives per locus (see Other
+  Changes). A sweep costs about 1.6x the default.
 
   Treat `co_transmission_fraction` as exploratory. On the one real dataset
   it has been checked against (26 microsatellites, 2585 samples), a
@@ -47,8 +44,8 @@
 * A read-count observation model, on by default when the data carry
   counts (`run_mcmc(count_observation = )`). Under the presence/absence
   model a sample has one false-negative rate, free to absorb real lineages
-  as noise, which is why `max_eps_neg` had to be set from what the assay
-  can do before \(\omega_k\) could be reported at all. Here dropout is a
+  as noise, which is why the error-rate prior has to reflect the assay
+  before \(\omega_k\) can be reported at all. Here dropout is a
   consequence instead: a host's strain proportions are
   \(\mathrm{Dirichlet}(\kappa_i)\), an allele goes unreported when its
   read fraction falls under the floor the upstream filter applied, and the
@@ -62,7 +59,14 @@
   (\(\kappa_i\)) is added to each chain, with a lognormal hierarchy across
   samples (`kappa_mu_mean`, `kappa_sigma_shape` and friends), and
   `simulate_data(within_host_evenness = )` generates reads and applies a
-  floor. Costs about 2.3x a presence/absence sweep.
+  floor. The assay's false-negative channel is an expected-read threshold
+  `detection_reads` (default 20), stacked with the pipeline's fraction
+  filter: a present allele drops when its Beta share falls under
+  \(\max(\tau_{\text{filter}}, (T - 0.5)/D)\). The fraction is
+  false-positive control and stays; the read cut is what makes a 4%
+  allele at depth 150 (six expected reads) a different event from the
+  same allele at depth 8000. `detection_reads = 0` leaves only the
+  pipeline floor. Costs about 2.3x a presence/absence sweep.
 
   What it buys, measured on simulated data at 80 samples and 50
   eight-allele loci: `eps_pos` comes back at 0.014 against a truth of 0.01
@@ -77,6 +81,13 @@
   gives every allele of a genotype the same concentration rather than
   tracking which lineage is the minor one across loci, so it explains the
   level of a host's minor fraction but not its identity.
+* `simulate_f_model_freqs()` draws allele frequencies under Falush's
+  F-model, the generative model `run_mcmc(num_populations = )` fits.
+  `combine_simulated_data()` stacks independently simulated groups (for
+  example two populations with different evenness) into one list
+  `run_mcmc()` accepts. `simulate_data(within_host_evenness = )` now
+  returns `pipeline`, a table of each called allele's fraction before
+  the 1% / `detection_reads` filter, and takes `sample_ids`.
 * `load_long_form_data()` reads per-allele read counts. Give it a `reads`
   column (any case, or name one with `reads_col`) and the result carries
   `read_counts`, shaped like `data` and aligned to the same allele order,
@@ -85,9 +96,9 @@
   let through. `min_depth` marks a sample and locus missing when its total
   reads fall below the threshold, clearing its alleles rather than letting
   a two-read call stand beside a two-thousand-read one. Presence/absence
-  `data` is built as before, so count data fit with the existing
-  observation model today; nothing in `run_mcmc()` reads the counts yet.
-  Without a read-count column the output is unchanged.
+  `data` is built as before. When `read_counts` is present, `run_mcmc()`
+  uses the count observation model by default. Without a read-count
+  column the output is unchanged.
 * Population structure. `run_mcmc(num_populations = K)` fits `K` latent
   populations, each with its own allele-frequency table. Every sample carries a
   population label that is resampled by Gibbs each sweep; the mixing weights
@@ -225,20 +236,22 @@
 
 ## Other Changes
 
-* Guidance on the genotyping error rate priors, in `?run_mcmc` under
-  "Error rate priors". The rates are close to unidentified: the posterior
-  for `eps_neg` sits at 0.136–0.152 across a 180-fold range of true rates
-  under either observation model, and weakening the prior tenfold barely
-  moves it, because a dropped allele leaves no trace to learn from. An
-  informative prior is therefore the intended way to use these arguments.
-  With the prior at the truth, effective COI bias is within 0.02 at true
-  rates of 0.01, 0.1 and 0.4, where a flat prior costs -0.27 at the high
-  end. Misspecification is tolerable and asymmetric: centring 4x low costs
-  0.02 in effective COI but 4x high costs 0.14, since overstating dropout
-  makes the model posit extra lineages to carry the alleles it believes
-  were lost. Prefer to err low; within 2x of the truth keeps the bias
-  under 0.05. This is a gentler replacement for tightening `max_eps_pos`
-  and `max_eps_neg`, which was the previously documented control.
+* Default genotyping error rate priors. `run_mcmc()` now centres false
+  positives at 0.005 expected per locus (`Beta(1, 399)` on the unit scale,
+  times `max_eps_pos = 2`) and false negatives at 0.1 (`Beta(10, 190)`),
+  instead of a flat `Beta(1, 1)` that put one expected false call of each
+  kind per locus a priori. The rates are close to unidentified — the
+  posterior for `eps_neg` sits at 0.136–0.152 across a 180-fold range of
+  true rates under either observation model — so the prior is the
+  instrument, not a fallback. With a prior at the truth, effective COI
+  bias is within 0.02 at true rates of 0.01, 0.1 and 0.4, where the old
+  default costs -0.27 at the high end. Misspecification is tolerable and
+  asymmetric: centring 4x low costs 0.02 in effective COI but 4x high
+  costs 0.14, since overstating dropout makes the model posit extra
+  lineages to carry the alleles it believes were lost. Prefer to err low;
+  within 2x of the truth keeps the bias under 0.05. Override from what is
+  known about the assay; details in `?run_mcmc` under "Error rate priors".
+  Draws for a given seed differ from the previous development version.
 
 * Sampler moves for the co-transmission model. \(\omega_k\) gets a
   collapsed MH move with \((J, B)\) summed out over the grid before its
@@ -337,6 +350,9 @@
 
 ## Breaking Changes
 
+* `run_mcmc()` default priors on `eps_pos` and `eps_neg` are no longer
+  flat. See Other Changes. Passing `eps_pos_alpha = 1, eps_pos_beta = 1,
+  eps_neg_alpha = 1, eps_neg_beta = 1` restores the previous behaviour.
 * `chains[[i]]$allele_freqs` is now a list with one entry per population, each
   holding the previous per-locus structure. `summarize_allele_freqs()`,
   `summarize_allele_freq_fn()`, `summarize_he()`, and

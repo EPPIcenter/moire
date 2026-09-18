@@ -44,7 +44,7 @@ std::shared_ptr<const ObservationModel> make_observation_model(
     {
         return std::make_shared<CountObservationModel>(
             params.max_eps_neg, params.max_eps_pos, params.floor_fraction,
-            params.floor_reads);
+            params.floor_reads, params.detection_reads);
     }
     return std::make_shared<BinaryObservationModel>(params.max_eps_neg,
                                                     params.max_eps_pos);
@@ -53,15 +53,17 @@ std::shared_ptr<const ObservationModel> make_observation_model(
 // P(a present allele goes unreported), which has two sources the reads can
 // tell apart. One is the floor: among `size` alleles at concentration
 // kappa each, one allele's share is Beta(kappa, kappa(size - 1)), so it is
-// dropped when that Beta falls under the floor -- a fraction of the locus's
-// reads or a read count, whichever binds, less half a read so that an
-// allele expected to produce exactly the floor is not counted as certain to
-// clear it. The other is the assay missing the allele outright, at the
-// presence/absence model's rate, which is what a lone lineage taking every
-// read is still subject to. Keeping both is what stops a single-allele
-// genotype from being impossible whenever its allele is unreported, and it
-// is why eps_neg goes on meaning something here: the reads identify the
-// proportion-driven half, leaving eps_neg the half they cannot see.
+// dropped when that Beta falls under tau. tau is the more demanding of the
+// pipeline's fraction filter (false-positive control) and (T - 0.5) / depth,
+// the assay's expected-read threshold -- a 4% allele at depth 150 is six
+// expected reads; the same allele at depth 8000 is 320, and the fraction
+// filter barely distinguishes them. The other source is the assay missing
+// the allele outright, at the presence/absence model's rate, which is what
+// a lone lineage taking every read is still subject to. Keeping both is
+// what stops a single-allele genotype from being impossible whenever its
+// allele is unreported, and it is why eps_neg goes on meaning something
+// here: the reads identify the proportion-driven half, leaving eps_neg
+// the half they cannot see.
 float CountObservationModel::dropout_probability(float kappa, int size,
                                                  float depth,
                                                  float q_neg) const
@@ -69,13 +71,14 @@ float CountObservationModel::dropout_probability(float kappa, int size,
     if (size <= 1)
     {
         // The only allele present takes every read, so only the assay can
-        // lose it.
+        // lose it. Expected reads are the depth, well above T.
         return std::min(1.0f - 1e-7f, std::max(1e-7f, q_neg));
     }
     float tau = floor_fraction;
-    if (depth > 0.0f)
+    const float reads_floor = std::max(floor_reads, detection_reads);
+    if (depth > 0.0f and reads_floor > 0.0f)
     {
-        tau = std::max(tau, (floor_reads - 0.5f) / depth);
+        tau = std::max(tau, (reads_floor - 0.5f) / depth);
     }
     tau = std::min(std::max(tau, 1e-6f), 0.5f);
     const double p = boost::math::ibeta(

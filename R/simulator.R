@@ -43,6 +43,87 @@ simulate_allele_frequencies <- function(alpha, num_loci) {
   })
 }
 
+#' Simulate allele frequencies under Falush's F-model
+#'
+#' @details Draws an ancestral frequency table, then one table per
+#'  population from a Dirichlet centred on it with concentration
+#'  \eqn{(1 - F) / F}. That is the generative model
+#'  [run_mcmc()] fits when `num_populations > 1`.
+#'
+#' @export
+#'
+#' @param num_loci Number of loci. Ignored when `ancestral` is given.
+#' @param num_alleles Alleles per locus. Ignored when `ancestral` is given.
+#' @param drift Population drift \eqn{F} in \eqn{(0, 1)}.
+#' @param num_populations Number of populations to draw.
+#' @param ancestral_alpha Dirichlet concentration used to draw the ancestral
+#'  table when `ancestral` is `NULL`. Recycled to one value per allele.
+#' @param ancestral Optional ancestral frequencies. A named list of numeric
+#'  vectors, one per locus, in the same shape [simulate_data()] uses for
+#'  `allele_freqs`.
+#'
+#' @return When `num_populations` is 1, a named list of named frequency
+#'  vectors ready for [simulate_data()]'s `allele_freqs`. When it is
+#'  greater than 1, a list of that many such tables.
+#'
+#' @examples
+#' freqs <- simulate_f_model_freqs(num_loci = 3, num_alleles = 4, drift = 0.1)
+#' sim <- simulate_data(
+#'   mean_coi = 2, num_samples = 5,
+#'   epsilon_pos = 0.01, epsilon_neg = 0.1,
+#'   allele_freqs = freqs
+#' )
+simulate_f_model_freqs <- function(num_loci = NULL, num_alleles = NULL,
+                                   drift, num_populations = 1,
+                                   ancestral_alpha = 1, ancestral = NULL) {
+  if (length(drift) != 1L || is.na(drift) || drift <= 0 || drift >= 1) {
+    stop("`drift` must be a single number in (0, 1)")
+  }
+  if (length(num_populations) != 1L || is.na(num_populations) ||
+      num_populations < 1L) {
+    stop("`num_populations` must be a single integer of at least 1")
+  }
+  num_populations <- as.integer(num_populations)
+
+  if (!is.null(ancestral)) {
+    if (!is.list(ancestral) || length(ancestral) < 1L) {
+      stop("`ancestral` must be a non-empty list of frequency vectors")
+    }
+    num_loci <- length(ancestral)
+    num_alleles <- length(ancestral[[1]])
+    if (any(vapply(ancestral, length, integer(1)) != num_alleles)) {
+      stop("every locus in `ancestral` must have the same number of alleles")
+    }
+  } else {
+    if (is.null(num_loci) || is.null(num_alleles) ||
+        num_loci < 1L || num_alleles < 1L) {
+      stop("`num_loci` and `num_alleles` must be positive when `ancestral` is NULL")
+    }
+    num_loci <- as.integer(num_loci)
+    num_alleles <- as.integer(num_alleles)
+    alpha <- rep_len(as.numeric(ancestral_alpha), num_alleles)
+    ancestral <- lapply(seq_len(num_loci), function(l) {
+      as.numeric(rdirichlet(1, alpha))
+    })
+  }
+
+  loci <- names(ancestral)
+  if (is.null(loci) || any(loci == "")) {
+    loci <- paste0("L", seq_len(num_loci))
+  }
+  theta <- (1 - drift) / drift
+  pops <- lapply(seq_len(num_populations), function(k) {
+    af <- lapply(seq_len(num_loci), function(l) {
+      p <- as.numeric(rdirichlet(1, pmax(theta * ancestral[[l]], 1e-12)))
+      names(p) <- paste0(loci[l], "_", seq_len(num_alleles))
+      p
+    })
+    names(af) <- loci
+    af
+  })
+  if (num_populations == 1L) pops[[1]] else pops
+}
+
 #' Simulate sample COI
 #'
 #' @details Simulate sample COIs from a zero-truncated Poisson distribution
@@ -236,11 +317,19 @@ simulate_observed_genotype <- function(true_genotypes,
 #' @param read_depth Reads per sample and locus when `within_host_evenness`
 #'  is given: one number, or a pair bounding a uniform draw.
 #' @param detection_floor Fraction of a locus\'s reads below which an
-#'  allele is dropped, standing for the filter upstream of a real dataset.
+#'  allele is dropped, standing for the filter upstream of a real dataset
+#'  (false-positive control, not the assay).
+#' @param detection_reads Assay detection threshold in expected reads.
+#'  An allele with fewer than this many expected reads is dropped, stacked
+#'  with `detection_floor`. `0` leaves only the fraction filter.
+#' @param sample_ids Sample names. `NULL`, the default, uses `S1`, `S2`,
+#'  \ldots. Must be unique and of length `num_samples`.
 #' @return List structured for [run_mcmc()], with elements `data`,
 #'  `sample_ids`, `loci`, and `is_missing`, along with the simulated truth
 #'  (`allele_freqs`, `sample_cois`, `sample_relatedness`, `true_genotypes`)
-#'  and the `input` arguments.
+#'  and the `input` arguments. When `within_host_evenness` is set, also
+#'  `read_counts`, `depth`, `detection_floor`, `sample_evenness`, and
+#'  `pipeline`, a table of every called allele's pre-filter fraction.
 #'
 #' @examples
 #' sim <- simulate_data(
@@ -268,7 +357,9 @@ simulate_data <- function(mean_coi = NULL,
                           missingness = 0,
                           within_host_evenness = NULL,
                           read_depth = c(300, 3000),
-                          detection_floor = 0.01) {
+                          detection_floor = 0.01,
+                          detection_reads = 20,
+                          sample_ids = NULL) {
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
     allele_freq_names <- paste0("L", 1:length(locus_freq_alphas))
@@ -322,9 +413,18 @@ simulate_data <- function(mean_coi = NULL,
     }))
   })
 
+  if (is.null(sample_ids)) {
+    sample_ids <- paste0("S", seq.int(1, num_samples))
+  } else {
+    sample_ids <- as.character(sample_ids)
+    if (length(sample_ids) != num_samples || anyDuplicated(sample_ids)) {
+      stop("`sample_ids` must be unique and of length `num_samples`")
+    }
+  }
+
   res <- list(
     data = observed_sample_genotypes,
-    sample_ids = paste0("S", seq.int(1, num_samples)),
+    sample_ids = sample_ids,
     loci = paste0("L", seq.int(1, length(allele_freqs))),
     is_missing = is_missing,
     allele_freqs = allele_freqs,
@@ -337,9 +437,133 @@ simulate_data <- function(mean_coi = NULL,
 
   if (!is.null(within_host_evenness)) {
     res <- simulate_read_counts(
-      res, within_host_evenness, read_depth, detection_floor, epsilon_pos
+      res, within_host_evenness, read_depth, detection_floor,
+      detection_reads, epsilon_pos
     )
   }
+  res
+}
+
+#' Combine independently simulated sample groups
+#'
+#' @details Stacks two or more [simulate_data()] results into one list
+#'  [run_mcmc()] accepts. Loci must match. Sample IDs must be unique.
+#'  Use this to give populations different evenness, COI, or frequency
+#'  tables, then fit them together. `group` records which argument each
+#'  sample came from, as an integer in argument order, and is also
+#'  attached to `pipeline` when counts were simulated.
+#'
+#' @export
+#'
+#' @param ... One or more results of [simulate_data()]. Names are ignored
+#'  for grouping; the first argument is group 1.
+#'
+#' @return A [simulate_data()] list with the samples concatenated. Per-group
+#'  `allele_freqs` are stored as a list with one table per argument.
+#'
+#' @examples
+#' freqs <- simulate_f_model_freqs(
+#'   num_loci = 3, num_alleles = 4, drift = 0.1, num_populations = 2
+#' )
+#' a <- simulate_data(
+#'   mean_coi = 1.5, num_samples = 4,
+#'   epsilon_pos = 0.01, epsilon_neg = 0.1,
+#'   allele_freqs = freqs[[1]],
+#'   sample_ids = paste0("A", 1:4)
+#' )
+#' b <- simulate_data(
+#'   mean_coi = 3, num_samples = 4,
+#'   epsilon_pos = 0.01, epsilon_neg = 0.1,
+#'   allele_freqs = freqs[[2]],
+#'   sample_ids = paste0("B", 1:4)
+#' )
+#' ab <- combine_simulated_data(a, b)
+#' length(ab$sample_ids)
+combine_simulated_data <- function(...) {
+  sims <- list(...)
+  if (length(sims) < 2L) {
+    stop("`combine_simulated_data()` needs at least two simulated datasets")
+  }
+  if (any(vapply(sims, function(s) is.null(s$data) || is.null(s$sample_ids),
+                 logical(1)))) {
+    stop("every argument must be a result of `simulate_data()`")
+  }
+
+  loci <- sims[[1]]$loci
+  if (any(vapply(sims, function(s) !identical(s$loci, loci), logical(1)))) {
+    stop("every dataset must have the same loci in the same order")
+  }
+
+  ids <- unlist(lapply(sims, `[[`, "sample_ids"), use.names = FALSE)
+  if (anyDuplicated(ids)) {
+    stop("sample IDs must be unique across the datasets being combined")
+  }
+
+  has_counts <- vapply(sims, function(s) !is.null(s$read_counts), logical(1))
+  if (any(has_counts) && !all(has_counts)) {
+    stop("either every dataset has read counts, or none does")
+  }
+
+  concat_locus <- function(field) {
+    if (any(vapply(sims, function(s) is.null(s[[field]]), logical(1)))) {
+      return(NULL)
+    }
+    out <- lapply(seq_along(loci), function(l) {
+      do.call(c, lapply(sims, function(s) s[[field]][[l]]))
+    })
+    names(out) <- loci
+    out
+  }
+  cbind_field <- function(field) {
+    if (any(vapply(sims, function(s) is.null(s[[field]]), logical(1)))) {
+      return(NULL)
+    }
+    do.call(cbind, lapply(sims, `[[`, field))
+  }
+  concat_vec <- function(field) {
+    if (any(vapply(sims, function(s) is.null(s[[field]]), logical(1)))) {
+      return(NULL)
+    }
+    unlist(lapply(sims, `[[`, field), use.names = FALSE)
+  }
+
+  group <- unlist(lapply(seq_along(sims), function(k) {
+    rep(k, length(sims[[k]]$sample_ids))
+  }), use.names = FALSE)
+
+  pipeline <- NULL
+  if (all(vapply(sims, function(s) !is.null(s$pipeline), logical(1)))) {
+    pipeline <- do.call(rbind, lapply(seq_along(sims), function(k) {
+      p <- sims[[k]]$pipeline
+      p$group <- rep(k, nrow(p))
+      p
+    }))
+    rownames(pipeline) <- NULL
+  }
+
+  res <- list(
+    data = concat_locus("data"),
+    sample_ids = ids,
+    loci = loci,
+    is_missing = cbind_field("is_missing"),
+    allele_freqs = lapply(sims, `[[`, "allele_freqs"),
+    sample_cois = concat_vec("sample_cois"),
+    sample_relatedness = concat_vec("sample_relatedness"),
+    sample_co_transmitting = concat_vec("sample_co_transmitting"),
+    true_genotypes = concat_locus("true_genotypes"),
+    group = group
+  )
+  if (all(has_counts)) {
+    floors <- lapply(sims, `[[`, "detection_floor")
+    if (length(unique(lapply(floors, function(f) f$min_fraction))) > 1L) {
+      stop("`detection_floor` must be the same on every dataset")
+    }
+    res$read_counts <- concat_locus("read_counts")
+    res$depth <- cbind_field("depth")
+    res$detection_floor <- floors[[1]]
+    res$sample_evenness <- concat_vec("sample_evenness")
+  }
+  res$pipeline <- pipeline
   res
 }
 
@@ -349,9 +573,11 @@ simulate_data <- function(mean_coi = NULL,
 #'  already produced: a host\'s strains sit in the sample at proportions
 #'  Dirichlet(kappa_i), spurious alleles at a small fraction of that,
 #'  reads are drawn multinomially at the locus\'s depth, and any allele
-#'  under `detection_floor` of the locus\'s reads is dropped the way an
-#'  upstream filter would drop it. The presence/absence `data` is rebuilt
-#'  from what survives, so it agrees with the counts.
+#'  under `detection_floor` of the locus\'s reads, or under
+#'  `detection_reads` expected reads, is dropped. The fraction cut is the
+#'  upstream false-positive filter; the read cut is the assay. The
+#'  presence/absence `data` is rebuilt from what survives, so it agrees
+#'  with the counts.
 #'
 #'  The order matters and is the assay\'s: the false negatives and
 #'  positives of `simulate_data()` happen first, in the sample, and the
@@ -366,17 +592,22 @@ simulate_data <- function(mean_coi = NULL,
 #' @param read_depth Depth per sample and locus: one number, or a pair
 #'  giving the bounds of a uniform draw.
 #' @param detection_floor Fraction of a locus\'s reads below which an
-#'  allele is dropped.
+#'  allele is dropped (pipeline false-positive filter).
+#' @param detection_reads Assay detection threshold in expected reads.
+#'  Stacked with `detection_floor`; `0` leaves only the fraction filter.
 #' @param epsilon_pos The false-positive rate the genotypes were drawn
 #'  with, which sets how small a spurious allele\'s read fraction is.
 #'
-#' @return `sim` with `read_counts`, `depth`, `detection_floor` and
-#'  `sample_evenness` added, and `data` and `is_missing` rebuilt.
+#' @return `sim` with `read_counts`, `depth`, `detection_floor`,
+#'  `sample_evenness`, and `pipeline` added, and `data` and `is_missing`
+#'  rebuilt. `pipeline` has one row per called allele before the filter,
+#'  with `copies`, `pre_frac`, `pre_reads`, `depth_pre`, `tau`, and `kept`.
 #'
 #' @importFrom stats rgamma rmultinom runif
 #' @noRd
 simulate_read_counts <- function(sim, within_host_evenness, read_depth,
-                                 detection_floor, epsilon_pos) {
+                                 detection_floor, detection_reads,
+                                 epsilon_pos) {
   num_samples <- length(sim$sample_ids)
   num_loci <- length(sim$loci)
   kappa <- rep_len(as.numeric(within_host_evenness), num_samples)
@@ -384,6 +615,8 @@ simulate_read_counts <- function(sim, within_host_evenness, read_depth,
 
   read_counts <- vector("list", num_loci)
   depth <- matrix(0, nrow = num_loci, ncol = num_samples)
+  records <- vector("list", num_loci * num_samples)
+  nrec <- 0L
   for (l in seq_len(num_loci)) {
     n_alleles <- length(sim$data[[l]][[1]])
     # Spurious alleles get a small share of the same concentration, which
@@ -410,9 +643,28 @@ simulate_read_counts <- function(sim, within_host_evenness, read_depth,
         }
         d <- round(runif(1, depth_range[1], depth_range[2]))
         drawn <- as.vector(stats::rmultinom(1, d, props))
-        # The floor, applied as the filter would. A locus that loses
+        # Two floors, the pipeline's fraction (false-positive control)
+        # and the assay's expected-read threshold. A locus that loses
         # everything is a locus the assay failed at.
-        drawn[drawn / d < detection_floor] <- 0
+        tau <- detection_floor
+        if (d > 0 && detection_reads > 0) {
+          tau <- max(tau, (detection_reads - 0.5) / d)
+        }
+        idx <- which(called)
+        nrec <- nrec + 1L
+        records[[nrec]] <- data.frame(
+          sample_id = rep(sim$sample_ids[i], length(idx)),
+          locus = rep(sim$loci[l], length(idx)),
+          allele = idx,
+          copies = carried[idx],
+          pre_frac = drawn / d,
+          pre_reads = drawn,
+          depth_pre = d,
+          tau = tau,
+          kept = drawn / d >= tau,
+          stringsAsFactors = FALSE
+        )
+        drawn[drawn / d < tau] <- 0
         y[called] <- drawn
       }
       locus[[i]] <- y
@@ -429,5 +681,22 @@ simulate_read_counts <- function(sim, within_host_evenness, read_depth,
     min_reads = 1, min_fraction = detection_floor, min_depth = 0
   )
   sim$is_missing <- sim$is_missing | (depth == 0)
+  sim$pipeline <- if (nrec > 0) {
+    do.call(rbind, records[seq_len(nrec)])
+  } else {
+    data.frame(
+      sample_id = character(),
+      locus = character(),
+      allele = integer(),
+      copies = numeric(),
+      pre_frac = numeric(),
+      pre_reads = numeric(),
+      depth_pre = numeric(),
+      tau = numeric(),
+      kept = logical(),
+      stringsAsFactors = FALSE
+    )
+  }
+  rownames(sim$pipeline) <- NULL
   sim
 }

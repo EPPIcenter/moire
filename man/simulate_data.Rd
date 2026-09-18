@@ -21,7 +21,9 @@ simulate_data(
   missingness = 0,
   within_host_evenness = NULL,
   read_depth = c(300, 3000),
-  detection_floor = 0.01
+  detection_floor = 0.01,
+  detection_reads = 20,
+  sample_ids = NULL
 )
 }
 \arguments{
@@ -78,13 +80,23 @@ output exactly as it was.}
 is given: one number, or a pair bounding a uniform draw.}
 
 \item{detection_floor}{Fraction of a locus\'s reads below which an
-allele is dropped, standing for the filter upstream of a real dataset.}
+allele is dropped, standing for the filter upstream of a real dataset
+(false-positive control, not the assay).}
+
+\item{detection_reads}{Assay detection threshold in expected reads.
+An allele with fewer than this many expected reads is dropped, stacked
+with \code{detection_floor}. \code{0} leaves only the fraction filter.}
+
+\item{sample_ids}{Sample names. \code{NULL}, the default, uses \code{S1}, \code{S2},
+\ldots. Must be unique and of length \code{num_samples}.}
 }
 \value{
 List structured for \code{\link[=run_mcmc]{run_mcmc()}}, with elements \code{data},
 \code{sample_ids}, \code{loci}, and \code{is_missing}, along with the simulated truth
 (\code{allele_freqs}, \code{sample_cois}, \code{sample_relatedness}, \code{true_genotypes})
-and the \code{input} arguments.
+and the \code{input} arguments. When \code{within_host_evenness} is set, also
+\code{read_counts}, \code{depth}, \code{detection_floor}, \code{sample_evenness}, and
+\code{pipeline}, a table of every called allele's pre-filter fraction.
 }
 \description{
 Simulate data generated according to the assumed model

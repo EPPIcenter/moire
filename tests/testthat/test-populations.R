@@ -13,26 +13,19 @@ two_population_data <- function(hi = 0.45, n_loci = 8, n_per_pop = 20,
     af
   }
   sim_pop <- function(af, prefix) {
-    s <- moire::simulate_data(
+    moire::simulate_data(
       mean_coi = mean_coi, num_samples = n_per_pop,
       epsilon_pos = 0.01, epsilon_neg = 0.05,
-      allele_freqs = af, missingness = 0
+      allele_freqs = af, missingness = 0,
+      sample_ids = paste0(prefix, seq_len(n_per_pop))
     )
-    s$sample_ids <- paste0(prefix, seq_len(n_per_pop))
-    s
   }
   a <- sim_pop(make_freqs(c(hi, hi, lo, lo)), "A")
   b <- sim_pop(make_freqs(c(lo, lo, hi, hi)), "B")
-  data <- list(
-    data = lapply(seq_len(n_loci), function(l) c(a$data[[l]], b$data[[l]])),
-    sample_ids = c(a$sample_ids, b$sample_ids),
-    loci = a$loci,
-    is_missing = cbind(a$is_missing, b$is_missing)
-  )
-  names(data$data) <- data$loci
+  combined <- moire::combine_simulated_data(a, b)
   list(
-    data = data,
-    truth = rep(1:2, each = n_per_pop),
+    data = combined,
+    truth = combined$group,
     allele_freqs = list(a$allele_freqs, b$allele_freqs)
   )
 }
@@ -234,18 +227,12 @@ test_that("the hierarchical prior learns a shared drift", {
       v
     })
     names(af) <- paste0("L", seq_len(n_loci))
-    s <- moire::simulate_data(mean_coi = 1.5, num_samples = 25, epsilon_pos = 0.01,
-                              epsilon_neg = 0.05, allele_freqs = af, missingness = 0)
-    s$sample_ids <- paste0(LETTERS[k], 1:25)
-    s
+    moire::simulate_data(mean_coi = 1.5, num_samples = 25, epsilon_pos = 0.01,
+                         epsilon_neg = 0.05, allele_freqs = af, missingness = 0,
+                         sample_ids = paste0(LETTERS[k], 1:25))
   })
-  data <- list(
-    data = lapply(seq_len(n_loci), function(l) do.call(c, lapply(pops, function(s) s$data[[l]]))),
-    sample_ids = do.call(c, lapply(pops, `[[`, "sample_ids")), loci = pops[[1]]$loci,
-    is_missing = do.call(cbind, lapply(pops, `[[`, "is_missing"))
-  )
-  names(data$data) <- data$loci
-  truth <- rep(1:4, each = 25)
+  data <- do.call(moire::combine_simulated_data, pops)
+  truth <- data$group
 
   res <- run_pops(data, num_populations = 6, burnin = 400, samples_per_chain = 300,
                   hierarchical_drift = TRUE)
@@ -271,20 +258,14 @@ test_that("drift is shared out between unequal populations", {
     af
   }
   sim_pop <- function(af, prefix, n) {
-    s <- moire::simulate_data(mean_coi = 1.5, num_samples = n, epsilon_pos = 0.01,
-                              epsilon_neg = 0.05, allele_freqs = af, missingness = 0)
-    s$sample_ids <- paste0(prefix, seq_len(n))
-    s
+    moire::simulate_data(mean_coi = 1.5, num_samples = n, epsilon_pos = 0.01,
+                         epsilon_neg = 0.05, allele_freqs = af, missingness = 0,
+                         sample_ids = paste0(prefix, seq_len(n)))
   }
   a <- sim_pop(make_freqs(c(0.45, 0.45, 0.05, 0.05)), "A", 40)
   b <- sim_pop(make_freqs(c(0.05, 0.05, 0.45, 0.45)), "B", 10)
-  data <- list(
-    data = lapply(1:20, function(l) c(a$data[[l]], b$data[[l]])),
-    sample_ids = c(a$sample_ids, b$sample_ids), loci = a$loci,
-    is_missing = cbind(a$is_missing, b$is_missing)
-  )
-  names(data$data) <- data$loci
-  truth <- rep(1:2, c(40, 10))
+  data <- moire::combine_simulated_data(a, b)
+  truth <- data$group
 
   res <- run_pops(data, num_populations = 2, burnin = 300, samples_per_chain = 200)
   chain <- res$chains[[1]]

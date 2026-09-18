@@ -19,9 +19,10 @@
 //
 //   P(reported set | latent) -- per allele, the same four terms as the
 //     presence/absence model, except that a present allele's dropout
-//     probability is P(Beta(kappa, kappa(a-1)) < floor), which depends on
-//     the latent genotype's size a and on depth through where the floor
-//     falls. Absent alleles keep the presence/absence false-positive rate.
+//     probability is P(Beta(kappa, kappa(a-1)) < tau). tau is the more
+//     demanding of the pipeline fraction filter (false-positive control)
+//     and (T - 0.5) / depth, the assay's expected-read threshold. Absent
+//     alleles keep the presence/absence false-positive rate.
 //
 //   P(counts | reported set, latent) -- Dirichlet-multinomial over the
 //     reported alleles at the observed depth, with concentration kappa for
@@ -38,11 +39,13 @@ class CountObservationModel : public ObservationModel
 {
    public:
     CountObservationModel(float max_eps_neg, float max_eps_pos,
-                          float floor_fraction, float floor_reads)
+                          float floor_fraction, float floor_reads,
+                          float detection_reads)
         : max_eps_neg(max_eps_neg),
           max_eps_pos(max_eps_pos),
           floor_fraction(floor_fraction),
-          floor_reads(floor_reads)
+          floor_reads(floor_reads),
+          detection_reads(detection_reads)
     {
     }
 
@@ -78,9 +81,9 @@ class CountObservationModel : public ObservationModel
         const std::vector<int> &latent) const override;
 
     // The dropout probability of one of `size` equally concentrated
-    // alleles at this depth, from the floor and from the assay's own rate
-    // `q_neg`. Exposed for the tests, which check it against a direct
-    // quadrature.
+    // alleles at this depth, from the pipeline floor, the assay's
+    // expected-read threshold, and `q_neg`. Exposed for the tests, which
+    // check it against a direct quadrature.
     float dropout_probability(float kappa, int size, float depth,
                               float q_neg) const;
 
@@ -100,10 +103,13 @@ class CountObservationModel : public ObservationModel
 
     float max_eps_neg;
     float max_eps_pos;
-    // The fraction, and the read count, below which the upstream filter
-    // dropped an allele. The effective floor at a locus is whichever binds.
+    // Pipeline false-positive filter: fraction and read count, from the
+    // loader. The assay threshold is detection_reads expected reads.
+    // tau is the more demanding of the fraction and (max of the two
+    // read floors - 0.5) / depth.
     float floor_fraction;
     float floor_reads;
+    float detection_reads;
 };
 
 #endif  // COUNT_OBSERVATION_MODEL_H_

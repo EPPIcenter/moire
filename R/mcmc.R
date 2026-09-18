@@ -20,14 +20,17 @@
 #' @param eps_pos_alpha Positive Numeric. Alpha parameter in
 #'  Beta distribution for eps_pos prior. The prior is on the unit scale,
 #'  so an expected number of false calls per locus of `e` corresponds to a
-#'  mean of `e / max_eps_pos`. See the note on error rate priors below.
+#'  mean of `e / max_eps_pos`. Default `1`, with `eps_pos_beta = 399`,
+#'  centres false positives at 0.005 expected per locus. See the note on
+#'  error rate priors below.
 #' @param eps_pos_beta Positive Numeric. Beta parameter in
-#'  Beta distribution for eps_pos prior
+#'  Beta distribution for eps_pos prior. Default `399`.
 #' @param eps_neg_alpha Positive Numeric. Alpha parameter in
-#'  Beta distribution for eps_neg prior. See the note on error rate
-#'  priors below.
+#'  Beta distribution for eps_neg prior. Default `10`, with
+#'  `eps_neg_beta = 190`, centres false negatives at 0.1 expected per
+#'  locus. See the note on error rate priors below.
 #' @param eps_neg_beta Positive Numeric. Beta parameter in
-#'  Beta distribution for eps_neg prior
+#'  Beta distribution for eps_neg prior. Default `190`.
 #' @param r_alpha Positive Numeric. Alpha parameter in Beta
 #' distribution for relatedness prior
 #' @param r_beta Positive Numeric. Beta parameter in Beta
@@ -144,8 +147,8 @@
 #' @param count_observation Logical or `NULL`. Model the per-allele read
 #'  counts rather than presence/absence alone. Under the presence/absence
 #'  model a sample has one false-negative rate, free to absorb real
-#'  lineages as noise, which is why `max_eps_neg` has to be set from what
-#'  the assay can do. Here dropout is instead a consequence: a host's
+#'  lineages as noise, which is why the error-rate prior has to reflect
+#'  the assay. Here dropout is instead a consequence: a host's
 #'  strain proportions are \eqn{\mathrm{Dirichlet}(\kappa_i)} and an allele
 #'  goes unreported when its read fraction falls under the floor the
 #'  upstream filter applied, so the reads say how uneven the host is and
@@ -153,6 +156,13 @@
 #'  carries `read_counts` (see [load_long_form_data()]). Adds
 #'  `within_host_evenness` (\eqn{\kappa_i}) to each chain, and leaves
 #'  `eps_neg` unsampled.
+#' @param detection_reads Non-negative numeric. Assay detection threshold
+#'  in expected reads, used only with the count observation model. A present
+#'  allele drops when its expected count falls under this, stacked with the
+#'  pipeline's fraction filter (`detection_floor` from the loader), which
+#'  is false-positive control and not the assay. Default 20, about where a
+#'  10% minor allele's within-host depth gradient matches amplicon data
+#'  that were filtered at 1%. `0` leaves only the pipeline floor.
 #' @param kappa_mu_mean,kappa_mu_sd Normal prior on the log of the mean
 #'  within-host evenness. The default centres \eqn{\kappa} near 0.5, an
 #'  uneven host whose second strain is a minority, with a unit log sd.
@@ -260,30 +270,34 @@
 #' `tryCatch(run_mcmc(...), error = function(e) e$diagnostics)`.
 #'
 #' @section Error rate priors:
-#' The genotyping error rates are close to unidentified: the data carry
-#' little information about how many alleles were missed, because a dropped
-#' allele leaves no trace. Across a 180-fold range of true false-negative
-#' rates the posterior barely moves, under either observation model. An
-#' informative prior is therefore the intended way to use these arguments,
-#' not a fallback.
+#' The genotyping error rates are close to unidentified: a dropped allele
+#' leaves no trace, so across a 180-fold range of true false-negative rates
+#' the posterior barely moves under either observation model. The prior is
+#' the intended control, not a fallback.
+#'
+#' Defaults centre false positives at 0.005 expected per locus
+#' (`eps_pos_alpha = 1`, `eps_pos_beta = 399`, times `max_eps_pos = 2`)
+#' and false negatives at 0.1 (`eps_neg_alpha = 10`, `eps_neg_beta = 190`,
+#' times `max_eps_neg = 2`). False positives are rare; false negatives
+#' moderately so. The concentration is a few hundred pseudo-observations,
+#' enough that the posterior sits at the prior. Override them from what is
+#' known about the assay; for low-depth data a higher false-negative
+#' centre is reasonable.
 #'
 #' The priors are on the unit scale and are multiplied by `max_eps_pos` and
 #' `max_eps_neg` to reach an expected number of false calls per locus. To
 #' centre `eps_neg` on `e` expected false negatives per locus with `n`
-#' pseudo-observations of strength, set `eps_neg_alpha = (e / max_eps_neg)
-#' * n` and `eps_neg_beta = (1 - e / max_eps_neg) * n`.
+#' pseudo-observations, set `eps_neg_alpha = (e / max_eps_neg) * n` and
+#' `eps_neg_beta = (1 - e / max_eps_neg) * n`.
 #'
-#' For a typical amplicon or microsatellite panel, false positives are rare
-#' (an expected 0.005 per locus is a reasonable centre) and false negatives
-#' moderately rare (0.1 or so, higher for low-depth data). With a prior at
-#' the truth, effective COI bias is within 0.02; with a flat prior it
-#' reaches -0.27 when true dropout is high. Misspecification is tolerable
-#' but asymmetric: centring 2x low or high costs about 0.01 and 0.05 in
-#' effective COI, while 4x high costs 0.14 and 4x low only 0.02.
-#' Overstating dropout is the expensive direction, since the model then
-#' posits extra lineages to carry the alleles it believes were lost, so
-#' prefer to err low. Staying within 2x of the truth keeps the bias
-#' under 0.05.
+#' With a prior at the truth, effective COI bias is within 0.02; with a
+#' flat `Beta(1, 1)` prior it reaches -0.27 when true dropout is high.
+#' Misspecification is tolerable but asymmetric: centring 2x low or high
+#' costs about 0.01 and 0.05 in effective COI, while 4x high costs 0.14
+#' and 4x low only 0.02. Overstating dropout is the expensive direction,
+#' since the model then posits extra lineages to carry the alleles it
+#' believes were lost, so prefer to err low. Staying within 2x of the
+#' truth keeps the bias under 0.05.
 #'
 #' @return List with elements:
 #' \describe{
@@ -331,9 +345,9 @@ run_mcmc <-
            verbose = TRUE,
            use_message = FALSE,
            eps_pos_alpha = 1,
-           eps_pos_beta = 1,
-           eps_neg_alpha = 1,
-           eps_neg_beta = 1,
+           eps_pos_beta = 399,
+           eps_neg_alpha = 10,
+           eps_neg_beta = 190,
            r_alpha = 1,
            r_beta = 1,
            mean_coi_shape = .1,
@@ -371,6 +385,7 @@ run_mcmc <-
            psi_beta = 4,
            fixed_psi = FALSE,
            count_observation = NULL,
+           detection_reads = 20,
            kappa_mu_mean = -0.7,
            kappa_mu_sd = 1,
            kappa_sigma_shape = 2,
@@ -521,6 +536,10 @@ run_mcmc <-
       if (nm != "kappa_mu_mean" && value <= 0) {
         stop("`", nm, "` must be positive")
       }
+    }
+    if (!is.numeric(detection_reads) || length(detection_reads) != 1L ||
+      !is.finite(detection_reads) || detection_reads < 0) {
+      stop("`detection_reads` must be a single non-negative number")
     }
     have_reads <- !is.null(data$read_counts)
     if (is.null(count_observation)) {

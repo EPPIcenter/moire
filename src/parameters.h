@@ -51,9 +51,13 @@ class Parameters
     // filter applied. Requires read counts in the data.
     bool count_observation;
     // The fraction, and the read count, below which that filter dropped an
-    // allele. Taken from the loader's detection_floor.
+    // allele. Taken from the loader's detection_floor. False-positive
+    // control, not the assay.
     float floor_fraction;
     float floor_reads;
+    // Assay detection in expected reads: a present allele drops when its
+    // expected count falls under this, stacked with the pipeline floor.
+    float detection_reads;
     // Lognormal hierarchy on kappa_i: log kappa_i ~ N(mu, sigma^2), with a
     // Normal prior on mu and an inverse-gamma on sigma^2, both conjugate.
     float kappa_mu_mean;

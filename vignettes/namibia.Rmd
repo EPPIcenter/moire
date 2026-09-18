@@ -36,6 +36,9 @@ burnin <- 5e3
 num_samples <- 1e4
 r_alpha <- 1
 r_beta <- 1
+# These Beta(1, 1) error-rate priors reproduce the paper. Package defaults
+# now centre false positives at 0.005 expected per locus and false
+# negatives at 0.1; drop the four arguments below to use those.
 eps_pos_alpha <- 1
 eps_pos_beta <- 1
 eps_neg_alpha <- 1

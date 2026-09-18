@@ -37,6 +37,7 @@ Parameters::Parameters(const Rcpp::List &args)
     count_observation = UtilFunctions::r_to_bool(args["count_observation"]);
     floor_fraction = UtilFunctions::r_to_float(args["floor_fraction"]);
     floor_reads = UtilFunctions::r_to_float(args["floor_reads"]);
+    detection_reads = UtilFunctions::r_to_float(args["detection_reads"]);
     kappa_mu_mean = UtilFunctions::r_to_float(args["kappa_mu_mean"]);
     kappa_mu_sd = UtilFunctions::r_to_float(args["kappa_mu_sd"]);
     kappa_sigma_shape = UtilFunctions::r_to_float(args["kappa_sigma_shape"]);

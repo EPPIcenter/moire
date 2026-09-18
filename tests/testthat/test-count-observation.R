@@ -2,13 +2,14 @@
 # how uneven a host is, rather than a free per-sample rate.
 
 cnt_sim <- function(seed = 1L, n = 60L, loci = 40L, alleles = 8L,
-                    kappa = 1, floor = 0.01, ...) {
+                    kappa = 1, floor = 0.01, read_depth = c(500, 3000),
+                    ...) {
   set.seed(seed)
   moire::simulate_data(
     mean_coi = 2.5, num_samples = n,
     locus_freq_alphas = replicate(loci, rep(1, alleles), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.05,
-    within_host_evenness = kappa, read_depth = c(500, 3000),
+    within_host_evenness = kappa, read_depth = read_depth,
     detection_floor = floor, ...
   )
 }
@@ -62,6 +63,7 @@ test_that("presence/absence simulation is unchanged without evenness", {
   )
   expect_null(a$read_counts)
   expect_null(a$detection_floor)
+  expect_null(a$pipeline)
 })
 
 test_that("the count model is chosen by the data and can be overridden", {
@@ -90,6 +92,36 @@ test_that("the count model is chosen by the data and can be overridden", {
     cnt_fit(plain, burnin = 5, samples = 5, count_observation = TRUE),
     "needs read counts"
   )
+  expect_error(
+    cnt_fit(sim, burnin = 5, samples = 5, detection_reads = -1),
+    "non-negative"
+  )
+})
+
+hidden_alleles <- function(sim) {
+  mean(unlist(lapply(seq_along(sim$data), function(l) {
+    sapply(seq_along(sim$data[[l]]), function(i) {
+      sum(sim$true_genotypes[[l]][[i]] > 0 & sim$data[[l]][[i]] == 0)
+    })
+  })))
+}
+
+test_that("the assay read floor hides minors at low depth, not at high depth", {
+  # The 1% filter is false-positive control. The assay is an expected-read
+  # threshold: a 4% allele at depth 200 is 8 reads, at depth 10000 is 400,
+  # and the fraction cut barely tells them apart.
+  shallow_none <- cnt_sim(kappa = 0.5, seed = 5L, n = 40L, loci = 20L,
+                          read_depth = c(150, 400), detection_reads = 0)
+  shallow_t <- cnt_sim(kappa = 0.5, seed = 5L, n = 40L, loci = 20L,
+                       read_depth = c(150, 400), detection_reads = 40)
+  deep_none <- cnt_sim(kappa = 0.5, seed = 5L, n = 40L, loci = 20L,
+                       read_depth = c(8000, 12000), detection_reads = 0)
+  deep_t <- cnt_sim(kappa = 0.5, seed = 5L, n = 40L, loci = 20L,
+                    read_depth = c(8000, 12000), detection_reads = 40)
+  extra_shallow <- hidden_alleles(shallow_t) - hidden_alleles(shallow_none)
+  extra_deep <- hidden_alleles(deep_t) - hidden_alleles(deep_none)
+  expect_gt(extra_shallow, 0.05)
+  expect_lt(extra_deep, extra_shallow / 2)
 })
 
 test_that("within-host evenness is recovered", {
@@ -120,10 +152,14 @@ test_that("the counts identify the false-positive rate better", {
   skip_on_cran()
   # A reported allele carrying a third of a locus's reads is a lineage,
   # and one carrying 1% might be noise. The presence/absence model cannot
-  # see the difference and leans on its prior.
+  # see the difference. With a flat prior the counts pull closer to the
+  # simulated 0.01; the package defaults already pin both models there.
   sim <- cnt_sim(kappa = 1, n = 80L, loci = 50L, seed = 11L)
-  count <- cnt_fit(sim)
-  binary <- cnt_fit(sim, count_observation = FALSE)
+  count <- cnt_fit(sim, eps_pos_alpha = 1, eps_pos_beta = 1,
+                   eps_neg_alpha = 1, eps_neg_beta = 1)
+  binary <- cnt_fit(sim, count_observation = FALSE,
+                    eps_pos_alpha = 1, eps_pos_beta = 1,
+                    eps_neg_alpha = 1, eps_neg_beta = 1)
   err <- function(f) {
     abs(mean(sapply(f$chains[[1]]$eps_pos, mean)) - 0.01)
   }

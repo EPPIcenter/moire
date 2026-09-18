@@ -124,14 +124,12 @@ test_that("a known co-transmission fraction is recovered", {
   # reaches at survey scale is in the design doc.
   skip_on_cran()
   sim <- ct_sim(seed = 7L, n = 120L, loci = 60L, omega = 0.6)
-  # The error rates are bounded to a range an assay could plausibly have.
-  # Under the package defaults (Beta(1, 1) on [0, 2], one expected false
-  # call per locus a priori) the fit explains extra observed alleles as
-  # noise rather than lineages and omega comes back near 0.38: the
-  # error-rate/lineage confound in the binary observation model, which
-  # a sampler that mixes exposes and one that does not can hide.
-  res <- ct_fit(sim, burnin = 400, samples = 400,
-                max_eps_pos = 0.1, max_eps_neg = 0.5)
+  # The error rates are prior-determined. A flat Beta(1, 1) on [0, 2]
+  # explains extra observed alleles as noise rather than lineages and
+  # omega comes back near 0.38; the package defaults centre on 0.005
+  # false positives and 0.1 false negatives per locus, matching this
+  # simulation's dropout and close to its false-positive rate.
+  res <- ct_fit(sim, burnin = 400, samples = 400)
   summary <- moire::summarize_co_transmission(res)
   expect_equal(nrow(summary), 1)
   expect_true(summary$post_co_transmission_fraction_lower < 0.6)

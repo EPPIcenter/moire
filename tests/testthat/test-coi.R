@@ -110,26 +110,18 @@ two_coi_populations <- function(mean_cois, n_per_pop = 20, n_loci = 15, seed = 5
     af
   }
   sim_pop <- function(af, mean_coi, prefix) {
-    s <- moire::simulate_data(
+    moire::simulate_data(
       mean_coi = mean_coi, num_samples = n_per_pop,
       epsilon_pos = 0.01, epsilon_neg = 0.05, allele_freqs = af,
       internal_relatedness_alpha = 2, internal_relatedness_beta = 3,
-      missingness = 0
+      missingness = 0,
+      sample_ids = paste0(prefix, seq_len(n_per_pop))
     )
-    s$sample_ids <- paste0(prefix, seq_len(n_per_pop))
-    s
   }
   a <- sim_pop(make_freqs(c(.45, .45, .05, .05)), mean_cois[1], "A")
   b <- sim_pop(make_freqs(c(.05, .05, .45, .45)), mean_cois[2], "B")
-  data <- list(
-    data = lapply(seq_len(n_loci), function(l) c(a$data[[l]], b$data[[l]])),
-    sample_ids = c(a$sample_ids, b$sample_ids),
-    loci = a$loci,
-    is_missing = cbind(a$is_missing, b$is_missing)
-  )
-  names(data$data) <- data$loci
-  list(data = data, truth = rep(1:2, each = n_per_pop),
-       cois = c(a$sample_cois, b$sample_cois))
+  combined <- moire::combine_simulated_data(a, b)
+  list(data = combined, truth = combined$group, cois = combined$sample_cois)
 }
 
 test_that("with no data the per-population COI means reproduce their prior", {

@@ -388,12 +388,11 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
 #'  `num_populations = 2` brings back to 0.46. And the error rates must
 #'  reflect the assay: an extra observed allele is either a false positive
 #'  or a lineage, and the data cannot say which, so the prior decides.
-#'  Under the defaults, which allow up to two false calls per locus, a
-#'  simulated \eqn{\omega = 0.6} with 1% false positives reads as 0.38;
-#'  bounded to `max_eps_pos = 0.1, max_eps_neg = 0.5` it reads as 0.59.
-#'  Centring the rate priors on what the assay does is the better form of
-#'  the same control; see "Error rate priors" in [run_mcmc()], and prefer
-#'  understating dropout to overstating it.
+#'  [run_mcmc()] centres false positives at 0.005 expected per locus and
+#'  false negatives at 0.1; a flat `Beta(1, 1)` prior on the same range
+#'  read a simulated \eqn{\omega = 0.6} with 1% false positives as 0.38.
+#'  Prefer understating dropout to overstating it; see "Error rate priors"
+#'  in [run_mcmc()].
 #'
 #' @export
 #'
