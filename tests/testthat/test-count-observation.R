@@ -148,6 +148,43 @@ test_that("an even host and an uneven one are told apart", {
   expect_gt(k_high / k_low, 3)
 })
 
+test_that("Dirichlet recovered mass matches the two-strain simplex", {
+  rec1 <- moire:::dirichlet_recovered(0.5, 1, c(0.01, 0.2))
+  expect_equal(rec1$mass, 1)
+  expect_equal(rec1$richness, 1)
+  rec2 <- moire:::dirichlet_recovered(1, 2, 0.5)
+  expect_equal(rec2$mass, 0.75)
+  expect_equal(rec2$richness, 1)
+  rec0 <- moire:::dirichlet_recovered(1.2, 5, 1e-6)
+  expect_equal(rec0$mass, 1, tolerance = 1e-5)
+  expect_equal(rec0$richness, 5, tolerance = 1e-3)
+})
+
+test_that("the assay read floor hides more mass at low depth", {
+  # T = 20 binds at D = 200 and is the 1% pipeline at D = 5000.
+  shallow <- moire:::dirichlet_recovered(0.4, 2, max(0.01, 19.5 / 200))
+  deep <- moire:::dirichlet_recovered(0.4, 2, max(0.01, 19.5 / 5000))
+  expect_lt(shallow$mass, deep$mass)
+  expect_lt(shallow$richness, deep$richness)
+})
+
+test_that("summarize_recovered_mass needs the count model", {
+  sim <- cnt_sim(n = 12L, loci = 8L)
+  binary <- cnt_fit(sim, burnin = 8, samples = 8, count_observation = FALSE)
+  expect_error(
+    moire::summarize_recovered_mass(binary),
+    "count observation model"
+  )
+  fit <- cnt_fit(sim, burnin = 8, samples = 8)
+  rec <- moire::summarize_recovered_mass(fit)
+  expect_equal(nrow(rec), length(sim$sample_ids))
+  expect_true(all(rec$post_recovered_mass_mean > 0 &
+                    rec$post_recovered_mass_mean <= 1))
+  expect_true(all(rec$post_detected_richness_mean >= 1))
+  split <- moire::summarize_recovered_mass(fit, merge_chains = FALSE)
+  expect_equal(split$chain, rep(1L, nrow(split)))
+})
+
 test_that("the counts identify the false-positive rate better", {
   skip_on_cran()
   # A reported allele carrying a third of a locus's reads is a lineage,

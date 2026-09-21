@@ -81,6 +81,9 @@
   gives every allele of a genotype the same concentration rather than
   tracking which lineage is the minor one across loci, so it explains the
   level of a host's minor fraction but not its identity.
+  `summarize_recovered_mass()` reports the posterior of the fraction of
+  biomass that clears the floor and the expected number of lineages above
+  it (detected richness). Total COI is not identified; these two are.
 * `simulate_f_model_freqs()` draws allele frequencies under Falush's
   F-model, the generative model `run_mcmc(num_populations = )` fits.
   `combine_simulated_data()` stacks independently simulated groups (for

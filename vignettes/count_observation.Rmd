@@ -491,4 +491,7 @@ the filter left as `detection_floor`, and leave `count_observation` at its
 default so `run_mcmc()` uses the counts. Set `detection_reads` to the assay's
 read threshold. The presence/absence model remains the right choice for data
 with no counts, and its error-rate prior then carries the information the
-counts would have carried.
+counts would have carried. `summarize_recovered_mass()` then reports the
+fraction of biomass that cleared the floor and the number of lineages that
+is, which is what the count model can say about COI when further strains
+may sit under the detection threshold.

@@ -879,3 +879,142 @@ summarize_effective_coi <- function(mcmc_results, lower_quantile = .025, upper_q
     return(relatedness_data)
   }
 }
+
+
+#' Summarize recovered mass and detected richness
+#'
+#' @details Total COI is not identified: further lineages can sit under the
+#'  reporting floor. These two posterior functionals are. At each recorded
+#'  step they treat the sample's lineages as
+#'  \(\mathrm{Dirichlet}(\kappa_i)\) components and average over observed
+#'  loci, where \(\tau\) is the more demanding of the pipeline fraction
+#'  and \((T - 0.5)/D\) at that locus's depth.
+#'
+#'  **Recovered mass** is the expected fraction of that simplex above
+#'  \(\tau\), \(1 - I_\tau(\kappa_i+1,\;\kappa_i(n-1))\). **Detected
+#'  richness** is the expected number of lineages above \(\tau\),
+#'  \(n\,(1 - I_\tau(\kappa_i,\;\kappa_i(n-1)))\). A monoclonal sample
+#'  contributes 1 and 1. Under `co_transmission = TRUE`, \(n\) is the
+#'  strain count \(J + B\), not the inoculation count `coi`.
+#'
+#'  Only defined for the count observation model. This is a derived
+#'  summary of \((\kappa_i, n, D)\), not a new sampling coordinate, and it
+#'  uses lineage proportions rather than the unphased allelic simplex the
+#'  likelihood uses at a locus.
+#'
+#' @inheritParams summarize_effective_coi
+#'
+#' @return Data frame with one row per sample (per chain if `merge_chains`
+#'  is `FALSE`) giving posterior quantiles and mean of recovered mass and
+#'  of detected richness.
+#'
+#' @examples
+#' \dontrun{
+#' rec <- summarize_recovered_mass(fit)
+#' head(rec)
+#' }
+#' @export
+#' @importFrom stats pbeta quantile
+summarize_recovered_mass <- function(mcmc_results, lower_quantile = .025,
+                                     upper_quantile = .975,
+                                     merge_chains = TRUE) {
+  if (is.null(mcmc_results$chains[[1]]$within_host_evenness)) {
+    stop("these results were not fit with the count observation model")
+  }
+  data <- mcmc_results$args$data
+  depth <- data$depth
+  if (is.null(depth)) {
+    stop("`summarize_recovered_mass()` needs a depth matrix on the data")
+  }
+  floor <- data$detection_floor
+  floor_fraction <- if (is.null(floor$min_fraction)) 0 else as.numeric(floor$min_fraction)
+  floor_reads <- if (is.null(floor$min_reads)) 0 else as.numeric(floor$min_reads)
+  detection_reads <- mcmc_results$args$detection_reads
+  if (is.null(detection_reads)) {
+    detection_reads <- 20
+  }
+  missing <- recovered_mass_missing(mcmc_results, dim(depth))
+  tau <- assay_tau(depth, floor_fraction, floor_reads, detection_reads)
+  tau[missing | !is.finite(depth) | depth <= 0] <- NA_real_
+  sample_ids <- data$sample_ids
+
+  per_chain(mcmc_results, function(chains) {
+    draws_mass <- vector("list", length(sample_ids))
+    draws_rich <- vector("list", length(sample_ids))
+    for (s in seq_along(sample_ids)) {
+      kappa <- unlist(lapply(chains, function(ch) ch$within_host_evenness[[s]]),
+                      use.names = FALSE)
+      n_strains <- unlist(lapply(chains, function(ch) {
+        m <- ch$coi[[s]]
+        if (is.null(ch$co_transmitting)) m else m + ch$co_transmitting[[s]]
+      }), use.names = FALSE)
+      rec <- recovered_mass_draws(tau[, s], kappa, n_strains)
+      draws_mass[[s]] <- rec$mass
+      draws_rich[[s]] <- rec$richness
+    }
+    cbind(
+      data.frame(sample_id = sample_ids, stringsAsFactors = FALSE),
+      summarize_draws(draws_mass, "recovered_mass",
+                      lower_quantile, upper_quantile),
+      summarize_draws(draws_rich, "detected_richness",
+                      lower_quantile, upper_quantile)
+    )
+  }, merge_chains)
+}
+
+# Reporting floor at each depth, matching CountObservationModel::dropout_probability.
+assay_tau <- function(depth, floor_fraction, floor_reads, detection_reads) {
+  tau <- array(floor_fraction, dim = dim(depth))
+  storage.mode(tau) <- "double"
+  reads_floor <- max(floor_reads, detection_reads)
+  if (reads_floor > 0) {
+    pos <- is.finite(depth) & depth > 0
+    tau[pos] <- pmax(tau[pos], (reads_floor - 0.5) / depth[pos])
+  }
+  pmin(pmax(tau, 1e-6), 0.5)
+}
+
+recovered_mass_missing <- function(mcmc_results, dim_depth) {
+  missing <- mcmc_results$args$is_missing
+  if (is.null(missing) || (is.logical(missing) && length(missing) == 1L &&
+    isFALSE(missing))) {
+    missing <- mcmc_results$args$data$is_missing
+  }
+  if (is.null(missing) || (is.logical(missing) && length(missing) == 1L)) {
+    return(array(FALSE, dim = dim_depth))
+  }
+  missing
+}
+
+# Mean recovered mass and detected richness over loci, one value per draw.
+recovered_mass_draws <- function(tau, kappa, n_strains) {
+  tau <- tau[is.finite(tau)]
+  n_draw <- length(kappa)
+  if (!length(tau)) {
+    return(list(mass = rep(NA_real_, n_draw),
+                richness = rep(NA_real_, n_draw)))
+  }
+  mass <- numeric(n_draw)
+  richness <- numeric(n_draw)
+  for (t in seq_len(n_draw)) {
+    rec <- dirichlet_recovered(kappa[t], n_strains[t], tau)
+    mass[t] <- rec$mass
+    richness[t] <- rec$richness
+  }
+  list(mass = mass, richness = richness)
+}
+
+# Expected simplex mass and component count above tau under Dirichlet(kappa).
+dirichlet_recovered <- function(kappa, n, tau) {
+  if (!is.finite(kappa) || kappa <= 0 || n <= 1) {
+    return(list(mass = 1, richness = 1))
+  }
+  tau <- tau[is.finite(tau)]
+  if (!length(tau)) {
+    return(list(mass = 1, richness = 1))
+  }
+  list(
+    mass = mean(1 - stats::pbeta(tau, kappa + 1, kappa * (n - 1))),
+    richness = mean(n * (1 - stats::pbeta(tau, kappa, kappa * (n - 1))))
+  )
+}

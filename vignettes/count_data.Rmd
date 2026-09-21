@@ -129,3 +129,25 @@ ggplot(hosts, aes(true_ecoi, ecoi_mean)) +
 high when it is, because the surviving fractions are censored. The
 comparison vignette shows that effect in uneven hosts next to a
 presence/absence fit on the same calls.
+
+## Recovered mass
+
+Total COI is not identified: further lineages can sit under the floor.
+`summarize_recovered_mass()` reports the fraction of biomass the assay
+recovers and how many lineages that is. Effective COI is the diversity
+of independent lineages in that mass.
+
+```{r recovered}
+rec <- summarize_recovered_mass(fit)
+hosts$recovered_mass <- rec$post_recovered_mass_mean
+hosts$detected_richness <- rec$post_detected_richness_mean
+head(hosts[, c("sample_id", "kappa_mean", "ecoi_mean",
+               "recovered_mass", "detected_richness")])
+```
+
+```{r plot_mass, fig.width=5, fig.height=3.6}
+ggplot(hosts, aes(kappa_mean, recovered_mass)) +
+  geom_point(alpha = 0.7, size = 1.4) +
+  labs(x = "Posterior mean evenness", y = "Recovered mass") +
+  theme_classic()
+```
