@@ -2,6 +2,13 @@
 
 ## New Features
 
+* `summarize_fit()` returns the sample table and the parameter table.
+  `check_fit()` names samples whose effective COI has not mixed, and
+  parameters that have not mixed or whose posterior still covers the
+  middle of their prior. Cutoffs are arguments (`ess_min`, `rhat_max`,
+  `prior_mass`, `min_occupancy`). Printing a fit runs the check.
+  `prob_polyclonal` is no longer returned by `summarize_coi()`.
+
 * A co-transmission model, `run_mcmc(co_transmission = TRUE)`. Within-host
   relatedness is modelled through the mechanism that produces it rather
   than as a per-sample rate: a host takes \(J\) inoculations, \(B\) of them
@@ -30,7 +37,8 @@
   0.005 false positives and 0.1 false negatives per locus (see Other
   Changes). A sweep costs about 1.6x the default.
 
-  Treat `co_transmission_fraction` as exploratory. On the one real dataset
+  Report `co_transmission_fraction`, and use `check_fit()` to see whether
+  its posterior has left the prior. On the one real dataset
   it has been checked against (26 microsatellites, 2585 samples), a
   posterior predictive check shows that neither this model nor the
   relatedness model reproduces the across-locus variance of the observed

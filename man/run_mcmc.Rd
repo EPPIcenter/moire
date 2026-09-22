@@ -319,6 +319,9 @@ diagnostics. Pass the whole result to the \verb{summarize_*()} functions.}
 \item{chain_seeds}{Integer seed used for each chain.}
 \item{runtime}{Wall-clock time of the run as a \code{difftime}.}
 }
+The returned list has class \code{moire_fit}. Printing it runs \code{\link[=check_fit]{check_fit()}}
+and then prints how many samples, loci, chains, and retained draws the
+run has. \code{\link[=summarize_fit]{summarize_fit()}} is the sample table and the parameter table.
 }
 \description{
 Sample from the target distribution using MCMC

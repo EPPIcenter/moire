@@ -312,6 +312,9 @@
 #'   \item{chain_seeds}{Integer seed used for each chain.}
 #'   \item{runtime}{Wall-clock time of the run as a `difftime`.}
 #' }
+#' The returned list has class `moire_fit`. Printing it runs [check_fit()]
+#' and then prints how many samples, loci, chains, and retained draws the
+#' run has. [summarize_fit()] is the sample table and the parameter table.
 #'
 #' @examples
 #' sim <- simulate_data(
@@ -640,6 +643,7 @@ run_mcmc <-
     res$args <- args
     res$seed <- seed
     res$chain_seeds <- chain_seeds
+    class(res) <- "moire_fit"
 
     run_completed <- TRUE
     res

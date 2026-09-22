@@ -224,8 +224,8 @@ calculate_he <- function(allele_freqs) {
 #' @param merge_chains boolean indicating that all chain results should be merged
 #'
 #' @return Data frame with one row per sample (per chain if `merge_chains` is
-#'  `FALSE`) giving posterior quantiles and mean of COI, naive estimates, and
-#'  the posterior probability that the sample is polyclonal.
+#'  `FALSE`) giving posterior quantiles and mean of COI, and naive estimates.
+#'  Under co-transmission, COI is the inoculation count \(J\).
 #'
 #' @examples
 #' coi_summary <- summarize_coi(mcmc_results)
@@ -233,60 +233,20 @@ calculate_he <- function(allele_freqs) {
 summarize_coi <- function(mcmc_results, lower_quantile = .025,
                           upper_quantile = .975, naive_offset = 2, merge_chains = TRUE) {
   naive_coi <- calculate_naive_coi(mcmc_results$args$data$data)
-  offset_naive_coi <- calculate_naive_coi_offset(mcmc_results$args$data$data, 2)
-
-  if (merge_chains) {
-    cois <- lapply(1:length(mcmc_results$args$data$sample_ids), function(x) c())
-    for (idx in 1:length(mcmc_results$chains)) {
-      chain <- mcmc_results$chains[[idx]]
-      for (s in 1:length(chain$coi)) {
-        cois[[s]] <- c(cois[[s]], chain$coi[[s]])
-      }
-      post_coi_lower <- sapply(cois, function(x) {
-        quantile(x, lower_quantile)
-      })
-      post_coi_med <- sapply(cois, function(x) {
-        quantile(x, .5)
-      })
-      post_coi_upper <- sapply(cois, function(x) {
-        quantile(x, upper_quantile)
-      })
-      post_coi_mean <- sapply(cois, mean)
-      prob_polyclonal <- sapply(cois, function(x) {
-        mean(x > 1)
-      })
-      return(data.frame(
-        sample_id = mcmc_results$args$data$sample_ids,
-        post_coi_lower, post_coi_med, post_coi_upper, post_coi_mean,
-        naive_coi, offset_naive_coi, prob_polyclonal
-      ))
-    }
-  } else {
-    chain_cois <- lapply(1:length(mcmc_results$chains), function(idx) {
-      chain <- mcmc_results$chains[[idx]]
-      cois <- chain$coi
-      post_coi_lower <- sapply(cois, function(x) {
-        quantile(x, lower_quantile)
-      })
-      post_coi_med <- sapply(cois, function(x) {
-        quantile(x, .5)
-      })
-      post_coi_upper <- sapply(cois, function(x) {
-        quantile(x, upper_quantile)
-      })
-      post_coi_mean <- sapply(cois, mean)
-      prob_polyclonal <- sapply(cois, function(x) {
-        mean(x > 1)
-      })
-      return(data.frame(
-        sample_id = mcmc_results$args$data$sample_ids,
-        post_coi_lower, post_coi_med, post_coi_upper, post_coi_mean, chain = idx,
-        naive_coi, offset_naive_coi, prob_polyclonal
-      ))
+  offset_naive_coi <- calculate_naive_coi_offset(
+    mcmc_results$args$data$data, naive_offset
+  )
+  sample_ids <- mcmc_results$args$data$sample_ids
+  per_chain(mcmc_results, function(chains) {
+    draws <- lapply(seq_along(sample_ids), function(s) {
+      unlist(lapply(chains, function(chain) chain$coi[[s]]), use.names = FALSE)
     })
-    coi_data <- do.call(rbind, chain_cois)
-    return(coi_data)
-  }
+    cbind(
+      data.frame(sample_id = sample_ids, stringsAsFactors = FALSE),
+      summarize_draws(draws, "coi", lower_quantile, upper_quantile),
+      data.frame(naive_coi = naive_coi, offset_naive_coi = offset_naive_coi)
+    )
+  }, merge_chains)
 }
 
 #' Summarize epsilon_neg
@@ -802,6 +762,18 @@ summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_qua
 }
 
 
+# Effective COI draws for one sample. Under co-transmission, coi holds J and
+# relatedness is the implied value for the strain count J + B, so the
+# relatedness formula would use the wrong count. The lineage-count mean is
+# J + B * psi.
+sample_effective_coi <- function(chain, sample) {
+  m <- chain$coi[[sample]]
+  if (is.null(chain$co_transmitting)) {
+    return(1 + (m - 1) * (1 - chain$relatedness[[sample]]))
+  }
+  m + chain$co_transmitting[[sample]] * chain$co_transmission_duplication
+}
+
 #' Summarize effective COI
 #'
 #' @details Summarize effective COI from MCMC. Returns
@@ -821,63 +793,25 @@ summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_qua
 #' @param merge_chains boolean indicating that all chain results should be merged
 #'
 #' @return Data frame with one row per sample (per chain if `merge_chains` is
-#'  `FALSE`) giving posterior quantiles and mean of effective COI,
-#'  `(1 - relatedness) * (COI - 1) + 1`.
+#'  `FALSE`) giving posterior quantiles and mean of effective COI. With
+#'  relatedness this is `(1 - relatedness) * (COI - 1) + 1`. Under
+#'  co-transmission it is \(J + B\psi\), the mean of the lineage-count law.
 #'
 #' @examples
 #' effective_coi_summary <- summarize_effective_coi(mcmc_results)
 #' head(effective_coi_summary)
 summarize_effective_coi <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
-  if (merge_chains) {
-    effective_coi <- lapply(1:length(mcmc_results$args$data$sample_ids), function(x) c())
-    for (chain in mcmc_results$chains) {
-      for (s in 1:length(chain$relatedness)) {
-        effective_coi[[s]] <- c(effective_coi[[s]], (1 - chain$relatedness[[s]]) * (chain$coi[[s]] - 1) + 1)
-      }
-    }
-    post_effective_coi_lower <- sapply(effective_coi, function(x) {
-      quantile(x, lower_quantile)
+  sample_ids <- mcmc_results$args$data$sample_ids
+  per_chain(mcmc_results, function(chains) {
+    draws <- lapply(seq_along(sample_ids), function(s) {
+      unlist(lapply(chains, function(chain) sample_effective_coi(chain, s)),
+             use.names = FALSE)
     })
-    post_effective_coi_med <- sapply(effective_coi, function(x) {
-      quantile(x, .5)
-    })
-    post_effective_coi_upper <- sapply(effective_coi, function(x) {
-      quantile(x, upper_quantile)
-    })
-    post_effective_coi_mean <- sapply(effective_coi, mean)
-
-    return(data.frame(
-      sample_id = mcmc_results$args$data$sample_ids,
-      post_effective_coi_lower, post_effective_coi_med, post_effective_coi_upper, post_effective_coi_mean
-    ))
-  } else {
-    chain_effective_coi <- lapply(1:length(mcmc_results$chains), function(idx) {
-      chain <- mcmc_results$chains[[idx]]
-      r <- chain$relatedness
-      coi <- chain$coi
-
-      effective_coi <- purrr::map2(r, coi, ~ (1 - .x) * (.y - 1) + 1)
-
-      post_effective_coi_lower <- sapply(effective_coi, function(x) {
-        quantile(x, lower_quantile)
-      })
-      post_effective_coi_med <- sapply(effective_coi, function(x) {
-        quantile(x, .5)
-      })
-      post_effective_coi_upper <- sapply(effective_coi, function(x) {
-        quantile(x, upper_quantile)
-      })
-      post_effective_coi_mean <- sapply(effective_coi, mean)
-
-      return(data.frame(
-        sample_id = mcmc_results$args$data$sample_ids,
-        post_effective_coi_lower, post_effective_coi_med, post_effective_coi_upper, post_effective_coi_mean,
-        chain = idx
-      ))
-    })
-    relatedness_data <- do.call(rbind, chain_effective_coi)
-    return(relatedness_data)
-  }
+    cbind(
+      data.frame(sample_id = sample_ids, stringsAsFactors = FALSE),
+      summarize_draws(draws, "effective_coi", lower_quantile, upper_quantile)
+    )
+  }, merge_chains)
 }
 
 

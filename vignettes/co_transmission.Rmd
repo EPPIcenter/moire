@@ -24,15 +24,16 @@ The default model treats within-host relatedness as a per-sample rate
 \(r_i\). The co-transmission model replaces that rate with the mechanism
 that produces it. A host takes \(J\) inoculations, \(B\) of them carrying
 sibling lineages, and each of those shows a second allele at a locus
-with probability \(\psi\). The reportable quantity is the co-transmission
-fraction \(\omega_k\), the share of inoculations that co-transmitted.
+with probability \(\psi\). `summarize_fit()` reports the co-transmission fraction \(\omega_k\), the
+duplication probability \(\psi\), and extra lineages per inoculation
+\(\omega\psi\). `check_fit()` flags a fraction or a duplication
+probability whose posterior still covers the middle of its prior.
 
-Treat \(\omega_k\) as exploratory. The posterior can be tight while the
-model still fails a predictive check on the across-locus variance of the
-allele count, which is what distinguishes co-transmission from
-superinfection. You also need multiallelic markers, and you need to
-model population structure where it exists, because drift produces
-allele sharing too.
+The posterior can be tight while the model still fails a predictive check
+on the across-locus variance of the allele count, which is what
+distinguishes co-transmission from superinfection. You also need
+multiallelic markers, and you need to model population structure where it
+exists, because drift produces allele sharing too.
 
 ## Long-form CSV
 
@@ -94,7 +95,13 @@ truth <- data.frame(
   sample_id = sim$sample_ids,
   true_j = sim$sample_cois,
   true_b = sim$sample_co_transmitting,
-  true_ecoi = 1 + (sim$sample_cois - 1) * (1 - sim$sample_relatedness)
+  strains = sim$sample_cois + sim$sample_co_transmitting,
+  true_ecoi = ifelse(
+    sim$sample_cois + sim$sample_co_transmitting > 1,
+    1 + (sim$sample_cois + sim$sample_co_transmitting - 1) *
+      (1 - sim$sample_relatedness),
+    1
+  )
 )
 hosts <- data.frame(
   sample_id = dat$sample_ids,

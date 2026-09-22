@@ -109,6 +109,11 @@ relabel_chain <- function(chain, pivot, num_populations) {
       chain[[field]] <- lapply(seq_len(num_populations), function(k) per_pop[, k])
     }
   }
+  if (!is.null(chain$co_transmission_fraction)) {
+    omega <- do.call(cbind, chain$co_transmission_fraction)
+    omega <- t(sapply(seq_len(num_steps), function(t) permute_step(omega[t, ], t)))
+    chain$co_transmission_fraction <- lapply(seq_len(num_populations), function(k) omega[, k])
+  }
   chain$allele_freqs <- lapply(seq_len(num_populations), function(k_new) {
     lapply(seq_along(chain$allele_freqs[[1]]), function(l) {
       lapply(seq_len(num_steps), function(t) {
@@ -366,17 +371,9 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
 #'  Per-sample evidence is much weaker than the population fraction: report
 #'  `post_co_transmitting_mean` as an expected count, never as a call on
 #'  whether a given infection was co-transmitted.
-#'
-#'  **Treat the co-transmission fraction as exploratory.** On the one real
-#'  dataset it has been checked against (26 microsatellites, 2585 samples),
-#'  a posterior predictive check shows neither this model nor the
-#'  relatedness model reproduces the across-locus variance of the observed
-#'  allele count, missing it by 30-40%, and this model is the further of
-#'  the two. That variance is what separates co-transmission from
-#'  superinfection, so \eqn{\omega} may be absorbing dispersion the model
-#'  cannot otherwise express. It is precisely estimated and reproducible;
-#'  it is not yet validated. The strain count and `coi` are unaffected by
-#'  this particular concern.
+#'  [summarize_fit()] reports the fraction, the duplication probability,
+#'  and their product. [check_fit()] flags either one when its posterior
+#'  interval still covers the middle of its prior.
 #'
 #'  Three further preconditions. Multiallelic markers: on biallelic data both this
 #'  and the COI are biased, because \eqn{B \le J} ties the strain count to

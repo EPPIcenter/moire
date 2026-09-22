@@ -5,6 +5,7 @@
 ^\.Rproj\.user$
 ^_pkgdown\.yml$
 ^docs$
+^design$
 ^pkgdown$
 ^\.github$
 ^\.ccls-cache$
