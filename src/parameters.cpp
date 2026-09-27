@@ -76,4 +76,27 @@ Parameters::Parameters(const Rcpp::List &args)
             --label;
         }
     }
+
+    spatial = UtilFunctions::r_to_bool(args["spatial"]);
+    spatial_x = UtilFunctions::r_to_vector_float(args["spatial_x"]);
+    spatial_y = UtilFunctions::r_to_vector_float(args["spatial_y"]);
+    knot_x = UtilFunctions::r_to_vector_float(args["knot_x"]);
+    knot_y = UtilFunctions::r_to_vector_float(args["knot_y"]);
+    resistance_allele = UtilFunctions::r_to_int(args["resistance_allele"]);
+    spatial_ell_min = UtilFunctions::r_to_float(args["spatial_ell_min"]);
+    spatial_ell_max = UtilFunctions::r_to_float(args["spatial_ell_max"]);
+    spatial_baseline_sd = UtilFunctions::r_to_float(args["spatial_baseline_sd"]);
+    spatial_loading_sd = UtilFunctions::r_to_float(args["spatial_loading_sd"]);
+    if (!Rf_isNull(args["resistance_loci"]))
+    {
+        resistance_loci = UtilFunctions::r_to_vector_int(args["resistance_loci"]);
+        for (int &locus : resistance_loci)
+        {
+            --locus;
+        }
+        if (resistance_allele > 0)
+        {
+            --resistance_allele;
+        }
+    }
 };

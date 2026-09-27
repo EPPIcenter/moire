@@ -120,6 +120,23 @@ class Parameters
     // label_gibbs_interval.
     bool label_gibbs_auto;
 
+    // Spatial allele frequencies. Samples have coordinates in kilometres
+    // and share a Gaussian process on fixed knots instead of a single
+    // table (or a discrete mixture). Requires num_populations == 1.
+    bool spatial;
+    std::vector<float> spatial_x;
+    std::vector<float> spatial_y;
+    std::vector<float> knot_x;
+    std::vector<float> knot_y;
+    // 0-based locus indices. Empty if every locus is neutral.
+    std::vector<int> resistance_loci;
+    // 0-based allele whose frequency the resistance logit describes.
+    int resistance_allele;
+    float spatial_ell_min;
+    float spatial_ell_max;
+    float spatial_baseline_sd;
+    float spatial_loading_sd;
+
     // constructors
     Parameters(const Rcpp::List &args);
     Parameters(){};

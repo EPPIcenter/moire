@@ -57,6 +57,23 @@ class MCMC
     std::vector<float> psi_store{};
     // [group][step]: one group, or one per population with population_coi.
     std::vector<std::vector<float>> mean_coi_store{};
+    // Spatial model only. Field at the knots per recorded step, the
+    // correlation length, and per-locus logit baselines and loadings.
+    std::vector<std::vector<float>> spatial_field_store{};
+    std::vector<float> spatial_length_store{};
+    std::vector<std::vector<std::vector<float>>> spatial_baseline_store{};
+    std::vector<std::vector<std::vector<float>>> spatial_loading_store{};
+    // Per resistance locus: field at the knots, length, scale, logit baseline.
+    std::vector<std::vector<std::vector<float>>> resistance_field_store{};
+    std::vector<std::vector<float>> resistance_length_store{};
+    std::vector<std::vector<float>> resistance_scale_store{};
+    std::vector<std::vector<float>> resistance_baseline_store{};
+    // Mean complexity of infection. Deviation of log lambda at the knots,
+    // its length and scale, and the log baseline.
+    std::vector<std::vector<float>> coi_field_store{};
+    std::vector<float> coi_length_store{};
+    std::vector<float> coi_scale_store{};
+    std::vector<float> coi_baseline_store{};
     std::vector<int> swap_store{};
 
     std::vector<float> llik_burnin{};

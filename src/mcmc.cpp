@@ -67,6 +67,17 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
         latent_genotypes_store[i].resize(genotyping_data.num_loci);
     }
     mean_coi_store.resize(params.population_coi ? params.num_populations : 1);
+    if (params.spatial)
+    {
+        const int n_loci = static_cast<int>(genotyping_data.num_loci);
+        spatial_baseline_store.resize(n_loci);
+        spatial_loading_store.resize(n_loci);
+        const int n_res = static_cast<int>(params.resistance_loci.size());
+        resistance_field_store.resize(n_res);
+        resistance_length_store.resize(n_res);
+        resistance_scale_store.resize(n_res);
+        resistance_baseline_store.resize(n_res);
+    }
     m_store.resize(genotyping_data.num_samples);
     r_store.resize(genotyping_data.num_samples);
     b_store.resize(params.co_transmission ? genotyping_data.num_samples : 0);
@@ -454,6 +465,45 @@ void MCMC::sample(int step)
                         latent_genotypes_store[jj][kk].push_back(chain.latent_genotypes_new[kk][jj]);
                     }
                 }
+            }
+            if (params.spatial)
+            {
+                const auto at_knots = chain.spatial_field_.neutral_at_knots();
+                spatial_field_store.emplace_back(at_knots.begin(),
+                                                 at_knots.end());
+                spatial_length_store.push_back(
+                    static_cast<float>(chain.spatial_field_.ell));
+                for (int locus = 0; locus < chain.spatial_field_.n_loci;
+                     ++locus)
+                {
+                    const auto &base = chain.spatial_field_.alpha[locus];
+                    const auto &load = chain.spatial_field_.loading[locus];
+                    spatial_baseline_store[locus].emplace_back(base.begin(),
+                                                               base.end());
+                    spatial_loading_store[locus].emplace_back(load.begin(),
+                                                              load.end());
+                }
+                for (int r = 0;
+                     r < static_cast<int>(chain.spatial_field_.resistance_loci.size());
+                     ++r)
+                {
+                    const auto h = chain.spatial_field_.resistance_at_knots(r);
+                    resistance_field_store[r].emplace_back(h.begin(), h.end());
+                    resistance_length_store[r].push_back(
+                        static_cast<float>(chain.spatial_field_.ell_r[r]));
+                    resistance_scale_store[r].push_back(
+                        static_cast<float>(chain.spatial_field_.scale_r[r]));
+                    resistance_baseline_store[r].push_back(
+                        static_cast<float>(chain.spatial_field_.alpha_r[r]));
+                }
+                const auto h = chain.spatial_field_.coi_deviation_at_knots();
+                coi_field_store.emplace_back(h.begin(), h.end());
+                coi_length_store.push_back(
+                    static_cast<float>(chain.spatial_field_.ell_coi));
+                coi_scale_store.push_back(
+                    static_cast<float>(chain.spatial_field_.scale_coi));
+                coi_baseline_store.push_back(
+                    static_cast<float>(chain.spatial_field_.alpha_coi));
             }
             for (std::size_t g = 0; g < chain.mean_coi.size(); ++g)
             {

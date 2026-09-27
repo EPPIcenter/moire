@@ -183,16 +183,25 @@ simulate_sample_genotype <- function(sample_cois, locus_allele_dist,
   # d draws are what the multinomial spreads over alleles. Relatedness gives
   # d = 1 + Binom(m - 1, 1 - r); co-transmission gives d = J + Binom(B, psi),
   # with `sample_cois` holding J. One line apart, as the models are.
-  if (is.null(co_transmitting)) {
-    return(purrr::map2(sample_cois, internal_relatedness, function(coi, r) {
-      related_strains <- rbinom(1, coi - 1, r)
-      genotypes <- rmultinom(1, coi - related_strains, locus_allele_dist)
-      t(genotypes)
-    }))
+  # A matrix distribution has one row per sample: the spatial model, where
+  # each sample has its own frequency table. A vector is shared, and the
+  # draws are the same ones the vector path has always made.
+  dist_for <- function(i) {
+    if (is.matrix(locus_allele_dist)) {
+      locus_allele_dist[i, ]
+    } else {
+      locus_allele_dist
+    }
   }
-  purrr::map2(sample_cois, co_transmitting, function(j, b) {
-    lineages <- j + rbinom(1, b, duplication)
-    t(rmultinom(1, lineages, locus_allele_dist))
+  purrr::map(seq_along(sample_cois), function(i) {
+    if (is.null(co_transmitting)) {
+      coi <- sample_cois[[i]]
+      related_strains <- rbinom(1, coi - 1, internal_relatedness[[i]])
+      t(rmultinom(1, coi - related_strains, dist_for(i)))
+    } else {
+      lineages <- sample_cois[[i]] + rbinom(1, co_transmitting[[i]], duplication)
+      t(rmultinom(1, lineages, dist_for(i)))
+    }
   })
 }
 

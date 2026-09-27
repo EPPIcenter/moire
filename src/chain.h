@@ -12,6 +12,7 @@
 #include "mcmc_utils.h"
 #include "prob_any_missing.h"
 #include "sampler.h"
+#include "spatial_field.h"
 
 #include <Rcpp.h>
 
@@ -317,6 +318,14 @@ class Chain
     void restore_relatedness_likelihood(int sample_idx);
     void restore_mean_coi_likelihood(int group);
 
+    const std::vector<float> &frequency_table(int sample, int locus) const;
+    void initialize_spatial();
+    void update_spatial(int iteration);
+    void recompute_loci(std::vector<int> const &loci);
+    void save_loci(std::vector<int> const &loci);
+    void restore_loci(std::vector<int> const &loci);
+    // Prior density of the spatial field. Zero unless params.spatial.
+    double spatial_prior_{0.0};
 
    public:
     std::vector<float> genotyping_llik_old{};
@@ -424,7 +433,35 @@ class Chain
     {
         return params.population_coi ? z[sample] : 0;
     }
-    float coi_mean(int sample) const { return mean_coi[coi_group(sample)]; }
+    float coi_mean(int sample) const
+    {
+        // With relatedness the spatial field is the mean of effective COI,
+        // not the Poisson mean, so the count prior stays the shared lambda.
+        if (params.spatial && !spatial_ecoi())
+        {
+            return static_cast<float>(spatial_field_.lambda_at[sample]);
+        }
+        return mean_coi[coi_group(sample)];
+    }
+    // Spatial prior on effective COI, used when relatedness is on.
+    // Co-transmission keeps the spatial Poisson mean.
+    bool spatial_ecoi() const
+    {
+        return params.spatial && params.allow_relatedness &&
+               !params.co_transmission;
+    }
+    double sample_effective_coi(int sample) const
+    {
+        if (m[sample] <= 1)
+        {
+            return 1.0;
+        }
+        if (!params.allow_relatedness || params.co_transmission)
+        {
+            return sample_law(sample).effective_coi();
+        }
+        return 1.0 + (m[sample] - 1) * (1.0 - static_cast<double>(r[sample]));
+    }
     /// Samples whose COI is drawn under mean_coi[group].
     std::vector<int> const &coi_group_members(int group) const;
     // COI means live on (min_mean_coi, max_coi); the split-merge proposals
@@ -508,8 +545,11 @@ class Chain
     std::vector<int> eff_coi_accept{};
     std::vector<float> eff_coi_var{};
 
-    // Allele Frequencies, indexed [population][locus][allele]
+    // Allele Frequencies, indexed [population][locus][allele].
+    // With params.spatial this holds the mean table; the per-sample tables
+    // live on spatial_field_.
     std::vector<std::vector<std::vector<float>>> p{};
+    SpatialField spatial_field_{};
     std::vector<float> prop_p{};
     std::vector<std::vector<std::vector<float>>> p_prop_var{};
     std::vector<std::vector<std::vector<int>>> p_accept{};
@@ -648,6 +688,14 @@ class Chain
     void update_kappa_hyper();
     void update_samples(int iteration);
     void update_mean_coi(int iteration);
+    void update_spatial_coi(int iteration);
+    // Log density of one sample's effective COI under the spatial mean.
+    // Zero unless spatial_ecoi().
+    double spatial_ecoi_log_prior(int sample, double effective) const;
+    double spatial_ecoi_log_prior_sum() const;
+    double spatial_coi_log_ratio(std::vector<double> const &lambda_old);
+    void accept_spatial_coi();
+    void rebuild_spatial_coi();
     /// Gibbs update of every sample's population label.
     void update_z(int iteration);
     /// Gibbs pass over every label against all K tables; sets membership to

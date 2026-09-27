@@ -53,6 +53,15 @@ run_mcmc(
   psi_alpha = 2,
   psi_beta = 4,
   fixed_psi = FALSE,
+  spatial = FALSE,
+  coordinates = NULL,
+  knots = NULL,
+  resistance_loci = NULL,
+  resistance_allele = 2L,
+  spatial_length_range = NULL,
+  spatial_baseline_sd = 2,
+  spatial_loading_sd = 1,
+  max_spatial_knots = 40L,
   count_observation = NULL,
   detection_reads = 20,
   kappa_mu_mean = -0.7,
@@ -277,6 +286,40 @@ with \code{co_transmission = TRUE}.}
 sampling it, which removes that trade-off at the cost of assuming the
 duplication probability. Only used with \code{co_transmission = TRUE}.}
 
+\item{spatial}{Logical. Give each sample a frequency table from a
+Gaussian process on its coordinates, instead of one shared table.
+Requires \code{num_populations = 1}. See Spatial allele frequencies.}
+
+\item{coordinates}{Numeric matrix with one row per sample and two
+columns, easting and northing in kilometres. Required when
+\code{spatial = TRUE}.}
+
+\item{knots}{Numeric matrix of knot locations in kilometres, or \code{NULL}
+to place one knot per distinct coordinate (k-means centres when there
+are more than \code{max_spatial_knots}).}
+
+\item{resistance_loci}{Loci that get their own spatial field rather than
+a loading on the shared one: a character vector of locus names, an
+integer vector of positions, or \code{NULL}. Each must be biallelic. The
+frequency that is mapped is \code{resistance_allele}.}
+
+\item{resistance_allele}{Which allele of a resistance locus the logit
+field describes. 1 or 2; default 2.}
+
+\item{spatial_length_range}{Length-two numeric vector, the shortest and
+longest correlation length in kilometres. \code{NULL} uses 10 km, or a fifth
+of the study diameter when that is smaller, up to the distance between
+the furthest knots.}
+
+\item{spatial_baseline_sd}{Standard deviation of the normal prior on the
+free logit baseline of each neutral allele, and on a resistance locus's
+logit intercept.}
+
+\item{spatial_loading_sd}{Standard deviation of the normal prior on each
+neutral allele's loading. Zero loadings are a spatially constant table.}
+
+\item{max_spatial_knots}{Maximum number of knots when \code{knots} is \code{NULL}.}
+
 \item{count_observation}{Logical or \code{NULL}. Model the per-allele read
 counts rather than presence/absence alone. Under the presence/absence
 model a sample has one false-negative rate, free to absorb real
@@ -390,6 +433,43 @@ label (well-separated populations) the cheaper sweep wins. Counting work
 rather than timing it keeps the choice, and the draws, reproducible for
 a seed. Each chain's \code{label_schedule} reports the interval in force and
 the two velocities.
+}
+
+\section{Spatial allele frequencies}{
+
+With \code{spatial = TRUE} each sample has a coordinate and the allele
+frequencies at that coordinate come from a Gaussian process on a set of
+knots. Neutral loci share one spatial score, with a logit baseline and a
+loading per allele, so a cline is one map rather than a separate smooth
+for every allele. A locus in \code{resistance_loci} has its own process; its
+frequency map is the posterior of that process, and
+\code{\link[=summarize_resistance_frequency]{summarize_resistance_frequency()}} also reports how closely it follows
+the neutral score. The correlation length is uniform on the log scale
+over \code{spatial_length_range}. The neutral variance is fixed at 1 and the
+size of the cline is carried by the loadings, which removes the trade
+between the two. The sign of the neutral score is fixed after sampling,
+by \code{\link[=summarize_spatial_field]{summarize_spatial_field()}}. This is a different model from
+\code{num_populations > 1}, and the two cannot be fit together.
+
+The same knots carry a second process for the mean effective complexity
+of infection at each coordinate, with its own length and scale. A scale
+at its floor is a single shared mean. Effective complexity is the
+expected number of independent draws at a locus. Without relatedness
+that is the complexity count, and the surface is its Poisson mean. With
+relatedness it is \code{1 + (m - 1) (1 - r)}, and the surface is the prior
+median of that quantity. The Poisson mean of \code{m} stays one number for the
+whole sample. Within-host relatedness stays a per-sample parameter with
+one shared prior. \code{\link[=summarize_spatial_coi]{summarize_spatial_coi()}} reports the surface.
+
+Each chain then also returns \code{spatial_knots}, \code{spatial_field} (the
+neutral score at the knots, per recorded step), \code{spatial_length},
+\code{spatial_baseline}, \code{spatial_loading}, \code{coi_field} (the deviation of
+log mean effective complexity at the knots), \code{coi_length}, \code{coi_scale},
+\code{coi_baseline}, and, when resistance loci were named, \code{resistance_field},
+\code{resistance_length}, \code{resistance_scale} and \code{resistance_baseline}.
+\code{allele_freqs} is the mean of the per-sample tables. With relatedness,
+\code{lam_coi} is the shared Poisson mean of the complexity count. Without
+it, \code{lam_coi} is the average of the per-sample means.
 }
 
 \section{Initialization failure}{

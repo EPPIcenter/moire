@@ -382,6 +382,7 @@ void Chain::initialize_parameters()
     // Labels first: population tables are seeded from their starting members.
     initialize_populations();
     initialize_p();
+    initialize_spatial();
     initialize_likelihood();
 }
 
@@ -589,6 +590,22 @@ namespace
 {
 constexpr double ecoi_jump_floor = 1e-3;
 
+// Lognormal density of an effective count whose median is `mu`, with log
+// standard deviation 1, dropping -log(s) - log(sqrt(2 pi)). Those terms
+// do not depend on the state. mu is the center of log e, so the plotted
+// surface sits on the typical effective count rather than the arithmetic
+// mean of a skewed lognormal. Per sample the prior is diffuse, and the
+// spatial field pools the samples.
+double log_ecoi_mean_density(double effective, double mu)
+{
+    if (!(effective > 0.0) || !(mu > 0.0))
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+    const double z = std::log(effective) - std::log(mu);
+    return -std::log(effective) - 0.5 * z * z;
+}
+
 double log_add(double a, double b)
 {
     if (a == -std::numeric_limits<double>::infinity()) return b;
@@ -609,7 +626,8 @@ void Chain::update_eff_coi(int iteration)
         const int min_m = eff_coi_locus_factors(i);
         // Log target at the atom, r integrated against its prior.
         const double log_mono =
-            sampler.get_coi_log_prior(1, coi_mean(i)) + temp * ecoi_loglik_mono_;
+            sampler.get_coi_log_prior(1, coi_mean(i)) + temp * ecoi_loglik_mono_ +
+            spatial_ecoi_log_prior(i, 1.0);
 
         if (m[i] == 1)
         {
@@ -620,14 +638,16 @@ void Chain::update_eff_coi(int iteration)
                 log_lo + sampler.sample_unif() * (log_hi - log_lo)));
             if (prop_e > 1.0f and prop_e < params.max_coi)
             {
-                const double log_prop =
+                const double log_prop_m =
                     eff_coi_log_marginal(i, prop_e, min_m, ecoi_prop_);
+                const double log_prop =
+                    log_prop_m + spatial_ecoi_log_prior(i, prop_e);
                 const double log_ratio =
                     log_prop - log_mono - eff_coi_log_jump_density(prop_e);
                 if (!mh_reject(log_ratio))
                 {
                     std::swap(ecoi_state_[i], ecoi_prop_);
-                    eff_coi_commit(i, ecoi_state_[i], log_prop);
+                    eff_coi_commit(i, ecoi_state_[i], log_prop_m);
                     continue;
                 }
             }
@@ -642,15 +662,18 @@ void Chain::update_eff_coi(int iteration)
         const float prop_e = std::get<0>(prop_adj);
         const float adj = std::get<1>(prop_adj);
 
-        double log_curr = eff_coi_log_marginal(i, curr_e, min_m, ecoi_state_[i]);
+        double log_curr = eff_coi_log_marginal(i, curr_e, min_m, ecoi_state_[i]) +
+                          spatial_ecoi_log_prior(i, curr_e);
         if (prop_e > 1.0f and prop_e < params.max_coi)
         {
-            const double log_prop =
+            const double log_prop_m =
                 eff_coi_log_marginal(i, prop_e, min_m, ecoi_prop_);
+            const double log_prop =
+                log_prop_m + spatial_ecoi_log_prior(i, prop_e);
             if (!mh_reject(log_prop - log_curr + adj))
             {
                 std::swap(ecoi_state_[i], ecoi_prop_);
-                eff_coi_commit(i, ecoi_state_[i], log_prop);
+                eff_coi_commit(i, ecoi_state_[i], log_prop_m);
                 log_curr = log_prop;
                 ++eff_coi_accept[i];
             }
@@ -736,8 +759,8 @@ void Chain::eff_coi_commit_mono(int sample)
     m[i] = 1;
     r[i] = sampler.sample_beta(params.r_alpha, params.r_beta, min_sampled,
                                1.0f - std::numeric_limits<float>::epsilon());
-    calculate_coi_likelihood(i);
-    calculate_relatedness_likelihood(i);
+        calculate_coi_likelihood(i);
+        calculate_relatedness_likelihood(i);
     save_coi_likelihood(i);
     save_relatedness_likelihood(i);
     if (!was_mono)
@@ -784,7 +807,7 @@ int Chain::eff_coi_locus_factors(int sample)
             continue;
         }
         const auto &latent = latent_genotypes_new[l][sample];
-        const auto &freqs = p[z[sample]][l];
+        const auto &freqs = frequency_table(sample, static_cast<int>(l));
         const int num_alleles = static_cast<int>(latent.size());
         min_m = std::max(min_m, num_alleles);
         ecoi_max_latent_ = std::max(ecoi_max_latent_, num_alleles);
@@ -1469,7 +1492,7 @@ void Chain::update_psi(int iteration)
             if (iteration < params.burnin and iteration > 15)
             {
                 const float acceptance_rate = psi_accept / float(iteration + 1);
-                const float update =
+            const float update =
                     (acceptance_rate - .23) / std::pow(iteration + 1, .5);
                 psi_var = std::max(psi_var + update, .01f);
             }
@@ -1545,6 +1568,11 @@ void Chain::update_psi(int iteration)
  */
 void Chain::update_p(int iteration)
 {
+    if (params.spatial)
+    {
+        update_spatial(iteration);
+        return;
+    }
     for (int pop = 0; pop < params.num_populations; ++pop)
     {
         update_p_for_population(pop, iteration);
@@ -3143,6 +3171,11 @@ float Chain::split_mean_coi_scale(std::vector<int> const &members) const
  */
 void Chain::update_mean_coi(int iteration)
 {
+    if (params.spatial && !spatial_ecoi())
+    {
+        update_spatial_coi(iteration);
+        return;
+    }
     for (int g = 0; g < num_coi_groups(); ++g)
     {
         if (params.population_coi and samples_by_population_[g].empty())
@@ -3163,6 +3196,10 @@ void Chain::update_mean_coi(int iteration)
         {
             update_mean_coi_plain(g, iteration);
         }
+    }
+    if (spatial_ecoi())
+    {
+        update_spatial_coi(iteration);
     }
 }
 
@@ -3513,6 +3550,34 @@ double Chain::calc_new_prior()
     sum += calc_f_model_prior();
     // Exactly zero unless the co-transmission model is on.
     sum += co_transmission_hyper_prior_;
+    if (params.spatial)
+    {
+        sum += spatial_prior_;
+    }
+    sum += spatial_ecoi_log_prior_sum();
+    return sum;
+}
+
+double Chain::spatial_ecoi_log_prior(int sample, double effective) const
+{
+    if (!spatial_ecoi())
+    {
+        return 0.0;
+    }
+    return log_ecoi_mean_density(effective, spatial_field_.lambda_at[sample]);
+}
+
+double Chain::spatial_ecoi_log_prior_sum() const
+{
+    if (!spatial_ecoi())
+    {
+        return 0.0;
+    }
+    double sum = 0.0;
+    for (int i = 0; i < static_cast<int>(m.size()); ++i)
+    {
+        sum += spatial_ecoi_log_prior(i, sample_effective_coi(i));
+    }
     return sum;
 }
 
@@ -3674,7 +3739,7 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
         float res;
         const float transmission_prob = calc_transmission_process(
             latent_genotypes_new[locus_idx][sample_idx],
-            p[z[sample_idx]][locus_idx], sample_law(sample_idx));
+            frequency_table(sample_idx, locus_idx), sample_law(sample_idx));
         const float obs_prob = obs_log_likelihood(
             sample_idx, locus_idx, latent_genotypes_new[locus_idx][sample_idx]);
         res = transmission_prob + obs_prob;
@@ -3744,6 +3809,14 @@ void Chain::calculate_coi_likelihood(int sample_idx)
 
 void Chain::calculate_mean_coi_likelihood(int group)
 {
+    // Without relatedness the spatial baseline carries this prior. With
+    // relatedness the Poisson mean stays one number and keeps the gamma,
+    // and the spatial baseline is the mean of effective complexity.
+    if (params.spatial && !spatial_ecoi())
+    {
+        mean_coi_hyper_prior_new[group] = 0.0f;
+        return;
+    }
     mean_coi_hyper_prior_new[group] = sampler.get_coi_mean_log_hyper_prior(
         mean_coi[group], params.mean_coi_shape, params.mean_coi_scale);
 }

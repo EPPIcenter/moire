@@ -21,3 +21,11 @@ stop_profiler <- function() {
     .Call(`_moire_stop_profiler`)
 }
 
+spatial_interpolate_rcpp <- function(coordinates, knots, knot_values, ell) {
+    .Call(`_moire_spatial_interpolate_rcpp`, coordinates, knots, knot_values, ell)
+}
+
+spatial_transport_rcpp <- function(knots, w, ell_old, ell_new) {
+    .Call(`_moire_spatial_transport_rcpp`, knots, w, ell_old, ell_new)
+}
+

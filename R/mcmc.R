@@ -190,6 +190,31 @@
 #' @param fixed_psi Logical. Hold \eqn{\psi} at its prior mean instead of
 #'  sampling it, which removes that trade-off at the cost of assuming the
 #'  duplication probability. Only used with `co_transmission = TRUE`.
+#' @param spatial Logical. Give each sample a frequency table from a
+#'  Gaussian process on its coordinates, instead of one shared table.
+#'  Requires `num_populations = 1`. See Spatial allele frequencies.
+#' @param coordinates Numeric matrix with one row per sample and two
+#'  columns, easting and northing in kilometres. Required when
+#'  `spatial = TRUE`.
+#' @param knots Numeric matrix of knot locations in kilometres, or `NULL`
+#'  to place one knot per distinct coordinate (k-means centres when there
+#'  are more than `max_spatial_knots`).
+#' @param resistance_loci Loci that get their own spatial field rather than
+#'  a loading on the shared one: a character vector of locus names, an
+#'  integer vector of positions, or `NULL`. Each must be biallelic. The
+#'  frequency that is mapped is `resistance_allele`.
+#' @param resistance_allele Which allele of a resistance locus the logit
+#'  field describes. 1 or 2; default 2.
+#' @param spatial_length_range Length-two numeric vector, the shortest and
+#'  longest correlation length in kilometres. `NULL` uses 10 km, or a fifth
+#'  of the study diameter when that is smaller, up to the distance between
+#'  the furthest knots.
+#' @param spatial_baseline_sd Standard deviation of the normal prior on the
+#'  free logit baseline of each neutral allele, and on a resistance locus's
+#'  logit intercept.
+#' @param spatial_loading_sd Standard deviation of the normal prior on each
+#'  neutral allele's loading. Zero loadings are a spatially constant table.
+#' @param max_spatial_knots Maximum number of knots when `knots` is `NULL`.
 #' @param sample_ancestral Logical. Sample the shared ancestral table under
 #'  a flat Dirichlet prior (default; returned per chain as
 #'  `ancestral_freqs`) or fix it at the pooled observed allele frequencies.
@@ -260,6 +285,41 @@
 #' rather than timing it keeps the choice, and the draws, reproducible for
 #' a seed. Each chain's `label_schedule` reports the interval in force and
 #' the two velocities.
+#'
+#' @section Spatial allele frequencies:
+#' With `spatial = TRUE` each sample has a coordinate and the allele
+#' frequencies at that coordinate come from a Gaussian process on a set of
+#' knots. Neutral loci share one spatial score, with a logit baseline and a
+#' loading per allele, so a cline is one map rather than a separate smooth
+#' for every allele. A locus in `resistance_loci` has its own process; its
+#' frequency map is the posterior of that process, and
+#' [summarize_resistance_frequency()] also reports how closely it follows
+#' the neutral score. The correlation length is uniform on the log scale
+#' over `spatial_length_range`. The neutral variance is fixed at 1 and the
+#' size of the cline is carried by the loadings, which removes the trade
+#' between the two. The sign of the neutral score is fixed after sampling,
+#' by [summarize_spatial_field()]. This is a different model from
+#' `num_populations > 1`, and the two cannot be fit together.
+#'
+#' The same knots carry a second process for the mean effective complexity
+#' of infection at each coordinate, with its own length and scale. A scale
+#' at its floor is a single shared mean. Effective complexity is the
+#' expected number of independent draws at a locus. Without relatedness
+#' that is the complexity count, and the surface is its Poisson mean. With
+#' relatedness it is `1 + (m - 1) (1 - r)`, and the surface is the prior
+#' median of that quantity. The Poisson mean of `m` stays one number for the
+#' whole sample. Within-host relatedness stays a per-sample parameter with
+#' one shared prior. [summarize_spatial_coi()] reports the surface.
+#'
+#' Each chain then also returns `spatial_knots`, `spatial_field` (the
+#' neutral score at the knots, per recorded step), `spatial_length`,
+#' `spatial_baseline`, `spatial_loading`, `coi_field` (the deviation of
+#' log mean effective complexity at the knots), `coi_length`, `coi_scale`,
+#' `coi_baseline`, and, when resistance loci were named, `resistance_field`,
+#' `resistance_length`, `resistance_scale` and `resistance_baseline`.
+#' `allele_freqs` is the mean of the per-sample tables. With relatedness,
+#' `lam_coi` is the shared Poisson mean of the complexity count. Without
+#' it, `lam_coi` is the average of the per-sample means.
 #'
 #' @section Initialization failure:
 #' If every Initialization retry yields a non-finite genotyping log-likelihood,
@@ -387,6 +447,15 @@ run_mcmc <-
            psi_alpha = 2,
            psi_beta = 4,
            fixed_psi = FALSE,
+           spatial = FALSE,
+           coordinates = NULL,
+           knots = NULL,
+           resistance_loci = NULL,
+           resistance_allele = 2L,
+           spatial_length_range = NULL,
+           spatial_baseline_sd = 2,
+           spatial_loading_sd = 1,
+           max_spatial_knots = 40L,
            count_observation = NULL,
            detection_reads = 20,
            kappa_mu_mean = -0.7,
@@ -581,6 +650,108 @@ run_mcmc <-
     mcmc_args$psi_alpha <- as.numeric(psi_alpha)
     mcmc_args$psi_beta <- as.numeric(psi_beta)
     mcmc_args$fixed_psi <- fixed_psi
+
+    if (!is.logical(spatial) || length(spatial) != 1L || is.na(spatial)) {
+      stop("`spatial` must be TRUE or FALSE")
+    }
+    if (spatial && num_populations > 1L) {
+      stop(
+        "`spatial = TRUE` uses coordinates in place of latent populations, ",
+        "so `num_populations` must be 1"
+      )
+    }
+    if (!is.numeric(spatial_baseline_sd) || length(spatial_baseline_sd) != 1L ||
+      !is.finite(spatial_baseline_sd) || spatial_baseline_sd <= 0) {
+      stop("`spatial_baseline_sd` must be a single positive number")
+    }
+    if (!is.numeric(spatial_loading_sd) || length(spatial_loading_sd) != 1L ||
+      !is.finite(spatial_loading_sd) || spatial_loading_sd <= 0) {
+      stop("`spatial_loading_sd` must be a single positive number")
+    }
+    resistance_allele <- as.integer(resistance_allele)
+    if (length(resistance_allele) != 1L || is.na(resistance_allele) ||
+      !resistance_allele %in% c(1L, 2L)) {
+      stop("`resistance_allele` must be 1 or 2")
+    }
+    if (!spatial) {
+      mcmc_args$spatial_x <- numeric(0)
+      mcmc_args$spatial_y <- numeric(0)
+      mcmc_args$knot_x <- numeric(0)
+      mcmc_args$knot_y <- numeric(0)
+      mcmc_args$resistance_loci <- integer(0)
+      mcmc_args$resistance_allele <- resistance_allele
+      mcmc_args$spatial_ell_min <- 1
+      mcmc_args$spatial_ell_max <- 2
+      mcmc_args$spatial_baseline_sd <- spatial_baseline_sd
+      mcmc_args$spatial_loading_sd <- spatial_loading_sd
+    } else {
+      if (is.null(coordinates)) {
+        stop("`spatial = TRUE` needs `coordinates`, one row per sample")
+      }
+      coordinates <- as.matrix(coordinates)
+      n_samples <- length(mcmc_args$sample_ids)
+      if (ncol(coordinates) != 2L || nrow(coordinates) != n_samples ||
+        any(!is.finite(coordinates))) {
+        stop(
+          "`coordinates` must be a finite numeric matrix with one row per ",
+          "sample and two columns, in kilometres"
+        )
+      }
+      if (is.null(knots)) {
+        knots <- place_spatial_knots(coordinates, max_spatial_knots)
+      }
+      knots <- as.matrix(knots)
+      if (ncol(knots) != 2L || nrow(knots) < 2L || any(!is.finite(knots))) {
+        stop("`knots` must be a finite numeric matrix with at least two rows and two columns")
+      }
+      if (is.null(resistance_loci)) {
+        resistance_idx <- integer(0)
+      } else if (is.character(resistance_loci)) {
+        resistance_idx <- match(resistance_loci, mcmc_args$loci)
+        if (anyNA(resistance_idx)) {
+          stop("`resistance_loci` names a locus that is not in the data")
+        }
+      } else {
+        resistance_idx <- as.integer(resistance_loci)
+        if (anyNA(resistance_idx) || any(resistance_idx < 1L) ||
+          any(resistance_idx > length(mcmc_args$loci))) {
+          stop("`resistance_loci` must be locus names or positions in the data")
+        }
+      }
+      for (j in resistance_idx) {
+        n_alleles <- length(mcmc_args$data[[j]][[1]])
+        if (n_alleles != 2L) {
+          stop("resistance loci must be biallelic")
+        }
+      }
+      distances <- as.numeric(stats::dist(knots))
+      ell_max <- if (is.null(spatial_length_range)) {
+        max(distances)
+      } else {
+        spatial_length_range[2]
+      }
+      ell_min <- if (is.null(spatial_length_range)) {
+        min(10, ell_max / 5)
+      } else {
+        spatial_length_range[1]
+      }
+      if (length(ell_min) != 1L || length(ell_max) != 1L ||
+        !is.finite(ell_min) || !is.finite(ell_max) || ell_min <= 0 ||
+        ell_min >= ell_max) {
+        stop("`spatial_length_range` must be two positive numbers, shortest then longest")
+      }
+      mcmc_args$spatial_x <- as.numeric(coordinates[, 1])
+      mcmc_args$spatial_y <- as.numeric(coordinates[, 2])
+      mcmc_args$knot_x <- as.numeric(knots[, 1])
+      mcmc_args$knot_y <- as.numeric(knots[, 2])
+      mcmc_args$resistance_loci <- as.integer(resistance_idx)
+      mcmc_args$resistance_allele <- resistance_allele
+      mcmc_args$spatial_ell_min <- as.numeric(ell_min)
+      mcmc_args$spatial_ell_max <- as.numeric(ell_max)
+      mcmc_args$spatial_baseline_sd <- as.numeric(spatial_baseline_sd)
+      mcmc_args$spatial_loading_sd <- as.numeric(spatial_loading_sd)
+    }
+    mcmc_args$spatial <- spatial
 
     # Registered here, after every argument check, so that it fires only
     # for a run that started and did not finish -- an initialization

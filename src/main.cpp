@@ -136,6 +136,20 @@ Rcpp::List run_mcmc(Rcpp::List args)
         acceptance_rate_names.push_back("label_attempt");
         acceptance_rate_names.push_back("merge_accept");
         acceptance_rate_names.push_back("merge_attempt");
+        if (params.spatial)
+        {
+            const auto &field = chain.spatial_field_;
+            chain_acceptance_rates.push_back(Rcpp::IntegerVector::create(
+                field.w_accept, field.w_attempt, field.ell_accept,
+                field.ell_attempt));
+            acceptance_rate_names.push_back("spatial_accept");
+            chain_acceptance_rates.push_back(Rcpp::IntegerVector::create(
+                field.coi_w_accept, field.coi_w_attempt, field.coi_ell_accept,
+                field.coi_ell_attempt, field.coi_scale_accept,
+                field.coi_scale_attempt, field.coi_alpha_accept,
+                field.coi_alpha_attempt));
+            acceptance_rate_names.push_back("coi_spatial_accept");
+        }
         chain_acceptance_rates.names() = acceptance_rate_names;
         acceptance_rates.push_back(chain_acceptance_rates);
 
@@ -229,6 +243,36 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.push_back(label_schedule);
     res.push_back(Rcpp::wrap(max_runtime_reached));
     res.push_back(Rcpp::wrap(runtime));
+    if (params.spatial)
+    {
+        const int m = static_cast<int>(params.knot_x.size());
+        Rcpp::NumericMatrix knots(m, 2);
+        for (int i = 0; i < m; ++i)
+        {
+            knots(i, 0) = params.knot_x[i];
+            knots(i, 1) = params.knot_y[i];
+        }
+        Rcpp::IntegerVector resistance(params.resistance_loci.size());
+        for (std::size_t i = 0; i < params.resistance_loci.size(); ++i)
+        {
+            resistance[i] = params.resistance_loci[i] + 1;
+        }
+        res.push_back(knots);
+        res.push_back(Rcpp::wrap(mcmc.spatial_field_store));
+        res.push_back(Rcpp::wrap(mcmc.spatial_length_store));
+        res.push_back(Rcpp::wrap(mcmc.spatial_baseline_store));
+        res.push_back(Rcpp::wrap(mcmc.spatial_loading_store));
+        res.push_back(resistance);
+        res.push_back(params.resistance_allele + 1);
+        res.push_back(Rcpp::wrap(mcmc.resistance_field_store));
+        res.push_back(Rcpp::wrap(mcmc.resistance_length_store));
+        res.push_back(Rcpp::wrap(mcmc.resistance_scale_store));
+        res.push_back(Rcpp::wrap(mcmc.resistance_baseline_store));
+        res.push_back(Rcpp::wrap(mcmc.coi_field_store));
+        res.push_back(Rcpp::wrap(mcmc.coi_length_store));
+        res.push_back(Rcpp::wrap(mcmc.coi_scale_store));
+        res.push_back(Rcpp::wrap(mcmc.coi_baseline_store));
+    }
 
 
     Rcpp::StringVector res_names;
@@ -275,6 +319,24 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res_names.push_back("label_schedule");
     res_names.push_back("max_runtime_reached");
     res_names.push_back("total_runtime");
+    if (params.spatial)
+    {
+        res_names.push_back("spatial_knots");
+        res_names.push_back("spatial_field");
+        res_names.push_back("spatial_length");
+        res_names.push_back("spatial_baseline");
+        res_names.push_back("spatial_loading");
+        res_names.push_back("resistance_loci");
+        res_names.push_back("resistance_allele");
+        res_names.push_back("resistance_field");
+        res_names.push_back("resistance_length");
+        res_names.push_back("resistance_scale");
+        res_names.push_back("resistance_baseline");
+        res_names.push_back("coi_field");
+        res_names.push_back("coi_length");
+        res_names.push_back("coi_scale");
+        res_names.push_back("coi_baseline");
+    }
 
     res.names() = res_names;
     return res;

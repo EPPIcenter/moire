@@ -64,6 +64,34 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// spatial_interpolate_rcpp
+Rcpp::NumericVector spatial_interpolate_rcpp(Rcpp::NumericMatrix coordinates, Rcpp::NumericMatrix knots, Rcpp::NumericVector knot_values, double ell);
+RcppExport SEXP _moire_spatial_interpolate_rcpp(SEXP coordinatesSEXP, SEXP knotsSEXP, SEXP knot_valuesSEXP, SEXP ellSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type coordinates(coordinatesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type knots(knotsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type knot_values(knot_valuesSEXP);
+    Rcpp::traits::input_parameter< double >::type ell(ellSEXP);
+    rcpp_result_gen = Rcpp::wrap(spatial_interpolate_rcpp(coordinates, knots, knot_values, ell));
+    return rcpp_result_gen;
+END_RCPP
+}
+// spatial_transport_rcpp
+Rcpp::List spatial_transport_rcpp(Rcpp::NumericMatrix knots, Rcpp::NumericVector w, double ell_old, double ell_new);
+RcppExport SEXP _moire_spatial_transport_rcpp(SEXP knotsSEXP, SEXP wSEXP, SEXP ell_oldSEXP, SEXP ell_newSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type knots(knotsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type w(wSEXP);
+    Rcpp::traits::input_parameter< double >::type ell_old(ell_oldSEXP);
+    Rcpp::traits::input_parameter< double >::type ell_new(ell_newSEXP);
+    rcpp_result_gen = Rcpp::wrap(spatial_transport_rcpp(knots, w, ell_old, ell_new));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
@@ -71,6 +99,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},
     {"_moire_start_profiler", (DL_FUNC) &_moire_start_profiler, 1},
     {"_moire_stop_profiler", (DL_FUNC) &_moire_stop_profiler, 0},
+    {"_moire_spatial_interpolate_rcpp", (DL_FUNC) &_moire_spatial_interpolate_rcpp, 4},
+    {"_moire_spatial_transport_rcpp", (DL_FUNC) &_moire_spatial_transport_rcpp, 4},
     {NULL, NULL, 0}
 };
 
