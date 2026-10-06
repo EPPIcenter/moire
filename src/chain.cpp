@@ -16,17 +16,18 @@
 #include <map>
 #include <numeric>
 
-constexpr float min_sampled = std::numeric_limits<float>::min();
-// Upper bound for a sampled fraction, as min_sampled is the lower.
-constexpr float max_fraction = 1.0f - std::numeric_limits<float>::epsilon();
 // Floor on the drift F_k. Below this the tables are pinned to the ancestor
 // (their s.d. is below 5e-4) and theta = (1 - F) / F is about 1e6. Letting F
 // reach min_sampled gives theta ~ 1e38, at which libc++'s gamma sampler
 // overflows internally and never returns.
 constexpr float min_drift = 1e-6f;
 constexpr float max_drift = .99f;
-// COI means live on (min_mean_coi, max_coi).
-constexpr float min_mean_coi = 1e-5f;
+
+namespace
+{
+const MeanCoiParameter mean_coi_parameter{};
+const CoTransmissionFractionParameter co_transmission_fraction_parameter{};
+}  // namespace
 
 void Chain::initialize_latent_genotypes()
 {
@@ -1920,28 +1921,19 @@ double Chain::label_mh_log_ratio(int i, int k_new)
 double Chain::label_log_prior(int i, int k)
 {
     double res = 0.0;
-    if (params.population_coi)
+    for (const auto *param : population_parameters_)
     {
-        res += sampler.get_coi_log_prior(m[i], mean_coi[k]);
-    }
-    if (params.co_transmission)
-    {
-        res += log_b_prior(m[i], b[i], omega[k]);
+        res += param->member_log_prior(*this, i, param->value(*this, k));
     }
     return res;
 }
 
 void Chain::commit_label_prior(int i)
 {
-    if (params.population_coi)
+    for (const auto *param : population_parameters_)
     {
-        calculate_coi_likelihood(i);
-        save_coi_likelihood(i);
-    }
-    if (params.co_transmission)
-    {
-        calculate_relatedness_likelihood(i);
-        save_relatedness_likelihood(i);
+        param->rescore_member(*this, i);
+        param->save_member(*this, i);
     }
 }
 
@@ -2455,43 +2447,23 @@ void Chain::propose_split(int i, int j)
     std::vector<float> pi_new =
         sampler.sample_dirichlet(pi_proposal_shape(counts_new), 1e-12f);
 
-    // With population_coi, k2's COI mean from a Gamma centred on its
-    // proposed members' COIs; the reverse merge redraws it from the prior.
-    float mean_coi_k2_new = mean_coi[k2];
-    float log_q_mean_coi = 0.0f;
-    if (params.population_coi)
-    {
-        const float shape = split_mean_coi_shape(set_k2);
-        const float scale = split_mean_coi_scale(set_k2);
-        mean_coi_k2_new = sampler.sample_gamma_truncated(
-            shape, scale, min_mean_coi, params.max_coi);
-        log_q_mean_coi =
-            sampler.dgamma_truncated(mean_coi_k2_new, shape, scale,
-                                     min_mean_coi, params.max_coi) -
-            log_mean_coi_prior_density(mean_coi[k2]);
-    }
-
-    // Under co-transmission, k2's co-transmission fraction from its Beta
-    // conditional given its proposed members' (J, B); the reverse merge
-    // redraws it from the prior.
-    float omega_k2_new = 0.0f;
-    float log_q_omega = 0.0f;
-    if (params.co_transmission)
-    {
-        const auto shape = omega_shape(set_k2);
-        omega_k2_new = sampler.sample_beta(shape.first, shape.second,
-                                           min_sampled, max_fraction);
-        log_q_omega = log_omega_density(omega_k2_new, shape) -
-                      log_omega_density(omega[k2], omega_shape({}));
-    }
-
-    const float log_q_forward =
+    float log_q_forward =
         -std::log(static_cast<float>(empties.size())) + log_q_alloc +
         log_drift_density(drift_k2_new, drift_a, drift_b) +
         log_tables_density(p_k_new, shape_k) +
         log_tables_density(p_k2_new, shape_k2) +
-        log_pi_proposal_density(pi_new, counts_new) + log_q_mean_coi +
-        log_q_omega;
+        log_pi_proposal_density(pi_new, counts_new);
+
+    // Each population parameter for k2 from its conditional given k2's
+    // proposed members; the reverse merge redraws it from the prior.
+    std::vector<float> params_k2_new(population_parameters_.size());
+    for (std::size_t q = 0; q < population_parameters_.size(); ++q)
+    {
+        const auto *param = population_parameters_[q];
+        params_k2_new[q] = param->draw(*this, set_k2);
+        log_q_forward += param->log_density(*this, params_k2_new[q], set_k2) -
+                         param->log_density(*this, param->value(*this, k2), {});
+    }
 
     // Reverse: merge k2 back into k. It proposes k's table from the merged
     // members and the emptied k2's drift and tables from the prior, whose
@@ -2508,9 +2480,8 @@ void Chain::propose_split(int i, int j)
                                 log_pi_proposal_density(pi, counts_old);
 
     if (accept_split_merge(k, k2, members, new_labels, std::move(p_k_new),
-                           std::move(p_k2_new), drift_k2_new, mean_coi_k2_new,
-                           omega_k2_new, std::move(pi_new),
-                           log_q_reverse - log_q_forward))
+                           std::move(p_k2_new), drift_k2_new, params_k2_new,
+                           std::move(pi_new), log_q_reverse - log_q_forward))
     {
         ++split_accept;
     }
@@ -2556,43 +2527,23 @@ void Chain::propose_merge(int i, int j)
     std::vector<float> pi_new =
         sampler.sample_dirichlet(pi_proposal_shape(counts_new), 1e-12f);
 
-    // With population_coi, the emptied k2's COI mean from the prior; the
-    // reverse split would draw it from a Gamma centred on k2's current
-    // members' COIs.
-    float mean_coi_k2_new = mean_coi[k2];
-    float log_q_mean_coi = 0.0f;
-    if (params.population_coi)
-    {
-        mean_coi_k2_new = sampler.sample_gamma_truncated(
-            params.mean_coi_shape, params.mean_coi_scale, min_mean_coi,
-            params.max_coi);
-        log_q_mean_coi =
-            log_mean_coi_prior_density(mean_coi_k2_new) -
-            sampler.dgamma_truncated(mean_coi[k2], split_mean_coi_shape(set_k2),
-                                     split_mean_coi_scale(set_k2), min_mean_coi,
-                                     params.max_coi);
-    }
-
-    // Under co-transmission, the emptied k2's co-transmission fraction from
-    // the prior; the reverse split would draw it from its Beta conditional
-    // given k2's current members.
-    float omega_k2_new = 0.0f;
-    float log_q_omega = 0.0f;
-    if (params.co_transmission)
-    {
-        const auto prior_shape = omega_shape({});
-        omega_k2_new = sampler.sample_beta(prior_shape.first, prior_shape.second,
-                                           min_sampled, max_fraction);
-        log_q_omega = log_omega_density(omega_k2_new, prior_shape) -
-                      log_omega_density(omega[k2], omega_shape(set_k2));
-    }
-
-    const float log_q_forward =
+    float log_q_forward =
         log_tables_density(p_k_new, shape_merged) +
         log_drift_density(drift_k2_new, drift_a, drift_b) +
         log_tables_density(p_k2_new, prior_shape_k2) +
-        log_pi_proposal_density(pi_new, counts_new) + log_q_mean_coi +
-        log_q_omega;
+        log_pi_proposal_density(pi_new, counts_new);
+
+    // Each population parameter for the emptied k2 from the prior; the
+    // reverse split would draw it from its conditional given k2's current
+    // members.
+    std::vector<float> params_k2_new(population_parameters_.size());
+    for (std::size_t q = 0; q < population_parameters_.size(); ++q)
+    {
+        const auto *param = population_parameters_[q];
+        params_k2_new[q] = param->draw(*this, {});
+        log_q_forward += param->log_density(*this, params_k2_new[q], {}) -
+                         param->log_density(*this, param->value(*this, k2), set_k2);
+    }
 
     // Reverse: split the merged population with anchors i (stays) and j
     // (moves to k2), k2 chosen among the empties of the merged state, the
@@ -2641,9 +2592,8 @@ void Chain::propose_merge(int i, int j)
 
     std::vector<int> new_labels(merged.size(), k);
     if (accept_split_merge(k, k2, merged, new_labels, std::move(p_k_new),
-                           std::move(p_k2_new), drift_k2_new, mean_coi_k2_new,
-                           omega_k2_new, std::move(pi_new),
-                           log_q_reverse - log_q_forward))
+                           std::move(p_k2_new), drift_k2_new, params_k2_new,
+                           std::move(pi_new), log_q_reverse - log_q_forward))
     {
         ++merge_accept;
     }
@@ -2652,9 +2602,9 @@ void Chain::propose_merge(int i, int j)
 bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
                                std::vector<int> const &new_labels,
                                Tables p_k_new, Tables p_k2_new,
-                               float drift_k2_new, float mean_coi_k2_new,
-                               float omega_k2_new, std::vector<float> pi_new,
-                               float log_q_ratio)
+                               float drift_k2_new,
+                               std::vector<float> const &params_k2_new,
+                               std::vector<float> pi_new, float log_q_ratio)
 {
     const std::size_t num_loci = genotyping_data.num_loci;
 
@@ -2667,8 +2617,11 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     Tables p_k_old = std::move(p[k]);
     Tables p_k2_old = std::move(p[k2]);
     const float drift_k2_old = drift[k2];
-    const float mean_coi_k2_old = mean_coi[k2];
-    const float omega_k2_old = params.co_transmission ? omega[k2] : 0.0f;
+    std::vector<float> params_k2_old(population_parameters_.size());
+    for (std::size_t q = 0; q < population_parameters_.size(); ++q)
+    {
+        params_k2_old[q] = population_parameters_[q]->value(*this, k2);
+    }
     std::vector<float> pi_old = std::move(pi);
 
     // Apply.
@@ -2679,10 +2632,9 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     p[k] = std::move(p_k_new);
     p[k2] = std::move(p_k2_new);
     drift[k2] = drift_k2_new;
-    mean_coi[k2] = mean_coi_k2_new;
-    if (params.co_transmission)
+    for (std::size_t q = 0; q < population_parameters_.size(); ++q)
     {
-        omega[k2] = omega_k2_new;
+        population_parameters_[q]->set(*this, k2, params_k2_new[q]);
     }
     pi = std::move(pi_new);
     index_samples_by_population();
@@ -2693,22 +2645,14 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         {
             calculate_genotype_likelihood(s, l);
         }
-        if (params.population_coi)
+        for (const auto *param : population_parameters_)
         {
-            calculate_coi_likelihood(s);
-        }
-        if (params.co_transmission)
-        {
-            calculate_relatedness_likelihood(s);
+            param->rescore_member(*this, s);
         }
     }
-    if (params.population_coi)
+    for (const auto *param : population_parameters_)
     {
-        calculate_mean_coi_likelihood(k2);
-    }
-    if (params.co_transmission)
-    {
-        calculate_co_transmission_hyper_prior();
+        param->rescore_hyper(*this, k2);
     }
     for (std::size_t l = 0; l < num_loci; ++l)
     {
@@ -2732,7 +2676,10 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         p[k] = std::move(p_k_old);
         p[k2] = std::move(p_k2_old);
         drift[k2] = drift_k2_old;
-        mean_coi[k2] = mean_coi_k2_old;
+        for (std::size_t q = 0; q < population_parameters_.size(); ++q)
+        {
+            population_parameters_[q]->set(*this, k2, params_k2_old[q]);
+        }
         pi = std::move(pi_old);
         index_samples_by_population();
         for (const int s : affected)
@@ -2741,23 +2688,14 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
             {
                 restore_genotype_likelihood(s, l);
             }
-            if (params.population_coi)
+            for (const auto *param : population_parameters_)
             {
-                restore_coi_likelihood(s);
-            }
-            if (params.co_transmission)
-            {
-                restore_relatedness_likelihood(s);
+                param->restore_member(*this, s);
             }
         }
-        if (params.population_coi)
+        for (const auto *param : population_parameters_)
         {
-            restore_mean_coi_likelihood(k2);
-        }
-        if (params.co_transmission)
-        {
-            omega[k2] = omega_k2_old;
-            calculate_co_transmission_hyper_prior();
+            param->restore_hyper(*this, k2);
         }
         for (std::size_t l = 0; l < num_loci; ++l)
         {
@@ -2777,13 +2715,9 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         {
             save_genotype_likelihood(s, l);
         }
-        if (params.population_coi)
+        for (const auto *param : population_parameters_)
         {
-            save_coi_likelihood(s);
-        }
-        if (params.co_transmission)
-        {
-            save_relatedness_likelihood(s);
+            param->save_member(*this, s);
         }
     }
     for (std::size_t l = 0; l < num_loci; ++l)
@@ -2792,9 +2726,9 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         save_p_prior(k2, l);
     }
     drift_prior_old[k2] = drift_prior_new[k2];
-    if (params.population_coi)
+    for (const auto *param : population_parameters_)
     {
-        save_mean_coi_likelihood(k2);
+        param->save_hyper(*this, k2);
     }
     population_prior_old = population_prior_new;
     return true;
@@ -4433,6 +4367,14 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
             observed_count_[i * genotyping_data.num_loci + l] =
                 std::accumulate(observed.begin(), observed.end(), 0);
         }
+    }
+    if (params.population_coi)
+    {
+        population_parameters_.push_back(&mean_coi_parameter);
+    }
+    if (params.co_transmission)
+    {
+        population_parameters_.push_back(&co_transmission_fraction_parameter);
     }
     mean_coi_accept.assign(num_coi_groups(), 0);
     mean_coi_var.assign(num_coi_groups(), 1.0f);

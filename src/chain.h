@@ -9,6 +9,7 @@
 #include "lineage_law.h"
 #include "observation_model.h"
 #include "parameters.h"
+#include "population_parameter.h"
 #include "mcmc_utils.h"
 #include "prob_any_missing.h"
 #include "sampler.h"
@@ -22,11 +23,22 @@
 #include <string>
 #include <utility>
 
+// Bounds on sampled values, shared by the moves and the population
+// parameters.
+inline constexpr float min_sampled = std::numeric_limits<float>::min();
+// Upper bound for a sampled fraction, as min_sampled is the lower.
+inline constexpr float max_fraction =
+    1.0f - std::numeric_limits<float>::epsilon();
+// COI means live on (min_mean_coi, max_coi).
+inline constexpr float min_mean_coi = 1e-5f;
+
 class Chain
 {
     // Test hook (src/chain_probe.cpp): rescores the joint from scratch to
     // check the moves' ratios and running totals against it.
     friend class ChainProbe;
+    friend class MeanCoiParameter;
+    friend class CoTransmissionFractionParameter;
 
    private:
     GenotypingData genotyping_data;
@@ -296,8 +308,9 @@ class Chain
     /// acceptance.
     bool accept_split_merge(int k, int k2, std::vector<int> const &affected,
                             std::vector<int> const &new_labels,
-                            Tables p_k_new, Tables p_k2_new, float drift_k2_new, float mean_coi_k2_new,
-                            float omega_k2_new, std::vector<float> pi_new, float log_q_ratio);
+                            Tables p_k_new, Tables p_k2_new, float drift_k2_new,
+                            std::vector<float> const &params_k2_new,
+                            std::vector<float> pi_new, float log_q_ratio);
     /// Beta shape of a population's co-transmission fraction given its
     /// members' (J, B); the prior's with no members.
     std::pair<float, float> omega_shape(std::vector<int> const &members) const;
@@ -720,10 +733,11 @@ class Chain
     /// transmission terms under k_new in z_tx_scratch_[0] and the
     /// observation terms in z_obs_scratch_.
     double label_mh_log_ratio(int i, int k_new);
+    /// The population parameters in force: the mean COI under
+    /// population_coi, the co-transmission fraction under co_transmission.
+    std::vector<PopulationParameter const *> population_parameters_{};
     /// The prior terms of sample i that depend on its label, were it k:
-    /// its COI under the population's mean COI (population_coi) and its
-    /// co-transmitting inoculations under the population's co-transmission
-    /// fraction (co_transmission).
+    /// each population parameter's member term under k's value.
     double label_log_prior(int i, int k);
     /// Rewrites and saves those terms' slots once sample i's label has
     /// changed.
