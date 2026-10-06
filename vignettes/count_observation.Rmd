@@ -255,14 +255,14 @@ c(count = fit_count$runtime, binary = fit_binary$runtime)
 ```
 
 We now collect one row per host and method. Posterior means come from
-`summarize_effective_coi()` and `summarize_coi()`, and the count fit adds a
-posterior mean evenness from `within_host_evenness`:
+`summarize_effective_coi()` and `summarize_coi()`, and the count fit's
+sample table adds a posterior mean evenness:
 
 ```{r host_rows}
 host_rows <- function(fit, method) {
   ecoi <- summarize_effective_coi(fit)
   coi <- summarize_coi(fit)
-  kappa_draws <- fit$chains[[1]]$within_host_evenness
+  evenness <- summarize_fit(fit)$samples$post_evenness_mean
   data.frame(
     sample_id = sim$sample_ids,
     pop = factor(pop_labs[sim$truth], levels = pop_labs),
@@ -270,11 +270,7 @@ host_rows <- function(fit, method) {
     true_ecoi = sim$true_ecoi,
     ecoi_mean = ecoi$post_effective_coi_mean,
     coi_mean = coi$post_coi_mean,
-    kappa_mean = if (is.null(kappa_draws)) {
-      NA_real_
-    } else {
-      sapply(kappa_draws, mean)
-    },
+    kappa_mean = if (is.null(evenness)) NA_real_ else evenness,
     stringsAsFactors = FALSE
   )
 }

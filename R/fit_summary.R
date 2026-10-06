@@ -126,7 +126,7 @@ print.moire_fit <- function(x, ...) {
   n_samples <- length(x$args$data$sample_ids)
   n_loci <- length(x$args$data$loci)
   n_chains <- length(x$chains)
-  n_draws <- length(recorded_posterior(x$chains[[1]], x$args$thin))
+  n_draws <- length(recorded_posterior(x$chains[[1]], fit_model(x)$thin))
   plural <- function(n, word, many = paste0(word, "s")) {
     paste0(n, " ", if (n == 1) word else many)
   }
@@ -284,9 +284,10 @@ mixing_reasons <- function(chains, ess_min, rhat_max) {
 
 sample_flags <- function(mcmc_results, ess_min, rhat_max) {
   ids <- mcmc_results$args$data$sample_ids
+  model <- fit_model(mcmc_results)
   rows <- empty_flags()
   for (s in seq_along(ids)) {
-    chains <- lapply(mcmc_results$chains, function(chain) sample_effective_coi(chain, s))
+    chains <- lapply(mcmc_results$chains, function(chain) sample_effective_coi(chain, s, model))
     for (reason in mixing_reasons(chains, ess_min, rhat_max)) {
       rows <- rbind(rows, flag_row(ids[[s]], "effective_coi", NA_integer_, reason))
     }
@@ -314,7 +315,8 @@ omega_matrix <- function(chain) {
 fit_series <- function(mcmc_results) {
   chains <- mcmc_results$chains
   args <- mcmc_results$args
-  k_pop <- population_count(mcmc_results)
+  model <- fit_model(mcmc_results)
+  k_pop <- model$num_populations
   out <- list()
   add <- function(parameter, population, occupied, series, prior = NULL) {
     out[[length(out) + 1L]] <- list(
@@ -327,7 +329,7 @@ fit_series <- function(mcmc_results) {
     out
   }
 
-  if (is.list(chains[[1]]$mean_coi)) {
+  if (model$population_coi) {
     for (k in seq_len(k_pop)) {
       out <- add("mean_coi", k, occupancy_fraction(chains, k),
           lapply(chains, function(chain) chain$mean_coi[[k]]))
@@ -337,19 +339,19 @@ fit_series <- function(mcmc_results) {
         lapply(chains, function(chain) chain$mean_coi))
   }
 
-  if (k_pop > 1L && length(chains[[1]]$population_drift)) {
+  if (k_pop > 1L) {
     for (k in seq_len(k_pop)) {
       out <- add("drift", k, occupancy_fraction(chains, k),
           lapply(chains, function(chain) chain$population_drift[[k]]))
     }
   }
-  if (length(chains[[1]]$population_drift_mean)) {
+  if (model$learned_drift_prior) {
     out <- add("drift_prior_mean", NA_integer_, NA_real_,
         lapply(chains, `[[`, "population_drift_mean"))
     out <- add("drift_prior_concentration", NA_integer_, NA_real_,
         lapply(chains, `[[`, "population_drift_concentration"))
   }
-  if (k_pop > 1L && length(chains[[1]]$population_weights)) {
+  if (k_pop > 1L) {
     for (k in seq_len(k_pop)) {
       out <- add("weight", k, occupancy_fraction(chains, k),
           lapply(chains, function(chain) {
@@ -357,7 +359,7 @@ fit_series <- function(mcmc_results) {
           }))
     }
   }
-  if (!is.null(chains[[1]]$co_transmission_fraction)) {
+  if (model$within_host == "co_transmission") {
     n_omega <- ncol(omega_matrix(chains[[1]]))
     for (k in seq_len(n_omega)) {
       occupied <- if (k_pop > 1L) occupancy_fraction(chains, k) else 1
@@ -478,8 +480,8 @@ sample_table <- function(mcmc_results, lower_quantile, upper_quantile, merge_cha
   samples <- summarize_effective_coi(
     mcmc_results, lower_quantile, upper_quantile, merge_chains
   )
-  co_transmission <- !is.null(mcmc_results$chains[[1]]$co_transmitting)
-  if (co_transmission) {
+  model <- fit_model(mcmc_results)
+  if (model$within_host == "co_transmission") {
     samples <- cbind(
       samples,
       drop_join_keys(draw_summary(
@@ -492,7 +494,7 @@ sample_table <- function(mcmc_results, lower_quantile, upper_quantile, merge_cha
       )),
       drop_join_keys(draw_summary(
         mcmc_results, "strain_count", lower_quantile, upper_quantile, merge_chains,
-        function(chain, s) chain$coi[[s]] + chain$co_transmitting[[s]]
+        function(chain, s) strain_count(chain, s, model)
       ))
     )
   } else {
@@ -500,13 +502,13 @@ sample_table <- function(mcmc_results, lower_quantile, upper_quantile, merge_cha
     coi$naive_coi <- NULL
     coi$offset_naive_coi <- NULL
     samples <- cbind(samples, drop_join_keys(coi))
-    if (isTRUE(mcmc_results$args$allow_relatedness)) {
+    if (model$within_host == "related_strains") {
       samples <- cbind(samples, drop_join_keys(summarize_relatedness(
         mcmc_results, lower_quantile, upper_quantile, merge_chains
       )))
     }
   }
-  if (!is.null(mcmc_results$chains[[1]]$within_host_evenness)) {
+  if (model$observation == "counts") {
     recovered <- summarize_recovered_mass(
       mcmc_results, lower_quantile, upper_quantile, merge_chains
     )

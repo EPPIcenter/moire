@@ -15,9 +15,21 @@ chain_of <- function(n, coi, relatedness = NULL, mean = 1.5, ...) {
   )
 }
 
-fit_of <- function(chains, num_populations = 1, allow_relatedness = TRUE, ...) {
+# A fit built by hand, through the same constructor as run_mcmc(), with its
+# model declared rather than inferred from the fields the chains carry.
+fit_of <- function(chains, num_populations = 1, allow_relatedness = TRUE,
+                   within_host = if (allow_relatedness) "related_strains" else "independent_strains",
+                   ...) {
   n <- length(chains[[1]]$coi)
-  list(
+  model <- list(
+    within_host = within_host, observation = "binary",
+    num_populations = as.integer(num_populations), population_coi = FALSE,
+    learned_drift_prior = FALSE, sampled_ancestor = FALSE, spatial = FALSE,
+    thin = 1L, label_gibbs_interval = NA_integer_
+  )
+  moire:::new_moire_fit(
+    chains = chains,
+    model = model,
     args = list(
       data = list(
         sample_ids = paste0("S", seq_len(n)),
@@ -34,8 +46,7 @@ fit_of <- function(chains, num_populations = 1, allow_relatedness = TRUE, ...) {
       psi_alpha = 2,
       psi_beta = 4,
       ...
-    ),
-    chains = chains
+    )
   )
 }
 
@@ -76,7 +87,7 @@ test_that("the sample table names inoculations under co-transmission", {
     co_transmitting = list(steps(n, 1)),
     co_transmission_fraction = list(steps(n, 0.4)),
     co_transmission_duplication = psi
-  )))
+  )), within_host = "co_transmission")
   tab <- summarize_fit(fit)
   expect_equal(tab$samples$post_effective_coi_mean, 1.5)
   expect_equal(tab$samples$post_inoculations_mean, 1)
@@ -110,7 +121,7 @@ test_that("a wide co-transmission fraction is flagged and a shifted duplication 
     co_transmission_fraction = list(seq(0.01, 0.99, length.out = n)),
     co_transmission_duplication = steps(n, 0.03),
     co_transmitting = list(steps(n, 0))
-  )))
+  )), within_host = "co_transmission")
   flags <- quiet_check(fit)
   frac <- flags$parameter == "co_transmission_fraction"
   expect_true(any(frac & grepl("covers the central", flags$reason)))
@@ -174,7 +185,9 @@ test_that("relabelling moves the co-transmission fraction with the labels", {
       list(lapply(1:2, function(t) c(k, t)))
     })
   )
-  aligned <- moire:::relabel_chain(chain, pivot = c(1L, 1L), num_populations = 2)
+  model <- list(within_host = "co_transmission", population_coi = FALSE)
+  aligned <- moire:::relabel_chain(chain, pivot = c(1L, 1L), num_populations = 2,
+                                   model = model)
   expect_equal(aligned$co_transmission_fraction[[1]][1], 0.9)
   expect_equal(aligned$co_transmission_fraction[[2]][1], 0.1)
 })
@@ -182,7 +195,6 @@ test_that("relabelling moves the co-transmission fraction with the labels", {
 test_that("printing a fit runs the check", {
   n <- 20
   fit <- fit_of(list(chain_of(n, list(steps(n, 1)))))
-  class(fit) <- "moire_fit"
   out <- capture.output(print(fit))
   expect_true(any(grepl("effective sample size", out)))
   expect_true(any(grepl("1 sample, 2 loci, 1 chain, 20 retained draws", out)))

@@ -177,7 +177,7 @@ field_sign <- function(field, knots) {
 #'   and the mean allele-frequency table at those coordinates for each locus.
 #' @export
 summarize_spatial_field <- function(mcmc_results, grid = NULL) {
-  if (!isTRUE(mcmc_results$args$spatial)) {
+  if (!fit_model(mcmc_results)$spatial) {
     stop("`summarize_spatial_field()` needs a fit with `spatial = TRUE`")
   }
   knots <- mcmc_results$chains[[1]]$spatial_knots
@@ -242,7 +242,7 @@ summarize_spatial_field <- function(mcmc_results, grid = NULL) {
 #'   neutral field at the knots.
 #' @export
 summarize_resistance_frequency <- function(mcmc_results, grid = NULL) {
-  if (!isTRUE(mcmc_results$args$spatial)) {
+  if (!fit_model(mcmc_results)$spatial) {
     stop("`summarize_resistance_frequency()` needs a fit with `spatial = TRUE`")
   }
   if (length(mcmc_results$chains[[1]]$resistance_loci) == 0L) {
@@ -322,7 +322,7 @@ summarize_resistance_frequency <- function(mcmc_results, grid = NULL) {
 #'   scale, and of its correlation with the oriented neutral score at the knots.
 #' @export
 summarize_spatial_coi <- function(mcmc_results, grid = NULL) {
-  if (!isTRUE(mcmc_results$args$spatial)) {
+  if (!fit_model(mcmc_results)$spatial) {
     stop("`summarize_spatial_coi()` needs a fit with `spatial = TRUE`")
   }
   knots <- mcmc_results$chains[[1]]$spatial_knots

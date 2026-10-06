@@ -717,8 +717,9 @@ summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_qua
     )
   }
   sample_ids <- mcmc_results$args$data$sample_ids
+  model <- fit_model(mcmc_results)
   per_chain <- lapply(mcmc_results$chains, function(chain) {
-    lapply(seq_along(chain$relatedness), function(s) multi_strain_relatedness(chain, s))
+    lapply(seq_along(chain$relatedness), function(s) multi_strain_relatedness(chain, s, model))
   })
 
   if (merge_chains) {
@@ -733,15 +734,10 @@ summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_qua
 }
 
 # A sample's relatedness draws, NA where it had one strain and relatedness is
-# undefined. Under co-transmission `coi` holds inoculations, so the strain
-# count adds the co-transmitting ones.
-multi_strain_relatedness <- function(chain, sample) {
-  strains <- chain$coi[[sample]]
-  if (!is.null(chain$co_transmitting)) {
-    strains <- strains + chain$co_transmitting[[sample]]
-  }
+# undefined.
+multi_strain_relatedness <- function(chain, sample, model) {
   rel <- chain$relatedness[[sample]]
-  rel[strains <= 1] <- NA
+  rel[strain_count(chain, sample, model) <= 1] <- NA
   rel
 }
 
@@ -750,9 +746,9 @@ multi_strain_relatedness <- function(chain, sample) {
 # relatedness is the implied value for the strain count J + B, so the
 # relatedness formula would use the wrong count. The lineage-count mean is
 # J + B * psi.
-sample_effective_coi <- function(chain, sample) {
+sample_effective_coi <- function(chain, sample, model) {
   m <- chain$coi[[sample]]
-  if (is.null(chain$co_transmitting)) {
+  if (model$within_host != "co_transmission") {
     return(1 + (m - 1) * (1 - chain$relatedness[[sample]]))
   }
   m + chain$co_transmitting[[sample]] * chain$co_transmission_duplication
@@ -786,9 +782,10 @@ sample_effective_coi <- function(chain, sample) {
 #' head(effective_coi_summary)
 summarize_effective_coi <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
   sample_ids <- mcmc_results$args$data$sample_ids
+  model <- fit_model(mcmc_results)
   per_chain(mcmc_results, function(chains) {
     draws <- lapply(seq_along(sample_ids), function(s) {
-      unlist(lapply(chains, function(chain) sample_effective_coi(chain, s)),
+      unlist(lapply(chains, function(chain) sample_effective_coi(chain, s, model)),
              use.names = FALSE)
     })
     cbind(
@@ -836,7 +833,8 @@ summarize_effective_coi <- function(mcmc_results, lower_quantile = .025, upper_q
 summarize_recovered_mass <- function(mcmc_results, lower_quantile = .025,
                                      upper_quantile = .975,
                                      merge_chains = TRUE) {
-  if (is.null(mcmc_results$chains[[1]]$within_host_evenness)) {
+  model <- fit_model(mcmc_results)
+  if (model$observation != "counts") {
     stop("these results were not fit with the count observation model")
   }
   data <- mcmc_results$args$data
@@ -862,10 +860,8 @@ summarize_recovered_mass <- function(mcmc_results, lower_quantile = .025,
     for (s in seq_along(sample_ids)) {
       kappa <- unlist(lapply(chains, function(ch) ch$within_host_evenness[[s]]),
                       use.names = FALSE)
-      n_strains <- unlist(lapply(chains, function(ch) {
-        m <- ch$coi[[s]]
-        if (is.null(ch$co_transmitting)) m else m + ch$co_transmitting[[s]]
-      }), use.names = FALSE)
+      n_strains <- unlist(lapply(chains, strain_count, sample = s, model = model),
+                          use.names = FALSE)
       rec <- recovered_mass_draws(tau[, s], kappa, n_strains)
       draws_mass[[s]] <- rec$mass
       draws_rich[[s]] <- rec$richness

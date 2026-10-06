@@ -359,8 +359,17 @@ list over loci of sampled frequency vectors), \code{eps_pos}, \code{eps_neg},
 \code{relatedness}, and the population fields described above, along with
 log-likelihood traces, acceptance rates, and parallel tempering
 diagnostics. Pass the whole result to \code{\link[=summarize_fit]{summarize_fit()}} and
-\code{\link[=check_fit]{check_fit()}}; the other \verb{summarize_*()} functions give single quantities.}
-\item{args}{The arguments the sampler was called with, including \code{data}.}
+\code{\link[=check_fit]{check_fit()}}; the other \verb{summarize_*()} functions give single quantities.
+The chains' layout is internal and may change between versions, so read
+results through those functions rather than from these fields.}
+\item{args}{The arguments as passed, including \code{data}, with \code{seed} and
+\code{is_missing} resolved.}
+\item{model}{The model the run used, with every option resolved: the
+within-host model (\code{"independent_strains"}, \code{"related_strains"} or
+\code{"co_transmission"}), the observation model (\code{"binary"} or
+\code{"counts"}), \code{num_populations}, \code{population_coi}, whether the drift
+prior was learned and the ancestral table sampled, \code{spatial}, \code{thin},
+and the Gibbs label pass cadence chosen.}
 \item{seed}{Integer seed used for the run.}
 \item{chain_seeds}{Integer seed used for each chain.}
 \item{runtime}{Wall-clock time of the run as a \code{difftime}.}

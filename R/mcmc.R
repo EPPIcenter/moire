@@ -369,8 +369,17 @@
 #'     `relatedness`, and the population fields described above, along with
 #'     log-likelihood traces, acceptance rates, and parallel tempering
 #'     diagnostics. Pass the whole result to [summarize_fit()] and
-#'  [check_fit()]; the other `summarize_*()` functions give single quantities.}
-#'   \item{args}{The arguments the sampler was called with, including `data`.}
+#'  [check_fit()]; the other `summarize_*()` functions give single quantities.
+#'  The chains' layout is internal and may change between versions, so read
+#'  results through those functions rather than from these fields.}
+#'   \item{args}{The arguments as passed, including `data`, with `seed` and
+#'     `is_missing` resolved.}
+#'   \item{model}{The model the run used, with every option resolved: the
+#'     within-host model (`"independent_strains"`, `"related_strains"` or
+#'     `"co_transmission"`), the observation model (`"binary"` or
+#'     `"counts"`), `num_populations`, `population_coi`, whether the drift
+#'     prior was learned and the ancestral table sampled, `spatial`, `thin`,
+#'     and the Gibbs label pass cadence chosen.}
 #'   \item{seed}{Integer seed used for the run.}
 #'   \item{chain_seeds}{Integer seed used for each chain.}
 #'   \item{runtime}{Wall-clock time of the run as a `difftime`.}
@@ -760,7 +769,6 @@ run_mcmc <-
       }
     }, add = TRUE)
 
-    res <- list()
     chains <- list()
     handle_chain_result <- function(chain) {
       if (isTRUE(chain$initialization_failed)) {
@@ -770,10 +778,10 @@ run_mcmc <-
           loci = mcmc_args$loci
         )
       }
-      # Mean of the zero-truncated Poisson; per population when lam_coi is a
-      # list (population_coi = TRUE).
+      # Mean of the zero-truncated Poisson; per population with
+      # population_coi.
       ztp_mean <- function(lam) lam / (1 - exp(-lam))
-      chain$mean_coi <- if (is.list(chain$lam_coi)) {
+      chain$mean_coi <- if (mcmc_args$population_coi) {
         lapply(chain$lam_coi, ztp_mean)
       } else {
         ztp_mean(chain$lam_coi)
@@ -799,14 +807,12 @@ run_mcmc <-
       chains[[1]] <- handle_chain_result(run_mcmc_rcpp(mcmc_args))
     }
 
-    end_time <- Sys.time()
-
-    res$runtime <- end_time - start_time
-    res$chains <- chains
-    res$args <- args
-    res$seed <- seed
-    res$chain_seeds <- chain_seeds
-    class(res) <- "moire_fit"
+    res <- new_moire_fit(
+      chains, args,
+      model = resolved_fit_model(mcmc_args, chains),
+      seed = seed, chain_seeds = chain_seeds,
+      runtime = Sys.time() - start_time
+    )
 
     run_completed <- TRUE
     res

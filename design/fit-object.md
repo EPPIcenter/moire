@@ -1,10 +1,12 @@
 # The fit object
 
 What `run_mcmc()` returns, field by field. Terms in bold are the glossary's
-(`../GLOSSARY.md`). Each chain is built in
-`src/main.cpp:run_mcmc` as two parallel lists, `res` (values) and
-`res_names` (names), from the stores filled in `src/mcmc.cpp:MCMC::sample`.
-`R/mcmc.R:run_mcmc` (inner `handle_chain_result`) then adds `mean_coi`.
+(`../GLOSSARY.md`). Each chain is built in `src/main.cpp:run_mcmc`, one
+named field at a time (`NamedList`), from the stores filled in
+`src/mcmc.cpp:MCMC::sample`. `R/mcmc.R:run_mcmc` (inner `handle_chain_result`)
+then adds `mean_coi`, and `new_moire_fit()` (`R/fit_model.R`) assembles the
+fit. The chains' layout is internal: users read fits through
+`summarize_fit()` and the `summarize_*()` functions.
 
 ## Shape vocabulary
 
@@ -28,6 +30,7 @@ What `run_mcmc()` returns, field by field. Terms in bold are the glossary's
 |---|---|---|
 | `chains` | list over chains (`num_chains`) | One per independent MCMC. Fields below. |
 | `args` | named list | The formals of `run_mcmc()` as captured by `mget(names(formals()))`. See below. |
+| `model` | named list | The model the run used, every option resolved. Read it with `fit_model()`. See below. |
 | `seed` | integer | Resolved seed (drawn when `seed = NULL`). |
 | `chain_seeds` | integer over chains | `seed + (i - 1) * n_pt`; `resolve_mcmc_seeds()`. |
 | `runtime` | `difftime` | Wall clock of the whole call. Units chosen by R. |
@@ -39,21 +42,33 @@ Class is `"moire_fit"`; `print.moire_fit` runs `check_fit()`.
 chain-level result is then `list(initialization_failed = TRUE, diagnostics =
 ...)` and `handle_chain_result` raises `moire_initialization_failure`.
 
-### `args` holds the arguments before resolution
+### `model` is what ran; `args` is what was passed
 
 `args` is captured after `seed` and `is_missing` are resolved and before
-anything else is. What the sampler actually ran with is `mcmc_args`, which is
-not returned.
+anything else is. `model` (`resolved_fit_model()`) records what the sampler
+ran with:
+
+| `model$` | Values | From |
+|---|---|---|
+| `within_host` | `"independent_strains"`, `"related_strains"`, `"co_transmission"` | `co_transmission`, `allow_relatedness`; named as the lineage-count laws in `src/lineage_law.h` |
+| `observation` | `"binary"`, `"counts"` | `count_observation`, resolved from the data when `NULL` |
+| `num_populations` | integer | `num_populations` |
+| `population_coi` | logical | `population_coi && num_populations > 1` |
+| `learned_drift_prior` | logical | K > 1 and `hierarchical_drift` |
+| `sampled_ancestor` | logical | K > 1 and `sample_ancestral` |
+| `spatial` | logical | `spatial` |
+| `thin` | integer | `thin`, at least 1 |
+| `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`) |
+
+Fits saved before `model` existed have it inferred from the fields each
+option adds (`inferred_fit_model()`); `test-fit-model.R` checks that the
+two agree. Other arguments as passed:
 
 | Argument | In `args` | Resolved value, if returned |
 |---|---|---|
 | `seed` | resolved | same as `fit$seed` |
 | `is_missing` | resolved logical matrix (loci x samples) | same |
 | `data` | the whole data object (`data`, `sample_ids`, `loci`, and when loaded with reads `read_counts`, `depth`, `detection_floor`, `is_missing`) | |
-| `count_observation` | as passed, default `NULL` | not stored; `!is.null(chain$within_host_evenness)` |
-| `label_gibbs_interval` | as passed, default `"auto"` | `chain$label_schedule[[r]]["gibbs_interval"]` per replica |
-| `population_coi` | as passed | resolved to `population_coi && num_populations > 1`; test `is.list(chain$lam_coi)` |
-| `num_populations` | as passed (may be double) | `population_count()` coerces |
 | `population_concentration` | as passed (may be scalar) | not stored (expanded to length K) |
 | `pt_chains` | as passed (count or ladder) | initial ladder not stored; final ladder is `chain$temp_gradient` |
 | `knots` | as passed, default `NULL` | `chain$spatial_knots` |
@@ -101,9 +116,10 @@ These fields are always present; with K = 1 they are empty (`list()` or
 | `ancestral_freqs` | list over loci of list over steps of numeric over alleles | **Ancestral frequencies** | K > 1 and `sample_ancestral = TRUE` |
 
 Population-indexed fields are permuted by `relabel_chain()`:
-`population_labels`, `population_membership`, `population_weights`,
-`population_drift`, `allele_freqs`, and when they are per-population
-`lam_coi`, `mean_coi`, `co_transmission_fraction`. Every summary relabels
+`population_labels` and `population_membership`, and every field
+`population_fields(model)` (`R/fit_model.R`) lists with its layout:
+`population_weights`, `population_drift`, `allele_freqs`, and when they are
+per-population `lam_coi`, `mean_coi`, `co_transmission_fraction`. Every summary relabels
 first (`ensure_relabeled()`); read these fields raw only after
 `relabel_populations()`. `acceptance_rates` and `sampling_variances` are never
 permuted.
@@ -202,12 +218,9 @@ Present with one replica too, then trivial.
 | `swap_acceptances` | numeric over adjacent pairs (replicas − 1) | Accepted swaps during sampling only; counts, not rates. |
 | `swap_barriers` | numeric over adjacent pairs | Mean swap rejection probability over the burn-in sweeps after the last temperature adaptation (`MCMC::adapt_temp` resets it; `MCMC::finalize` averages). NaN when fewer than two swap rounds counted. |
 
-Trap: a replica is recorded only when its `hot` flag is set (`MCMC::sample`),
-and the flag is set only by an accepted swap at the cold pair
-(`MCMC::swap_chains`) or by `MCMC::adapt_temp`. Nothing sets it at
-construction, so with `pt_chains > 1` and `adapt_temp = FALSE`, or a burn-in
-too short for an adaptation, a chain can record zero steps while
-`posterior_sample` has one entry per sweep.
+A replica is recorded only when its `hot` flag is set (`MCMC::sample`). The
+replica at temperature 1 is marked hot at construction; accepted swaps at the
+cold pair (`MCMC::swap_chains`) and `MCMC::adapt_temp` move the flag.
 
 ### Diagnostics
 
@@ -246,43 +259,33 @@ unless `"auto"` with K > 1).
 
 ## How summaries tell which model was fit
 
-Use the same checks in a new summary. Model output is detected by field
-presence on `chains[[1]]`; K and spatial by `args`.
+Ask `fit_model(fit)` (`R/fit_model.R`): `model$within_host`,
+`model$observation`, `model$num_populations` (or `population_count()`),
+`model$population_coi`, `model$learned_drift_prior`,
+`model$sampled_ancestor`, `model$spatial`, `model$thin`. Do not read
+`args$count_observation` or `args$population_coi`, which hold the unresolved
+values, and do not test which fields a chain carries:
+`inferred_fit_model()` is the one place that does, for fits saved before
+`model` existed.
 
-| Model | Check | Where |
-|---|---|---|
-| K > 1 | `population_count(fit)` (`args$num_populations`, NULL as 1) | `R/populations.R:population_count`, used by `check_populations`, `ensure_relabeled`, `R/fit_summary.R:align_fit`, `fit_series`, `sample_table` |
-| Already relabelled | `!is.null(fit$pivot)` | `R/populations.R:ensure_relabeled` |
-| Per-population mean COI | `is.list(chain$lam_coi)` | `R/mcmc.R:run_mcmc` (`handle_chain_result`), `R/populations.R:relabel_chain` |
-| | `is.list(chains[[1]]$mean_coi)` | `R/fit_summary.R:fit_series` |
-| Co-transmission | `!is.null(chain$co_transmission_fraction)` | `R/populations.R:relabel_chain`, `summarize_co_transmission`; `R/fit_summary.R:fit_series`, `omega_matrix` |
-| | `!is.null(chain$co_transmitting)` | `R/summary.R:sample_effective_coi`, `summarize_recovered_mass`; `R/fit_summary.R:sample_table` |
-| Relatedness | `isTRUE(args$allow_relatedness)` | `R/fit_summary.R:sample_table` |
-| Count observation | `!is.null(chains[[1]]$within_host_evenness)` | `R/summary.R:summarize_recovered_mass`; `R/fit_summary.R:sample_table` |
-| F-model drift | `k_pop > 1 && length(chains[[1]]$population_drift)` | `R/fit_summary.R:fit_series` |
-| Learned drift prior | `length(chains[[1]]$population_drift_mean)` | `R/fit_summary.R:fit_series`; `R/populations.R:summarize_population_drift` |
-| Sampled ancestor | `length(chains[[1]]$ancestral_freqs)` | `R/populations.R:summarize_ancestral_freqs` |
-| Spatial | `isTRUE(args$spatial)` | `R/spatial.R:summarize_spatial_field`, `summarize_resistance_frequency`, `summarize_spatial_coi` |
-| Resistance loci | `length(chains[[1]]$resistance_loci) == 0L` | `R/spatial.R:summarize_resistance_frequency` |
-| Legacy allele-frequency layout | `is.numeric(af[[1]][[1]])` | `R/summary.R:chain_allele_freqs_by_population` |
-
-Do not test `args$count_observation` or `args$population_coi`: they hold the
-unresolved values.
+Two checks are about data, not the model, and stay where they are:
+`!is.null(fit$pivot)` (already relabelled; `ensure_relabeled()`), and the
+pre-population `allele_freqs` layout (`chain_allele_freqs_by_population()`).
+Per-draw quantities that depend on the model go through helpers that take it:
+`strain_count()`, `sample_effective_coi()`, `multi_strain_relatedness()`.
 
 ## Adding a field
 
-1. `src/main.cpp:run_mcmc`: push the value onto `res` and the name onto
-   `res_names` at the same position and under the same `if`. The lists are
-   matched by position only; a mismatch silently mislabels every later field.
-   A conditional field goes inside a block that already has the same
-   condition, in both lists.
+1. `src/main.cpp:run_mcmc`: `res.add("name", value)`, inside the `if` of
+   the option that produces it.
 2. Store it in `src/mcmc.h` and fill it in `MCMC::sample` inside the
    recording branch (thin and hot-replica check), sized in the `MCMC`
    constructor.
-3. If it is indexed by population, permute it in
-   `R/populations.R:relabel_chain`, or summaries will mix labels.
-4. If its presence marks a model, add the check to the table above and use
-   it in the summaries (`R/summary.R`, `R/fit_summary.R`, `R/populations.R`,
+3. If it is indexed by population, list it with its layout in
+   `R/fit_model.R:population_fields`, or summaries will mix labels.
+4. If a new option produces it, add the option to `model` in
+   `resolved_fit_model()` and `inferred_fit_model()`, and branch on
+   `fit_model(fit)` in the summaries (`R/summary.R`, `R/fit_summary.R`, `R/populations.R`,
    `R/spatial.R`); add a parameter-table row in `R/fit_summary.R:fit_series`
    if it is a population-level parameter.
 5. Update the hand-built fits in tests: `chain_of()` and `fit_of()` in

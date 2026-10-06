@@ -46,14 +46,14 @@ relabel_populations <- function(mcmc_results, pivot = NULL) {
     }
   }
   mcmc_results$chains <- lapply(mcmc_results$chains, relabel_chain, pivot = pivot,
-                                num_populations = num_populations)
+                                num_populations = num_populations,
+                                model = fit_model(mcmc_results))
   mcmc_results$pivot <- pivot
   mcmc_results
 }
 
 population_count <- function(mcmc_results) {
-  k <- mcmc_results$args$num_populations
-  if (is.null(k)) 1L else as.integer(k)
+  fit_model(mcmc_results)$num_populations
 }
 
 # Labels of one chain as a [step x sample] integer matrix.
@@ -71,14 +71,14 @@ recorded_posterior <- function(chain, thin) {
 # Allocation at the recorded draw of highest log posterior across chains.
 map_allocation <- function(mcmc_results) {
   best <- lapply(mcmc_results$chains, function(chain) {
-    posterior <- recorded_posterior(chain, mcmc_results$args$thin)
+    posterior <- recorded_posterior(chain, fit_model(mcmc_results)$thin)
     step <- which.max(posterior)
     list(value = posterior[step], labels = label_matrix(chain)[step, ])
   })
   best[[which.max(sapply(best, `[[`, "value"))]]$labels
 }
 
-relabel_chain <- function(chain, pivot, num_populations) {
+relabel_chain <- function(chain, pivot, num_populations, model) {
   labels <- label_matrix(chain)
   num_steps <- nrow(labels)
   perms <- matrix(0L, num_steps, num_populations)
@@ -99,37 +99,37 @@ relabel_chain <- function(chain, pivot, num_populations) {
   # A permutation p sends old label k to new label p[k]; a vector indexed by
   # population is reordered so that entry p[k] holds the old entry k.
   inverse <- t(apply(perms, 1, order))
-  permute_step <- function(x, t) x[inverse[t, ]]
   chain$population_membership <- lapply(chain$population_membership, function(per_sample) {
-    lapply(seq_along(per_sample), function(t) permute_step(per_sample[[t]], t))
+    permute_population_field(per_sample, "per_step", inverse, num_populations)
   })
-  chain$population_weights <- lapply(seq_len(num_steps), function(t) {
-    permute_step(chain$population_weights[[t]], t)
-  })
-  drift <- do.call(cbind, chain$population_drift)
-  drift <- t(sapply(seq_len(num_steps), function(t) permute_step(drift[t, ], t)))
-  chain$population_drift <- lapply(seq_len(num_populations), function(k) drift[, k])
-  if (is.list(chain$lam_coi)) {
-    # Per-population COI means (population_coi = TRUE).
-    for (field in c("lam_coi", "mean_coi")) {
-      per_pop <- do.call(cbind, chain[[field]])
-      per_pop <- t(sapply(seq_len(num_steps), function(t) permute_step(per_pop[t, ], t)))
-      chain[[field]] <- lapply(seq_len(num_populations), function(k) per_pop[, k])
+  fields <- population_fields(model)
+  for (field in names(fields)) {
+    if (length(chain[[field]])) {
+      chain[[field]] <- permute_population_field(chain[[field]], fields[[field]],
+                                                 inverse, num_populations)
     }
   }
-  if (!is.null(chain$co_transmission_fraction)) {
-    omega <- do.call(cbind, chain$co_transmission_fraction)
-    omega <- t(sapply(seq_len(num_steps), function(t) permute_step(omega[t, ], t)))
-    chain$co_transmission_fraction <- lapply(seq_len(num_populations), function(k) omega[, k])
-  }
-  chain$allele_freqs <- lapply(seq_len(num_populations), function(k_new) {
-    lapply(seq_along(chain$allele_freqs[[1]]), function(l) {
-      lapply(seq_len(num_steps), function(t) {
-        chain$allele_freqs[[inverse[t, k_new]]][[l]][[t]]
-      })
-    })
-  })
   chain
+}
+
+# Reorders one population-indexed field step by step; `layout` is as in
+# population_fields().
+permute_population_field <- function(x, layout, inverse, num_populations) {
+  num_steps <- nrow(inverse)
+  switch(layout,
+    per_step = lapply(seq_len(num_steps), function(t) x[[t]][inverse[t, ]]),
+    per_population = {
+      by_step <- do.call(cbind, x)
+      by_step <- t(sapply(seq_len(num_steps), function(t) by_step[t, inverse[t, ]]))
+      lapply(seq_len(num_populations), function(k) by_step[, k])
+    },
+    tables = lapply(seq_len(num_populations), function(k_new) {
+      lapply(seq_along(x[[1]]), function(l) {
+        lapply(seq_len(num_steps), function(t) x[[inverse[t, k_new]]][[l]][[t]])
+      })
+    }),
+    stop("unknown population field layout: ", layout)
+  )
 }
 
 # Permutation p (new label for each old label) maximising the number of
@@ -361,7 +361,7 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
       summarize_draws(draws, "drift", lower_quantile, upper_quantile),
       n_steps_occupied = sapply(draws, function(d) sum(!is.na(d)))
     )
-    if (length(chains[[1]]$population_drift_mean)) {
+    if (fit_model(mcmc_results)$learned_drift_prior) {
       hyper <- cbind(
         summarize_draws(list(unlist(lapply(chains, `[[`, "population_drift_mean"))),
                         "drift_prior_mean", lower_quantile, upper_quantile),
@@ -426,7 +426,7 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
 summarize_co_transmission <- function(mcmc_results, lower_quantile = .025,
                                       upper_quantile = .975,
                                       merge_chains = TRUE) {
-  if (is.null(mcmc_results$chains[[1]]$co_transmission_fraction)) {
+  if (fit_model(mcmc_results)$within_host != "co_transmission") {
     stop("these results were not fit with `co_transmission = TRUE`")
   }
   num_populations <- population_count(mcmc_results)
@@ -518,7 +518,7 @@ summarize_population_coi <- function(mcmc_results, lower_quantile = .025,
 summarize_ancestral_freqs <- function(mcmc_results, lower_quantile = .025,
                                       upper_quantile = .975, merge_chains = TRUE) {
   check_populations(mcmc_results)
-  if (!length(mcmc_results$chains[[1]]$ancestral_freqs)) {
+  if (!fit_model(mcmc_results)$sampled_ancestor) {
     stop("no ancestral table was sampled; run with `sample_ancestral = TRUE`")
   }
   mcmc_results$chains <- lapply(mcmc_results$chains, function(chain) {

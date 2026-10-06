@@ -2,6 +2,14 @@
 
 ## New Features
 
+* A fit records the model it ran with in `fit$model`, every option
+  resolved: the within-host model, the observation model, the number of
+  populations, whether the mean COI is per population, the drift prior and
+  ancestral table, the spatial surface, `thin`, and the Gibbs label pass
+  cadence the sampler chose. `fit$args` still holds the arguments as passed.
+  The layout of `fit$chains` is internal and may change; read fits through
+  `summarize_fit()` and the `summarize_*()` functions.
+
 * `summarize_fit()` returns the sample table and the parameter table.
   `check_fit()` names samples whose effective COI has not mixed, and
   parameters that have not mixed or whose posterior still covers the

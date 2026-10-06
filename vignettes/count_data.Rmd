@@ -89,13 +89,12 @@ fit$runtime
 
 ## Summarize evenness
 
-The chain adds `within_host_evenness` (\(\kappa_i\)). Small \(\kappa\)
-is an uneven host whose minor strains sit near the floor. Posterior
-means:
+The sample table adds within-host evenness (\(\kappa_i\)) as
+`post_evenness_*`. Small \(\kappa\) is an uneven host whose minor strains
+sit near the floor. Posterior means:
 
 ```{r summarize}
-ecoi <- summarize_effective_coi(fit)
-kappa <- sapply(fit$chains[[1]]$within_host_evenness, mean)
+samples <- summarize_fit(fit)$samples
 truth <- data.frame(
   sample_id = sim$sample_ids,
   true_kappa = sim$sample_evenness,
@@ -103,10 +102,10 @@ truth <- data.frame(
 )
 hosts <- data.frame(
   sample_id = dat$sample_ids,
-  kappa_mean = kappa,
-  ecoi_mean = ecoi$post_effective_coi_mean,
-  ecoi_lo = ecoi$post_effective_coi_lower,
-  ecoi_hi = ecoi$post_effective_coi_upper
+  kappa_mean = samples$post_evenness_mean,
+  ecoi_mean = samples$post_effective_coi_mean,
+  ecoi_lo = samples$post_effective_coi_lower,
+  ecoi_hi = samples$post_effective_coi_upper
 )
 hosts <- merge(hosts, truth, by = "sample_id")
 head(hosts)
