@@ -387,21 +387,8 @@ spare_population <- function(series, min_occupancy) {
   )
 }
 
-posterior_interval <- function(series, lower_quantile, upper_quantile) {
-  x <- unlist(series$chains, use.names = FALSE)
-  x <- x[is.finite(x)]
-  if (!length(x)) {
-    return(c(NA_real_, NA_real_, NA_real_, NA_real_))
-  }
-  qs <- stats::quantile(x, c(lower_quantile, 0.5, upper_quantile), names = FALSE)
-  c(qs, mean(x))
-}
-
 parameter_row <- function(series, draws, occupied, lower_quantile, upper_quantile) {
-  saved <- series$chains
-  series$chains <- draws
-  qs <- posterior_interval(series, lower_quantile, upper_quantile)
-  series$chains <- saved
+  qs <- draw_quantiles(unlist(draws, use.names = FALSE), lower_quantile, upper_quantile)
   data.frame(
     parameter = series$parameter,
     population = series$population,
@@ -452,7 +439,8 @@ parameter_flags <- function(mcmc_results, ess_min, rhat_max, prior_mass,
     if (is.null(series$prior)) {
       next
     }
-    qs <- posterior_interval(series, lower_quantile, upper_quantile)
+    qs <- draw_quantiles(unlist(series$chains, use.names = FALSE),
+                         lower_quantile, upper_quantile)
     tail <- (1 - prior_mass) / 2
     prior_lo <- stats::qbeta(tail, series$prior[1], series$prior[2])
     prior_hi <- stats::qbeta(1 - tail, series$prior[1], series$prior[2])
@@ -476,72 +464,47 @@ drop_join_keys <- function(df) {
 }
 
 sample_table <- function(mcmc_results, lower_quantile, upper_quantile, merge_chains) {
-  ids <- mcmc_results$args$data$sample_ids
-  samples <- summarize_effective_coi(
-    mcmc_results, lower_quantile, upper_quantile, merge_chains
-  )
   model <- fit_model(mcmc_results)
-  if (model$within_host == "co_transmission") {
-    samples <- cbind(
-      samples,
-      drop_join_keys(draw_summary(
-        mcmc_results, "inoculations", lower_quantile, upper_quantile, merge_chains,
-        function(chain, s) chain$coi[[s]]
-      )),
-      drop_join_keys(draw_summary(
-        mcmc_results, "relatedness", lower_quantile, upper_quantile, merge_chains,
-        function(chain, s) chain$relatedness[[s]]
-      )),
-      drop_join_keys(draw_summary(
-        mcmc_results, "strain_count", lower_quantile, upper_quantile, merge_chains,
-        function(chain, s) strain_count(chain, s, model)
-      ))
-    )
-  } else {
-    coi <- summarize_coi(mcmc_results, lower_quantile, upper_quantile, merge_chains = merge_chains)
-    coi$naive_coi <- NULL
-    coi$offset_naive_coi <- NULL
-    samples <- cbind(samples, drop_join_keys(coi))
-    if (model$within_host == "related_strains") {
-      samples <- cbind(samples, drop_join_keys(summarize_relatedness(
-        mcmc_results, lower_quantile, upper_quantile, merge_chains
-      )))
-    }
-  }
+  quantities <- sample_quantities(model)
+  columns <- lapply(names(quantities), function(prefix) {
+    summarize_sample_draws(mcmc_results, prefix, quantities[[prefix]],
+                           lower_quantile, upper_quantile, merge_chains)
+  })
   if (model$observation == "counts") {
-    recovered <- summarize_recovered_mass(
-      mcmc_results, lower_quantile, upper_quantile, merge_chains
-    )
-    samples <- cbind(
-      samples,
-      drop_join_keys(recovered),
-      drop_join_keys(draw_summary(
-        mcmc_results, "evenness", lower_quantile, upper_quantile, merge_chains,
-        function(chain, s) chain$within_host_evenness[[s]]
-      ))
-    )
+    columns <- c(columns, list(
+      summarize_recovered_mass(mcmc_results, lower_quantile, upper_quantile,
+                               merge_chains),
+      summarize_sample_draws(mcmc_results, "evenness",
+                             function(chain, s) chain$within_host_evenness[[s]],
+                             lower_quantile, upper_quantile, merge_chains)
+    ))
   }
-  if (population_count(mcmc_results) > 1L) {
-    samples <- cbind(samples, drop_join_keys(membership_columns(
-      mcmc_results, merge_chains
-    )))
+  if (model$num_populations > 1L) {
+    columns <- c(columns, list(membership_columns(mcmc_results, merge_chains)))
   }
+  # Every piece has one row per sample, in sample order, chain by chain.
+  samples <- Reduce(function(a, b) cbind(a, drop_join_keys(b)), columns[-1], columns[[1]])
   rownames(samples) <- NULL
   samples
 }
 
-draw_summary <- function(mcmc_results, prefix, lower_quantile, upper_quantile,
-                          merge_chains, extract) {
-  ids <- mcmc_results$args$data$sample_ids
-  per_chain(mcmc_results, function(chains) {
-    draws <- lapply(seq_along(ids), function(s) {
-      unlist(lapply(chains, function(chain) extract(chain, s)), use.names = FALSE)
-    })
-    cbind(
-      data.frame(sample_id = ids, stringsAsFactors = FALSE),
-      summarize_draws(draws, prefix, lower_quantile, upper_quantile)
-    )
-  }, merge_chains)
+# The per-sample quantities the sample table reports, by column prefix, each
+# with the function that gives a sample's draws in one chain. Under
+# co-transmission COI is inoculations and the strain count is reported
+# beside it. Evenness, under the count model, follows the recovered mass.
+sample_quantities <- function(model) {
+  out <- list(effective_coi = function(chain, s) sample_effective_coi(chain, s, model))
+  if (model$within_host == "co_transmission") {
+    out$inoculations <- function(chain, s) chain$coi[[s]]
+    out$relatedness <- function(chain, s) chain$relatedness[[s]]
+    out$strain_count <- function(chain, s) strain_count(chain, s, model)
+  } else {
+    out$coi <- function(chain, s) chain$coi[[s]]
+    if (model$within_host == "related_strains") {
+      out$relatedness <- function(chain, s) multi_strain_relatedness(chain, s, model)
+    }
+  }
+  out
 }
 
 membership_columns <- function(mcmc_results, merge_chains) {

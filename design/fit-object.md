@@ -273,6 +273,11 @@ Two checks are about data, not the model, and stay where they are:
 pre-population `allele_freqs` layout (`chain_allele_freqs_by_population()`).
 Per-draw quantities that depend on the model go through helpers that take it:
 `strain_count()`, `sample_effective_coi()`, `multi_strain_relatedness()`.
+Summaries of draws go through `R/draws.R`: `summarize_sample_draws()` and
+`summarize_locus_draws()` take a function giving one chain's draws for a
+sample or locus, and `per_chain()` and `draw_quantiles()` decide pooling and
+quantiles. The sample table is one `summarize_sample_draws()` call per
+quantity in `sample_quantities(model)`.
 
 ## Adding a field
 

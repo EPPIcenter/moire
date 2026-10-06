@@ -236,17 +236,14 @@ summarize_coi <- function(mcmc_results, lower_quantile = .025,
   offset_naive_coi <- calculate_naive_coi_offset(
     mcmc_results$args$data$data, naive_offset
   )
-  sample_ids <- mcmc_results$args$data$sample_ids
-  per_chain(mcmc_results, function(chains) {
-    draws <- lapply(seq_along(sample_ids), function(s) {
-      unlist(lapply(chains, function(chain) chain$coi[[s]]), use.names = FALSE)
-    })
-    cbind(
-      data.frame(sample_id = sample_ids, stringsAsFactors = FALSE),
-      summarize_draws(draws, "coi", lower_quantile, upper_quantile),
-      data.frame(naive_coi = naive_coi, offset_naive_coi = offset_naive_coi)
-    )
-  }, merge_chains)
+  out <- summarize_sample_draws(mcmc_results, "coi", function(chain, s) chain$coi[[s]],
+                                lower_quantile, upper_quantile, merge_chains)
+  out$naive_coi <- rep(naive_coi, length.out = nrow(out))
+  out$offset_naive_coi <- rep(offset_naive_coi, length.out = nrow(out))
+  if (!merge_chains) {
+    out <- out[c(setdiff(names(out), "chain"), "chain")]
+  }
+  out
 }
 
 #' Summarize the false-negative rate
@@ -273,52 +270,8 @@ summarize_coi <- function(mcmc_results, lower_quantile = .025,
 #' eps_neg_summary <- summarize_epsilon_neg(mcmc_results)
 #' head(eps_neg_summary)
 summarize_epsilon_neg <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
-  if (merge_chains) {
-    epsilon_neg <- lapply(1:length(mcmc_results$args$data$sample_ids), function(x) c())
-    for (idx in 1:length(mcmc_results$chains)) {
-      chain <- mcmc_results$chains[[idx]]
-      for (s in 1:length(chain$eps_neg)) {
-        epsilon_neg[[s]] <- c(epsilon_neg[[s]], chain$eps_neg[[s]])
-      }
-    }
-    post_eps_neg_lower <- sapply(epsilon_neg, function(x) {
-      quantile(x, lower_quantile)
-    })
-    post_eps_neg_med <- sapply(epsilon_neg, function(x) {
-      quantile(x, .5)
-    })
-    post_eps_neg_upper <- sapply(epsilon_neg, function(x) {
-      quantile(x, upper_quantile)
-    })
-    post_eps_neg_mean <- sapply(epsilon_neg, mean)
-
-    return(data.frame(
-      sample_id = mcmc_results$args$data$sample_ids,
-      post_eps_neg_lower, post_eps_neg_med, post_eps_neg_upper, post_eps_neg_mean
-    ))
-  } else {
-    chain_eps_neg <- lapply(1:length(mcmc_results$chains), function(idx) {
-      epsilon_neg <- mcmc_results$chains[[idx]]$eps_neg
-      post_eps_neg_lower <- sapply(epsilon_neg, function(x) {
-        quantile(x, lower_quantile)
-      })
-      post_eps_neg_med <- sapply(epsilon_neg, function(x) {
-        quantile(x, .5)
-      })
-      post_eps_neg_upper <- sapply(epsilon_neg, function(x) {
-        quantile(x, upper_quantile)
-      })
-      post_eps_neg_mean <- sapply(epsilon_neg, mean)
-
-      return(data.frame(
-        sample_id = mcmc_results$args$data$sample_ids,
-        post_eps_neg_lower, post_eps_neg_med, post_eps_neg_upper, post_eps_neg_mean,
-        chain = idx
-      ))
-    })
-    eps_neg_data <- do.call(rbind, chain_eps_neg)
-    return(eps_neg_data)
-  }
+  summarize_sample_draws(mcmc_results, "eps_neg", function(chain, s) chain$eps_neg[[s]],
+                         lower_quantile, upper_quantile, merge_chains)
 }
 
 #' Summarize the false-positive rate
@@ -344,51 +297,8 @@ summarize_epsilon_neg <- function(mcmc_results, lower_quantile = .025, upper_qua
 #' eps_pos_summary <- summarize_epsilon_pos(mcmc_results)
 #' head(eps_pos_summary)
 summarize_epsilon_pos <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
-  if (merge_chains) {
-    epsilon_pos <- lapply(1:length(mcmc_results$args$data$sample_ids), function(x) c())
-    for (chain in mcmc_results$chains) {
-      for (s in 1:length(chain$eps_pos)) {
-        epsilon_pos[[s]] <- c(epsilon_pos[[s]], chain$eps_pos[[s]])
-      }
-    }
-    post_eps_pos_lower <- sapply(epsilon_pos, function(x) {
-      quantile(x, lower_quantile)
-    })
-    post_eps_pos_med <- sapply(epsilon_pos, function(x) {
-      quantile(x, .5)
-    })
-    post_eps_pos_upper <- sapply(epsilon_pos, function(x) {
-      quantile(x, upper_quantile)
-    })
-    post_eps_pos_mean <- sapply(epsilon_pos, mean)
-
-    return(data.frame(
-      sample_id = mcmc_results$args$data$sample_ids,
-      post_eps_pos_lower, post_eps_pos_med, post_eps_pos_upper, post_eps_pos_mean
-    ))
-  } else {
-    chain_eps_pos <- lapply(1:length(mcmc_results$chains), function(idx) {
-      epsilon_pos <- mcmc_results$chains[[idx]]$eps_pos
-      post_eps_pos_lower <- sapply(epsilon_pos, function(x) {
-        quantile(x, lower_quantile)
-      })
-      post_eps_pos_med <- sapply(epsilon_pos, function(x) {
-        quantile(x, .5)
-      })
-      post_eps_pos_upper <- sapply(epsilon_pos, function(x) {
-        quantile(x, upper_quantile)
-      })
-      post_eps_pos_mean <- sapply(epsilon_pos, mean)
-
-      return(data.frame(
-        sample_id = mcmc_results$args$data$sample_ids,
-        post_eps_pos_lower, post_eps_pos_med, post_eps_pos_upper, post_eps_pos_mean,
-        chain = idx
-      ))
-    })
-    eps_pos_data <- do.call(rbind, chain_eps_pos)
-    return(eps_pos_data)
-  }
+  summarize_sample_draws(mcmc_results, "eps_pos", function(chain, s) chain$eps_pos[[s]],
+                         lower_quantile, upper_quantile, merge_chains)
 }
 
 #' Summarize Function of Allele Frequencies
@@ -434,67 +344,11 @@ summarize_allele_freq_fn <- function(mcmc_results, fn,
 summarize_allele_freq_fn_impl <- function(mcmc_results, fn,
                                           lower_quantile = .025,
                                           upper_quantile = .975, merge_chains = TRUE) {
-  if (merge_chains) {
-    post_allele_freqs <- lapply(1:length(mcmc_results$args$data$loci), function(x) c())
-
-    for (chain in mcmc_results$chains) {
-      for (l in 1:length(chain$allele_freqs)) {
-        post_allele_freqs[[l]] <- c(post_allele_freqs[[l]], chain$allele_freqs[[l]])
-      }
-    }
-
-    post_statistic <- lapply(post_allele_freqs, function(locus_posterior) {
-      sapply(locus_posterior, function(allele_freq_sample) fn(allele_freq_sample))
-    })
-
-    res <- data.frame(
-      locus = mcmc_results$args$data$loci,
-      post_stat_lower = sapply(
-        post_statistic,
-        function(x) quantile(x, lower_quantile)
-      ),
-      post_stat_med = sapply(
-        post_statistic,
-        function(x) quantile(x, .5)
-      ),
-      post_stat_upper = sapply(
-        post_statistic,
-        function(x) quantile(x, upper_quantile)
-      ),
-      post_stat_mean = sapply(post_statistic, mean)
-    )
-
-    return(res)
-  } else {
-    res <- lapply(1:length(mcmc_results$chains), function(idx) {
-      post_allele_freqs <- mcmc_results$chains[[idx]]$allele_freqs
-
-      post_statistic <- lapply(post_allele_freqs, function(locus_posterior) {
-        sapply(locus_posterior, function(allele_freq_sample) fn(allele_freq_sample))
-      })
-
-      chain_res <- data.frame(
-        locus = mcmc_results$args$data$loci,
-        post_stat_lower = sapply(
-          post_statistic,
-          function(x) quantile(x, lower_quantile)
-        ),
-        post_stat_med = sapply(
-          post_statistic,
-          function(x) quantile(x, .5)
-        ),
-        post_stat_upper = sapply(
-          post_statistic,
-          function(x) quantile(x, upper_quantile)
-        ),
-        post_stat_mean = sapply(post_statistic, mean),
-        chain = idx
-      )
-
-      return(chain_res)
-    })
-    return(do.call(rbind, res))
-  }
+  summarize_locus_draws(
+    mcmc_results, "stat",
+    function(chain, l) vapply(chain$allele_freqs[[l]], fn, numeric(1)),
+    lower_quantile, upper_quantile, merge_chains
+  )
 }
 
 #' Summarize locus heterozygosity
@@ -583,102 +437,27 @@ summarize_allele_freqs_impl <- function(mcmc_results,
                                         lower_quantile = .025,
                                         upper_quantile = .975,
                                         merge_chains = TRUE) {
-  locus_alleles <- do.call(
-    rbind,
-    purrr::map2(
-      mcmc_results$args$data$data,
-      seq_along(mcmc_results$args$data$data),
-      ~ data.frame(locus = mcmc_results$args$data$loci[.y], allele = names_or_idxs(.x[[1]]))
-    )
-  )
-
-  warning_flag <- FALSE
-
-  if (merge_chains) {
-    allele_freq_matrices <- lapply(1:length(mcmc_results$args$data$loci), function(x) c())
-    total_samples <- 0
-    for (chain in mcmc_results$chains) {
-      total_samples <- total_samples + length(chain$allele_freqs[[1]])
-      for (l in 1:length(chain$allele_freqs)) {
-        locus <- chain$allele_freqs[[l]]
-        allele_freq_matrices[[l]] <- c(allele_freq_matrices[[l]], unlist(locus))
-      }
-    }
-    allele_freq_matrices <- lapply(allele_freq_matrices, function(x) matrix(x, ncol = total_samples))
-    res <- lapply(allele_freq_matrices, function(allele_freq_matrix) {
-      if (any(is.na(allele_freq_matrix))) {
-        if (!warning_flag) {
-          warning_flag <- TRUE
-          warning("NA values detected in allele frequency matrix. This may indicate a problem with the MCMC chain or there are loci with no diversity. NA values will be replaced with 0.")
-        }
-        allele_freq_matrix <- replace(allele_freq_matrix, which(is.na(allele_freq_matrix)), 0)
-      }
-      post_allele_freqs_lower <- apply(
-        allele_freq_matrix, 1, function(x) quantile(x, lower_quantile)
-      )
-      post_allele_freqs_med <- apply(
-        allele_freq_matrix, 1, function(x) quantile(x, .5)
-      )
-      post_allele_freqs_upper <- apply(
-        allele_freq_matrix, 1, function(x) quantile(x, upper_quantile)
-      )
-      post_allele_freqs_mean <- apply(
-        allele_freq_matrix, 1, mean
-      )
-
-      return(data.frame(
-        post_allele_freqs_lower = post_allele_freqs_lower,
-        post_allele_freqs_med = post_allele_freqs_med,
-        post_allele_freqs_upper = post_allele_freqs_upper,
-        post_allele_freqs_mean = post_allele_freqs_mean
-      ))
-    })
-    return(cbind(do.call(rbind, res), locus_alleles))
-  } else {
-    res <- list()
-    for (idx in 1:length(mcmc_results$chains)) {
-      chain <- mcmc_results$chains[[idx]]
-      chain_res <- lapply(
-        chain$allele_freqs,
-        function(locus) {
-          num_alleles <- length(locus[[1]])
-          allele_freq_matrix <- matrix(unlist(locus), nrow = num_alleles)
-
-          if (any(is.na(allele_freq_matrix))) {
-            if (!warning_flag) {
-              warning_flag <- TRUE
-              warning("NA values detected in allele frequency matrix. This may indicate a problem with the MCMC chain or there are loci with no diversity. NA values will be replaced with 0.")
-            }
-            allele_freq_matrix <- replace(allele_freq_matrix, which(is.na(allele_freq_matrix)), 0)
-          }
-
-          post_allele_freqs_lower <- apply(
-            allele_freq_matrix, 1, function(x) quantile(x, lower_quantile)
-          )
-          post_allele_freqs_med <- apply(
-            allele_freq_matrix, 1, function(x) quantile(x, .5)
-          )
-          post_allele_freqs_upper <- apply(
-            allele_freq_matrix, 1, function(x) quantile(x, upper_quantile)
-          )
-          post_allele_freqs_mean <- apply(
-            allele_freq_matrix, 1, mean
-          )
-
-          data.frame(
-            post_allele_freqs_lower = post_allele_freqs_lower,
-            post_allele_freqs_med = post_allele_freqs_med,
-            post_allele_freqs_upper = post_allele_freqs_upper,
-            post_allele_freqs_mean = post_allele_freqs_mean
-          )
-        }
-      )
-      chain_res <- cbind(do.call(rbind, chain_res), locus_alleles)
-      chain_res$chain <- idx
-      res[[idx]] <- chain_res
-    }
-    return(do.call(rbind, res))
+  data <- mcmc_results$args$data
+  locus_alleles <- do.call(rbind, lapply(seq_along(data$data), function(l) {
+    data.frame(locus = data$loci[l], allele = names_or_idxs(data$data[[l]][[1]]))
+  }))
+  if (anyNA(unlist(lapply(mcmc_results$chains, `[[`, "allele_freqs")))) {
+    warning("NA values detected in allele frequency matrix. This may indicate a ",
+            "problem with the MCMC chain or there are loci with no diversity. ",
+            "NA values will be replaced with 0.")
   }
+  per_chain(mcmc_results, function(chains) {
+    draws <- unlist(lapply(seq_along(data$loci), function(l) {
+      # [allele x step] for one locus, steps of every chain side by side.
+      freqs <- do.call(cbind, lapply(chains, function(chain) {
+        matrix(unlist(chain$allele_freqs[[l]]), ncol = length(chain$allele_freqs[[l]]))
+      }))
+      freqs[is.na(freqs)] <- 0
+      lapply(seq_len(nrow(freqs)), function(a) freqs[a, ])
+    }), recursive = FALSE)
+    cbind(summarize_draws(draws, "allele_freqs", lower_quantile, upper_quantile),
+          locus_alleles)
+  }, merge_chains)
 }
 
 
@@ -707,30 +486,12 @@ summarize_allele_freqs_impl <- function(mcmc_results,
 #' relatedness_summary <- summarize_relatedness(mcmc_results)
 #' head(relatedness_summary)
 summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
-  summarize <- function(relatedness, sample_ids) {
-    data.frame(
-      sample_id = sample_ids,
-      post_relatedness_lower = sapply(relatedness, quantile, lower_quantile, na.rm = TRUE, names = FALSE),
-      post_relatedness_med = sapply(relatedness, quantile, .5, na.rm = TRUE, names = FALSE),
-      post_relatedness_upper = sapply(relatedness, quantile, upper_quantile, na.rm = TRUE, names = FALSE),
-      post_relatedness_mean = sapply(relatedness, mean, na.rm = TRUE)
-    )
-  }
-  sample_ids <- mcmc_results$args$data$sample_ids
   model <- fit_model(mcmc_results)
-  per_chain <- lapply(mcmc_results$chains, function(chain) {
-    lapply(seq_along(chain$relatedness), function(s) multi_strain_relatedness(chain, s, model))
-  })
-
-  if (merge_chains) {
-    pooled <- lapply(seq_along(sample_ids), function(s) {
-      unlist(lapply(per_chain, `[[`, s))
-    })
-    return(summarize(pooled, sample_ids))
-  }
-  do.call(rbind, lapply(seq_along(per_chain), function(idx) {
-    cbind(summarize(per_chain[[idx]], sample_ids), chain = idx)
-  }))
+  summarize_sample_draws(
+    mcmc_results, "relatedness",
+    function(chain, s) multi_strain_relatedness(chain, s, model),
+    lower_quantile, upper_quantile, merge_chains
+  )
 }
 
 # A sample's relatedness draws, NA where it had one strain and relatedness is
@@ -781,18 +542,12 @@ sample_effective_coi <- function(chain, sample, model) {
 #' effective_coi_summary <- summarize_effective_coi(mcmc_results)
 #' head(effective_coi_summary)
 summarize_effective_coi <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
-  sample_ids <- mcmc_results$args$data$sample_ids
   model <- fit_model(mcmc_results)
-  per_chain(mcmc_results, function(chains) {
-    draws <- lapply(seq_along(sample_ids), function(s) {
-      unlist(lapply(chains, function(chain) sample_effective_coi(chain, s, model)),
-             use.names = FALSE)
-    })
-    cbind(
-      data.frame(sample_id = sample_ids, stringsAsFactors = FALSE),
-      summarize_draws(draws, "effective_coi", lower_quantile, upper_quantile)
-    )
-  }, merge_chains)
+  summarize_sample_draws(
+    mcmc_results, "effective_coi",
+    function(chain, s) sample_effective_coi(chain, s, model),
+    lower_quantile, upper_quantile, merge_chains
+  )
 }
 
 

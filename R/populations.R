@@ -209,32 +209,6 @@ ensure_relabeled <- function(mcmc_results) {
   }
 }
 
-# Quantile summary of a list of numeric vectors, one row per element.
-summarize_draws <- function(draws, prefix, lower_quantile, upper_quantile) {
-  out <- data.frame(
-    lower = sapply(draws, quantile, lower_quantile, na.rm = TRUE),
-    med = sapply(draws, quantile, .5, na.rm = TRUE),
-    upper = sapply(draws, quantile, upper_quantile, na.rm = TRUE),
-    mean = sapply(draws, mean, na.rm = TRUE)
-  )
-  names(out) <- paste0("post_", prefix, "_", names(out))
-  rownames(out) <- NULL
-  out
-}
-
-# Apply `fn(chain)` per chain and either pool (merge_chains) or row-bind
-# with a chain column.
-per_chain <- function(mcmc_results, fn, merge_chains) {
-  if (merge_chains) {
-    return(fn(mcmc_results$chains))
-  }
-  do.call(rbind, lapply(seq_along(mcmc_results$chains), function(i) {
-    out <- fn(mcmc_results$chains[i])
-    out$chain <- i
-    out
-  }))
-}
-
 #' Summarize population membership
 #'
 #' @details Posterior probability that each sample belongs to each
