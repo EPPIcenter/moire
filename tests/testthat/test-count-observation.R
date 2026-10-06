@@ -125,7 +125,7 @@ test_that("the assay read floor hides minors at low depth, not at high depth", {
 })
 
 test_that("within-host evenness is recovered", {
-  skip_on_cran()
+  skip_unless_slow()
   sim <- cnt_sim(kappa = 1, n = 80L, loci = 50L)
   fit <- cnt_fit(sim, burnin = 600, samples = 600)
   ch <- fit$chains[[1]]
@@ -137,7 +137,7 @@ test_that("within-host evenness is recovered", {
 })
 
 test_that("an even host and an uneven one are told apart", {
-  skip_on_cran()
+  skip_unless_slow()
   low <- cnt_fit(cnt_sim(kappa = 0.3, seed = 7L))
   high <- cnt_fit(cnt_sim(kappa = 3, seed = 7L))
   k_low <- exp(mean(low$chains[[1]]$evenness_log_mean))
@@ -186,7 +186,7 @@ test_that("summarize_recovered_mass needs the count model", {
 })
 
 test_that("the counts identify the false-positive rate better", {
-  skip_on_cran()
+  skip_unless_slow()
   # A reported allele carrying a third of a locus's reads is a lineage,
   # and one carrying 1% might be noise. The presence/absence model cannot
   # see the difference. With a flat prior the counts pull closer to the

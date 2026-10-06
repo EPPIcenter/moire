@@ -24,8 +24,10 @@ indexed at its top), and returns the fit list.
 ## Working
 
 - `make test-file F=populations` runs `tests/testthat/test-populations.R`;
-  `make test` runs the suite (about 11 minutes). `src/Makevars` rebuilds every object
-  when a header changes.
+  `make test` runs the suite (about 2 minutes). `make test-slow` adds the
+  recovery tests (`skip_unless_slow()`, about 9 more minutes): run it after
+  changing a sampler move or an observation model. `src/Makevars` rebuilds
+  every object when a header changes.
 - Real-data fits run for minutes to hours: start them in the background
   with `verbose = TRUE` and read the progress before deciding a run is stuck.
 - Keep reusable validation scripts (calibration, comparisons against

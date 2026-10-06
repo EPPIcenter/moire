@@ -26,7 +26,11 @@ the sweep in `mcmc.cpp`, or adds a cache:
 - every move that changes one of those parameters refreshes or invalidates
   the cache before the next reader runs;
 - a move that changes the target is checked against its prior with no data
-  (as `test-populations.R` does for the allele-frequency update).
+  (as `test-populations.R` does for the allele-frequency update);
+- a move that depends on a sample's population is checked against the
+  joint density by `label_kernel_probe()` (`test-label-conditional.R`);
+- `make test-slow` passes, since the recovery tests are skipped by `make
+  test`.
 
 ## Numbers
 

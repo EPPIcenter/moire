@@ -122,7 +122,7 @@ test_that("psi can be held at its prior mean", {
 test_that("a known co-transmission fraction is recovered", {
   # The headline claim. Kept small enough to run here; the precision this
   # reaches at survey scale is in the design doc.
-  skip_on_cran()
+  skip_unless_slow()
   sim <- ct_sim(seed = 7L, n = 120L, loci = 60L, omega = 0.6)
   # The error rates are prior-determined. A flat Beta(1, 1) on [0, 2]
   # explains extra observed alleles as noise rather than lineages and
