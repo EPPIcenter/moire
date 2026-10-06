@@ -6,7 +6,7 @@
 \usage{
 run_mcmc(
   data,
-  is_missing = FALSE,
+  is_missing = NULL,
   allow_relatedness = TRUE,
   thin = 1,
   burnin = 10000,
@@ -75,8 +75,9 @@ run_mcmc(
 
 \item{is_missing}{Boolean matrix indicating whether the observation
 should be treated as missing data and ignored. Number of rows equals the
-number of loci, number of columns equals the number samples. Alternatively,
-the user may pass in FALSE if no data should be considered missing.}
+number of loci, number of columns equals the number samples. \code{NULL}, the
+default, takes \code{data$is_missing}, which the \verb{load_*_data} and \verb{simulate_*}
+functions provide. \code{FALSE} treats no data as missing.}
 
 \item{allow_relatedness}{Bool indicating whether or not to allow relatedness
 within host}

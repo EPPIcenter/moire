@@ -212,6 +212,15 @@
 
 ## Bug Fixes
 
+* `run_mcmc()` now reads `is_missing` from the data. Its default was
+  `FALSE`, which treated every observation as present unless the matrix
+  was passed again by hand, so `run_mcmc(dat)` fitted missing sample-locus
+  pairs as observations with no alleles called. The default is now `NULL`,
+  which takes `data$is_missing`; `FALSE` and an explicit matrix still
+  override it. **Results change** for any call that did not pass
+  `is_missing` on data with missing observations. A matrix of the wrong
+  shape is now an error instead of crashing R.
+
 * The latent-genotype proposal misstated its own density when the lineage
   bound truncated the false-negative draw, and the joint COI and
   full-sample moves entered that density into the acceptance ratio with
