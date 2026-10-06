@@ -53,7 +53,8 @@ class SpatialField
     // with h a second process of its own length and scale. The scale
     // floor is a single shared mean. Without relatedness, effective
     // complexity is the complexity count and mu is its Poisson mean.
-    // With relatedness, mu is the prior mean of e = 1 + (m - 1)(1 - r).
+    // With relatedness, mu is the median of an extra log-normal factor on
+    // e = 1 + (m - 1)(1 - r); the ZTPois prior on m stays.
     std::vector<double> w_coi{};
     double ell_coi{1.0};
     double scale_coi{min_scale};

@@ -1,3 +1,26 @@
+// Chain's methods in this file, by concern:
+//   initialization        initialize_*, empirical_allele_frequencies
+//   latent genotypes      update_latent_genotypes, latent_reverse_log_density
+//   COI and relatedness   update_m, update_eff_coi, eff_coi_*
+//   co-transmission       update_jb, jb_*, update_omega, update_psi, psi_*
+//   allele frequencies    update_p, update_p_for_population
+//   labels                update_z, update_z_mh, update_z_gibbs,
+//                         label_mh_log_ratio, label_log_prior,
+//                         commit_label_prior, decide_label_schedule, update_pi
+//   split-merge           update_split_merge, propose_split, propose_merge,
+//                         accept_split_merge
+//   error rates, evenness update_eps_pos, update_eps_neg, update_kappa*
+//   joint sample move     update_samples
+//   mean COI              update_mean_coi, update_mean_coi_collapsed
+//   likelihood and prior  calc_transmission_process, obs_*, calc_new_*,
+//                         resync_totals, calculate_*_likelihood
+//   F-model               update_p_anc, update_drift, update_drift_hyper,
+//                         calculate_p_prior
+//   running totals        initialize_likelihood, save_*, restore_*
+// The spatial moves (initialize_spatial, update_spatial, update_spatial_coi
+// and their helpers) are in spatial_field.cpp; the population parameters
+// that split-merge and the label moves share are in population_parameter.cpp.
+
 #include "chain.h"
 
 #include "mcmc_utils.h"

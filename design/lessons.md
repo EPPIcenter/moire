@@ -1,0 +1,90 @@
+# Lessons from building MOIRE-PS
+
+Findings from the build that no ADR records: numerical gotchas, verification
+practice, and negative results. Each names the build-log section
+(`history/moire-ps-build-log.md`) with the detail. Add to it when a session
+learns something the next one would otherwise relearn.
+
+## Verifying a sampler change
+
+- Use three tiers, in order: bit-identical by digest, same distribution
+  (χ² test), same quantity to rounding (function-level dump). Slice 8.
+- Bit identity is weak evidence for changes to the weights, which reach the
+  draws only through accept decisions. Test the law directly, e.g. against
+  `dbinom`. Slice 9.
+- Simulation-based calibration finds what recovery tests miss. It caught
+  `sample_latent_genotype` misstating its density under truncation, and a
+  sign error that made the joint moves' target π·q². Slice 9.
+- A recovery test can pass because a variable is stuck near its start (B
+  trapped near its initial value). Slice 9.
+- Tests build their own fixtures. Regenerating `mcmc_results` silently
+  dropped the legacy shape a test relied on. Slice 9.
+- Counting cost instead of timing it keeps the label-kernel choice
+  reproducible under a seed. §5, label kernel.
+
+## Numerics
+
+- All MH decisions go through `mh_reject`. `sample_constrained` overflowed
+  `exp` and gave a NaN proposal; `-inf + NaN` passed the MH test and hung
+  the gamma sampler. Slice 8.
+- The running totals count non-finite terms separately, so a −∞ proposal
+  leaves no NaN on restore. Float terms sum exactly in double. Slice 8.
+- Per-locus offsets travel with stored terms. Reading them from scratch
+  shifted the collapsed λ move by 550 nats; the posterior comparison caught
+  it. Slice 8.
+- The lineage law is evaluated in linear space: q = 0 or 1 gives log 0 and
+  then NaN. Bit identity depends on the complement-index summation order.
+  Slice 9.
+- Inclusion-exclusion loses precision as r → 1. The old branch gated on
+  Σ|term| / |Σ term| > 1e8 and fell back to log space; reconcile with
+  `prob_any_missing` deliberately. §2.2.
+- Drift is floored at 1e-6 because at `FLT_MIN` libc++'s gamma sampler
+  never returns. The funnel at small F with no data is a test artefact.
+  §5, F prior.
+- Leaving out the Dirichlet-multinomial coefficient leaves the posterior
+  unchanged but shifts the reported log-likelihood, which offsets tempered
+  chains by a chain-dependent constant. Slice 10.
+- `initialize_kappa` spent an RNG draw on the presence/absence path and
+  broke bit identity. Slice 10.
+
+## Proposals and mixing
+
+- Centre table proposals on effective allele counts. Count-centred proposals
+  miss by about 1 sd per parameter (tens of nats over 3L parameters);
+  centring on the fitted tables was worse for small groups. Slice 3.
+- The 0.5 floor on split-merge proposal concentrations beats an additive
+  0.1: it keeps the floor probability near 1e-6, where 0.1 lets it reach
+  about 0.04. §5, trapped singletons.
+- "0 accepted splits" was saturation (`split_blocked`). Restricted-Gibbs
+  scans gave nothing at +10% cost. Label entropy, about −1100 nats, bounds
+  large merges. §5, split acceptance.
+- At α = 0.1 a surplus population is occupied in about 30% of sweeps; at
+  α = 1 every population stays occupied. Slice 3.
+- Labels almost never switch within a chain (0 on Namibia over 1000 steps),
+  so alignment matters between chains. Slice 4.
+- Redrawing only the loci at the bound took joint-move acceptance from 5-9%
+  to 18%, and applies to the default model too. Slice 9.
+- A collapsed ω move alone did nothing: the bottleneck was the ωψ ridge, not
+  ω ↔ B. Slice 9.
+- Master re-proposed latent genotypes at missing loci, an unconstrained
+  variable whose support grows with m. They are now empty. Slice 7.
+
+## Model findings
+
+- The simulator's `true_genotypes` holds strain counts, not indicators. An
+  allele carried by c strains has concentration κc. Slice 10.
+- ε⁻ is unidentified under both observation models (0.136-0.152 across a
+  180x range of truth). Overstating dropout is the costly direction: eCOI
+  bias +0.137 at 4x high, −0.018 at 4x low. Slice 10.
+- Negative result: unequal proportions plus the floor on a 24-allele panel
+  do not create variance that presence/absence misses; the free per-sample
+  ε⁻ absorbs it. Slice 10.
+- Negative result: per-locus marker noise accounts for about 14% of the
+  variance and none of the residual. Not worth a parameter. Slice 10.
+- Within a host, deeper loci are 1.14x more polyallelic above 300 reads on
+  an unpublished amplicon panel. This motivates the `T/D` detection cut.
+  Slice 10.
+- The Mellin identity M_{e−1} = M_{m−1}·M_{1−r} recovers G for any known
+  P(m), but only one COI shape parameter is identifiable alongside G, and a
+  wrong COI shape biases both r and the monoclonal fraction.
+  `history/posthoc-coi-relatedness-recovery.md`.

@@ -1,0 +1,134 @@
+---
+status: accepted; dropout threshold widened by da5df0d (`detection_reads`)
+date: 2026-09-17
+---
+
+# Dropout is a consequence of unequal strain proportions, not a rate
+
+## Context
+
+The presence/absence observation model gives each sample a false-negative
+rate \(\epsilon^-_i\), free on \([0, \mathtt{max\_eps\_neg}]\), and every
+unreported allele is equally surprising under it. Nothing in the data
+separates "this host carries a third lineage the assay missed" from "this
+host carries two and the assay is noisy", so the rate absorbs real
+lineages. ADR-0009 measured the damage: at the package defaults a
+simulated \(\omega = 0.6\) read as 0.38, and the fit settled at 0.34
+expected false negatives per locus against a truth of 0.1. Bounding the
+prior to what the assay can actually do recovered it, which is why
+the error-rate priors have to be set from the assay before \(\omega_k\)
+is reported (ADR-0009 postscript). A precondition is not a fix.
+
+Two separate findings then pointed at the same missing ingredient. The
+Namibia predictive check (ADR-0009 postscript 2) showed both within-host
+models underpredicting the across-locus variance of the allele count by
+30-40%, with the residual half of the gap attributable to unequal
+within-host strain proportions. And an unpublished amplicon panel that
+carries read counts showed those proportions directly: the minor allele
+at a polyallelic locus takes a median 13% of the reads, and a host's
+minor fraction varies far less within the host (IQR 0.065) than across
+hosts (IQR 0.204). Hosts are a few strains at fixed, unequal proportions,
+and a minor strain at 2% is what an upstream 1% filter is on the edge of
+removing.
+
+That is a mechanism, and a mechanism can be modelled rather than
+absorbed.
+
+## Decision
+
+Model the per-allele read counts. A host's strain proportions are
+\(\mathrm{Dirichlet}(\kappa_i)\), one latent per sample, and an allele
+goes unreported when its read fraction falls under the floor the upstream
+filter applied (since da5df0d, the larger of that floor and the assay's
+`detection_reads` threshold in expected reads). Dropout is then not a parameter but a function of how
+uneven the host is, how many alleles the genotype carries, and how deep
+the locus was sequenced.
+
+The observation is the pair (which alleles were reported, their counts),
+and the likelihood factors along it, which is what lets the existing seam
+stand:
+
+\[
+P(S, y_S \mid A) \;=\;
+\underbrace{\textstyle\prod_{j \notin S} \delta_j \prod_{j \in S} (1 - \delta_j)}_{\text{which alleles were reported}}
+\;\times\;
+\underbrace{\mathrm{DirMult}(y_S \mid D, \alpha_S)}_{\text{their counts}}
+\]
+
+with \(\alpha_j = \kappa_i\) for an allele the latent genotype carries and
+\(\kappa_i \rho\) for one it does not. The first factor has the same four
+terms the presence/absence model has; what changed is that a present
+allele's \(\delta\) depends on the genotype's size \(a\) and the locus's
+depth, being the probability that \(\mathrm{Beta}(\kappa, \kappa(a-1))\)
+falls under the floor. The second factor is what separates a reported
+allele at 40% of a locus from one at 1.2%. Both factors are proper, so
+their product is a distribution over observations, and **the
+presence/absence model is the case where \(\delta\) is a constant and the
+second factor is dropped** -- the same relation slice 9 established
+between the co-transmission and relatedness models, one level down.
+
+Three commitments inside that, each of which we got wrong first:
+
+**Dropout has two sources and they are not alike.** The floor is one. The
+assay losing an allele outright is the other, at the presence/absence
+model's rate. Keeping both is not decoration: a lone lineage takes every
+read, so under a pure floor model its dropout probability is exactly
+zero, which makes a single-allele genotype with an unreported allele an
+impossible state rather than an unlikely one. \(\epsilon^-\) therefore
+goes on meaning something here -- the half of dropout the reads cannot
+see.
+
+**Only the floor's half of the reporting factor cancels.** The counts are
+censored below, so their density has to be conditioned on having cleared
+the floor, and that normaliser is the same probability the first factor
+charges. Leaving both in counts the floor twice; because the surviving
+fractions then look more even than the host is, \(\kappa\) reads high
+(0.73 against a truth of 0.3). Cancelling the whole factor instead fixes
+\(\kappa\) and removes the only thing holding \(\epsilon^-\) down, which
+then runs to 0.69 against 0.10 under presence/absence and takes the
+lineage count with it (3.54 against a truth of 2.50). The assay's half is
+a plain Bernoulli, not a truncation, and has to stay.
+
+**The model is unphased.** Every allele of a genotype gets the same
+concentration; the model does not track which lineage is the minor one
+across loci. That is the deliberate limit of this slice: it keeps the
+genotype-as-a-set representation that the lineage law, the latent-genotype
+proposals and every collapsed move assume, and it captures the level of a
+host's minor fraction, which is what the amplicon panel shows is
+consistent. It does not capture the identity, which is what the phased
+alternative would add and what the Namibia residual variance may yet
+need.
+
+Turned on by default when the data carry counts, off otherwise, with
+`count_observation` to override either way.
+
+## Consequences
+
+The false-positive rate becomes well identified, which is the clearest
+gain: 0.014 against a truth of 0.01 at 80 samples and 50 eight-allele
+loci, where the presence/absence model says 0.042. A read fraction says
+what a presence cannot. \(\kappa\) is recovered where the floor is not
+biting hard -- [0.98, 1.13] at a truth of 1, 2.59 at a truth of 3 -- and
+reads high where it is, 0.45 at a truth of 0.3, the residue of the
+censoring the count term does not carry. It errs toward calling an uneven
+host even, which is the conservative direction. Cost is 2.3x a
+presence/absence sweep.
+
+The seam widened: `ObservationModel` takes an `Observation` and a
+`SampleErrorState` rather than four scalars, and the chain owns a
+per-sample cache the per-locus terms point into, because the dropout
+table and the count terms are per sample while the terms are per locus.
+Restoring a rejected move recomputes that cache rather than copying it
+back, since the terms hold raw pointers and a copy would leave them aimed
+at a buffer the recompute may have moved. Presence/absence output is
+bit-identical on five configurations.
+
+**This does not yet settle the Namibia misfit, and should not be read as
+doing so.** On 200 samples from the amplicon panel both models reproduce the
+across-locus variance (observed 0.169; count 0.187, presence/absence
+0.192), so the 30-40% shortfall does not appear -- but that panel averages
+1.24 alleles per locus and barely exercises dispersion, so that is a fact
+about the panel. What the counts do fix there is the single-allele tail,
+missed at \(p = 0.00\) and matched at \(p = 0.57\). Testing the
+hypothesis properly needs read counts on a panel of Namibia's diversity.
+Until then \(\omega_k\) keeps the caveats ADR-0009 gave it.

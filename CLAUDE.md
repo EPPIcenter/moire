@@ -1,0 +1,33 @@
+# MOIRE
+
+An R package (`R/`) over a C++ MCMC sampler (`src/`, via Rcpp). `run_mcmc()`
+in `R/mcmc.R` checks arguments and calls `src/main.cpp`, which builds
+`Parameters`, runs the sweep in `src/mcmc.cpp` over `Chain` (`src/chain.cpp`,
+indexed at its top), and returns the fit list.
+
+## Docs
+
+- `GLOSSARY.md`: the glossary. Use its terms.
+- `design/fit-object.md`: what `run_mcmc()` returns, field by field, and
+  which glossary term each field holds.
+- `design/status.md`: which model features are shipped, opt-in, exploratory
+  or parked.
+- `design/adr/README.md`: the ADRs, indexed by the code each governs. Open the
+  ones for the area you're changing.
+- `design/lessons.md`: verification practice and numerical gotchas. Read it
+  before changing a sampler move.
+- `design/history/`: the superseded build log, kept for detail.
+- `design/agents/`: issue tracker, triage labels and domain-doc conventions
+  for skills that look in `docs/agents/` (`docs/` is pkgdown output).
+- `CODING_STANDARDS.md`: what review checks.
+
+## Working
+
+- `make test-file F=populations` runs `tests/testthat/test-populations.R`;
+  `make test` runs the suite (about 11 minutes). `src/Makevars` rebuilds every object
+  when a header changes.
+- Real-data fits run for minutes to hours: start them in the background
+  with `verbose = TRUE` and read the progress before deciding a run is stuck.
+- Keep reusable validation scripts (calibration, comparisons against
+  master, profiling) under `data-raw/`, as in `data-raw/co_transmission_checks/`.
+- Push only when asked.

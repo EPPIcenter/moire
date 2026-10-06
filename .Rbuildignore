@@ -24,6 +24,9 @@ data-raw
 scratch\.R
 ^debug-data$
 ^cpp$
-^CONTEXT\.md$
+^GLOSSARY\.md$
 ^cran-comments\.md$
 ^CRAN-SUBMISSION$
+^CLAUDE\.md$
+^AGENTS\.md$
+^CODING_STANDARDS\.md$

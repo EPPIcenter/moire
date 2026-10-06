@@ -32,6 +32,9 @@ inline constexpr float max_fraction =
 // COI means live on (min_mean_coi, max_coi).
 inline constexpr float min_mean_coi = 1e-5f;
 
+// Defined in chain.cpp (indexed at its top), except the spatial methods,
+// which are in spatial_field.cpp. The test hook ChainProbe is in
+// chain_probe.cpp.
 class Chain
 {
     // Test hook (src/chain_probe.cpp): rescores the joint from scratch to

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; narrows ADR-0002 (no monoclonal fraction)
 date: 2026-09-21
 ---
 
@@ -16,8 +16,8 @@ lineages per inoculation are reported when that model was fit. A fraction
 that has not left its prior is still a number in the table. `check_fit()`
 says so, instead of the summary withholding the fraction.
 
-`check_fit()` names samples whose effective COI has not mixed and still
-returns the panel table. It applies the same mixing check to the parameter
+`check_fit()` names samples whose effective COI has not mixed;
+`summarize_fit()` keeps them in its sample table. It applies the same mixing check to the parameter
 table. Drift, the co-transmission fraction, and a per-population mean COI
 are left out of that check when the population is empty in most steps, so
 an overfitted mixture does not fill the flag table with spare populations.

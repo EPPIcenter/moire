@@ -1,0 +1,311 @@
+# MOIRE
+
+Bayesian inference of complexity of infection, within-host relatedness and
+allele frequencies from noisy polyallelic genotyping data, with optional
+population structure, co-transmission, read counts and a spatial surface.
+
+## Language
+
+### Model layers
+
+**Transmission process**:
+How a sample's strains and their alleles arise from a population's allele
+frequencies.
+_Avoid_: genetic model, prior on genotypes
+
+**Within-host model**:
+The account of how a sample's strains are related: the relatedness model or
+the co-transmission model. It reaches the likelihood only through the
+lineage-count law.
+_Avoid_: infection model, COI model
+
+**Observation model**:
+How the observed barcode arises from the latent genotype: presence/absence,
+or read counts.
+_Avoid_: error model, emission model
+
+### Within-host
+
+**Sample**:
+One biological specimen, one infection, observed at many loci.
+_Avoid_: individual, host, isolate
+
+**COI** (complexity of infection, \(m\)):
+The number of genetically distinct parasite strains in a sample, at least 1.
+_Avoid_: MOI, multiplicity, strain count
+
+**COI rate** (\(\lambda\)):
+The rate of the zero-truncated Poisson prior on COI. One value for every
+sample, or one per population.
+_Avoid_: mean COI (that is the prior's mean), lambda in prose
+
+**Mean COI**:
+The mean of the COI prior, \(\lambda/(1-e^{-\lambda})\).
+_Avoid_: average COI (the average of sampled COIs is a different number)
+
+**Relatedness** (\(r\)):
+The probability that a strain after the first adds no new lineage at a locus.
+Within a sample, never between samples.
+_Avoid_: IBD, kinship
+
+**Lineage count** (\(d\)):
+The number of distinct lineages contributing alleles at one locus of a
+sample. Its law is the seam between within-host models.
+_Avoid_: strains at a locus, draws
+
+**Effective COI** (eCOI, \(e\)):
+The mean of the lineage-count law, and the per-sample quantity the data
+identify.
+_Avoid_: adjusted COI, corrected COI, effective complexity
+
+**Monoclonal**:
+A sample with one strain. Its posterior probability is not reported, because
+it rests on the COI prior.
+_Avoid_: single-clone, clonal, polyclonal probability
+
+**Post-hoc recovery**:
+Reading COI and relatedness back out of effective COI under a stated COI
+prior.
+_Avoid_: deconvolution, decomposition
+
+### Co-transmission
+
+**Superinfection**:
+Strains established by separate inoculations, unrelated beyond what the
+population shares.
+_Avoid_: mixed infection (which covers both mechanisms)
+
+**Co-transmission**:
+Several related strains, meiotic siblings, established by one inoculation.
+_Avoid_: co-infection (that is superinfection)
+
+**Inoculation** (\(J\)):
+One event that established strains in a sample; the co-transmission model
+counts them in place of COI.
+_Avoid_: bite, COI
+
+**Co-transmitting inoculation** (\(B\)):
+An inoculation that carried co-transmitted siblings rather than one strain.
+_Avoid_: sibling bite
+
+**Strain count** (\(J + B\)):
+The number of strains in a sample under the co-transmission model; COI is
+the same quantity under the relatedness model.
+_Avoid_: COI, when co-transmission is the model
+
+**Co-transmission fraction** (\(\omega_k\)):
+The probability an inoculation in population \(k\) is co-transmitting.
+Exploratory: not yet validated by a predictive check.
+_Avoid_: co-transmission rate, relatedness fraction
+
+**Duplication probability** (\(\psi\)):
+The probability a co-transmitting inoculation shows a second lineage at a
+locus. One value shared by every sample.
+_Avoid_: second-lineage rate, visibility
+
+**Extra lineages per inoculation** (\(\omega\psi\)):
+The expected lineages one inoculation adds beyond its own; the combination
+the allele counts pin.
+_Avoid_: co-transmission rate
+
+### Observation
+
+**Latent genotype** (\(g_{il}\)):
+The set of alleles truly present in a sample at a locus.
+_Avoid_: true genotype, hidden alleles
+
+**Observed barcode** (\(y_{il}\)):
+The set of alleles called in a sample at a locus.
+_Avoid_: observation, call set, reads
+
+**Naive COI**:
+The largest number of alleles called at any locus of a sample. A data
+summary, not an estimate.
+_Avoid_: observed COI, detected richness
+
+**False-positive rate** (\(\epsilon^+\)):
+The probability an absent allele is called present.
+_Avoid_: error rate, eps_pos in prose
+
+**False-negative rate** (\(\epsilon^-\)):
+The probability a present allele is not called. With read counts, only the
+assay's share of dropout.
+_Avoid_: error rate, dropout, eps_neg in prose
+
+**Dropout**:
+A present allele going unreported, whether from the assay or from falling
+under the reporting floor.
+_Avoid_: false negative (that is the assay's share only)
+
+### Read counts
+
+**Within-host evenness** (\(\kappa_i\)):
+How equal a sample's strain proportions are; small means one strain
+dominates.
+_Avoid_: kappa in prose, concentration
+
+**Reporting floor** (\(\tau\)):
+The read fraction below which an allele goes unreported: the stricter of the
+upstream filter and the detection threshold at that depth. An allele under it
+was removed, not absent.
+_Avoid_: cutoff, detection limit
+
+**Detection threshold** (\(T\)):
+The fewest expected reads the assay needs to report an allele.
+_Avoid_: detection floor, reporting floor
+
+**Recovered mass** (\(C_i\)):
+The expected fraction of a sample's strain biomass that clears the reporting
+floor.
+_Avoid_: coverage (that is sequencing depth), completeness
+
+**Detected richness**:
+The expected number of a sample's lineages that clear the reporting floor.
+_Avoid_: observed COI, naive COI
+
+### Populations
+
+**Population**:
+One of \(K\) latent groups, each with its own allele-frequency table. Not a
+geographic label.
+_Avoid_: cluster, subpopulation, deme, site
+
+**Allele frequencies** (\(p_{kl\cdot}\)):
+A population's frequencies over the alleles at one locus.
+_Avoid_: AF table, prevalence (that is an empirical count ratio)
+
+**Ancestral frequencies** (\(p^{\mathrm{anc}}\)):
+The shared table every population's frequencies are drawn towards, as in
+Falush et al.'s F-model.
+_Avoid_: global frequencies, average frequencies (the ancestor is not the
+populations' average)
+
+**Pooled frequencies**:
+Observed allele frequencies over all samples, with one pseudocount per
+allele; where the ancestral table starts.
+_Avoid_: global frequencies
+
+**Drift** (\(F_k\)):
+How far population \(k\)'s frequencies sit from the ancestral table, on the
+\(F_{ST}\) scale.
+_Avoid_: divergence, differentiation
+
+**Mixing weights** (\(\pi\)):
+The prior probability that a sample belongs to each population.
+_Avoid_: responsibility vector, population prior, proportions
+
+**Mixing concentration** (\(\alpha\)):
+The Dirichlet parameter on the mixing weights; small values empty
+unsupported populations.
+_Avoid_: concentration alone, populations prior
+
+**Label** (\(z_i\)):
+The population a sample belongs to at one step of the sampler. Latent, not
+reported.
+_Avoid_: assignment, cluster id
+
+**Membership**:
+A sample's posterior probability of belonging to each population. The
+reported quantity.
+_Avoid_: assignment, responsibility
+
+**Label conditional**:
+The log density of a sample's state if its label were \(k\); what every
+label move scores.
+_Avoid_: label likelihood, membership
+
+**Occupied population**:
+A population with at least one sample at a given step.
+_Avoid_: active cluster, non-empty component
+
+**Spare population**:
+A population occupied in too few steps for its parameters to be checked.
+_Avoid_: empty population (it may have members at some steps)
+
+**Label switching**:
+The \(K!\) symmetric modes of a mixture posterior, resolved after sampling by
+aligning every step's labels to a **pivot** allocation.
+_Avoid_: relabeling problem, permutation ambiguity
+
+**Effective allele count**:
+A sample's evidence about an allele in its population: its effective COI
+spread over the alleles of its latent genotype at that locus.
+_Avoid_: allele count, presence count
+
+### Sampler moves
+
+**Gibbs label pass**:
+A label update that scores a sample against every population.
+_Avoid_: label update (ambiguous)
+
+**Metropolized label move**:
+A label update that proposes one population from the mixing weights and
+scores only that one.
+_Avoid_: informed proposal (the proposal is the weights)
+
+**Split-merge move**:
+One Metropolis-Hastings step that divides a population in two or combines two
+into one, with everything that belongs to them.
+_Avoid_: reversible jump (the number of populations is fixed)
+
+**Tempered chain**:
+A chain whose likelihood is raised to a temperature below 1 under parallel
+tempering. Only the chain at temperature 1 samples the posterior.
+_Avoid_: replica, heated chain
+
+**Ill-conditioned start**:
+A starting state whose likelihood is not finite.
+_Avoid_: bad init
+
+**Initialization failure**:
+Every retry of a run ending in an ill-conditioned start. A **consistent
+failure cause** is a locus or sample present in most of them; otherwise the
+data are a **hard starting set**.
+_Avoid_: crash, flaky init
+
+### Spatial
+
+**Frequency surface**:
+Allele frequencies that vary smoothly with a sample's coordinates, in place
+of populations.
+_Avoid_: spatial populations, smoothed frequencies
+
+**Neutral score** (\(f(x)\)):
+The one smooth map every neutral locus's frequencies follow, each by its own
+**loading**.
+_Avoid_: spatial field (there are several), cline, PC1
+
+**Loading** (\(B_l\)):
+How strongly a locus's frequencies follow the neutral score; zero is a
+spatially constant table.
+_Avoid_: effect size, slope
+
+**Knots**:
+The fixed locations where every spatial process is held; samples read a
+kriged value.
+_Avoid_: grid, sites, facilities
+
+**Correlation length** (\(\ell\)):
+The distance over which a spatial process stays correlated. At its ceiling,
+no spatial structure.
+_Avoid_: bandwidth, range, connectivity (an interpretation)
+
+**Resistance locus**:
+A biallelic locus mapped by its own spatial process instead of a loading on
+the neutral score.
+_Avoid_: marker locus, selected locus
+
+**COI surface** (\(\mu(x)\)):
+The typical effective COI at a coordinate, as a prior on each sample's
+effective COI.
+_Avoid_: COI map, transmission intensity map
+
+### Fit report
+
+**Sample table**:
+One row per sample: effective COI, the split the model fit, and membership.
+_Avoid_: summary (ambiguous)
+
+**Parameter table**:
+One row per parameter and population.
+_Avoid_: summary (ambiguous)

@@ -1,0 +1,293 @@
+# The fit object
+
+What `run_mcmc()` returns, field by field. Terms in bold are the glossary's
+(`../GLOSSARY.md`). Each chain is built in
+`src/main.cpp:run_mcmc` as two parallel lists, `res` (values) and
+`res_names` (names), from the stores filled in `src/mcmc.cpp:MCMC::sample`.
+`R/mcmc.R:run_mcmc` (inner `handle_chain_result`) then adds `mean_coi`.
+
+## Shape vocabulary
+
+- **Recorded step**: a sampling sweep whose state was stored. Sweeps `0,
+  thin, 2*thin, ...` of the sampling phase (`MCMC::sample`), so a chain has
+  `ceiling(samples_per_chain / thin)` of them, fewer if `max_runtime_reached`.
+  Burn-in is never recorded.
+- **Every sweep**: one entry per sweep, unthinned. `recorded_posterior()` in
+  `R/populations.R` maps these onto recorded steps with
+  `seq(1, n, by = thin)`.
+- "list over samples of X over steps" means `chain$field[[sample]][[step]]`
+  or `chain$field[[sample]][step]`. Sample-major, not step-major: almost every
+  per-sample store is indexed sample first.
+- Samples, loci and alleles follow `args$data$sample_ids`, `args$data$loci`
+  and the allele order of `args$data$data`. Populations are 1-based in R.
+- Only the replica at temperature 1 is recorded (see Parallel tempering).
+
+## Top level (`moire_fit`)
+
+| Element | Shape | Notes |
+|---|---|---|
+| `chains` | list over chains (`num_chains`) | One per independent MCMC. Fields below. |
+| `args` | named list | The formals of `run_mcmc()` as captured by `mget(names(formals()))`. See below. |
+| `seed` | integer | Resolved seed (drawn when `seed = NULL`). |
+| `chain_seeds` | integer over chains | `seed + (i - 1) * n_pt`; `resolve_mcmc_seeds()`. |
+| `runtime` | `difftime` | Wall clock of the whole call. Units chosen by R. |
+| `pivot` | integer over samples | Absent from `run_mcmc()`'s result. Added by `relabel_populations()`; its presence is how `ensure_relabeled()` knows the fit is aligned. |
+
+Class is `"moire_fit"`; `print.moire_fit` runs `check_fit()`.
+
+`run_mcmc()` stops before returning on an **initialization failure**: the
+chain-level result is then `list(initialization_failed = TRUE, diagnostics =
+...)` and `handle_chain_result` raises `moire_initialization_failure`.
+
+### `args` holds the arguments before resolution
+
+`args` is captured after `seed` and `is_missing` are resolved and before
+anything else is. What the sampler actually ran with is `mcmc_args`, which is
+not returned.
+
+| Argument | In `args` | Resolved value, if returned |
+|---|---|---|
+| `seed` | resolved | same as `fit$seed` |
+| `is_missing` | resolved logical matrix (loci x samples) | same |
+| `data` | the whole data object (`data`, `sample_ids`, `loci`, and when loaded with reads `read_counts`, `depth`, `detection_floor`, `is_missing`) | |
+| `count_observation` | as passed, default `NULL` | not stored; `!is.null(chain$within_host_evenness)` |
+| `label_gibbs_interval` | as passed, default `"auto"` | `chain$label_schedule[[r]]["gibbs_interval"]` per replica |
+| `population_coi` | as passed | resolved to `population_coi && num_populations > 1`; test `is.list(chain$lam_coi)` |
+| `num_populations` | as passed (may be double) | `population_count()` coerces |
+| `population_concentration` | as passed (may be scalar) | not stored (expanded to length K) |
+| `pt_chains` | as passed (count or ladder) | initial ladder not stored; final ladder is `chain$temp_gradient` |
+| `knots` | as passed, default `NULL` | `chain$spatial_knots` |
+| `resistance_loci` | names or positions, default `NULL` | `chain$resistance_loci` (1-based positions) |
+| `spatial_length_range` | as passed, default `NULL` | not stored |
+| `detection_reads` | as passed | used as is by `summarize_recovered_mass()` |
+
+## Chain fields
+
+### Always present
+
+| Field | Shape | Term | Notes |
+|---|---|---|---|
+| `llik_burnin`, `prior_burnin`, `posterior_burnin` | numeric, every burn-in sweep | | Of the replica at temperature 1. |
+| `llik_sample`, `prior_sample`, `posterior_sample` | numeric, every sampling sweep | | Unthinned; align with `recorded_posterior()`. `posterior_sample` picks the relabelling pivot (`map_allocation()`). |
+| `data_llik` | list over samples of numeric over steps | | Per-sample genotyping log-likelihood summed over loci (`Chain::get_llik(i)`). Never read in R. |
+| `coi` | list over samples of integer over steps | **COI** (m) | Under co-transmission holds **inoculations** J, not the strain count. |
+| `lam_coi` | numeric over steps; list over populations of numeric over steps with `population_coi` | **Mean COI** (λ) | The ZTP rate. Spatial: see Spatial. |
+| `mean_coi` | same shape as `lam_coi` | **Mean COI** | Added in R: `λ / (1 − e^−λ)`, the ZTP mean. Not the average sampled COI (`summarize_population_coi()`). |
+| `allele_freqs` | list over populations of list over loci of list over steps of numeric over alleles | **Allele frequencies** | Always population-first, K = 1 included. Results from before population structure stored `[locus][step]`; `chain_allele_freqs_by_population()` detects that by shape. Spatial: see Spatial. |
+| `eps_neg` | list over samples of numeric over steps | **False-negative rate** | Under the count model, the assay's half of dropout only. |
+| `eps_pos` | list over samples of numeric over steps | **False-positive rate** | |
+| `relatedness` | list over samples of numeric over steps | **Relatedness** (r) | All 0 with `allow_relatedness = FALSE`. Under co-transmission derived from (J, B, ψ), not sampled. Meaningless at `coi == 1`; `summarize_relatedness()` masks those draws. |
+| `latent_genotypes` | list over samples of list over loci of list over steps of integer | **Latent genotype** | 0-based allele indices, unordered. Empty step lists unless `record_latent_genotypes = TRUE`. Never read in R. |
+| `population_labels` | list over samples of integer over steps | **Label** (z) | 1-based. All 1 when K = 1. |
+| `population_membership` | list over samples of list over steps of numeric over populations | **Membership** / **label conditional** | The label conditional (normalised, with log π) on Gibbs sweeps, a 0/1 indicator of the sampled label on Metropolized sweeps. `c(1)` when K = 1. Averaged by `summarize_population_membership()`. |
+| `population_weights` | list over steps of numeric over populations | **Mixing weights** (π) | Step-major, unlike the per-sample fields. `c(1)` when K = 1. |
+| `observed_coi` | integer over samples | **Naive COI** | Static data summary. Never read in R (`calculate_naive_coi()` recomputes it). |
+| `swap_store`, `swap_acceptances`, `swap_barriers`, `temp_gradient` | | | See Parallel tempering. Present with one replica too. |
+| `acceptance_rates`, `sampling_variances`, `label_schedule` | list over replicas | | See Diagnostics. |
+| `max_runtime_reached` | logical | | TRUE if `max_runtime` cut sampling short; then fewer recorded steps. |
+| `total_runtime` | numeric | | Whole minutes, truncated (`Timer<..., std::chrono::minutes>`). |
+
+### Populations (K > 1)
+
+These fields are always present; with K = 1 they are empty (`list()` or
+`numeric(0)`) or trivial (see above). The F-model is on only when K > 1
+(`Chain::uses_f_model`).
+
+| Field | Shape | Term | Present (non-empty) when |
+|---|---|---|---|
+| `population_drift` | list over populations of numeric over steps | **Drift** (F_k) | K > 1 |
+| `population_drift_mean` | numeric over steps | **drift prior mean** | K > 1 and `hierarchical_drift = TRUE` |
+| `population_drift_concentration` | numeric over steps | **drift prior concentration** | same |
+| `ancestral_freqs` | list over loci of list over steps of numeric over alleles | **Ancestral frequencies** | K > 1 and `sample_ancestral = TRUE` |
+
+Population-indexed fields are permuted by `relabel_chain()`:
+`population_labels`, `population_membership`, `population_weights`,
+`population_drift`, `allele_freqs`, and when they are per-population
+`lam_coi`, `mean_coi`, `co_transmission_fraction`. Every summary relabels
+first (`ensure_relabeled()`); read these fields raw only after
+`relabel_populations()`. `acceptance_rates` and `sampling_variances` are never
+permuted.
+
+### `population_coi = TRUE` (and K > 1)
+
+| Field | Change |
+|---|---|
+| `lam_coi`, `mean_coi` | Numeric over steps becomes list over populations of numeric over steps. |
+| `acceptance_rates[[r]]$mean_coi_accept`, `sampling_variances[[r]]$mean_coi_var` | Length 1 becomes length K. |
+
+With K = 1 `population_coi` is silently off and the fields stay vectors.
+
+### `co_transmission = TRUE`
+
+Inserted after `relatedness` (or after the count-model fields).
+
+| Field | Shape | Term | Notes |
+|---|---|---|---|
+| `co_transmitting` | list over samples of integer over steps | **co-transmitting inoculations** (B) | Strain count is `coi + co_transmitting`. |
+| `co_transmission_fraction` | list over populations of numeric over steps | **Co-transmission fraction** (ω_k) | A list of length 1 when K = 1. Exploratory. |
+| `co_transmission_duplication` | numeric over steps | **Duplication probability** (ψ) | Constant at its prior mean with `fixed_psi = TRUE`. |
+
+Traps under this model:
+
+- `coi` is J. `summarize_coi()` summarises J; the sample table reports it as
+  `inoculations`.
+- **Effective COI** is `coi + co_transmitting * co_transmission_duplication`
+  (`R/summary.R:sample_effective_coi`), not the relatedness formula.
+- `relatedness` is the value a COI of J + B would need for the same
+  effective COI, for reporting only.
+- **Extra lineages per inoculation** (ωψ) is not stored; `fit_series()`
+  computes it.
+- `acceptance_rates[[r]]$eff_coi_accept` stays 0 (the move is not used).
+  There is no acceptance count for ω or ψ.
+
+### `allow_relatedness = FALSE`
+
+No fields change. `relatedness` is all 0, so effective COI equals `coi`.
+The sample table drops the relatedness columns by reading
+`args$allow_relatedness`. Incompatible with `co_transmission = TRUE`.
+
+### Count observation (`count_observation` resolves to TRUE)
+
+Inserted after `relatedness`. On by default when `args$data$read_counts`
+exists.
+
+| Field | Shape | Term | Notes |
+|---|---|---|---|
+| `within_host_evenness` | list over samples of numeric over steps | **Within-host evenness** (κ_i) | |
+| `evenness_log_mean` | numeric over steps | | Mean of log κ across samples (`kappa_mu`). No glossary term. Never read in R. |
+| `evenness_log_sd` | numeric over steps | | SD of log κ (`kappa_sigma`). Never read in R. |
+
+**Recovered mass** and **detected richness** are not stored;
+`summarize_recovered_mass()` derives them from `within_host_evenness`, the
+strain count, `args$data$depth`, `args$data$detection_floor` and
+`args$detection_reads`.
+
+### Spatial (`spatial = TRUE`, K = 1)
+
+Appended after `total_runtime`, all fifteen whenever `spatial = TRUE`.
+
+| Field | Shape | Term | Notes |
+|---|---|---|---|
+| `spatial_knots` | numeric matrix, knots x 2 (km) | **Knots** | Resolved knots (placed when `args$knots` is NULL). |
+| `spatial_field` | list over steps of numeric over knots | **Neutral score** f(x) | Step-major. Stored unoriented: the sign flip to increase with easting happens in the summaries (`field_sign()`, `orient_field()` in `R/spatial.R`), and `spatial_loading` must be flipped with it. |
+| `spatial_length` | numeric over steps | **Correlation length** of f | |
+| `spatial_baseline` | list over loci of list over steps of numeric over alleles | **Frequency surface** baseline α_l | Zeros at resistance loci. |
+| `spatial_loading` | list over loci of list over steps of numeric over alleles | **Frequency surface** loading B_l | Zeros at resistance loci. |
+| `resistance_loci` | integer | **Resistance locus** | 1-based positions; `integer(0)` when none named. |
+| `resistance_allele` | integer, 1 or 2 | | 1-based. |
+| `resistance_field` | list over resistance loci of list over steps of numeric over knots | | Logit-scale process; frequency is `plogis(baseline + field)`. Empty list when no resistance loci. |
+| `resistance_length`, `resistance_scale`, `resistance_baseline` | list over resistance loci of numeric over steps | **Correlation length**, process SD, logit intercept | Empty lists when no resistance loci. |
+| `coi_field` | list over steps of numeric over knots | **COI surface** deviation h(x) | `log μ = coi_baseline + coi_field`. |
+| `coi_length`, `coi_scale`, `coi_baseline` | numeric over steps | **COI surface** length, SD, intercept α | |
+
+Changed meanings under `spatial`:
+
+- `allele_freqs` is one population holding the average of the per-sample
+  tables (`SpatialField::write_mean`), not a sampled table.
+- `lam_coi`: with relatedness on and co-transmission off
+  (`Chain::spatial_ecoi`), the shared ZTP rate, and the surface is on
+  effective COI. Otherwise, the average over samples of the per-sample
+  Poisson mean from the surface, and `mean_coi` is then the ZTP mean of that
+  average, not the average ZTP mean.
+- `acceptance_rates[[r]]` gains `spatial_accept` and `coi_spatial_accept`.
+
+### Parallel tempering (`pt_chains` > 1)
+
+Present with one replica too, then trivial.
+
+| Field | Shape | Notes |
+|---|---|---|
+| `temp_gradient` | numeric over replicas | Final ladder, after adaptation; `[1]` is 1. |
+| `swap_store` | integer, one per sweep with a swap round | 0-based index of the replica at temperature 1 after each round. Burn-in + sampling sweeps when `pt_chains > 1`; sampling sweeps only (all 0) with one replica. |
+| `swap_acceptances` | numeric over adjacent pairs (replicas − 1) | Accepted swaps during sampling only; counts, not rates. |
+| `swap_barriers` | numeric over adjacent pairs | Mean swap rejection probability over the burn-in sweeps after the last temperature adaptation (`MCMC::adapt_temp` resets it; `MCMC::finalize` averages). NaN when fewer than two swap rounds counted. |
+
+Trap: a replica is recorded only when its `hot` flag is set (`MCMC::sample`),
+and the flag is set only by an accepted swap at the cold pair
+(`MCMC::swap_chains`) or by `MCMC::adapt_temp`. Nothing sets it at
+construction, so with `pt_chains > 1` and `adapt_temp = FALSE`, or a burn-in
+too short for an adaptation, a chain can record zero steps while
+`posterior_sample` has one entry per sweep.
+
+### Diagnostics
+
+`acceptance_rates`, `sampling_variances` and `label_schedule` are lists over
+replicas in construction order (replica i started at `pt_chains[i]`), not
+temperature order. Acceptances are cumulative counts since the chain started,
+burn-in included, not rates. None of them is read by R code.
+
+`acceptance_rates[[r]]`:
+
+| Name | Shape |
+|---|---|
+| `allele_freq_accept` | list over populations of list over loci of integer over alleles |
+| `coi_accept`, `eps_neg_accept`, `eps_pos_accept`, `eff_coi_accept`, `full_sample_accept` | integer over samples |
+| `mean_coi_accept` | integer, 1 or K |
+| `drift_accept` | integer over populations (empty when K = 1) |
+| `ancestral_freq_accept` | list over loci of integer over alleles (empty when K = 1) |
+| `drift_hyper_accept` | integer, `c(mean, concentration)` |
+| `split_accept`, `split_attempt`, `split_blocked`, `merge_accept`, `merge_attempt` | integer (**split-merge move**) |
+| `label_accept`, `label_attempt` | integer (**Metropolized label move**) |
+| `spatial_accept` | integer, `c(w_accept, w_attempt, ell_accept, ell_attempt)`; spatial only |
+| `coi_spatial_accept` | integer, accept/attempt pairs for weights, length, scale, intercept; spatial only |
+
+No attempt counts are exported for the per-sample or allele-frequency moves,
+and nothing for κ, ω, ψ or the per-locus latent-genotype move.
+
+`sampling_variances[[r]]`: `allele_freq_var` (shaped like
+`allele_freq_accept`), `eps_neg_var`, `eps_pos_var`, `r_var`, `eff_coi_var`
+(over samples), `mean_coi_var` (1 or K), `drift_var` (over populations).
+
+`label_schedule[[r]]`: named numeric, `gibbs_interval` (the **Gibbs label
+pass** cadence in force after burn-in: 1, 10, or the fixed
+`label_gibbs_interval`; 1 when K = 1), `velocity_gibbs`, `velocity_mixed`,
+`switches_gibbs`, `switches_mh`, `cost_gibbs`, `cost_mh`, `cost_other` (NaN
+unless `"auto"` with K > 1).
+
+## How summaries tell which model was fit
+
+Use the same checks in a new summary. Model output is detected by field
+presence on `chains[[1]]`; K and spatial by `args`.
+
+| Model | Check | Where |
+|---|---|---|
+| K > 1 | `population_count(fit)` (`args$num_populations`, NULL as 1) | `R/populations.R:population_count`, used by `check_populations`, `ensure_relabeled`, `R/fit_summary.R:align_fit`, `fit_series`, `sample_table` |
+| Already relabelled | `!is.null(fit$pivot)` | `R/populations.R:ensure_relabeled` |
+| Per-population mean COI | `is.list(chain$lam_coi)` | `R/mcmc.R:run_mcmc` (`handle_chain_result`), `R/populations.R:relabel_chain` |
+| | `is.list(chains[[1]]$mean_coi)` | `R/fit_summary.R:fit_series` |
+| Co-transmission | `!is.null(chain$co_transmission_fraction)` | `R/populations.R:relabel_chain`, `summarize_co_transmission`; `R/fit_summary.R:fit_series`, `omega_matrix` |
+| | `!is.null(chain$co_transmitting)` | `R/summary.R:sample_effective_coi`, `summarize_recovered_mass`; `R/fit_summary.R:sample_table` |
+| Relatedness | `isTRUE(args$allow_relatedness)` | `R/fit_summary.R:sample_table` |
+| Count observation | `!is.null(chains[[1]]$within_host_evenness)` | `R/summary.R:summarize_recovered_mass`; `R/fit_summary.R:sample_table` |
+| F-model drift | `k_pop > 1 && length(chains[[1]]$population_drift)` | `R/fit_summary.R:fit_series` |
+| Learned drift prior | `length(chains[[1]]$population_drift_mean)` | `R/fit_summary.R:fit_series`; `R/populations.R:summarize_population_drift` |
+| Sampled ancestor | `length(chains[[1]]$ancestral_freqs)` | `R/populations.R:summarize_ancestral_freqs` |
+| Spatial | `isTRUE(args$spatial)` | `R/spatial.R:summarize_spatial_field`, `summarize_resistance_frequency`, `summarize_spatial_coi` |
+| Resistance loci | `length(chains[[1]]$resistance_loci) == 0L` | `R/spatial.R:summarize_resistance_frequency` |
+| Legacy allele-frequency layout | `is.numeric(af[[1]][[1]])` | `R/summary.R:chain_allele_freqs_by_population` |
+
+Do not test `args$count_observation` or `args$population_coi`: they hold the
+unresolved values.
+
+## Adding a field
+
+1. `src/main.cpp:run_mcmc`: push the value onto `res` and the name onto
+   `res_names` at the same position and under the same `if`. The lists are
+   matched by position only; a mismatch silently mislabels every later field.
+   A conditional field goes inside a block that already has the same
+   condition, in both lists.
+2. Store it in `src/mcmc.h` and fill it in `MCMC::sample` inside the
+   recording branch (thin and hot-replica check), sized in the `MCMC`
+   constructor.
+3. If it is indexed by population, permute it in
+   `R/populations.R:relabel_chain`, or summaries will mix labels.
+4. If its presence marks a model, add the check to the table above and use
+   it in the summaries (`R/summary.R`, `R/fit_summary.R`, `R/populations.R`,
+   `R/spatial.R`); add a parameter-table row in `R/fit_summary.R:fit_series`
+   if it is a population-level parameter.
+5. Update the hand-built fits in tests: `chain_of()` and `fit_of()` in
+   `tests/testthat/test-fit-summary.R`, and the legacy fixture in
+   `tests/testthat/test-populations.R` that strips fields from
+   `moire::mcmc_results`. Regenerate `data/mcmc_results.rda` with
+   `data-raw/mcmc_results.R` if the field is always present.
+6. Document it in the `run_mcmc()` roxygen and in this file.
