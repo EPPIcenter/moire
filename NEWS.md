@@ -212,6 +212,20 @@
 
 ## Bug Fixes
 
+* Under `co_transmission = TRUE` with `num_populations > 1`, the label
+  moves left out the co-transmission fraction. A sample's co-transmitting
+  inoculations have prior Binom(B | J, omega_k) under its own population's
+  fraction, so moving it changes that term, but the Metropolized and Gibbs
+  label updates and split-merge scored the move without it, and the
+  sample's prior term stayed at the old population's fraction until the
+  next omega update. The label conditional was wrong by up to 13 nats on
+  small test data. All three moves now include it, and split-merge draws
+  the split-off population's fraction from its Beta conditional given its
+  proposed members (the emptied one's from the prior), as it does the mean
+  COI under `population_coi`. Any co-transmission fit with more than one
+  population, including the drift-confound comparison and the Namibia
+  predictive check in ADR-0009, should be rerun.
+
 * `run_mcmc()` now reads `is_missing` from the data. Its default was
   `FALSE`, which treated every observation as present unless the matrix
   was passed again by hand, so `run_mcmc(dat)` fitted missing sample-locus

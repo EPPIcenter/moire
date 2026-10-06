@@ -20,9 +20,14 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <utility>
 
 class Chain
 {
+    // Test hook (src/chain_probe.cpp): rescores the joint from scratch to
+    // check the moves' ratios and running totals against it.
+    friend class ChainProbe;
+
    private:
     GenotypingData genotyping_data;
     Parameters params;
@@ -292,7 +297,11 @@ class Chain
     bool accept_split_merge(int k, int k2, std::vector<int> const &affected,
                             std::vector<int> const &new_labels,
                             Tables p_k_new, Tables p_k2_new, float drift_k2_new, float mean_coi_k2_new,
-                            std::vector<float> pi_new, float log_q_ratio);
+                            float omega_k2_new, std::vector<float> pi_new, float log_q_ratio);
+    /// Beta shape of a population's co-transmission fraction given its
+    /// members' (J, B); the prior's with no members.
+    std::pair<float, float> omega_shape(std::vector<int> const &members) const;
+    float log_omega_density(float x, std::pair<float, float> const &shape);
     float log_pi_proposal_density(std::vector<float> const &pi_value,
                                   std::vector<int> const &counts);
     std::vector<int> population_counts() const;
@@ -706,6 +715,19 @@ class Chain
     /// One Metropolized move per sample: k' ~ pi, the transmission term
     /// evaluated under k' only; sets membership to the label.
     void update_z_mh();
+    /// The Metropolized label move's log ratio for sample i moving to
+    /// k_new, less the proposal's pi terms. Leaves the per-locus
+    /// transmission terms under k_new in z_tx_scratch_[0] and the
+    /// observation terms in z_obs_scratch_.
+    double label_mh_log_ratio(int i, int k_new);
+    /// The prior terms of sample i that depend on its label, were it k:
+    /// its COI under the population's mean COI (population_coi) and its
+    /// co-transmitting inoculations under the population's co-transmission
+    /// fraction (co_transmission).
+    double label_log_prior(int i, int k);
+    /// Rewrites and saves those terms' slots once sample i's label has
+    /// changed.
+    void commit_label_prior(int i);
     int label_accept = 0;
     int label_attempt = 0;
 

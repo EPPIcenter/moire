@@ -10,6 +10,19 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// label_kernel_probe
+Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attempts);
+RcppExport SEXP _moire_label_kernel_probe(SEXP argsSEXP, SEXP sweepsSEXP, SEXP split_merge_attemptsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    Rcpp::traits::input_parameter< int >::type split_merge_attempts(split_merge_attemptsSEXP);
+    rcpp_result_gen = Rcpp::wrap(label_kernel_probe(args, sweeps, split_merge_attempts));
+    return rcpp_result_gen;
+END_RCPP
+}
 // lineage_law
 Rcpp::List lineage_law(std::string model, Rcpp::NumericVector par);
 RcppExport SEXP _moire_lineage_law(SEXP modelSEXP, SEXP parSEXP) {
@@ -94,6 +107,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},
