@@ -162,7 +162,7 @@ field_sign <- function(field, knots) {
   if (is.na(s) || s >= 0) 1 else -1
 }
 
-#' Summarise the neutral spatial field
+#' Summarize the neutral score
 #'
 #' The sign of the field is not identified. Each draw is oriented so the
 #' field increases with easting, or with northing when easting does not
@@ -305,21 +305,21 @@ summarize_resistance_frequency <- function(mcmc_results, grid = NULL) {
   })
 }
 
-#' Summarise the spatial mean effective complexity of infection
+#' Summarize the COI surface
 #'
-#' `log` of the effective complexity is a baseline plus a Gaussian process
-#' on the same knots as the allele-frequency model, with its own length and
-#' scale. The scale floor is a single shared value. Effective complexity is
-#' the expected number of independent draws at a locus: the complexity count
-#' when relatedness is off, and `1 + (m - 1) (1 - r)` when it is on. With
-#' relatedness the surface is the prior median of that count.
+#' The COI surface is \eqn{\log\mu = \alpha + h(x)}, a baseline plus a
+#' Gaussian process on the same knots as the frequency surface, with its own
+#' correlation length and scale. A scale at its floor is one value
+#' everywhere. Without relatedness \eqn{\mu} is the Poisson mean of COI, and
+#' under co-transmission that of inoculations; with relatedness it is the
+#' median of a log-normal factor on each sample's effective COI.
 #'
 #' @param mcmc_results A [run_mcmc()] fit with `spatial = TRUE`.
 #' @param grid Numeric matrix of locations, or `NULL` for the knots.
-#' @return Posterior mean and 95% interval of the mean effective complexity,
-#'   its length and scale, and the correlation between the complexity field
-#'   and the oriented neutral score at the knots. `lambda_mean` is that
-#'   posterior mean.
+#' @return A list: posterior mean and 95% interval of the COI surface at
+#'   `coordinates` (`lambda_mean`, `lambda_lower`, `lambda_upper`; the name is
+#'   historical, these are not the COI rate), of its correlation length and
+#'   scale, and of its correlation with the oriented neutral score at the knots.
 #' @export
 summarize_spatial_coi <- function(mcmc_results, grid = NULL) {
   if (!isTRUE(mcmc_results$args$spatial)) {

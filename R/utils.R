@@ -9,9 +9,8 @@
 #'  column, named through `reads_col` or called `reads` (matched ignoring
 #'  case). The counts are returned as `read_counts`, shaped exactly like
 #'  `data`, alongside a `depth` matrix of per sample and locus totals. The
-#'  presence/absence `data` is built either way, so count data can be fitted
-#'  with the current observation model; the counts are carried for models
-#'  that read them.
+#'  presence/absence `data` is built either way, and [run_mcmc()] uses the
+#'  read-count observation model by default when `read_counts` is present.
 #'
 #'  Depth is what makes an observation informative, so with counts present
 #'  `min_depth` marks a sample and locus missing when its total falls below
@@ -58,12 +57,12 @@
 #' )
 #' dat <- load_long_form_data(df)
 #' dat$loci
-#' dat$data[["L1"]]
+#' dat$data[[match("L1", dat$loci)]]
 #'
 #' # With read counts
 #' df$reads <- c(900, 100, 1000, 50, 800)
 #' dat <- load_long_form_data(df, min_depth = 100)
-#' dat$read_counts[["L1"]]
+#' dat$read_counts[[match("L1", dat$loci)]]
 #' dat$depth
 #'
 #' # A subset of the bundled Namibia data
@@ -278,7 +277,7 @@ resolve_reads_col <- function(df, reads_col) {
 #' )
 #' dat <- load_delimited_data(df, sep = ";")
 #' dat$sample_ids
-#' dat$data[["L2"]]
+#' dat$data[[match("L2", dat$loci)]]
 load_delimited_data <- function(data, sep = ";", warn_uninformative = TRUE) {
   df <- data |>
     tidyr::pivot_longer(-"sample_id",

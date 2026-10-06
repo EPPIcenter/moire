@@ -92,8 +92,7 @@ fit$runtime
 
 ## Summarize COI and relatedness
 
-Effective COI is \(1 + (m - 1)(1 - r)\), the number of lineages a host
-would show at a fully diverse locus. On a real panel you report posterior
+Effective COI is \(1 + (m - 1)(1 - r)\), the expected number of lineages a host would show at a fully diverse locus. On a real panel you report posterior
 intervals. Because this table was simulated, you can also overlay the
 true values:
 

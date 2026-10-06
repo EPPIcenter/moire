@@ -35,5 +35,5 @@ df <- data.frame(
 )
 dat <- load_delimited_data(df, sep = ";")
 dat$sample_ids
-dat$data[["L2"]]
+dat$data[[match("L2", dat$loci)]]
 }

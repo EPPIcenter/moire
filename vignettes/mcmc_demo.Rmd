@@ -28,7 +28,7 @@ To demonstrate the usage of the package, we can simulate some genotyping data ac
 ```{r load_settings, eval=TRUE, include=TRUE}
 set.seed(17325)
 
-mean_moi <- 5
+mean_coi <- 5
 num_biological_samples <- 100
 epsilon_pos <- .01
 epsilon_neg <- .1
@@ -44,7 +44,7 @@ locus_freq_alphas <- lapply(allele_counts, function(allele) rep(1, allele))
 
 ```{r simulate_data, eval=FALSE, include=TRUE}
 simulated_data <- moire::simulate_data(
-  mean_moi,
+  mean_coi,
   num_biological_samples,
   epsilon_pos, epsilon_neg,
   locus_freq_alphas = locus_freq_alphas,
@@ -227,10 +227,10 @@ ggplot(
 
 ### Estimating effective COI
 
-Since there is some underlying relatedness in the population, we might be actually be interested in the effective COI, a metric that adjusts for underlying within-host relatedness and allows for intermediate values of COI. 
+Since there is some underlying relatedness in the population, we might actually be interested in the effective COI, the expected number of distinct lineages at a locus, which accounts for within-host relatedness and takes non-integer values.
 
 #### What is effective COI?
-This metric can be interpreted as the expected number of alleles that would be observed within a sample at a locus with infinite diversity (i.e. $H_e = 1$). In the case of zero within-host relatedness, every allele observed is unique and thus effective COi is equal to the actual complexity of the infection. As relatedness approaches 1, the expected number of alleles converges to 1 no matter the underlying true COI. It turns out that this relationship is linear, and can be expressed as $COI_{eff} = (COI - 1) * (1 - r) + 1$ where r is the probability of strains being related (and thus with identical genetics) across the genome. This results in a continuous metric that shrinks COI towards 1 as relatedness increases, and thus differences between mean COI and mean effective COI may be a signal of reduced diversity and increased in-breeding, suggesting cotransmission or highly localized transmission.
+This metric can be interpreted as the expected number of alleles that would be observed within a sample at a locus with infinite diversity (i.e. $H_e = 1$). In the case of zero within-host relatedness, every allele observed is unique and thus effective COI is equal to the actual complexity of the infection. As relatedness approaches 1, the expected number of alleles converges to 1 no matter the underlying true COI. It turns out that this relationship is linear, and can be expressed as $COI_{eff} = (COI - 1) * (1 - r) + 1$ where r is the probability of strains being related (and thus with identical genetics) across the genome. This results in a continuous metric that shrinks COI towards 1 as relatedness increases, and thus differences between mean COI and mean effective COI may be a signal of reduced diversity and increased in-breeding, suggesting co-transmission or highly localized transmission.
 
 ```{r plot_effective_coi}
 ggplot(sample_data, aes(x = true_effective_coi, y = post_effective_coi_mean, ymin = post_effective_coi_lower, ymax = post_effective_coi_upper)) +
@@ -273,7 +273,7 @@ ggplot(allele_freq_data) +
   geom_point(aes(y = post_allele_freqs_mean, x = true_allele_frequency)) +
   geom_point(aes(y = naive_allele_frequency, x = true_allele_frequency), color = "red", alpha = .3) +
   geom_abline(slope = 1, intercept = 0, linetype = "dashed", alpha = .5) +
-  ylab("Mean Posterior Freqeuncy") +
+  ylab("Mean Posterior Frequency") +
   xlab("True Frequency") +
   theme_classic(base_size = 12) +
   expand_limits(x = 0, y = 0) +
@@ -292,4 +292,4 @@ ggplot(he_data, aes(x = true_he)) +
   ylab("Mean Posterior Heterozygosity") +
   theme_classic()
 ```
-Naive estimation (red) results in a severe upward bias, especially at lower levels of expected heterozygosity. MOIRE maintains high accuracy (black), including measures of uncertainty at the 95% credible interval. 
+Naive estimation (red) results in a severe upward bias, especially at lower levels of expected heterozygosity. MOIRE maintains high accuracy (black), including measures of uncertainty at the 95% credible interval.

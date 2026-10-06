@@ -28,7 +28,8 @@ distribution to return}
 \value{
 Data frame with one row per sample (per chain if \code{merge_chains} is
 \code{FALSE}) giving posterior quantiles and mean of COI, and naive estimates.
-Under co-transmission, COI is the inoculation count \(J\).
+Under co-transmission, \verb{post_coi_*} summarise the inoculation count \eqn{J},
+not the strain count \eqn{J+B}; \code{\link[=summarize_fit]{summarize_fit()}} labels it \code{inoculations}.
 }
 \description{
 Summarize COI

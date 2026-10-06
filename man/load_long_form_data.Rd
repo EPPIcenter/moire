@@ -49,9 +49,8 @@ Sequencing data that carries per-allele read counts can supply a fourth
 column, named through \code{reads_col} or called \code{reads} (matched ignoring
 case). The counts are returned as \code{read_counts}, shaped exactly like
 \code{data}, alongside a \code{depth} matrix of per sample and locus totals. The
-presence/absence \code{data} is built either way, so count data can be fitted
-with the current observation model; the counts are carried for models
-that read them.
+presence/absence \code{data} is built either way, and \code{\link[=run_mcmc]{run_mcmc()}} uses the
+read-count observation model by default when \code{read_counts} is present.
 
 Depth is what makes an observation informative, so with counts present
 \code{min_depth} marks a sample and locus missing when its total falls below
@@ -74,12 +73,12 @@ df <- data.frame(
 )
 dat <- load_long_form_data(df)
 dat$loci
-dat$data[["L1"]]
+dat$data[[match("L1", dat$loci)]]
 
 # With read counts
 df$reads <- c(900, 100, 1000, 50, 800)
 dat <- load_long_form_data(df, min_depth = 100)
-dat$read_counts[["L1"]]
+dat$read_counts[[match("L1", dat$loci)]]
 dat$depth
 
 # A subset of the bundled Namibia data

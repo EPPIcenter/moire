@@ -12,14 +12,14 @@ element is a collection of observations across samples at a
 single genetic locus.}
 }
 \value{
-Numeric vector with one naive COI estimate per sample.
+Numeric vector with one naive COI per sample.
 }
 \description{
 Calculate naive COI
 }
 \details{
-Estimates the complexity of infection using a naive approach
-that chooses the highest number of observed alleles.
+Naive COI: the highest number of alleles called at any locus. A
+data summary, not an estimate.
 }
 \examples{
 calculate_naive_coi(simulated_data$data)

@@ -1,8 +1,8 @@
-url: https://EPPIcenter.github.io/moire/
+url: https://eppicenter.github.io/moire/
 
 home:
   title: moire
-  description: MOI and allele frequency recovery from noisy polyallelic genomics data
+  description: COI, relatedness and allele frequency recovery from noisy polyallelic genomics data
 
 template:
   bootstrap: 5
@@ -23,6 +23,8 @@ reference:
 - title: MCMC
 - contents:
   - run_mcmc
+  - summarize_fit
+  - check_fit
 - title : Simulate
 - contents:
   - starts_with("simulate_")
@@ -33,6 +35,7 @@ reference:
   - starts_with("summarize_")
   - starts_with("calculate_")
   - relabel_populations
+  - spatial_interpolate
 - title: Utilities
 - contents:
   - starts_with("load_")

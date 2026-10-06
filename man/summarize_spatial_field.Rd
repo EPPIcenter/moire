@@ -2,7 +2,7 @@
 % Please edit documentation in R/spatial.R
 \name{summarize_spatial_field}
 \alias{summarize_spatial_field}
-\title{Summarise the neutral spatial field}
+\title{Summarize the neutral score}
 \usage{
 summarize_spatial_field(mcmc_results, grid = NULL)
 }

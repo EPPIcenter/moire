@@ -1,8 +1,7 @@
-#' Calculate the geometric median of the posterior distribution of allele
-#' frequencies
+#' Calculate the medoid of the posterior distribution of allele frequencies
 #'
-#' @details Returns the geometric median of the posterior distribution, defined
-#' as the point minimizing the L2 distance from each sampled point.
+#' @details Returns the recorded draw with the smallest summed Euclidean
+#' distance to all other draws: a geometric median restricted to the draws.
 #'
 #' @import purrr
 #' @importFrom stats dist
@@ -97,8 +96,8 @@ calculate_med_allele_freqs_impl <- function(mcmc_results, merge_chains = TRUE) {
 
 #' Calculate naive COI offset
 #'
-#' @details Estimates the complexity of infection using a naive approach
-#'  that chooses the n'th highest number of observed alleles.
+#' @details Naive COI with an offset: the `offset`-th highest number of
+#'  alleles called at any locus, at least 1. A data summary, not an estimate.
 #'
 #' @export
 #'
@@ -107,7 +106,7 @@ calculate_med_allele_freqs_impl <- function(mcmc_results, merge_chains = TRUE) {
 #' single genetic locus.
 #' @param offset Numeric offset -- n'th highest number of observed alleles
 #'
-#' @return Numeric vector with one naive COI estimate per sample.
+#' @return Numeric vector with one naive COI per sample.
 #'
 #' @examples
 #' calculate_naive_coi_offset(simulated_data$data, offset = 2)
@@ -131,8 +130,8 @@ calculate_naive_coi_offset <- function(data, offset) {
 
 #' Calculate naive COI
 #'
-#' @details Estimates the complexity of infection using a naive approach
-#' that chooses the highest number of observed alleles.
+#' @details Naive COI: the highest number of alleles called at any locus. A
+#' data summary, not an estimate.
 #'
 #' @export
 #'
@@ -140,7 +139,7 @@ calculate_naive_coi_offset <- function(data, offset) {
 #' element is a collection of observations across samples at a
 #' single genetic locus.
 #'
-#' @return Numeric vector with one naive COI estimate per sample.
+#' @return Numeric vector with one naive COI per sample.
 #'
 #' @examples
 #' calculate_naive_coi(simulated_data$data)
@@ -225,7 +224,8 @@ calculate_he <- function(allele_freqs) {
 #'
 #' @return Data frame with one row per sample (per chain if `merge_chains` is
 #'  `FALSE`) giving posterior quantiles and mean of COI, and naive estimates.
-#'  Under co-transmission, COI is the inoculation count \(J\).
+#'  Under co-transmission, `post_coi_*` summarise the inoculation count \eqn{J},
+#'  not the strain count \eqn{J+B}; [summarize_fit()] labels it `inoculations`.
 #'
 #' @examples
 #' coi_summary <- summarize_coi(mcmc_results)
@@ -249,7 +249,7 @@ summarize_coi <- function(mcmc_results, lower_quantile = .025,
   }, merge_chains)
 }
 
-#' Summarize epsilon_neg
+#' Summarize the false-negative rate
 #'
 #' @details Summarize epsilon negative results from MCMC. Returns
 #'  a dataframe that contains summaries of the posterior
@@ -321,7 +321,7 @@ summarize_epsilon_neg <- function(mcmc_results, lower_quantile = .025, upper_qua
   }
 }
 
-#' Summarize epsilon_pos
+#' Summarize the false-positive rate
 #'
 #' @details Summarize epsilon positive results from MCMC. Returns
 #'  a dataframe that contains summaries of the posterior
@@ -779,7 +779,7 @@ sample_effective_coi <- function(chain, sample) {
 #' @return Data frame with one row per sample (per chain if `merge_chains` is
 #'  `FALSE`) giving posterior quantiles and mean of effective COI. With
 #'  relatedness this is `(1 - relatedness) * (COI - 1) + 1`. Under
-#'  co-transmission it is \(J + B\psi\), the mean of the lineage-count law.
+#'  co-transmission it is \eqn{J + B\psi}, the mean of the lineage-count law.
 #'
 #' @examples
 #' effective_coi_summary <- summarize_effective_coi(mcmc_results)
@@ -804,19 +804,19 @@ summarize_effective_coi <- function(mcmc_results, lower_quantile = .025, upper_q
 #' @details Total COI is not identified: further lineages can sit under the
 #'  reporting floor. These two posterior functionals are. At each recorded
 #'  step they treat the sample's lineages as
-#'  \(\mathrm{Dirichlet}(\kappa_i)\) components and average over observed
-#'  loci, where \(\tau\) is the more demanding of the pipeline fraction
-#'  and \((T - 0.5)/D\) at that locus's depth.
+#'  \eqn{\mathrm{Dirichlet}(\kappa_i)} components and average over observed
+#'  loci, where \eqn{\tau} is the more demanding of the pipeline fraction
+#'  and \eqn{(T - 0.5)/D} at that locus's depth.
 #'
 #'  **Recovered mass** is the expected fraction of that simplex above
-#'  \(\tau\), \(1 - I_\tau(\kappa_i+1,\;\kappa_i(n-1))\). **Detected
-#'  richness** is the expected number of lineages above \(\tau\),
-#'  \(n\,(1 - I_\tau(\kappa_i,\;\kappa_i(n-1)))\). A monoclonal sample
-#'  contributes 1 and 1. Under `co_transmission = TRUE`, \(n\) is the
-#'  strain count \(J + B\), not the inoculation count `coi`.
+#'  \eqn{\tau}, \eqn{1 - I_\tau(\kappa_i+1,\;\kappa_i(n-1))}. **Detected
+#'  richness** is the expected number of lineages above \eqn{\tau},
+#'  \eqn{n\,(1 - I_\tau(\kappa_i,\;\kappa_i(n-1)))}. A monoclonal sample
+#'  contributes 1 and 1. Under `co_transmission = TRUE`, \eqn{n} is the
+#'  strain count \eqn{J + B}, not the inoculation count `coi`.
 #'
 #'  Only defined for the count observation model. This is a derived
-#'  summary of \((\kappa_i, n, D)\), not a new sampling coordinate, and it
+#'  summary of \eqn{(\kappa_i, n, D)}, not a new sampling coordinate, and it
 #'  uses lineage proportions rather than the unphased allelic simplex the
 #'  likelihood uses at a locus.
 #'

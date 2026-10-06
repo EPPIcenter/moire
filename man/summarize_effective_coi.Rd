@@ -26,7 +26,7 @@ distribution to return}
 Data frame with one row per sample (per chain if \code{merge_chains} is
 \code{FALSE}) giving posterior quantiles and mean of effective COI. With
 relatedness this is \code{(1 - relatedness) * (COI - 1) + 1}. Under
-co-transmission it is \(J + B\psi\), the mean of the lineage-count law.
+co-transmission it is \eqn{J + B\psi}, the mean of the lineage-count law.
 }
 \description{
 Summarize effective COI

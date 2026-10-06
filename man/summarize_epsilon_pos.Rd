@@ -2,7 +2,7 @@
 % Please edit documentation in R/summary.R
 \name{summarize_epsilon_pos}
 \alias{summarize_epsilon_pos}
-\title{Summarize epsilon_pos}
+\title{Summarize the false-positive rate}
 \usage{
 summarize_epsilon_pos(
   mcmc_results,
@@ -27,7 +27,7 @@ Data frame with one row per sample (per chain if \code{merge_chains} is
 \code{FALSE}) giving posterior quantiles and mean of the false positive rate.
 }
 \description{
-Summarize epsilon_pos
+Summarize the false-positive rate
 }
 \details{
 Summarize epsilon positive results from MCMC. Returns

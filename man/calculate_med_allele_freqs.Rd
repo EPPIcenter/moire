@@ -2,8 +2,7 @@
 % Please edit documentation in R/summary.R
 \name{calculate_med_allele_freqs}
 \alias{calculate_med_allele_freqs}
-\title{Calculate the geometric median of the posterior distribution of allele
-frequencies}
+\title{Calculate the medoid of the posterior distribution of allele frequencies}
 \usage{
 calculate_med_allele_freqs(mcmc_results, merge_chains = TRUE)
 }
@@ -19,12 +18,11 @@ When the run has more than one population, a list with one such result per
 population.
 }
 \description{
-Calculate the geometric median of the posterior distribution of allele
-frequencies
+Calculate the medoid of the posterior distribution of allele frequencies
 }
 \details{
-Returns the geometric median of the posterior distribution, defined
-as the point minimizing the L2 distance from each sampled point.
+Returns the recorded draw with the smallest summed Euclidean
+distance to all other draws: a geometric median restricted to the draws.
 }
 \examples{
 med_freqs <- calculate_med_allele_freqs(mcmc_results)

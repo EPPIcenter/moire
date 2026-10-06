@@ -46,11 +46,9 @@ The count observation model makes dropout a consequence of the reads. A
 host's strain proportions follow a Dirichlet with concentration \(\kappa_i\),
 its within-host evenness. An allele carried by \(c\) of the strains has
 concentration \(\kappa_i c\), so two strains sharing an allele make it twice
-the size. An allele goes unreported when its read fraction falls under the
-floor the pipeline applied. The surviving major and minor fractions say how
+the size. An allele goes unreported when its read fraction falls under the reporting floor, the stricter of the pipeline's fraction filter and the read threshold over the locus depth. The surviving major and minor fractions say how
 uneven the host is, and the probability of losing an allele follows from
-that. The sampler fits this model when `run_mcmc()` is called with
-`count_observation = TRUE`, and adds `within_host_evenness` to each chain.
+that. The sampler fits this model when the data carry read counts (`count_observation = NULL`, the default) or with `count_observation = TRUE`, and adds `within_host_evenness` to each chain.
 
 ## Simulate two populations
 
@@ -494,4 +492,4 @@ with no counts, and its error-rate prior then carries the information the
 counts would have carried. `summarize_recovered_mass()` then reports the
 fraction of biomass that cleared the floor and the number of lineages that
 is, which is what the count model can say about COI when further strains
-may sit under the detection threshold.
+may sit under the reporting floor.

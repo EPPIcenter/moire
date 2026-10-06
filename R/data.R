@@ -11,8 +11,7 @@
 #' MCMC results from using the packaged simulated data and calling `run_mcmc()`
 #'
 #' @format A list as returned by [run_mcmc()] on [simulated_data]: a single
-#'  chain with 1000 burnin and 1000 sampling iterations, using 80 parallel
-#'  tempering replicas with adaptive temperatures. The `mcmc_demo` vignette
+#'  chain with 1000 burnin and 1000 sampling iterations, using 80 tempered chains with adaptive temperatures. The `mcmc_demo` vignette
 #'  shows the call.
 "mcmc_results"
 

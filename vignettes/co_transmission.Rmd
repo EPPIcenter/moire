@@ -23,13 +23,13 @@ library(ggplot2)
 The default model treats within-host relatedness as a per-sample rate
 \(r_i\). The co-transmission model replaces that rate with the mechanism
 that produces it. A host takes \(J\) inoculations, \(B\) of them carrying
-sibling lineages, and each of those shows a second allele at a locus
+sibling lineages, and each of those shows a second lineage at a locus
 with probability \(\psi\). `summarize_fit()` reports the co-transmission fraction \(\omega_k\), the
 duplication probability \(\psi\), and extra lineages per inoculation
 \(\omega\psi\). `check_fit()` flags a fraction or a duplication
 probability whose posterior still covers the middle of its prior.
 
-The posterior can be tight while the model still fails a predictive check
+The co-transmission fraction is exploratory. Its posterior can be tight while the model still fails a predictive check
 on the across-locus variance of the allele count, which is what
 distinguishes co-transmission from superinfection. You also need
 multiallelic markers, and you need to model population structure where it
@@ -124,5 +124,6 @@ ggplot(omega, aes(factor(population), post_co_transmission_fraction_mean)) +
 ```
 
 The dashed line is the simulated truth, 0.3. On a real panel there is no
-such line. Report the interval, and read the caveats in the package NEWS
-before treating \(\omega_k\) as a transmission parameter.
+such line. Treat the interval as exploratory: on real data the model has
+not passed the across-locus dispersion check, so do not quote \(\omega_k\)
+as a transmission parameter.

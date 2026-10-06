@@ -54,13 +54,13 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #' @details Flags samples whose effective COI has not mixed, and parameters
 #'  whose draws have not mixed or whose posterior interval still covers the
 #'  middle of a fixed prior. The sample table from [summarize_fit()] is
-#'  unchanged either way: a flagged sample is still in it, and the panel
-#'  summary is still there to quote. Printing a `moire_fit` runs this and
+#'  unchanged either way: a flagged sample is still in it, and its effective COI is
+#'  still there to quote. Printing a `moire_fit` runs this and
 #'  then prints the size of the run.
 #'
 #'  A sample is flagged only on its effective COI. COI, relatedness,
 #'  evenness, recovered mass, and detected richness are not flagged on
-#'  their own. Error rates are per sample and are left to
+#'  their own. False-positive and false-negative rates are per sample and are left to
 #'  [summarize_epsilon_pos()] and [summarize_epsilon_neg()]; a
 #'  false-positive rate that stays on its prior is the prior doing the job
 #'  it was given.
@@ -75,8 +75,9 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #'  temperatures. With one chain it is skipped.
 #'
 #' @param mcmc_results Result of calling [run_mcmc()].
-#' @param ess_min Flag a draw whose effective sample size is below this.
-#' @param rhat_max Flag a draw whose split-R-hat exceeds this. Used only
+#' @param ess_min Flag a sample's effective COI, or a parameter, whose effective
+#'  sample size is below this.
+#' @param rhat_max Flag a sample or parameter whose split-R-hat exceeds this. Used only
 #'  when the fit has more than one chain.
 #' @param prior_mass A posterior is flagged when its interval covers this
 #'  central fraction of the prior.

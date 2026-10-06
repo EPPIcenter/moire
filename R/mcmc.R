@@ -1,4 +1,4 @@
-#' Sample from the target distribution using MCMC
+#' Fit MOIRE by MCMC
 #'
 #' @export
 #'
@@ -40,7 +40,8 @@
 #' @param mean_coi_scale scale parameter for gamma hyperprior on mean COI
 #' @param max_eps_pos Numeric. Maximum allowed value for eps_pos
 #' @param max_eps_neg Numeric. Maximum allowed value for eps_neg
-#' @param max_coi Positive Numeric. Maximum allowed complexity of infection
+#' @param max_coi Positive Numeric. Maximum COI; under co-transmission, the
+#'  maximum strain count
 #' @param record_latent_genotypes Logical indicating whether or not to record
 #' the latent genotypes at each step of the MCMC. WARNING: This will increase
 #' the size of the output object significantly.
@@ -71,7 +72,7 @@
 #' chain before giving up
 #' @param seed Integer seed. `NULL` draws from the current R RNG a value that
 #'  still fits after per-chain offsets. Independent MCMCs are spaced by the
-#'  number of parallel-tempering replicas. The value used is returned as `$seed`
+#'  number of tempered chains. The value used is returned as `$seed`
 #'  and printed if the run errors; per-chain offsets are `$chain_seeds`.
 #'  Replay needs the same sampler settings; `num_cores` does not affect the
 #'  draws.
@@ -155,8 +156,8 @@
 #'  upstream filter applied, so the reads say how uneven the host is and
 #'  the dropout rate follows. `NULL`, the default, turns it on when `data`
 #'  carries `read_counts` (see [load_long_form_data()]). Adds
-#'  `within_host_evenness` (\eqn{\kappa_i}) to each chain, and leaves
-#'  `eps_neg` unsampled.
+#'  `within_host_evenness` (\eqn{\kappa_i}) to each chain, and keeps
+#'  `eps_neg` as the assay's own dropout rate.
 #' @param detection_reads Non-negative numeric. Assay detection threshold
 #'  in expected reads, used only with the count observation model. A present
 #'  allele drops when its expected count falls under this, stacked with the
@@ -252,7 +253,8 @@
 #' the pooled observed allele frequencies and each population's table at the
 #' observed alleles of its starting members.
 #'
-#' Labels are updated one sample at a time by Gibbs sampling each sweep, and
+#' Labels are updated one sample at a time each sweep, by a Gibbs pass or a
+#' Metropolized move (see `label_gibbs_interval`), and
 #' by a split-merge move (Jain and Neal 2007; Dahl 2003) every
 #' `split_merge_interval` sweeps. The split-merge move proposes dividing one
 #' population in two, or combining two into one, together with new
@@ -302,32 +304,31 @@
 #' by [summarize_spatial_field()]. This is a different model from
 #' `num_populations > 1`, and the two cannot be fit together.
 #'
-#' The same knots carry a second process for the mean effective complexity
-#' of infection at each coordinate, with its own length and scale. A scale
-#' at its floor is a single shared mean. Effective complexity is the
-#' expected number of independent draws at a locus. Without relatedness
-#' that is the complexity count, and the surface is its Poisson mean. With
-#' relatedness it is `1 + (m - 1) (1 - r)`, and the surface is the prior
-#' median of that quantity. The Poisson mean of `m` stays one number for the
-#' whole sample. Within-host relatedness stays a per-sample parameter with
-#' one shared prior. [summarize_spatial_coi()] reports the surface.
+#' The same knots carry a second process, the COI surface, for typical
+#' effective COI at each coordinate, with its own length and scale. A scale
+#' at its floor is one value for the whole area. Without relatedness the
+#' surface is the Poisson mean of COI, and under co-transmission that of
+#' inoculations. With relatedness it is the median of a log-normal factor on
+#' each sample's effective COI, `1 + (m - 1) (1 - r)`; the COI rate stays one
+#' number for the whole sample, and relatedness keeps one shared prior.
+#' [summarize_spatial_coi()] reports the surface.
 #'
 #' Each chain then also returns `spatial_knots`, `spatial_field` (the
 #' neutral score at the knots, per recorded step), `spatial_length`,
-#' `spatial_baseline`, `spatial_loading`, `coi_field` (the deviation of
-#' log mean effective complexity at the knots), `coi_length`, `coi_scale`,
-#' `coi_baseline`, and, when resistance loci were named, `resistance_field`,
-#' `resistance_length`, `resistance_scale` and `resistance_baseline`.
-#' `allele_freqs` is the mean of the per-sample tables. With relatedness,
-#' `lam_coi` is the shared Poisson mean of the complexity count. Without
-#' it, `lam_coi` is the average of the per-sample means.
+#' `spatial_baseline`, `spatial_loading`, `coi_field` (the deviation of the
+#' log COI surface at the knots), `coi_length`, `coi_scale`, `coi_baseline`,
+#' `resistance_field`, `resistance_length`, `resistance_scale` and
+#' `resistance_baseline` (empty lists when no resistance loci were named).
+#' `allele_freqs` is the mean of the per-sample tables. With relatedness and
+#' without co-transmission, `lam_coi` is the shared COI rate; otherwise it is
+#' the average of the per-sample surface values.
 #'
 #' @section Initialization failure:
-#' If every Initialization retry yields a non-finite genotyping log-likelihood,
+#' If every initialization retry yields a non-finite genotyping log-likelihood,
 #' `run_mcmc` stops with a classed error
 #' (`moire_initialization_failure`) whose message includes rule-based guidance
-#' and whose `$diagnostics` field has Failure-locus counts and classification
-#' (Consistent failure cause vs Hard starting set). Inspect with
+#' and whose `$diagnostics` field has per-locus and per-sample failure counts
+#' and a classification (consistent failure cause or hard starting set). Inspect with
 #' `tryCatch(run_mcmc(...), error = function(e) e$diagnostics)`.
 #'
 #' @section Error rate priors:
@@ -367,7 +368,8 @@
 #'     list over loci of sampled frequency vectors), `eps_pos`, `eps_neg`,
 #'     `relatedness`, and the population fields described above, along with
 #'     log-likelihood traces, acceptance rates, and parallel tempering
-#'     diagnostics. Pass the whole result to the `summarize_*()` functions.}
+#'     diagnostics. Pass the whole result to [summarize_fit()] and
+#'  [check_fit()]; the other `summarize_*()` functions give single quantities.}
 #'   \item{args}{The arguments the sampler was called with, including `data`.}
 #'   \item{seed}{Integer seed used for the run.}
 #'   \item{chain_seeds}{Integer seed used for each chain.}

@@ -9,6 +9,17 @@
   `prior_mass`, `min_occupancy`). Printing a fit runs the check.
   `prob_polyclonal` is no longer returned by `summarize_coi()`.
 
+* A spatial frequency surface, `run_mcmc(spatial = TRUE, coordinates = )`,
+  in place of latent populations (requires `num_populations = 1`).
+  Coordinates are easting and northing in kilometres. Neutral loci load on
+  one Gaussian-process score held at knots (one per distinct coordinate, or
+  k-means centres above `max_spatial_knots`), so a cline is one map; loci in
+  `resistance_loci` get their own process. The same knots carry a COI
+  surface for typical effective COI. `summarize_spatial_field()`,
+  `summarize_resistance_frequency()` and `summarize_spatial_coi()` report
+  them; `simulate_spatial_data()` and `spatial_interpolate()` simulate and
+  krige. The model is new and has been checked on one real dataset.
+
 * A co-transmission model, `run_mcmc(co_transmission = TRUE)`. Within-host
   relatedness is modelled through the mechanism that produces it rather
   than as a per-sample rate: a host takes \(J\) inoculations, \(B\) of them
@@ -18,8 +29,10 @@
   \(r = 1 - \psi\); \(B = 0\) is the model without relatedness. The point
   of it is `co_transmission_fraction` (\(\omega_k\)), the share of
   inoculations that co-transmitted, per population, which is the axis the
-  mechanism varies along and is now reportable: posterior sd 0.018–0.027
-  at 200 samples and 100 eight-allele loci, with `summarize_co_transmission()`.
+  mechanism varies along. On simulated data it is precise (posterior sd
+  0.018–0.027 at 200 samples and 100 eight-allele loci, with
+  `summarize_co_transmission()`), but it is exploratory: on real data it
+  has not passed a predictive check (below).
   Simulate under it with `simulate_data(co_transmission_fraction = )`.
 
   Three things to know before using it. `coi` reports \(J\), the number of
@@ -37,8 +50,8 @@
   0.005 false positives and 0.1 false negatives per locus (see Other
   Changes). A sweep costs about 1.6x the default.
 
-  Report `co_transmission_fraction`, and use `check_fit()` to see whether
-  its posterior has left the prior. On the one real dataset
+  Treat `co_transmission_fraction` as exploratory, and use `check_fit()` to
+  see whether its posterior has left the prior. On the one real dataset
   it has been checked against (26 microsatellites, 2585 samples), a
   posterior predictive check shows that neither this model nor the
   relatedness model reproduces the across-locus variance of the observed
@@ -123,8 +136,9 @@
   uses the count observation model by default. Without a read-count
   column the output is unchanged.
 * Population structure. `run_mcmc(num_populations = K)` fits `K` latent
-  populations, each with its own allele-frequency table. Every sample carries a
-  population label that is resampled by Gibbs each sweep; the mixing weights
+  populations, each with its own allele-frequency table. Every sample
+  carries a population label that is resampled each sweep (see flat-in-K
+  label sweeps below); the mixing weights
   get a Dirichlet prior with concentration `population_concentration` and a
   conjugate Gibbs update. `initial_population_labels` supplies a starting
   partition. Each chain returns `population_labels`, `population_membership`
@@ -197,7 +211,7 @@
   are relabelled by `relabel_populations()`; `mean_coi_accept` and
   `mean_coi_var` have one entry per population. Off by default: on
   simulations it helps at the edge of what the allele frequencies resolve
-  and otherwise changes little, and it makes COI a clustering feature.
+  and otherwise changes little, and it makes COI inform membership.
 * Population summaries. `relabel_populations()` aligns population labels
   across recorded steps and chains (Papastamoulis and Iliopoulos 2010:
   each step is matched to the allocation of highest posterior, or a
@@ -240,8 +254,7 @@
   the split-off population's fraction from its Beta conditional given its
   proposed members (the emptied one's from the prior), as it does the mean
   COI under `population_coi`. Any co-transmission fit with more than one
-  population, including the drift-confound comparison and the Namibia
-  predictive check in ADR-0009, should be rerun.
+  population should be rerun.
 
 * `run_mcmc()` now reads `is_missing` from the data. Its default was
   `FALSE`, which treated every observation as present unless the matrix
@@ -425,6 +438,8 @@
 * `run_mcmc()` reads `is_missing` from the data by default, so results
   change for calls that did not pass it on data with missing observations
   (see Bug Fixes).
+* `summarize_coi()` no longer returns `prob_polyclonal`; see
+  `summarize_fit()`.
 * `run_mcmc()` default priors on `eps_pos` and `eps_neg` are no longer
   flat. See Other Changes. Passing `eps_pos_alpha = 1, eps_pos_beta = 1,
   eps_neg_alpha = 1, eps_neg_beta = 1` restores the previous behaviour.

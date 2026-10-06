@@ -23,7 +23,8 @@ simulate_data(
   read_depth = c(300, 3000),
   detection_floor = 0.01,
   detection_reads = 20,
-  sample_ids = NULL
+  sample_ids = NULL,
+  mean_coi = NULL
 )
 }
 \arguments{
@@ -90,9 +91,9 @@ with \code{detection_floor}. \code{0} leaves only the fraction filter.}
 
 \item{sample_ids}{Sample names. \code{NULL}, the default, uses \code{S1}, \code{S2},
 \ldots. Must be unique and of length \code{num_samples}.}
-}
 
 \item{mean_coi}{Deprecated name for \code{coi_rate}, which it always was.}
+}
 \value{
 List structured for \code{\link[=run_mcmc]{run_mcmc()}}, with elements \code{data},
 \code{sample_ids}, \code{loci}, and \code{is_missing}, along with the simulated truth

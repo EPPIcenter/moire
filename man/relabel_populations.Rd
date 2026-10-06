@@ -28,10 +28,10 @@ between steps and two chains can use different labellings for the same
 partition. This aligns every recorded step to a pivot allocation by the
 equivalence-classes-representatives method of Papastamoulis and
 Iliopoulos (2010): for each step the permutation of labels that agrees
-with the pivot on the most samples is found (an assignment problem) and
+with the pivot on the most samples is found (a linear assignment problem) and
 applied to that step's labels, membership probabilities, mixing weights,
-drifts and allele-frequency tables. The pivot is the allocation at the
-step of highest log posterior over all chains unless one is supplied.
+drifts and allele-frequency tables. The pivot is the allocation at the recorded draw of
+highest log posterior over all chains unless one is supplied.
 
 The summary functions call this themselves, so it is only needed
 directly to relabel once and reuse, or to supply a pivot. Acceptance

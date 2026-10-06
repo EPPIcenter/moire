@@ -17,7 +17,7 @@ knitr::opts_chunk$set(
 ```
 
 ## Running MOIRE on Namibia data
-The following code reproduces our analysis of data from Namibia as described in our paper. 
+The following code runs the analysis of data from Namibia described in our paper. Sampler fixes since 3.7.0 move COI on these data (see NEWS), so estimates will not match the paper exactly.
 
 ```{r namibia, eval=FALSE, include=TRUE}
 full_dat <- moire::namibia_data
@@ -36,7 +36,7 @@ burnin <- 5e3
 num_samples <- 1e4
 r_alpha <- 1
 r_beta <- 1
-# These Beta(1, 1) error-rate priors reproduce the paper. Package defaults
+# These Beta(1, 1) error-rate priors match the paper. Package defaults
 # now centre false positives at 0.005 expected per locus and false
 # negatives at 0.1; drop the four arguments below to use those.
 eps_pos_alpha <- 1

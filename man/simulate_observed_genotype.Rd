@@ -12,8 +12,8 @@ simulate_observed_genotype(
 )
 }
 \arguments{
-\item{true_genotypes}{a list of numeric vectors that are input
-to sim_observed_allele}
+\item{true_genotypes}{a list of numeric vectors that are input to
+\code{\link[=simulate_observed_allele]{simulate_observed_allele()}}}
 
 \item{epsilon_pos}{expected number of false positives}
 

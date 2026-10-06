@@ -6,10 +6,10 @@
 #'  partition. This aligns every recorded step to a pivot allocation by the
 #'  equivalence-classes-representatives method of Papastamoulis and
 #'  Iliopoulos (2010): for each step the permutation of labels that agrees
-#'  with the pivot on the most samples is found (an assignment problem) and
+#'  with the pivot on the most samples is found (a linear assignment problem) and
 #'  applied to that step's labels, membership probabilities, mixing weights,
-#'  drifts and allele-frequency tables. The pivot is the allocation at the
-#'  step of highest log posterior over all chains unless one is supplied.
+#'  drifts and allele-frequency tables. The pivot is the allocation at the recorded draw of
+#'  highest log posterior over all chains unless one is supplied.
 #'
 #'  The summary functions call this themselves, so it is only needed
 #'  directly to relabel once and reuse, or to supply a pivot. Acceptance
@@ -296,9 +296,9 @@ summarize_population_assignments <- function(mcmc_results, merge_chains = TRUE) 
 #'
 #' @details Posterior summaries of the mixing weight of each population and
 #'  the fraction of recorded steps in which it had at least one member,
-#'  after aligning labels with [relabel_populations()]. Populations with a
-#'  weight and occupancy near zero are the surplus of an overfitted mixture
-#'  and can be ignored.
+#'  after aligning labels with [relabel_populations()]. Spare populations,
+#'  occupied in few steps, are the surplus of an overfitted mixture;
+#'  [check_fit()] skips those below `min_occupancy`.
 #'
 #' @export
 #'
@@ -379,8 +379,8 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
 #'
 #' @details The co-transmission fraction \eqn{\omega_k}: the probability
 #'  that an inoculation carried co-transmitted siblings rather than a single
-#'  strain, per population. This is the reportable output of
-#'  `run_mcmc(co_transmission = TRUE)`; with one population it is one row.
+#'  strain, per population. This is exploratory: it has not passed a predictive
+#'  check on real data. It is the output of `run_mcmc(co_transmission = TRUE)`; with one population it is one row.
 #'  The shared duplication probability \eqn{\psi} is carried alongside,
 #'  since the two trade off in the mean lineage count and the pair should be
 #'  read together.

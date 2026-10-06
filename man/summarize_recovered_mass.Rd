@@ -34,19 +34,19 @@ Summarize recovered mass and detected richness
 Total COI is not identified: further lineages can sit under the
 reporting floor. These two posterior functionals are. At each recorded
 step they treat the sample's lineages as
-\(\mathrm{Dirichlet}(\kappa_i)\) components and average over observed
-loci, where \(\tau\) is the more demanding of the pipeline fraction
-and \((T - 0.5)/D\) at that locus's depth.
+\eqn{\mathrm{Dirichlet}(\kappa_i)} components and average over observed
+loci, where \eqn{\tau} is the more demanding of the pipeline fraction
+and \eqn{(T - 0.5)/D} at that locus's depth.
 
 \strong{Recovered mass} is the expected fraction of that simplex above
-\(\tau\), \(1 - I_\tau(\kappa_i+1,\;\kappa_i(n-1))\). \strong{Detected
-richness} is the expected number of lineages above \(\tau\),
-\(n\,(1 - I_\tau(\kappa_i,\;\kappa_i(n-1)))\). A monoclonal sample
-contributes 1 and 1. Under \code{co_transmission = TRUE}, \(n\) is the
-strain count \(J + B\), not the inoculation count \code{coi}.
+\eqn{\tau}, \eqn{1 - I_\tau(\kappa_i+1,\;\kappa_i(n-1))}. \strong{Detected
+richness} is the expected number of lineages above \eqn{\tau},
+\eqn{n\,(1 - I_\tau(\kappa_i,\;\kappa_i(n-1)))}. A monoclonal sample
+contributes 1 and 1. Under \code{co_transmission = TRUE}, \eqn{n} is the
+strain count \eqn{J + B}, not the inoculation count \code{coi}.
 
 Only defined for the count observation model. This is a derived
-summary of \((\kappa_i, n, D)\), not a new sampling coordinate, and it
+summary of \eqn{(\kappa_i, n, D)}, not a new sampling coordinate, and it
 uses lineage proportions rather than the unphased allelic simplex the
 likelihood uses at a locus.
 }

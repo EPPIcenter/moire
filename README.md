@@ -7,9 +7,23 @@
 # moire <img src="man/figures/logo.svg" align="right"/>
 
 `moire` is a package implementing an MCMC based approach to estimating
-complexity of infection (COI), also sometimes referred to as
-multiplicity of infection (MOI), population allele frequencies, and
-within-host relatedness from polyallelic genomics data.
+complexity of infection (COI), within-host relatedness, effective COI,
+and population allele frequencies from polyallelic genomics data.
+
+The default model is described in `vignette("mcmc_demo")` and
+`vignette("relatedness")`. Optional extensions:
+
+- Population structure: `run_mcmc(num_populations = K)` fits latent
+  populations with F-model allele frequencies. See
+  `vignette("populations")`.
+- Read counts: a `reads` column in long-form data turns on the
+  read-count observation model. See `vignette("count_data")` and
+  `vignette("count_observation")`.
+- Co-transmission: `run_mcmc(co_transmission = TRUE)`. The
+  co-transmission fraction is exploratory. See
+  `vignette("co_transmission")`.
+- Spatial frequency surface: `run_mcmc(spatial = TRUE, coordinates = )`.
+  See “Spatial allele frequencies” in `?run_mcmc`.
 
 ## Installation
 

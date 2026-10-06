@@ -36,8 +36,8 @@ Summarize co-transmission
 \details{
 The co-transmission fraction \eqn{\omega_k}: the probability
 that an inoculation carried co-transmitted siblings rather than a single
-strain, per population. This is the reportable output of
-\code{run_mcmc(co_transmission = TRUE)}; with one population it is one row.
+strain, per population. This is exploratory: it has not passed a predictive
+check on real data. It is the output of \code{run_mcmc(co_transmission = TRUE)}; with one population it is one row.
 The shared duplication probability \eqn{\psi} is carried alongside,
 since the two trade off in the mean lineage count and the pair should be
 read together.

@@ -23,8 +23,7 @@ library(ggplot2)
 Amplicon panels report how many reads each allele received. If that
 column is in the table, `run_mcmc()` uses the count observation model by
 default. Dropout is then a consequence of within-host evenness and the
-filter the pipeline already applied, rather than a free false-negative
-rate. For a head-to-head with presence/absence on the same calls, see
+filter the pipeline already applied, with the false-negative rate left to cover only the assay's share. For a head-to-head with presence/absence on the same calls, see
 `vignette("count_observation")`.
 
 ## Long-form CSV with reads
@@ -72,7 +71,7 @@ is not a cut this function applies, other than `min_depth`.
 
 ## Fit the model
 
-`count_observation` defaults to `TRUE` when `read_counts` is present.
+`count_observation = NULL`, the default, uses the count model when `read_counts` is present.
 `detection_reads` is the assay threshold in expected reads, stacked with
 the pipeline fraction in `detection_floor`. Leave it at 20 unless you
 calibrated the assay. Set `count_observation = FALSE` to ignore the

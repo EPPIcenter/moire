@@ -2,7 +2,7 @@
 % Please edit documentation in R/spatial.R
 \name{summarize_spatial_coi}
 \alias{summarize_spatial_coi}
-\title{Summarise the spatial mean effective complexity of infection}
+\title{Summarize the COI surface}
 \usage{
 summarize_spatial_coi(mcmc_results, grid = NULL)
 }
@@ -12,16 +12,16 @@ summarize_spatial_coi(mcmc_results, grid = NULL)
 \item{grid}{Numeric matrix of locations, or \code{NULL} for the knots.}
 }
 \value{
-Posterior mean and 95\% interval of the mean effective complexity,
-its length and scale, and the correlation between the complexity field
-and the oriented neutral score at the knots. \code{lambda_mean} is that
-posterior mean.
+A list: posterior mean and 95\% interval of the COI surface at
+\code{coordinates} (\code{lambda_mean}, \code{lambda_lower}, \code{lambda_upper}; the name is
+historical, these are not the COI rate), of its correlation length and
+scale, and of its correlation with the oriented neutral score at the knots.
 }
 \description{
-\code{log} of the effective complexity is a baseline plus a Gaussian process
-on the same knots as the allele-frequency model, with its own length and
-scale. The scale floor is a single shared value. Effective complexity is
-the expected number of independent draws at a locus: the complexity count
-when relatedness is off, and \code{1 + (m - 1) (1 - r)} when it is on. With
-relatedness the surface is the prior median of that count.
+The COI surface is \eqn{\log\mu = \alpha + h(x)}, a baseline plus a
+Gaussian process on the same knots as the frequency surface, with its own
+correlation length and scale. A scale at its floor is one value
+everywhere. Without relatedness \eqn{\mu} is the Poisson mean of COI, and
+under co-transmission that of inoculations; with relatedness it is the
+median of a log-normal factor on each sample's effective COI.
 }

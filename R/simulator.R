@@ -272,8 +272,8 @@ simulate_observed_allele <- function(alleles, epsilon_pos, epsilon_neg, missingn
 #'
 #' @export
 #'
-#' @param true_genotypes a list of numeric vectors that are input
-#'  to sim_observed_allele
+#' @param true_genotypes a list of numeric vectors that are input to
+#'  [simulate_observed_allele()]
 #' @param epsilon_pos expected number of false positives
 #' @param epsilon_neg expected number of false negatives
 #' @param missingness probability of data being missing

@@ -30,8 +30,8 @@ those labels. You recover them from the calls.
 ## Long-form CSV
 
 The table is the same shape as in `vignette("relatedness")`: one row per
-observed allele. The following simulation stands in for two collection
-sites that drifted from a shared ancestor at \(F = 0.12\):
+observed allele. The following simulation stands in for two populations
+that drifted from a shared ancestor at \(F = 0.12\):
 
 ```{r simulate}
 set.seed(42)
@@ -95,11 +95,11 @@ fit <- run_mcmc(
 fit$runtime
 ```
 
-## Summarize assignments and drift
+## Summarize membership and drift
 
 Modal labels are arbitrary. Score them against a known grouping under
-either permutation. Occupancy near zero marks a surplus population that
-emptied:
+either permutation. Occupancy near zero marks a spare population, which
+`check_fit()` skips:
 
 ```{r summarize}
 assign <- summarize_population_membership(fit) %>%

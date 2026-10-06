@@ -35,7 +35,7 @@ Summarize population mixing weights
 \details{
 Posterior summaries of the mixing weight of each population and
 the fraction of recorded steps in which it had at least one member,
-after aligning labels with \code{\link[=relabel_populations]{relabel_populations()}}. Populations with a
-weight and occupancy near zero are the surplus of an overfitted mixture
-and can be ignored.
+after aligning labels with \code{\link[=relabel_populations]{relabel_populations()}}. Spare populations,
+occupied in few steps, are the surplus of an overfitted mixture;
+\code{\link[=check_fit]{check_fit()}} skips those below \code{min_occupancy}.
 }
