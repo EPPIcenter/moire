@@ -26,7 +26,7 @@ and absence only; if \code{data} carries read counts, use
 }
 \examples{
 sim <- simulate_data(
-  mean_coi = 2, num_samples = 3,
+  coi_rate = 2, num_samples = 3,
   epsilon_pos = 0.01, epsilon_neg = 0.1,
   locus_freq_alphas = list(rep(1, 3), rep(1, 3))
 )

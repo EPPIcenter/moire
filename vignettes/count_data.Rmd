@@ -36,7 +36,7 @@ so `Reads` and `reads` both work:
 ```{r simulate}
 set.seed(42)
 sim <- simulate_data(
-  mean_coi = 2.5, num_samples = 40,
+  coi_rate = 2.5, num_samples = 40,
   epsilon_pos = 0.005, epsilon_neg = 0.1,
   locus_freq_alphas = replicate(18, rep(1, 6), simplify = FALSE),
   within_host_evenness = 0.5,

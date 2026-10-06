@@ -17,8 +17,9 @@
 #'  The parameter table is one row per parameter. `population` is blank
 #'  when the parameter is shared. `post_occupied` is the fraction of
 #'  retained steps in which that population had a member, and is blank for
-#'  a shared parameter. Mean COI is the mean of the zero-truncated Poisson
-#'  prior, the same quantity as the `mean_coi` argument. With one
+#'  a shared parameter. Mean COI is the mean of the zero-truncated Poisson prior
+#'  on COI, \eqn{\lambda/(1-e^{-\lambda})}, where \eqn{\lambda} is the
+#'  COI rate (`coi_rate` in [simulate_data()]). With one
 #'  population the table is that mean, plus the co-transmission rows when
 #'  that model was fit.
 #'
@@ -541,7 +542,7 @@ draw_summary <- function(mcmc_results, prefix, lower_quantile, upper_quantile,
 }
 
 membership_columns <- function(mcmc_results, merge_chains) {
-  assignments <- summarize_population_assignments(mcmc_results, merge_chains)
+  assignments <- summarize_population_membership(mcmc_results, merge_chains)
   ids <- mcmc_results$args$data$sample_ids
   populations <- sort(unique(assignments$population))
   per_group <- if ("chain" %in% names(assignments)) {

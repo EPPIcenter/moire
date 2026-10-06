@@ -44,8 +44,9 @@ membership is one probability column per population.
 The parameter table is one row per parameter. \code{population} is blank
 when the parameter is shared. \code{post_occupied} is the fraction of
 retained steps in which that population had a member, and is blank for
-a shared parameter. Mean COI is the mean of the zero-truncated Poisson
-prior, the same quantity as the \code{mean_coi} argument. With one
+a shared parameter. Mean COI is the mean of the zero-truncated Poisson prior
+on COI, \eqn{\lambda/(1-e^{-\lambda})}, where \eqn{\lambda} is the
+COI rate (\code{coi_rate} in \code{\link[=simulate_data]{simulate_data()}}). With one
 population the table is that mean, plus the co-transmission rows when
 that model was fit.
 }

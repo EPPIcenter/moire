@@ -69,7 +69,7 @@ simulate_allele_frequencies <- function(alpha, num_loci) {
 #' @examples
 #' freqs <- simulate_f_model_freqs(num_loci = 3, num_alleles = 4, drift = 0.1)
 #' sim <- simulate_data(
-#'   mean_coi = 2, num_samples = 5,
+#'   coi_rate = 2, num_samples = 5,
 #'   epsilon_pos = 0.01, epsilon_neg = 0.1,
 #'   allele_freqs = freqs
 #' )
@@ -133,15 +133,28 @@ simulate_f_model_freqs <- function(num_loci = NULL, num_alleles = NULL,
 #' @export
 #'
 #' @param num_samples the total number of biological samples to simulate
-#' @param mean_coi mean multiplicity of infection
+#' @param coi_rate Rate of the zero-truncated Poisson for COI; its mean is
+#'  `coi_rate / (1 - exp(-coi_rate))`.
+#' @param mean_coi Deprecated name for `coi_rate`, which it always was.
 #'
 #' @return Integer vector of length `num_samples` with a COI of at least 1
 #'  for each sample.
 #'
 #' @examples
-#' simulate_sample_coi(num_samples = 10, mean_coi = 2)
-simulate_sample_coi <- function(num_samples, mean_coi) {
-  qpois(runif(num_samples, dpois(0, mean_coi), 1), mean_coi)
+#' simulate_sample_coi(num_samples = 10, coi_rate = 2)
+simulate_sample_coi <- function(num_samples, coi_rate, mean_coi = NULL) {
+  coi_rate <- deprecated_coi_rate(coi_rate, mean_coi)
+  qpois(runif(num_samples, dpois(0, coi_rate), 1), coi_rate)
+}
+
+# `mean_coi` named the zero-truncated Poisson's rate, not its mean.
+deprecated_coi_rate <- function(coi_rate, mean_coi) {
+  if (is.null(mean_coi)) {
+    return(coi_rate)
+  }
+  warning("`mean_coi` is deprecated; use `coi_rate`, the zero-truncated ",
+          "Poisson rate it has always been.", call. = FALSE)
+  mean_coi
 }
 
 #' Simulate sample genotype
@@ -289,7 +302,8 @@ simulate_observed_genotype <- function(true_genotypes,
 #'
 #' @importFrom stats rbeta
 #'
-#' @param mean_coi Mean multiplicity of infection drawn from a Poisson
+#' @param coi_rate Rate of the zero-truncated Poisson for COI; its mean is
+#'  `coi_rate / (1 - exp(-coi_rate))`. Ignored when `sample_cois` is given.
 #' @param locus_freq_alphas List of alpha vectors to be used to simulate
 #'  from a Dirichlet distribution to generate allele frequencies.
 #' @param num_samples Total number of biological samples to simulate
@@ -333,6 +347,7 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  with `detection_floor`. `0` leaves only the fraction filter.
 #' @param sample_ids Sample names. `NULL`, the default, uses `S1`, `S2`,
 #'  \ldots. Must be unique and of length `num_samples`.
+#' @param mean_coi Deprecated name for `coi_rate`, which it always was.
 #' @return List structured for [run_mcmc()], with elements `data`,
 #'  `sample_ids`, `loci`, and `is_missing`, along with the simulated truth
 #'  (`allele_freqs`, `sample_cois`, `sample_relatedness`, `true_genotypes`)
@@ -342,7 +357,7 @@ simulate_observed_genotype <- function(true_genotypes,
 #'
 #' @examples
 #' sim <- simulate_data(
-#'   mean_coi = 2,
+#'   coi_rate = 2,
 #'   num_samples = 10,
 #'   epsilon_pos = 0.01,
 #'   epsilon_neg = 0.1,
@@ -350,7 +365,7 @@ simulate_observed_genotype <- function(true_genotypes,
 #' )
 #' sim$sample_cois
 #' str(sim$data, max.level = 1)
-simulate_data <- function(mean_coi = NULL,
+simulate_data <- function(coi_rate = NULL,
                           num_samples,
                           epsilon_pos,
                           epsilon_neg,
@@ -368,7 +383,9 @@ simulate_data <- function(mean_coi = NULL,
                           read_depth = c(300, 3000),
                           detection_floor = 0.01,
                           detection_reads = 20,
-                          sample_ids = NULL) {
+                          sample_ids = NULL,
+                          mean_coi = NULL) {
+  coi_rate <- deprecated_coi_rate(coi_rate, mean_coi)
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
     allele_freq_names <- paste0("L", 1:length(locus_freq_alphas))
@@ -382,7 +399,7 @@ simulate_data <- function(mean_coi = NULL,
   }
 
   if (is.null(sample_cois)) {
-    sample_cois <- simulate_sample_coi(num_samples, mean_coi)
+    sample_cois <- simulate_sample_coi(num_samples, coi_rate)
   }
 
   if (is.null(internal_relatedness)) {
@@ -475,13 +492,13 @@ simulate_data <- function(mean_coi = NULL,
 #'   num_loci = 3, num_alleles = 4, drift = 0.1, num_populations = 2
 #' )
 #' a <- simulate_data(
-#'   mean_coi = 1.5, num_samples = 4,
+#'   coi_rate = 1.5, num_samples = 4,
 #'   epsilon_pos = 0.01, epsilon_neg = 0.1,
 #'   allele_freqs = freqs[[1]],
 #'   sample_ids = paste0("A", 1:4)
 #' )
 #' b <- simulate_data(
-#'   mean_coi = 3, num_samples = 4,
+#'   coi_rate = 3, num_samples = 4,
 #'   epsilon_pos = 0.01, epsilon_neg = 0.1,
 #'   allele_freqs = freqs[[2]],
 #'   sample_ids = paste0("B", 1:4)

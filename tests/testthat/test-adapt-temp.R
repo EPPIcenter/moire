@@ -1,7 +1,7 @@
 pt_data <- function() {
   set.seed(7)
   moire::simulate_data(
-    mean_coi = 3,
+    coi_rate = 3,
     num_samples = 12,
     epsilon_pos = 0.01,
     epsilon_neg = 0.1,

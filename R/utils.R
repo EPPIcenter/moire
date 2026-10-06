@@ -309,7 +309,7 @@ load_delimited_data <- function(data, sep = ";", warn_uninformative = TRUE) {
 #'
 #' @examples
 #' sim <- simulate_data(
-#'   mean_coi = 2, num_samples = 3,
+#'   coi_rate = 2, num_samples = 3,
 #'   epsilon_pos = 0.01, epsilon_neg = 0.1,
 #'   locus_freq_alphas = list(rep(1, 4), rep(1, 4))
 #' )
@@ -385,7 +385,7 @@ as_long_form_data <- function(data) {
 #'
 #' @examples
 #' sim <- simulate_data(
-#'   mean_coi = 2, num_samples = 3,
+#'   coi_rate = 2, num_samples = 3,
 #'   epsilon_pos = 0.01, epsilon_neg = 0.1,
 #'   locus_freq_alphas = list(rep(1, 3), rep(1, 3))
 #' )

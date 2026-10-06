@@ -37,7 +37,7 @@ test_that("simulate_data rejects duplicate or short sample ids", {
   af <- moire::simulate_f_model_freqs(num_loci = 2, num_alleles = 3, drift = 0.1)
   expect_error(
     moire::simulate_data(
-      mean_coi = 2, num_samples = 3,
+      coi_rate = 2, num_samples = 3,
       epsilon_pos = 0.01, epsilon_neg = 0.1,
       allele_freqs = af, sample_ids = c("A", "A", "B")
     ),
@@ -45,7 +45,7 @@ test_that("simulate_data rejects duplicate or short sample ids", {
   )
   expect_error(
     moire::simulate_data(
-      mean_coi = 2, num_samples = 3,
+      coi_rate = 2, num_samples = 3,
       epsilon_pos = 0.01, epsilon_neg = 0.1,
       allele_freqs = af, sample_ids = c("A", "B")
     ),
@@ -59,13 +59,13 @@ test_that("combine_simulated_data stacks samples and keeps loci aligned", {
     num_loci = 3, num_alleles = 4, drift = 0.1, num_populations = 2
   )
   a <- moire::simulate_data(
-    mean_coi = 1.5, num_samples = 4,
+    coi_rate = 1.5, num_samples = 4,
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     allele_freqs = freqs[[1]],
     sample_ids = paste0("A", 1:4)
   )
   b <- moire::simulate_data(
-    mean_coi = 3, num_samples = 5,
+    coi_rate = 3, num_samples = 5,
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     allele_freqs = freqs[[2]],
     sample_ids = paste0("B", 1:5)
@@ -89,7 +89,7 @@ test_that("combine_simulated_data stacks counts and pipeline", {
   )
   sim_pop <- function(af, n, kappa, prefix) {
     moire::simulate_data(
-      mean_coi = 2, num_samples = n,
+      coi_rate = 2, num_samples = n,
       epsilon_pos = 0.01, epsilon_neg = 0.05,
       allele_freqs = af,
       within_host_evenness = kappa, read_depth = c(200, 400),
@@ -116,11 +116,11 @@ test_that("combine_simulated_data rejects mixed counts and duplicate ids", {
   set.seed(10)
   af <- moire::simulate_f_model_freqs(num_loci = 2, num_alleles = 3, drift = 0.1)
   plain <- moire::simulate_data(
-    mean_coi = 2, num_samples = 3,
+    coi_rate = 2, num_samples = 3,
     epsilon_pos = 0.01, epsilon_neg = 0.05, allele_freqs = af
   )
   counted <- moire::simulate_data(
-    mean_coi = 2, num_samples = 3,
+    coi_rate = 2, num_samples = 3,
     epsilon_pos = 0.01, epsilon_neg = 0.05, allele_freqs = af,
     within_host_evenness = 1,
     sample_ids = paste0("C", 1:3)
@@ -132,7 +132,7 @@ test_that("combine_simulated_data rejects mixed counts and duplicate ids", {
 test_that("pipeline rows match the rebuilt presence/absence calls", {
   set.seed(11)
   sim <- moire::simulate_data(
-    mean_coi = 2.5, num_samples = 20,
+    coi_rate = 2.5, num_samples = 20,
     locus_freq_alphas = replicate(8, rep(1, 6), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.05,
     within_host_evenness = 0.5, read_depth = c(500, 3000)

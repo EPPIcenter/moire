@@ -102,7 +102,7 @@ test_that("loading delimited data works", {
 test_that("as_long_form_data round-trips presence/absence and counts", {
   set.seed(3)
   sim <- moire::simulate_data(
-    mean_coi = 2, num_samples = 6,
+    coi_rate = 2, num_samples = 6,
     epsilon_pos = 0.01, epsilon_neg = 0.05,
     locus_freq_alphas = replicate(4, rep(1, 5), simplify = FALSE),
     missingness = 0.05
@@ -118,7 +118,7 @@ test_that("as_long_form_data round-trips presence/absence and counts", {
   )
 
   counted <- moire::simulate_data(
-    mean_coi = 2, num_samples = 5,
+    coi_rate = 2, num_samples = 5,
     epsilon_pos = 0.01, epsilon_neg = 0.05,
     locus_freq_alphas = replicate(3, rep(1, 4), simplify = FALSE),
     within_host_evenness = 0.8, read_depth = c(200, 400)
@@ -133,7 +133,7 @@ test_that("as_long_form_data round-trips presence/absence and counts", {
 test_that("as_delimited_data round-trips and rejects counts", {
   set.seed(4)
   sim <- moire::simulate_data(
-    mean_coi = 2, num_samples = 5,
+    coi_rate = 2, num_samples = 5,
     epsilon_pos = 0.01, epsilon_neg = 0.05,
     locus_freq_alphas = replicate(3, rep(1, 4), simplify = FALSE),
     missingness = 0.1
@@ -145,7 +145,7 @@ test_that("as_delimited_data round-trips and rejects counts", {
   expect_equal(loaded$sample_ids, sim$sample_ids)
 
   counted <- moire::simulate_data(
-    mean_coi = 2, num_samples = 3,
+    coi_rate = 2, num_samples = 3,
     epsilon_pos = 0.01, epsilon_neg = 0.05,
     locus_freq_alphas = replicate(2, rep(1, 3), simplify = FALSE),
     within_host_evenness = 1

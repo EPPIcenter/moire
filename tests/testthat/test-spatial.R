@@ -16,7 +16,7 @@ test_that("a point between knots falls between their values", {
 
 test_that("spatial = TRUE rejects a latent population model", {
   data <- moire::simulate_data(
-    mean_coi = 1.5, num_samples = 6, epsilon_pos = 0.01, epsilon_neg = 0.05,
+    coi_rate = 1.5, num_samples = 6, epsilon_pos = 0.01, epsilon_neg = 0.05,
     locus_freq_alphas = list(rep(1, 3), rep(1, 3))
   )
   coordinates <- cbind(seq_len(6), 0)
@@ -159,7 +159,7 @@ test_that("with a flat likelihood the spatial prior is unchanged and the length 
   coordinates <- cbind(rep(knots[, 1], each = 2), 0)
   set.seed(1)
   data <- moire::simulate_data(
-    mean_coi = 1.5, num_samples = nrow(coordinates),
+    coi_rate = 1.5, num_samples = nrow(coordinates),
     epsilon_pos = 0.01, epsilon_neg = 0.05,
     locus_freq_alphas = list(c(1, 1))
   )

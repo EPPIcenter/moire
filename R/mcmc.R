@@ -231,7 +231,7 @@
 #' `population_weights` (the mixing weights at each recorded step). Population
 #' labels are exchangeable, so labels can switch between steps and between
 #' chains; [relabel_populations()] aligns them, and the population
-#' summaries ([summarize_population_assignments()] and relatives) do so
+#' summaries ([summarize_population_membership()] and relatives) do so
 #' before summarising.
 #'
 #' Population allele frequencies share the correlated prior of the F-model
@@ -379,7 +379,7 @@
 #'
 #' @examples
 #' sim <- simulate_data(
-#'   mean_coi = 2,
+#'   coi_rate = 2,
 #'   num_samples = 10,
 #'   epsilon_pos = 0.01,
 #'   epsilon_neg = 0.1,

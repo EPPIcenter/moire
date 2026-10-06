@@ -34,7 +34,7 @@ were not called do not appear:
 ```{r simulate}
 set.seed(42)
 sim <- simulate_data(
-  mean_coi = 2.5, num_samples = 40,
+  coi_rate = 2.5, num_samples = 40,
   epsilon_pos = 0.005, epsilon_neg = 0.1,
   locus_freq_alphas = replicate(18, rep(1, 6), simplify = FALSE),
   internal_relatedness_alpha = 1, internal_relatedness_beta = 3

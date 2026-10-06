@@ -14,7 +14,7 @@ two_population_data <- function(hi = 0.45, n_loci = 8, n_per_pop = 20,
   }
   sim_pop <- function(af, prefix) {
     moire::simulate_data(
-      mean_coi = mean_coi, num_samples = n_per_pop,
+      coi_rate = mean_coi, num_samples = n_per_pop,
       epsilon_pos = 0.01, epsilon_neg = 0.05,
       allele_freqs = af, missingness = 0,
       sample_ids = paste0(prefix, seq_len(n_per_pop))
@@ -227,7 +227,7 @@ test_that("the hierarchical prior learns a shared drift", {
       v
     })
     names(af) <- paste0("L", seq_len(n_loci))
-    moire::simulate_data(mean_coi = 1.5, num_samples = 25, epsilon_pos = 0.01,
+    moire::simulate_data(coi_rate = 1.5, num_samples = 25, epsilon_pos = 0.01,
                          epsilon_neg = 0.05, allele_freqs = af, missingness = 0,
                          sample_ids = paste0(LETTERS[k], 1:25))
   })
@@ -258,7 +258,7 @@ test_that("drift is shared out between unequal populations", {
     af
   }
   sim_pop <- function(af, prefix, n) {
-    moire::simulate_data(mean_coi = 1.5, num_samples = n, epsilon_pos = 0.01,
+    moire::simulate_data(coi_rate = 1.5, num_samples = n, epsilon_pos = 0.01,
                          epsilon_neg = 0.05, allele_freqs = af, missingness = 0,
                          sample_ids = paste0(prefix, seq_len(n)))
   }
@@ -547,8 +547,13 @@ test_that("population summaries agree across chains after relabelling", {
   res <- run_pops(sim$data, num_populations = 3, burnin = 100, samples_per_chain = 50,
                   num_chains = 2, seed = 5L)
 
-  a <- moire::summarize_population_assignments(res, merge_chains = FALSE)
+  a <- moire::summarize_population_membership(res, merge_chains = FALSE)
   expect_equal(nrow(a), 2 * 20 * 3)
+  expect_warning(
+    old <- moire::summarize_population_assignments(res, merge_chains = FALSE),
+    "deprecated"
+  )
+  expect_equal(old, a)
   sums <- tapply(a$post_prob, list(a$sample_id, a$chain), sum)
   expect_true(all(abs(sums - 1) < 1e-4))
   modal <- subset(a, modal)
@@ -571,14 +576,14 @@ test_that("population summaries agree across chains after relabelling", {
 
   coi <- moire::summarize_population_coi(res)
   expect_equal(nrow(coi), 3)
-  expect_true(all(coi$post_mean_coi_med[coi$n_steps_occupied > 0] >= 1))
+  expect_true(all(coi$post_population_coi_med[coi$n_steps_occupied > 0] >= 1))
 
   anc <- moire::summarize_ancestral_freqs(res)
   expect_equal(nrow(anc), 8 * 4)
   expect_false("population" %in% names(anc))
 
   single <- run_pops(sim$data, burnin = 5, samples_per_chain = 5)
-  expect_error(moire::summarize_population_assignments(single), "num_populations")
+  expect_error(moire::summarize_population_membership(single), "num_populations")
   expect_identical(moire::relabel_populations(single), single)
 })
 

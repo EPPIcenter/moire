@@ -4,12 +4,15 @@
 \alias{simulate_sample_coi}
 \title{Simulate sample COI}
 \usage{
-simulate_sample_coi(num_samples, mean_coi)
+simulate_sample_coi(num_samples, coi_rate, mean_coi = NULL)
 }
 \arguments{
 \item{num_samples}{the total number of biological samples to simulate}
 
-\item{mean_coi}{mean multiplicity of infection}
+\item{coi_rate}{Rate of the zero-truncated Poisson for COI; its mean is
+\code{coi_rate / (1 - exp(-coi_rate))}.}
+
+\item{mean_coi}{Deprecated name for \code{coi_rate}, which it always was.}
 }
 \value{
 Integer vector of length \code{num_samples} with a COI of at least 1
@@ -22,5 +25,5 @@ Simulate sample COI
 Simulate sample COIs from a zero-truncated Poisson distribution
 }
 \examples{
-simulate_sample_coi(num_samples = 10, mean_coi = 2)
+simulate_sample_coi(num_samples = 10, coi_rate = 2)
 }

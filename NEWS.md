@@ -410,6 +410,15 @@
 
 ## Breaking Changes
 
+* `summarize_population_coi()` columns are now `post_population_coi_*`
+  (were `post_mean_coi_*`): they average the sampled COI of a population's
+  members, which is not the mean COI of the prior.
+* `simulate_data()` and `simulate_sample_coi()` take `coi_rate`, the
+  zero-truncated Poisson rate that `mean_coi` always was. `mean_coi` still
+  works, with a deprecation warning.
+* `summarize_population_membership()` replaces
+  `summarize_population_assignments()`, which still works, with a
+  deprecation warning.
 * `run_mcmc()` default priors on `eps_pos` and `eps_neg` are no longer
   flat. See Other Changes. Passing `eps_pos_alpha = 1, eps_pos_beta = 1,
   eps_neg_alpha = 1, eps_neg_beta = 1` restores the previous behaviour.

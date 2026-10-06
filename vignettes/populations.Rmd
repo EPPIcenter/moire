@@ -40,13 +40,13 @@ freqs <- simulate_f_model_freqs(
   num_loci = 18, num_alleles = 5, drift = 0.12, num_populations = 2
 )
 pop_a <- simulate_data(
-  mean_coi = 1.8, num_samples = n_per,
+  coi_rate = 1.8, num_samples = n_per,
   epsilon_pos = 0.005, epsilon_neg = 0.1,
   allele_freqs = freqs[[1]],
   sample_ids = paste0("A", seq_len(n_per))
 )
 pop_b <- simulate_data(
-  mean_coi = 2.6, num_samples = n_per,
+  coi_rate = 2.6, num_samples = n_per,
   epsilon_pos = 0.005, epsilon_neg = 0.1,
   allele_freqs = freqs[[2]],
   sample_ids = paste0("B", seq_len(n_per))
@@ -102,7 +102,7 @@ either permutation. Occupancy near zero marks a surplus population that
 emptied:
 
 ```{r summarize}
-assign <- summarize_population_assignments(fit) %>%
+assign <- summarize_population_membership(fit) %>%
   filter(modal)
 truth <- data.frame(sample_id = sim$sample_ids, truth = sim$group)
 hosts <- merge(assign, truth, by = "sample_id")

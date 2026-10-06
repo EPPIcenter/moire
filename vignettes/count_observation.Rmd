@@ -104,7 +104,7 @@ calls are rebuilt from what survives, so both models see the same data.
 ```{r simulate_hosts}
 sim_pop <- function(af, mean_coi, kappa, prefix) {
   simulate_data(
-    mean_coi = mean_coi, num_samples = n_per,
+    coi_rate = mean_coi, num_samples = n_per,
     epsilon_pos = 0.005, epsilon_neg = 0.1,
     allele_freqs = af,
     internal_relatedness_alpha = 2, internal_relatedness_beta = 1.6,
@@ -380,14 +380,14 @@ ggplot(paired, aes(count, binary, colour = pop)) +
 
 Both fits were asked for two populations, and the observation model should
 not change what they recover. Each sample's modal population comes from
-`summarize_population_assignments()`, and labels are arbitrary, so we score
+`summarize_population_membership()`, and labels are arbitrary, so we score
 the match against the truth under either labelling. Each population's
 posterior drift from the ancestral table comes from
 `summarize_population_drift()`, and we simulated it at 0.10:
 
 ```{r structure}
 structure_summary <- function(fit, method) {
-  modal <- summarize_population_assignments(fit) %>%
+  modal <- summarize_population_membership(fit) %>%
     filter(modal) %>%
     arrange(match(sample_id, sim$sample_ids))
   labels <- modal$population

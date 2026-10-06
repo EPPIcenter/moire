@@ -1,7 +1,7 @@
 missing_data <- function() {
   set.seed(1)
   moire::simulate_data(
-    mean_coi = 2,
+    coi_rate = 2,
     num_samples = 6,
     epsilon_pos = 0.01,
     epsilon_neg = 0.1,

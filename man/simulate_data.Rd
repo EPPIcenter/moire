@@ -5,7 +5,7 @@
 \title{Simulate data generated according to the assumed model}
 \usage{
 simulate_data(
-  mean_coi = NULL,
+  coi_rate = NULL,
   num_samples,
   epsilon_pos,
   epsilon_neg,
@@ -27,7 +27,8 @@ simulate_data(
 )
 }
 \arguments{
-\item{mean_coi}{Mean multiplicity of infection drawn from a Poisson}
+\item{coi_rate}{Rate of the zero-truncated Poisson for COI; its mean is
+\code{coi_rate / (1 - exp(-coi_rate))}. Ignored when \code{sample_cois} is given.}
 
 \item{num_samples}{Total number of biological samples to simulate}
 
@@ -90,6 +91,8 @@ with \code{detection_floor}. \code{0} leaves only the fraction filter.}
 \item{sample_ids}{Sample names. \code{NULL}, the default, uses \code{S1}, \code{S2},
 \ldots. Must be unique and of length \code{num_samples}.}
 }
+
+\item{mean_coi}{Deprecated name for \code{coi_rate}, which it always was.}
 \value{
 List structured for \code{\link[=run_mcmc]{run_mcmc()}}, with elements \code{data},
 \code{sample_ids}, \code{loci}, and \code{is_missing}, along with the simulated truth
@@ -103,7 +106,7 @@ Simulate data generated according to the assumed model
 }
 \examples{
 sim <- simulate_data(
-  mean_coi = 2,
+  coi_rate = 2,
   num_samples = 10,
   epsilon_pos = 0.01,
   epsilon_neg = 0.1,

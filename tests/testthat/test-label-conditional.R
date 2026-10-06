@@ -8,7 +8,7 @@
 probe_sim <- function(loci, all_missing) {
   set.seed(1)
   sim <- moire::simulate_data(
-    mean_coi = 3, num_samples = 30,
+    coi_rate = 3, num_samples = 30,
     locus_freq_alphas = replicate(loci, rep(1, 6), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     co_transmission_fraction = 0.4, co_transmission_duplication = 1 / 3

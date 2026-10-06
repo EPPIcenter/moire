@@ -26,15 +26,18 @@ merged}
 }
 \value{
 Data frame with one row per population (per chain if
-\code{merge_chains} is \code{FALSE}) giving posterior quantiles and mean of the
-population's mean COI, and \code{n_steps_occupied}.
+\code{merge_chains} is \code{FALSE}): \code{post_population_coi_lower}, \verb{_med},
+\verb{_upper} and \verb{_mean} summarise that average, and \code{n_steps_occupied}
+counts the steps with members.
 }
 \description{
 Summarize complexity of infection by population
 }
 \details{
-At each recorded step, the mean COI of the samples currently in
-each population; summarised over steps (and chains) after aligning
+At each recorded step, the average COI of the samples currently
+in each population; summarised over steps (and chains) after aligning
 labels with \code{\link[=relabel_populations]{relabel_populations()}}. Steps at which a population had no
-members are excluded.
+members are excluded. This is not the mean COI of the prior: with
+\code{population_coi = TRUE} that is the \code{mean_coi} row of \code{\link[=summarize_fit]{summarize_fit()}}'s
+parameter table. Under co-transmission it averages inoculations.
 }

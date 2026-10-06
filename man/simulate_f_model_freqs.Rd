@@ -46,7 +46,7 @@ population from a Dirichlet centred on it with concentration
 \examples{
 freqs <- simulate_f_model_freqs(num_loci = 3, num_alleles = 4, drift = 0.1)
 sim <- simulate_data(
-  mean_coi = 2, num_samples = 5,
+  coi_rate = 2, num_samples = 5,
   epsilon_pos = 0.01, epsilon_neg = 0.1,
   allele_freqs = freqs
 )

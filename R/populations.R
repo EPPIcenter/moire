@@ -235,13 +235,13 @@ per_chain <- function(mcmc_results, fn, merge_chains) {
   }))
 }
 
-#' Summarize population assignments
+#' Summarize population membership
 #'
 #' @details Posterior probability that each sample belongs to each
 #'  population, averaged over recorded steps (and chains) after aligning
-#'  labels with [relabel_populations()]. The probabilities are the per-step
-#'  conditional membership probabilities rather than label indicators,
-#'  which is the same quantity with less Monte Carlo noise.
+#'  labels with [relabel_populations()]. On Gibbs sweeps each step contributes
+#'  the normalised label conditional; on Metropolized sweeps it contributes the
+#'  sampled label (see `label_gibbs_interval` in [run_mcmc()]).
 #'
 #' @export
 #'
@@ -257,12 +257,12 @@ per_chain <- function(mcmc_results, fn, merge_chains) {
 #'
 #' @examples
 #' \dontrun{
-#' res <- run_mcmc(simulated_data$data, simulated_data$is_missing,
-#'                 num_populations = 3, burnin = 100, samples_per_chain = 100)
-#' assignments <- summarize_population_assignments(res)
-#' subset(assignments, modal)
+#' res <- run_mcmc(simulated_data, num_populations = 3,
+#'                 burnin = 100, samples_per_chain = 100)
+#' membership <- summarize_population_membership(res)
+#' subset(membership, modal)
 #' }
-summarize_population_assignments <- function(mcmc_results, merge_chains = TRUE) {
+summarize_population_membership <- function(mcmc_results, merge_chains = TRUE) {
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
   sample_ids <- mcmc_results$args$data$sample_ids
@@ -281,6 +281,15 @@ summarize_population_assignments <- function(mcmc_results, merge_chains = TRUE) 
       modal = as.vector(probs == probs[cbind(seq_along(modal), modal)])
     )
   }, merge_chains)
+}
+
+#' @describeIn summarize_population_membership Deprecated name, from when
+#'  membership was called assignment.
+#' @export
+summarize_population_assignments <- function(mcmc_results, merge_chains = TRUE) {
+  warning("`summarize_population_assignments()` is deprecated; use ",
+          "`summarize_population_membership()`.", call. = FALSE)
+  summarize_population_membership(mcmc_results, merge_chains)
 }
 
 #' Summarize population mixing weights
@@ -454,18 +463,21 @@ summarize_co_transmission <- function(mcmc_results, lower_quantile = .025,
 
 #' Summarize complexity of infection by population
 #'
-#' @details At each recorded step, the mean COI of the samples currently in
-#'  each population; summarised over steps (and chains) after aligning
+#' @details At each recorded step, the average COI of the samples currently
+#'  in each population; summarised over steps (and chains) after aligning
 #'  labels with [relabel_populations()]. Steps at which a population had no
-#'  members are excluded.
+#'  members are excluded. This is not the mean COI of the prior: with
+#'  `population_coi = TRUE` that is the `mean_coi` row of [summarize_fit()]'s
+#'  parameter table. Under co-transmission it averages inoculations.
 #'
 #' @export
 #'
 #' @inheritParams summarize_population_weights
 #'
 #' @return Data frame with one row per population (per chain if
-#'  `merge_chains` is `FALSE`) giving posterior quantiles and mean of the
-#'  population's mean COI, and `n_steps_occupied`.
+#'  `merge_chains` is `FALSE`): `post_population_coi_lower`, `_med`,
+#'  `_upper` and `_mean` summarise that average, and `n_steps_occupied`
+#'  counts the steps with members.
 summarize_population_coi <- function(mcmc_results, lower_quantile = .025,
                                      upper_quantile = .975, merge_chains = TRUE) {
   check_populations(mcmc_results)
@@ -484,7 +496,7 @@ summarize_population_coi <- function(mcmc_results, lower_quantile = .025,
     })
     cbind(
       data.frame(population = seq_len(num_populations)),
-      summarize_draws(draws, "mean_coi", lower_quantile, upper_quantile),
+      summarize_draws(draws, "population_coi", lower_quantile, upper_quantile),
       n_steps_occupied = sapply(draws, function(d) sum(!is.na(d)))
     )
   }, merge_chains)

@@ -30,13 +30,13 @@ freqs <- simulate_f_model_freqs(
   num_loci = 3, num_alleles = 4, drift = 0.1, num_populations = 2
 )
 a <- simulate_data(
-  mean_coi = 1.5, num_samples = 4,
+  coi_rate = 1.5, num_samples = 4,
   epsilon_pos = 0.01, epsilon_neg = 0.1,
   allele_freqs = freqs[[1]],
   sample_ids = paste0("A", 1:4)
 )
 b <- simulate_data(
-  mean_coi = 3, num_samples = 4,
+  coi_rate = 3, num_samples = 4,
   epsilon_pos = 0.01, epsilon_neg = 0.1,
   allele_freqs = freqs[[2]],
   sample_ids = paste0("B", 1:4)

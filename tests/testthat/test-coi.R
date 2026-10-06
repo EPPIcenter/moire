@@ -2,7 +2,7 @@ coi_data <- function(num_samples, num_loci, mean_coi = 3, seed = 11,
                      sample_cois = NULL, relatedness = NULL) {
   set.seed(seed)
   moire::simulate_data(
-    mean_coi = if (is.null(sample_cois)) mean_coi else NULL,
+    coi_rate = if (is.null(sample_cois)) mean_coi else NULL,
     sample_cois = sample_cois,
     num_samples = num_samples,
     epsilon_pos = 0.01,
@@ -111,7 +111,7 @@ two_coi_populations <- function(mean_cois, n_per_pop = 20, n_loci = 15, seed = 5
   }
   sim_pop <- function(af, mean_coi, prefix) {
     moire::simulate_data(
-      mean_coi = mean_coi, num_samples = n_per_pop,
+      coi_rate = mean_coi, num_samples = n_per_pop,
       epsilon_pos = 0.01, epsilon_neg = 0.05, allele_freqs = af,
       internal_relatedness_alpha = 2, internal_relatedness_beta = 3,
       missingness = 0,
@@ -174,6 +174,6 @@ test_that("population_coi recovers different mean COIs per population", {
   expect_length(chain$acceptance_rates[[1]]$mean_coi_accept, 3)
   # The population COI summary reflects the split.
   coi <- moire::summarize_population_coi(res)
-  expect_lt(coi$post_mean_coi_med[coi$population == k_low],
-            coi$post_mean_coi_med[coi$population == k_high])
+  expect_lt(coi$post_population_coi_med[coi$population == k_low],
+            coi$post_population_coi_med[coi$population == k_high])
 })

@@ -42,7 +42,7 @@ if (length(args) > 2) {
 
 simulate_population <- function(freqs, n, prefix) {
   moire::simulate_data(
-    mean_coi = 3, num_samples = n, allele_freqs = freqs,
+    coi_rate = 3, num_samples = n, allele_freqs = freqs,
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     co_transmission_fraction = omega, co_transmission_duplication = 1 / 3,
     sample_ids = paste0(prefix, seq_len(n))
@@ -73,7 +73,7 @@ simulate_cell <- function(drift, seed) {
 # Share of samples whose modal population matches the simulated one, under
 # the better of the two matchings.
 purity <- function(fit, truth) {
-  assign <- moire::summarize_population_assignments(fit)
+  assign <- moire::summarize_population_membership(fit)
   assign <- assign[assign$modal, ]
   modal <- assign$population[match(fit$args$data$sample_ids, assign$sample_id)]
   max(mean(modal == truth), mean((3L - modal) == truth))

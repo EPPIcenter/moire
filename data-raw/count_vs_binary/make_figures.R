@@ -48,7 +48,7 @@ sim_one <- function(seed) {
   )
   sim_pop <- function(af, n, mean_coi, kappa, prefix) {
     simulate_data(
-      mean_coi = mean_coi, num_samples = n,
+      coi_rate = mean_coi, num_samples = n,
       epsilon_pos = 0.005, epsilon_neg = 0.1,
       allele_freqs = af,
       internal_relatedness_alpha = 2, internal_relatedness_beta = 1.6,

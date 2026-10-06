@@ -6,7 +6,7 @@ cnt_sim <- function(seed = 1L, n = 60L, loci = 40L, alleles = 8L,
                     ...) {
   set.seed(seed)
   moire::simulate_data(
-    mean_coi = 2.5, num_samples = n,
+    coi_rate = 2.5, num_samples = n,
     locus_freq_alphas = replicate(loci, rep(1, alleles), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.05,
     within_host_evenness = kappa, read_depth = read_depth,
@@ -57,7 +57,7 @@ test_that("the simulator draws reads that agree with the calls", {
 test_that("presence/absence simulation is unchanged without evenness", {
   set.seed(3)
   a <- moire::simulate_data(
-    mean_coi = 2, num_samples = 10,
+    coi_rate = 2, num_samples = 10,
     locus_freq_alphas = replicate(5, rep(1, 4), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.05
   )

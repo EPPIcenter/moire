@@ -6,7 +6,7 @@ ct_sim <- function(seed = 1L, n = 40L, loci = 20L, alleles = 8L,
                    omega = 0.4, ...) {
   set.seed(seed)
   moire::simulate_data(
-    mean_coi = 3, num_samples = n,
+    coi_rate = 3, num_samples = n,
     locus_freq_alphas = replicate(loci, rep(1, alleles), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     co_transmission_fraction = omega,
@@ -42,13 +42,13 @@ test_that("simulating without co-transmission is unchanged", {
   # The option is additive: leaving it off must not consume the stream.
   set.seed(3)
   a <- moire::simulate_data(
-    mean_coi = 3, num_samples = 10,
+    coi_rate = 3, num_samples = 10,
     locus_freq_alphas = replicate(4, rep(1, 4), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     internal_relatedness_alpha = 1, internal_relatedness_beta = 5)
   set.seed(3)
   b <- moire::simulate_data(
-    mean_coi = 3, num_samples = 10,
+    coi_rate = 3, num_samples = 10,
     locus_freq_alphas = replicate(4, rep(1, 4), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     internal_relatedness_alpha = 1, internal_relatedness_beta = 5,
