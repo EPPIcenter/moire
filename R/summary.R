@@ -707,58 +707,42 @@ summarize_allele_freqs_impl <- function(mcmc_results,
 #' relatedness_summary <- summarize_relatedness(mcmc_results)
 #' head(relatedness_summary)
 summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
-  if (merge_chains) {
-    relatedness <- lapply(1:length(mcmc_results$args$data$sample_ids), function(x) c())
-    for (chain in mcmc_results$chains) {
-      for (s in 1:length(chain$relatedness)) {
-        # Only include relatedness values for samples with COI > 1
-        mask <- chain$coi[[s]] > 1
-        rel <- chain$relatedness[[s]]
-        rel[!mask] <- NA
-        relatedness[[s]] <- c(relatedness[[s]], rel)
-      }
-    }
-
-    post_relatedness_lower <- sapply(relatedness, function(x) {
-      quantile(x, lower_quantile, na.rm = TRUE)
-    })
-    post_relatedness_med <- sapply(relatedness, function(x) {
-      quantile(x, .5, na.rm = TRUE)
-    })
-    post_relatedness_upper <- sapply(relatedness, function(x) {
-      quantile(x, upper_quantile, na.rm = TRUE)
-    })
-    post_relatedness_mean <- sapply(relatedness, function(x) mean(x, na.rm = TRUE))
-
-    return(data.frame(
-      sample_id = mcmc_results$args$data$sample_ids,
-      post_relatedness_lower, post_relatedness_med, post_relatedness_upper, post_relatedness_mean
-    ))
-  } else {
-    chain_relatedness <- lapply(1:length(mcmc_results$chains), function(idx) {
-      coi <- mcmc_results$chains[[idx]]$coi
-      relatedness <- mcmc_results$chains[[idx]]$relatedness * (coi > 1)
-      relatedness[coi <= 1] <- NA
-      post_relatedness_lower <- sapply(relatedness, function(x) {
-        quantile(x, lower_quantile, na.rm = TRUE)
-      })
-      post_relatedness_med <- sapply(relatedness, function(x) {
-        quantile(x, .5, na.rm = TRUE)
-      })
-      post_relatedness_upper <- sapply(relatedness, function(x) {
-        quantile(x, upper_quantile, na.rm = TRUE)
-      })
-      post_relatedness_mean <- sapply(relatedness, mean)
-
-      return(data.frame(
-        sample_id = mcmc_results$args$data$sample_ids,
-        post_relatedness_lower, post_relatedness_med, post_relatedness_upper, post_relatedness_mean,
-        chain = idx
-      ))
-    })
-    relatedness_data <- do.call(rbind, chain_relatedness)
-    return(relatedness_data)
+  summarize <- function(relatedness, sample_ids) {
+    data.frame(
+      sample_id = sample_ids,
+      post_relatedness_lower = sapply(relatedness, quantile, lower_quantile, na.rm = TRUE, names = FALSE),
+      post_relatedness_med = sapply(relatedness, quantile, .5, na.rm = TRUE, names = FALSE),
+      post_relatedness_upper = sapply(relatedness, quantile, upper_quantile, na.rm = TRUE, names = FALSE),
+      post_relatedness_mean = sapply(relatedness, mean, na.rm = TRUE)
+    )
   }
+  sample_ids <- mcmc_results$args$data$sample_ids
+  per_chain <- lapply(mcmc_results$chains, function(chain) {
+    lapply(seq_along(chain$relatedness), function(s) multi_strain_relatedness(chain, s))
+  })
+
+  if (merge_chains) {
+    pooled <- lapply(seq_along(sample_ids), function(s) {
+      unlist(lapply(per_chain, `[[`, s))
+    })
+    return(summarize(pooled, sample_ids))
+  }
+  do.call(rbind, lapply(seq_along(per_chain), function(idx) {
+    cbind(summarize(per_chain[[idx]], sample_ids), chain = idx)
+  }))
+}
+
+# A sample's relatedness draws, NA where it had one strain and relatedness is
+# undefined. Under co-transmission `coi` holds inoculations, so the strain
+# count adds the co-transmitting ones.
+multi_strain_relatedness <- function(chain, sample) {
+  strains <- chain$coi[[sample]]
+  if (!is.null(chain$co_transmitting)) {
+    strains <- strains + chain$co_transmitting[[sample]]
+  }
+  rel <- chain$relatedness[[sample]]
+  rel[strains <= 1] <- NA
+  rel
 }
 
 

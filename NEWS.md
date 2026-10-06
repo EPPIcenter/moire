@@ -216,6 +216,10 @@
   a swap with it was accepted or the ladder was first adapted, so
   `adapt_temp = FALSE` or a short burn-in could return an empty chain. It is
   now recorded from the start.
+* `summarize_relatedness(merge_chains = FALSE)` failed with "'list' object
+  cannot be coerced". Under `co_transmission = TRUE` it also dropped draws
+  with one inoculation that co-transmitted; it now keeps every draw with more
+  than one strain.
 * Population summaries failed on a fit with `thin > 1` and more than one
   population. Relabelling picks its pivot at the draw of highest log
   posterior, and indexed the thinned draws by the unthinned posterior
