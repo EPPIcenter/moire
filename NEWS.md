@@ -220,6 +220,9 @@
   cannot be coerced". Under `co_transmission = TRUE` it also dropped draws
   with one inoculation that co-transmitted; it now keeps every draw with more
   than one strain.
+* `load_delimited_data()` ignored `warn_uninformative`.
+* `plot_chain_swaps()` drew every chain against the first chain's
+  temperature ladder.
 * Population summaries failed on a fit with `thin > 1` and more than one
   population. Relabelling picks its pivot at the draw of highest log
   posterior, and indexed the thinned draws by the unthinned posterior

@@ -287,7 +287,7 @@ load_delimited_data <- function(data, sep = ";", warn_uninformative = TRUE) {
     ) |>
     tidyr::separate_rows("allele", sep = sep) |>
     dplyr::filter(!is.na(.data$allele))
-  return(load_long_form_data(df))
+  load_long_form_data(df, warn_uninformative = warn_uninformative)
 }
 
 
@@ -441,7 +441,7 @@ plot_chain_swaps <- function(mcmc_results) {
     # swaps for a chain happen every 2 samples
     swaps_per_chain <- mcmc_results$args$samples_per_chain / 2
     swap_dist <- chain$swap_acceptances / swaps_per_chain
-    temps <- temps <- mcmc_results$chains[[1]]$temp_gradient
+    temps <- chain$temp_gradient
     swap_idx <- (temps[1:length(temps) - 1] + temps[2:length(temps)]) / 2 # nolint: seq_linter.
     dat <- data.frame(swap_rate = swap_dist, temp = swap_idx)
     g <- ggplot(dat, aes(x = .data$temp, y = .data$swap_rate)) +

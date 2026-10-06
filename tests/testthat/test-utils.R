@@ -152,3 +152,39 @@ test_that("as_delimited_data round-trips and rejects counts", {
   )
   expect_error(moire::as_delimited_data(counted), "presence/absence")
 })
+
+test_that("load_delimited_data() passes warn_uninformative on", {
+  df <- data.frame(
+    sample_id = c("S1", "S2", "S3"),
+    L1 = c("A;B", "A", "B"),
+    L2 = c("A", "A", "A")
+  )
+  expect_message(moire::load_delimited_data(df), "Uninformative")
+  expect_no_message(moire::load_delimited_data(df, warn_uninformative = FALSE))
+})
+
+test_that("plot_chain_swaps() places each chain's swaps on its own ladder", {
+  chain <- function(ladder) list(temp_gradient = ladder, swap_acceptances = c(5, 5))
+  fit <- list(
+    chains = list(chain(c(1, 0.5, 0)), chain(c(1, 0.2, 0))),
+    args = list(samples_per_chain = 20)
+  )
+  plots <- moire::plot_chain_swaps(fit)
+  expect_equal(plots[[1]]$data$temp, c(0.75, 0.25))
+  expect_equal(plots[[2]]$data$temp, c(0.6, 0.1))
+})
+
+test_that("mean_coi still works in the simulators, with a deprecation warning", {
+  set.seed(1)
+  new <- moire::simulate_sample_coi(50, coi_rate = 2)
+  set.seed(1)
+  expect_warning(old <- moire::simulate_sample_coi(50, mean_coi = 2), "coi_rate")
+  expect_equal(old, new)
+  expect_warning(
+    moire::simulate_data(
+      mean_coi = 2, num_samples = 3, epsilon_pos = 0, epsilon_neg = 0,
+      locus_freq_alphas = list(c(1, 1))
+    ),
+    "coi_rate"
+  )
+})
