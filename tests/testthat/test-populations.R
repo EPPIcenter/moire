@@ -421,6 +421,21 @@ test_that("the allele-frequency update targets its prior", {
   expect_lt(mean(freqs < 1e-6), 0.005)
 })
 
+test_that("a thinned fit relabels against a recorded allocation", {
+  # The posterior is recorded every sweep and the draws every thin-th, so
+  # the pivot has to be chosen among the recorded sweeps.
+  sim <- two_population_data(n_loci = 3, n_per_pop = 4)
+  res <- run_pops(sim$data, num_populations = 2, burnin = 10,
+                  samples_per_chain = 9, thin = 3)
+  chain <- res$chains[[1]]
+  expect_equal(nrow(moire:::label_matrix(chain)), 3)
+  recorded <- chain$posterior_sample[c(1, 4, 7)]
+  expect_equal(moire:::map_allocation(res),
+               moire:::label_matrix(chain)[which.max(recorded), ])
+  expect_s3_class(moire::summarize_population_weights(res), "data.frame")
+  expect_output(print(res), "3 retained draws per chain")
+})
+
 test_that("population summaries carry a population column", {
   sim <- two_population_data(n_loci = 3, n_per_pop = 4)
   res <- run_pops(sim$data, num_populations = 2, burnin = 10, samples_per_chain = 10)

@@ -61,11 +61,19 @@ label_matrix <- function(chain) {
   do.call(cbind, lapply(chain$population_labels, as.integer))
 }
 
-# Allocation at the step of highest log posterior across chains.
+# Log posterior at the recorded draws. The sampler records it every sweep
+# and the draws every thin-th sweep, from the first.
+recorded_posterior <- function(chain, thin) {
+  thin <- max(1L, as.integer(thin))
+  chain$posterior_sample[seq(1, length(chain$posterior_sample), by = thin)]
+}
+
+# Allocation at the recorded draw of highest log posterior across chains.
 map_allocation <- function(mcmc_results) {
   best <- lapply(mcmc_results$chains, function(chain) {
-    step <- which.max(chain$posterior_sample)
-    list(value = chain$posterior_sample[step], labels = label_matrix(chain)[step, ])
+    posterior <- recorded_posterior(chain, mcmc_results$args$thin)
+    step <- which.max(posterior)
+    list(value = posterior[step], labels = label_matrix(chain)[step, ])
   })
   best[[which.max(sapply(best, `[[`, "value"))]]$labels
 }

@@ -212,6 +212,12 @@
 
 ## Bug Fixes
 
+* Population summaries failed on a fit with `thin > 1` and more than one
+  population. Relabelling picks its pivot at the draw of highest log
+  posterior, and indexed the thinned draws by the unthinned posterior
+  trace. Printing a fit also reported the trace's length as the number of
+  retained draws.
+
 * Under `co_transmission = TRUE` with `num_populations > 1`, the label
   moves left out the co-transmission fraction. A sample's co-transmitting
   inoculations have prior Binom(B | J, omega_k) under its own population's

@@ -124,7 +124,7 @@ print.moire_fit <- function(x, ...) {
   n_samples <- length(x$args$data$sample_ids)
   n_loci <- length(x$args$data$loci)
   n_chains <- length(x$chains)
-  n_draws <- length(x$chains[[1]]$posterior_sample)
+  n_draws <- length(recorded_posterior(x$chains[[1]], x$args$thin))
   plural <- function(n, word, many = paste0(word, "s")) {
     paste0(n, " ", if (n == 1) word else many)
   }
