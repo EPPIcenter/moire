@@ -176,5 +176,19 @@ The full measurements are in `design/history/adr-0009-postscripts.md`.
 
 ## Amended 2026-10-06
 
-Since 5abf17e, \(\omega_k\) enters the label conditional, so the label and
-split-merge moves score it alongside the transmission term.
+Since e2c2e26, \(\omega_k\) enters the label conditional, so the label and
+split-merge moves score it alongside the transmission term. Before that,
+with more than one population, the label moves left it out and the label
+conditional was wrong by up to 13 nats on small data. The two pieces of
+evidence above that came from such fits were rerun (measurements in
+`design/history/adr-0009-postscripts.md`, postscript 3):
+
+- The drift confound stands, smaller: ignoring structure reads about
+  +0.04 above the realised fraction, modelling it about +0.01. The fix
+  moved no estimate by more than 0.03; labels were never in doubt there.
+  The two populations' differing fractions at one shared truth follow the
+  fractions each simulated population actually carried.
+- The Namibia check still fails, by the same margin. Both models
+  underpredict the within-sample variance (0.41 co-transmission, 0.49
+  relatedness, against 0.72), and every dispersion statistic is at
+  \(p = 0.00\). \(\omega_k\) stays exploratory.

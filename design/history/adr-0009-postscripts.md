@@ -184,3 +184,67 @@ An earlier run of it drew the lineage count once per sample rather than
 once per locus, which understated both models' predicted variance; the
 figures above are after the fix, and the model ordering only appeared once
 it was fixed.
+
+## Postscript 3: reruns after the label-move fix (2026-10-06)
+
+With more than one population, the label moves (Metropolized, Gibbs and
+split-merge) left \(\omega_k\) out of the label conditional, and a sample's
+\(\mathrm{Binom}(B \mid J, \omega_k)\) term stayed at its old population's
+fraction until the next \(\omega\) update. `label_kernel_probe()` found the
+Metropolized ratio wrong by up to 13.6 nats on 30 samples. Fixed in e2c2e26.
+Both runs below that came from fits with \(K > 1\) were redone with the
+scripts in `data-raw/co_transmission_checks/`, against the build before the
+fix (4523d10) and after it, at the current default priors.
+
+**Drift confound** (`drift_confound.R`). Two populations of 100, 60
+eight-allele loci, one \(\omega = 0.4\), drift \(F\) of 0.05 and 0.15, two
+seeds, 2000 + 2000 sweeps, two chains. "Realised" is
+\(\sum B / \sum J\) in each simulated population.
+
+| cell | realised | K = 2, before | K = 2, after | K = 1, after |
+|---|---|---|---|---|
+| F 0.05, seed 1 | 0.447 / 0.361 | 0.506 / 0.352 | 0.504 / 0.346 | 0.461 |
+| F 0.05, seed 2 | 0.443 / 0.455 | 0.462 / 0.439 | 0.441 / 0.471 | 0.455 |
+| F 0.15, seed 1 | 0.448 / 0.459 | 0.415 / 0.484 | 0.412 / 0.484 | 0.461 |
+| F 0.15, seed 2 | 0.373 / 0.398 | 0.458 / 0.341 | 0.459 / 0.337 | 0.476 |
+
+The no-structure control (one population of 200) read 0.390 and 0.340
+against realised 0.414 and 0.370. Partition purity was 1.00 in every K = 2
+fit, and the K = 1 fit is identical under both builds.
+
+- The fix moved no estimate by more than 0.03. Sixty eight-allele loci put
+  hundreds of nats behind each label and the missing term was a few, so it
+  never changed one; the stale slot was rewritten every sweep.
+- The gap between two populations at one shared truth (0.517 / 0.431 in
+  postscript 1) recurs, and follows the data: the populations' realised
+  fractions differ. Against them, the K = 2 errors average +0.009 with an
+  RMS of 0.045, about one posterior sd.
+- Ignoring structure reads about +0.04 above the pooled realised fraction,
+  modelling it about +0.01. The leak did not grow with \(F\) here as it did
+  in postscript 1, which ran before the calibration fixes; two seeds cannot
+  settle that.
+
+**Namibia** (`namibia_predictive.R`). All of `namibia_data`, K = 8,
+3000 + 2000 sweeps, two chains, 100 replicates per chain. The statistics
+reproduce postscript 2's observed column.
+
+| statistic | observed | co-transmission | relatedness |
+|---|---|---|---|
+| mean count per locus | 1.613 | 1.661 | 1.634 |
+| mean within-sample variance | 0.721 | 0.407 | 0.491 |
+| sd of that variance | 1.005 | 0.535 | 0.586 |
+| variance-to-mean slope | 1.310 | 0.671 | 0.789 |
+| loci with 1 allele | 0.626 | 0.557 | 0.589 |
+| loci with \(\ge 5\) | 0.028 | 0.020 | 0.022 |
+| between-locus component | 0.104 | 0.053 | 0.050 |
+| residual component | 0.628 | 0.359 | 0.445 |
+
+Every dispersion statistic is at \(p = 0.00\) for both models, and
+co-transmission is again the further of the two. \(\omega_k\) reads 0.84 to
+0.97 across the eight populations (0.87 weighted), \(\psi\) 0.23; all eight
+populations stay occupied, so K = 8 saturates again. The run before the fix
+is not a clean comparison: that build also predates reading `is_missing`
+from the data, and the script did not pass it, so it fitted missing
+observations as empty. It read a variance of 0.38 and \(\omega_k\) of 0.82
+to 0.98. Isolating the label fix alone was not run; the conclusion does not
+depend on it.

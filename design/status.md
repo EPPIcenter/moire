@@ -33,7 +33,7 @@ feature changes state.
 
 - Per-population mean COI, `population_coi = TRUE`. ADR-0008.
 - Co-transmission model, `co_transmission = TRUE`; ω_k is scored in the
-  label moves since 5abf17e. ADR-0009.
+  label moves since e2c2e26. ADR-0009.
 - Spatial frequency surface and spatial eCOI prior, `spatial = TRUE`
   (requires `num_populations = 1`). ADR-0012 (proposed).
   `src/spatial_field.cpp`, `R/spatial.R`.
