@@ -54,3 +54,20 @@ test_that("adaptation works with a user supplied temperature vector", {
   expect_equal(ladder[length(ladder)], 0.05)
   expect_true(all(diff(ladder) < 0))
 })
+
+test_that("the temperature-1 chain records every step before any swap or adaptation", {
+  data <- pt_data()
+  for (adapt in c(FALSE, TRUE)) {
+    res <- moire::run_mcmc(
+      data,
+      verbose = FALSE,
+      burnin = 5,
+      samples_per_chain = 20,
+      pt_chains = c(1, 0.1, 0.01),
+      adapt_temp = adapt,
+      pre_adapt_steps = 25,
+      seed = 3L
+    )
+    expect_length(res$chains[[1]]$coi[[1]], 20)
+  }
+})

@@ -195,6 +195,8 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     }
 
     std::iota(swap_indices.begin(), swap_indices.end(), 0);
+    // Only the hot chain is recorded; swaps and adaptation move the flag later.
+    chains[swap_indices[0]].set_hot(true);
 };
 
 void MCMC::within_host_moves(Chain &chain, int step)
