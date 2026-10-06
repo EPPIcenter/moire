@@ -39,7 +39,11 @@ df <- read.csv("your_data.csv")
 data <- load_long_form_data(df)
 
 # With data in appropriate format, run MCMC as follows
-mcmc_results <- moire::run_mcmc(data, is_missing = data$is_missing, seed = 1)
+fit <- moire::run_mcmc(data, seed = 1)
+fit                      # printing runs check_fit()
+report <- summarize_fit(fit)
+report$samples           # one row per sample
+report$parameters        # one row per parameter and population
 ```
 
 ## Manuscript

@@ -52,7 +52,7 @@ for (hf in all_hfs) {
     moire::load_long_form_data()
 
   hf_res <- moire::run_mcmc(
-    hf_dat, hf_dat$is_missing,
+    hf_dat,
     allow_relatedness = allow_relatedness,
     burnin = burnin, samples_per_chain = num_samples,
     pt_chains = 40, pt_num_threads = num_threads, thin = 10,

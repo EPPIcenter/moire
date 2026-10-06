@@ -422,6 +422,9 @@
 * `summarize_population_membership()` replaces
   `summarize_population_assignments()`, which still works, with a
   deprecation warning.
+* `run_mcmc()` reads `is_missing` from the data by default, so results
+  change for calls that did not pass it on data with missing observations
+  (see Bug Fixes).
 * `run_mcmc()` default priors on `eps_pos` and `eps_neg` are no longer
   flat. See Other Changes. Passing `eps_pos_alpha = 1, eps_pos_beta = 1,
   eps_neg_alpha = 1, eps_neg_beta = 1` restores the previous behaviour.

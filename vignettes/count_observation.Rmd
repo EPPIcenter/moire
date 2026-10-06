@@ -245,7 +245,7 @@ is enough for this comparison and takes a few seconds each:
 ```{r fit, cache=FALSE}
 fit_model <- function(count_observation) {
   run_mcmc(
-    sim, is_missing = sim$is_missing, burnin = 400, samples_per_chain = 200,
+    sim, burnin = 400, samples_per_chain = 200,
     verbose = FALSE, seed = 42, pt_chains = 1L, num_populations = 2L,
     detection_reads = 20, count_observation = count_observation
   )

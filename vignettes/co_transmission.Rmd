@@ -69,7 +69,7 @@ dat <- load_long_form_data(calls)
 
 ```{r fit}
 fit <- run_mcmc(
-  dat, is_missing = dat$is_missing,
+  dat,
   co_transmission = TRUE,
   burnin = 400, samples_per_chain = 200,
   verbose = FALSE, seed = 42, pt_chains = 1L

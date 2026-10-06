@@ -86,7 +86,7 @@ knits quickly:
 site <- ifelse(startsWith(dat$sample_ids, "A"), 1L, 2L)
 table(site)
 fit <- run_mcmc(
-  dat, is_missing = dat$is_missing,
+  dat,
   num_populations = 3L,
   initial_population_labels = site,
   burnin = 400, samples_per_chain = 200,

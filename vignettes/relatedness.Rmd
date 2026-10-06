@@ -83,7 +83,7 @@ at the package defaults unless your assay is calibrated otherwise:
 
 ```{r fit}
 fit <- run_mcmc(
-  dat, is_missing = dat$is_missing,
+  dat,
   burnin = 400, samples_per_chain = 200,
   verbose = FALSE, seed = 42, pt_chains = 1L
 )

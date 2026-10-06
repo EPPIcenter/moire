@@ -80,7 +80,7 @@ counts and fit presence/absence to the same calls:
 
 ```{r fit}
 fit <- run_mcmc(
-  dat, is_missing = dat$is_missing,
+  dat,
   burnin = 400, samples_per_chain = 200,
   verbose = FALSE, seed = 42, pt_chains = 1L,
   detection_reads = 20
