@@ -10,3 +10,10 @@ endif
 PKG_CXXFLAGS+=$(SHLIB_OPENMP_CXXFLAGS)
 PKG_LIBS+=$(SHLIB_OPENMP_CXXFLAGS)
 PKG_LIBS+=$(shell ${R_HOME}/bin/Rscript -e "RcppParallel::RcppParallelLibs()")
+
+# R's make does not track header dependencies; rebuild every object when any
+# header changes so a load_all() or INSTALL never links stale objects.
+# Declare the default goal first, or this rule would become it.
+all: $(SHLIB)
+
+$(OBJECTS): $(wildcard *.h)

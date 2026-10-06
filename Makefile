@@ -16,6 +16,12 @@ checkfast:
 test:
 		Rscript -e "devtools::test()"
 
+# One test file: make test-file F=populations runs tests/testthat/test-populations.R
+test-file:
+		Rscript -e "devtools::test(filter = '$(F)')"
+
+rebuild: clean install
+
 doc:
 		Rscript -e "devtools::document()"
 

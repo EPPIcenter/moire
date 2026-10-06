@@ -33,4 +33,6 @@ scratch.R
 data-raw/afs_resources/
 debug-data/
 cpp/
-CONTEXT.md
+
+# testthat writes failing-test snippets here
+tests/testthat/_problems/
