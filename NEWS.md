@@ -2,6 +2,15 @@
 
 ## New Features
 
+* `run_mcmc()` warns when an option is set away from its default in a
+  part of the model that is off: a population option with
+  `num_populations = 1`, `omega_*` or `psi_*` without `co_transmission`,
+  `r_alpha` and `r_beta` outside the related-strains model, `kappa_*` or
+  `detection_reads` without read counts, and the spatial options without
+  `spatial = TRUE`. These were documented as ignored and were silently
+  ignored; `population_coi = TRUE` with one population was reset to
+  `FALSE` without a word.
+
 * A fit records the model it ran with in `fit$model`, every option
   resolved: the within-host model, the observation model, the number of
   populations, whether the mean COI is per population, the drift prior and

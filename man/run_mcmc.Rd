@@ -379,7 +379,9 @@ and then prints how many samples, loci, chains, and retained draws the
 run has. \code{\link[=summarize_fit]{summarize_fit()}} is the sample table and the parameter table.
 }
 \description{
-Fit MOIRE by MCMC
+Options marked "Ignored when" or "Only used with" act in one part of the
+model. Setting one away from its default while that part is off changes
+nothing, and \code{run_mcmc()} warns.
 }
 \section{Population structure}{
 

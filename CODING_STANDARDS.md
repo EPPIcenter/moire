@@ -35,6 +35,14 @@ the sweep in `mcmc.cpp`, or adds a cache:
 - `make test-slow` passes, since the recovery tests are skipped by `make
   test`.
 
+## Options
+
+A `run_mcmc()` option that acts only in one part of the model (populations,
+a within-host model, the count observation model, the spatial surface) is
+listed in that part's entry of `layer_options` (`R/fit_model.R`), so that
+setting it while the part is off warns. A combination the sampler cannot run
+is an error in `check_option_rules()`, not in the per-argument checks.
+
 ## Numbers
 
 Tunable values (prior parameters, thresholds, step sizes, read floors) are

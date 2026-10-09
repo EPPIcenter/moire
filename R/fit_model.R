@@ -4,8 +4,9 @@
 # fields a chain happens to carry. design/fit-object.md describes the fields.
 
 # The resolved model of a run, from run_mcmc()'s argument list after
-# defaulting, and the chains it returned.
-resolved_fit_model <- function(mcmc_args, chains) {
+# defaulting, and the chains it returned (NULL before the run, when the
+# label interval the sampler will choose is not known yet).
+resolved_fit_model <- function(mcmc_args, chains = NULL) {
   k <- as.integer(mcmc_args$num_populations)
   list(
     within_host = within_host_model(mcmc_args$co_transmission,
@@ -36,11 +37,94 @@ within_host_model <- function(co_transmission, allow_relatedness) {
 # The Gibbs label pass cadence in force after burn-in, which the sampler
 # chooses when label_gibbs_interval = "auto".
 gibbs_interval_used <- function(chains) {
+  if (!length(chains)) {
+    return(NA_integer_)
+  }
   schedule <- chains[[1]]$label_schedule
   if (!length(schedule)) {
     return(NA_integer_)
   }
   as.integer(schedule[[1]][["gibbs_interval"]])
+}
+
+# run_mcmc() options that act only in one part of the model: `used` says
+# whether the resolved model has that part.
+layer_options <- list(
+  list(
+    used = function(model) model$num_populations > 1,
+    without = "`num_populations` > 1",
+    options = c(
+      "population_concentration", "initial_population_labels",
+      "drift_alpha", "drift_beta", "hierarchical_drift",
+      "split_merge_interval", "label_gibbs_interval", "ancestral_offset",
+      "sample_ancestral", "population_coi"
+    )
+  ),
+  list(
+    used = function(model) model$within_host == "related_strains",
+    without = "the related-strains model (`allow_relatedness = TRUE`, `co_transmission = FALSE`)",
+    options = c("r_alpha", "r_beta")
+  ),
+  list(
+    used = function(model) model$within_host == "co_transmission",
+    without = "`co_transmission = TRUE`",
+    options = c("omega_alpha", "omega_beta", "psi_alpha", "psi_beta", "fixed_psi")
+  ),
+  list(
+    used = function(model) model$observation == "counts",
+    without = "the count observation model",
+    options = c(
+      "detection_reads", "kappa_mu_mean", "kappa_mu_sd",
+      "kappa_sigma_shape", "kappa_sigma_scale"
+    )
+  ),
+  list(
+    used = function(model) model$spatial,
+    without = "`spatial = TRUE`",
+    options = c(
+      "coordinates", "knots", "resistance_loci", "resistance_allele",
+      "spatial_length_range", "spatial_baseline_sd", "spatial_loading_sd",
+      "max_spatial_knots"
+    )
+  )
+)
+
+# The rules between run_mcmc()'s options, checked once the arguments are
+# resolved: combinations the sampler cannot run are errors, and an option
+# set away from its default in a part of the model that is off is a
+# warning, since it changes nothing. `changed` names the options the call
+# set to something other than their default.
+check_option_rules <- function(mcmc_args, changed) {
+  if (mcmc_args$co_transmission && !mcmc_args$allow_relatedness) {
+    stop(
+      "`co_transmission = TRUE` models within-host relatedness through ",
+      "(J, B), so `allow_relatedness` cannot be FALSE",
+      call. = FALSE
+    )
+  }
+  if (mcmc_args$spatial && mcmc_args$num_populations > 1L) {
+    stop(
+      "`spatial = TRUE` uses coordinates in place of latent populations, ",
+      "so `num_populations` must be 1",
+      call. = FALSE
+    )
+  }
+  model <- resolved_fit_model(mcmc_args)
+  notes <- character(0)
+  for (layer in layer_options) {
+    unused <- intersect(changed, layer$options)
+    if (length(unused) && !layer$used(model)) {
+      notes <- c(notes, paste0(
+        paste0("`", unused, "`", collapse = ", "),
+        if (length(unused) == 1L) " has" else " have",
+        " no effect without ", layer$without, "."
+      ))
+    }
+  }
+  if (length(notes)) {
+    warning(paste(notes, collapse = "\n"), call. = FALSE)
+  }
+  invisible(model)
 }
 
 #' @noRd

@@ -31,7 +31,10 @@ test_that("a fit's model resolves every option", {
   expect_identical(model$label_gibbs_interval, 4L)
 
   # Asked for, but with one population there is nothing per population.
-  single <- model_fit(model_sim(), population_coi = TRUE, allow_relatedness = FALSE)
+  expect_warning(
+    single <- model_fit(model_sim(), population_coi = TRUE, allow_relatedness = FALSE),
+    "`population_coi` has no effect"
+  )
   expect_false(single$model$population_coi)
   expect_equal(single$model$within_host, "independent_strains")
 
@@ -75,4 +78,37 @@ test_that("relabelling permutes the per-population COI rate with the labels", {
   expect_equal(aligned$mean_coi[[2]][1], 1.6)
   expect_equal(aligned$allele_freqs[[1]][[1]][[1]], c(2, 1))
   expect_equal(aligned$population_weights[[1]], c(0.8, 0.2))
+})
+
+test_that("an option set for a part of the model that is off warns", {
+  data <- model_sim()
+  expect_warning(
+    probe_args(data, drift_beta = 3, omega_alpha = 2),
+    "`drift_beta` has no effect without `num_populations` > 1"
+  )
+  expect_warning(
+    probe_args(data, co_transmission = TRUE, r_alpha = 2, psi_alpha = 3),
+    "`r_alpha` has no effect without the related-strains model"
+  )
+  expect_warning(
+    probe_args(data, detection_reads = 5, coordinates = matrix(0, 12, 2)),
+    "`coordinates` has no effect without `spatial = TRUE`"
+  )
+  # Set, but to the default, or in the part of the model that is on.
+  expect_no_warning(probe_args(data, hierarchical_drift = TRUE, split_merge_interval = 1L))
+  expect_no_warning(probe_args(data, num_populations = 2, drift_beta = 3))
+  expect_no_warning(probe_args(data, co_transmission = TRUE, psi_alpha = 3))
+})
+
+test_that("combinations the sampler cannot run are errors", {
+  data <- model_sim()
+  expect_error(
+    model_fit(data, co_transmission = TRUE, allow_relatedness = FALSE),
+    "`allow_relatedness` cannot be FALSE"
+  )
+  expect_error(
+    model_fit(data, num_populations = 2, spatial = TRUE,
+              coordinates = matrix(0, 12, 2)),
+    "`num_populations` must be 1"
+  )
 })
