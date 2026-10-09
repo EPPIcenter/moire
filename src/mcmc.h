@@ -9,6 +9,7 @@
 #include "parameters.h"
 
 #include <Rcpp.h>
+#include <functional>
 #include <numeric>
 #include <progress.hpp>
 
@@ -92,7 +93,16 @@ class MCMC
 
     void burnin(int step);
     void sample(int step);
-    void within_host_moves(Chain &chain, int step);
+    // Called after each move of a sweep with the move's name. Only the probe
+    // (src/chain_probe.cpp) passes one.
+    using MoveHook = std::function<void(const char *move)>;
+    // One sweep of every move, in order, on one chain. Burn-in and sampling
+    // both run it; split-merge runs only when `split_merge`.
+    void sweep(Chain &chain, int step, bool split_merge,
+               const MoveHook &after_move = nullptr);
+    void within_host_moves(Chain &chain, int step,
+                           const MoveHook &after_move = nullptr);
+    bool split_merge_due(int step) const;
     // void add_chain(float temp);
     void swap_chains(int step, bool burnin = false);
     void finalize();

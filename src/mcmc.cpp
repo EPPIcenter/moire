@@ -199,7 +199,7 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     chains[swap_indices[0]].set_hot(true);
 };
 
-void MCMC::within_host_moves(Chain &chain, int step)
+void MCMC::within_host_moves(Chain &chain, int step, const MoveHook &after_move)
 {
     // The collapsed lambda move reads the per-sample grid the within-host
     // move leaves behind, and that grid is only the current conditional
@@ -209,19 +209,79 @@ void MCMC::within_host_moves(Chain &chain, int step)
     // hyperparameters after that. Running omega and psi in between drew
     // (J, B) from a stale conditional whenever lambda was accepted, which
     // tilted the joint toward high B and biased omega upward.
+    const auto done = [&](const char *move) {
+        if (after_move)
+        {
+            after_move(move);
+        }
+    };
     if (params.co_transmission)
     {
         chain.update_jb(step);
+        done("jb");
         chain.update_mean_coi(step);
+        done("mean_coi");
         chain.update_omega(step);
+        done("omega");
         chain.update_psi(step);
+        done("psi");
         return;
     }
     if (params.allow_relatedness)
     {
         chain.update_eff_coi(step);
+        done("eff_coi");
     }
     chain.update_mean_coi(step);
+    done("mean_coi");
+}
+
+void MCMC::sweep(Chain &chain, int step, bool split_merge,
+                 const MoveHook &after_move)
+{
+    const auto done = [&](const char *move) {
+        if (after_move)
+        {
+            after_move(move);
+        }
+    };
+    chain.resync_totals();
+    chain.update_eps_neg(step);
+    done("eps_neg");
+    chain.update_eps_pos(step);
+    done("eps_pos");
+    chain.update_kappa(step);
+    done("kappa");
+    chain.update_p(step);
+    done("p");
+    chain.update_drift(step);
+    done("drift");
+    chain.update_drift_hyper(step);
+    done("drift_hyper");
+    chain.update_p_anc(step);
+    done("p_anc");
+    chain.update_z(step);
+    done("z");
+    chain.update_pi(step);
+    done("pi");
+    if (split_merge)
+    {
+        chain.update_split_merge(step);
+        done("split_merge");
+    }
+    chain.update_latent_genotypes(step);
+    done("latent_genotypes");
+    chain.update_m(step);
+    done("m");
+    within_host_moves(chain, step, after_move);
+    chain.update_samples(step);
+    done("samples");
+}
+
+bool MCMC::split_merge_due(int step) const
+{
+    return params.split_merge_interval > 0 and
+           step % params.split_merge_interval == 0;
 }
 
 void MCMC::burnin(int step)
@@ -229,25 +289,7 @@ void MCMC::burnin(int step)
 #pragma omp parallel for
     for (auto &chain : chains)
     {
-        chain.resync_totals();
-        chain.update_eps_neg(step);
-        chain.update_eps_pos(step);
-        chain.update_kappa(step);
-        chain.update_p(step);
-        chain.update_drift(step);
-        chain.update_drift_hyper(step);
-        chain.update_p_anc(step);
-        chain.update_z(step);
-        chain.update_pi(step);
-        if (params.split_merge_interval > 0 and
-            step % params.split_merge_interval == 0)
-        {
-            chain.update_split_merge(step);
-        }
-        chain.update_latent_genotypes(step);
-        chain.update_m(step);
-        within_host_moves(chain, step);
-        chain.update_samples(step);
+        sweep(chain, step, split_merge_due(step));
     }
     llik_burnin.push_back(get_llik());
     prior_burnin.push_back(get_prior());
@@ -392,25 +434,7 @@ void MCMC::sample(int step)
 #pragma omp parallel for
     for (auto &chain : chains)
     {
-        chain.resync_totals();
-        chain.update_eps_neg(params.burnin + step);
-        chain.update_eps_pos(params.burnin + step);
-        chain.update_kappa(params.burnin + step);
-        chain.update_p(params.burnin + step);
-        chain.update_drift(params.burnin + step);
-        chain.update_drift_hyper(params.burnin + step);
-        chain.update_p_anc(params.burnin + step);
-        chain.update_z(params.burnin + step);
-        chain.update_pi(params.burnin + step);
-        if (params.split_merge_interval > 0 and
-            step % params.split_merge_interval == 0)
-        {
-            chain.update_split_merge(params.burnin + step);
-        }
-        chain.update_latent_genotypes(params.burnin + step);
-        chain.update_m(params.burnin + step);
-        within_host_moves(chain, params.burnin + step);
-        chain.update_samples(params.burnin + step);
+        sweep(chain, params.burnin + step, split_merge_due(step));
 
         if ((params.thin == 0 or step % params.thin == 0) and
             (chain.get_hot() or chains.size() == 1))

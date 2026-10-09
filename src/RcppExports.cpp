@@ -23,6 +23,18 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// sweep_state_probe
+Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps);
+RcppExport SEXP _moire_sweep_state_probe(SEXP argsSEXP, SEXP sweepsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sweep_state_probe(args, sweeps));
+    return rcpp_result_gen;
+END_RCPP
+}
 // lineage_law
 Rcpp::List lineage_law(std::string model, Rcpp::NumericVector par);
 RcppExport SEXP _moire_lineage_law(SEXP modelSEXP, SEXP parSEXP) {
@@ -108,6 +120,7 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
+    {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 2},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},

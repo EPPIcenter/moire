@@ -19,27 +19,6 @@ probe_sim <- function(loci, all_missing) {
   sim
 }
 
-# run_mcmc's resolved argument list, captured where it would cross into C++.
-probe_args <- function(sim, ...) {
-  captured <- NULL
-  testthat::local_mocked_bindings(
-    run_mcmc_rcpp = function(args) {
-      captured <<- args
-      stop("captured")
-    },
-    .package = "moire"
-  )
-  try(suppressMessages(moire::run_mcmc(
-    sim, verbose = FALSE, burnin = 1, samples_per_chain = 1,
-    pt_chains = 1, seed = 5L, num_populations = 3,
-    population_concentration = 1, ...
-  )), silent = TRUE)
-  captured$chain_number <- 1
-  captured$simple_verbose <- FALSE
-  captured$samples <- captured$samples_per_chain
-  captured
-}
-
 for (opts in list(
   list(co_transmission = FALSE, population_coi = FALSE),
   list(co_transmission = FALSE, population_coi = TRUE),
@@ -53,7 +32,9 @@ for (opts in list(
   test_that(paste("label moves score the joint density:", label), {
     moved <- 0
     for (data in list(probe_sim(2, FALSE), probe_sim(10, TRUE))) {
-      args <- do.call(probe_args, c(list(data), opts))
+      args <- do.call(probe_args, c(
+        list(data, num_populations = 3, population_concentration = 1), opts
+      ))
       res <- moire:::label_kernel_probe(args, sweeps = 30, split_merge_attempts = 200)
       expect_lt(res$start_drift, 1e-3)
       expect_lt(res$mh_ratio, 1e-3)

@@ -4042,7 +4042,7 @@ void Chain::calculate_drift_prior(int pop)
 // concentration ~ Gamma(shape 2, scale 10).
 void Chain::calculate_drift_hyper_prior()
 {
-    if (!params.hierarchical_drift)
+    if (!uses_f_model() or !params.hierarchical_drift)
     {
         drift_hyper_prior_new = 0.0f;
         return;

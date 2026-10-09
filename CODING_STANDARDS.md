@@ -29,6 +29,9 @@ the sweep in `mcmc.cpp`, or adds a cache:
   (as `test-populations.R` does for the allele-frequency update);
 - a move that depends on a sample's population is checked against the
   joint density by `label_kernel_probe()` (`test-label-conditional.R`);
+- a new move runs inside `MCMC::sweep`, and a new cached term or saved copy
+  is added to `ChainProbe::state_error()`, so `test-move-state.R` checks it
+  after every move (ADR-0013);
 - `make test-slow` passes, since the recovery tests are skipped by `make
   test`.
 

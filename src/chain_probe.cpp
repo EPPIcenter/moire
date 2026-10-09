@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <string>
 #include <vector>
 
 /// Test hook. Scores the joint log density from scratch, recomputing every
@@ -18,14 +20,22 @@ class ChainProbe
    public:
     explicit ChainProbe(Chain &chain) : c(chain) {}
 
-    /// llik * temp + prior with every term recomputed.
-    static double fresh(Chain copy)
+    /// A copy of the chain with every likelihood and prior term recomputed
+    /// from its state.
+    static Chain rescored(Chain copy)
     {
         copy.index_samples_by_population();
         copy.calculate_co_transmission_hyper_prior();
         copy.calculate_drift_hyper_prior();
         copy.initialize_likelihood();
-        return copy.llik * copy.temp + copy.prior;
+        return copy;
+    }
+
+    /// llik * temp + prior with every term recomputed.
+    static double fresh(Chain copy)
+    {
+        const Chain r = rescored(std::move(copy));
+        return r.llik * r.temp + r.prior;
     }
 
     double fresh_current() const { return fresh(c); }
@@ -119,9 +129,121 @@ class ChainProbe
         return err;
     }
 
+    /// Between moves every cached term must equal its fresh rescore (no
+    /// stale entry left by a move that forgot to rescore something), and
+    /// every saved copy must equal its live one (no rejected move left half
+    /// rolled back). resync_totals() only rebuilds the sums, so neither is
+    /// caught by the running-total checks above.
+    struct StateError
+    {
+        double fresh = 0.0;  // live terms against a fresh rescore
+        double saved = 0.0;  // saved copies against the live ones
+        std::string fresh_field;
+        std::string saved_field;
+
+        void add_fresh(const char *field, double err)
+        {
+            if (err > fresh)
+            {
+                fresh = err;
+                fresh_field = field;
+            }
+        }
+        void add_saved(const char *field, double err)
+        {
+            if (err > saved)
+            {
+                saved = err;
+                saved_field = field;
+            }
+        }
+    };
+
+    StateError state_error() const
+    {
+        const Chain r = rescored(c);
+        StateError e;
+        const auto both = [&](const char *field, auto const &live,
+                              auto const &saved, auto const &rescore) {
+            e.add_fresh(field, diff(live, rescore));
+            e.add_saved(field, diff(saved, live));
+        };
+        both("genotyping_llik", c.genotyping_llik_new, c.genotyping_llik_old, r.genotyping_llik_new);
+        both("eps_neg_prior", c.eps_neg_prior_new, c.eps_neg_prior_old, r.eps_neg_prior_new);
+        both("eps_pos_prior", c.eps_pos_prior_new, c.eps_pos_prior_old, r.eps_pos_prior_new);
+        both("kappa_prior", c.kappa_prior_new, c.kappa_prior_old, r.kappa_prior_new);
+        both("coi_prior", c.coi_prior_new, c.coi_prior_old, r.coi_prior_new);
+        both("relatedness_prior", c.relatedness_prior_new, c.relatedness_prior_old, r.relatedness_prior_new);
+        both("mean_coi_hyper_prior", c.mean_coi_hyper_prior_new, c.mean_coi_hyper_prior_old,
+             r.mean_coi_hyper_prior_new);
+        both("population_prior", c.population_prior_new, c.population_prior_old, r.population_prior_new);
+        if (c.uses_f_model())
+        {
+            both("drift_prior", c.drift_prior_new, c.drift_prior_old, r.drift_prior_new);
+            both("p_prior", c.p_prior_new, c.p_prior_old, r.p_prior_new);
+        }
+        e.add_fresh("drift_hyper_prior",
+                    diff(c.drift_hyper_prior_new, r.drift_hyper_prior_new));
+        e.add_fresh("co_transmission_hyper_prior",
+                    diff(c.co_transmission_hyper_prior_, r.co_transmission_hyper_prior_));
+        // The moves keep each population's members in no particular order.
+        auto members = c.samples_by_population_;
+        for (auto &m : members)
+        {
+            std::sort(m.begin(), m.end());
+        }
+        e.add_fresh("samples_by_population", mismatch(members == r.samples_by_population_));
+        e.add_saved("latent_genotypes",
+                    mismatch(c.latent_genotypes_old == c.latent_genotypes_new));
+        for (std::size_t i = 0; i < c.obs_cache_new_.size(); ++i)
+        {
+            both("obs_cache", c.obs_cache_new_[i].values, c.obs_cache_old_[i].values,
+                 r.obs_cache_new_[i].values);
+            const auto &live = c.obs_terms_new_[i];
+            const auto &saved = c.obs_terms_old_[i];
+            for (std::size_t l = 0; l < live.size(); ++l)
+            {
+                e.add_saved("obs_terms",
+                            std::max({diff(saved[l].log_true_positive, live[l].log_true_positive),
+                                      diff(saved[l].log_false_negative, live[l].log_false_negative),
+                                      diff(saved[l].log_true_negative, live[l].log_true_negative),
+                                      diff(saved[l].log_false_positive, live[l].log_false_positive)}));
+            }
+        }
+        return e;
+    }
+
     Chain &c;
 
    private:
+    static double mismatch(bool same)
+    {
+        return same ? 0.0 : std::numeric_limits<double>::infinity();
+    }
+    static double diff(double a, double b)
+    {
+        if (a == b)
+        {
+            return 0.0;  // including matching infinities
+        }
+        const double d = std::abs(a - b);
+        return std::isnan(d) ? std::numeric_limits<double>::infinity() : d;
+    }
+    template <typename T>
+    static double diff(std::vector<T> const &a, std::vector<T> const &b)
+    {
+        if (a.size() != b.size())
+        {
+            return std::numeric_limits<double>::infinity();
+        }
+        double err = 0.0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+        {
+            err = std::max(err, diff(a[i], b[i]));
+        }
+        return err;
+    }
+
     void set_label_kernel(bool gibbs)
     {
         c.params.label_gibbs_auto = false;
@@ -173,4 +295,63 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
         Rcpp::Named("after_split_merge") = after_split_merge,
         Rcpp::Named("split_accepts") = probe.c.split_accept - splits_before,
         Rcpp::Named("merge_accepts") = probe.c.merge_accept - merges_before);
+}
+
+/// Runs `sweeps` burn-in sweeps of a single chain built from run_mcmc's
+/// argument list, checking the cached state after every move (see
+/// ChainProbe::state_error). One row per move, with its worst errors.
+// [[Rcpp::export]]
+Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    ChainProbe probe(mcmc.chains[0]);
+    std::vector<std::string> moves;
+    std::vector<double> fresh;
+    std::vector<double> saved;
+    std::vector<double> total;
+    std::vector<std::string> fresh_field;
+    std::vector<std::string> saved_field;
+    const MCMC::MoveHook check = [&](const char *move) {
+        const auto e = probe.state_error();
+        const double t = probe.drift_from_fresh();
+        auto at = std::find(moves.begin(), moves.end(), move);
+        if (at == moves.end())
+        {
+            moves.emplace_back(move);
+            fresh.push_back(e.fresh);
+            saved.push_back(e.saved);
+            total.push_back(t);
+            fresh_field.push_back(e.fresh_field);
+            saved_field.push_back(e.saved_field);
+            return;
+        }
+        const auto i = at - moves.begin();
+        if (e.fresh > fresh[i])
+        {
+            fresh[i] = e.fresh;
+            fresh_field[i] = e.fresh_field;
+        }
+        if (e.saved > saved[i])
+        {
+            saved[i] = e.saved;
+            saved_field[i] = e.saved_field;
+        }
+        total[i] = std::max(total[i], t);
+    };
+    for (int s = 0; s < sweeps; ++s)
+    {
+        mcmc.sweep(probe.c, s, mcmc.split_merge_due(s), check);
+    }
+    return Rcpp::DataFrame::create(
+        Rcpp::Named("move") = moves, Rcpp::Named("fresh") = fresh,
+        Rcpp::Named("saved") = saved, Rcpp::Named("total") = total,
+        Rcpp::Named("fresh_field") = fresh_field,
+        Rcpp::Named("saved_field") = saved_field,
+        Rcpp::Named("stringsAsFactors") = false);
 }

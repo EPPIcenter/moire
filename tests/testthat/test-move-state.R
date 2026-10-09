@@ -1,0 +1,73 @@
+# The state every move leaves behind (src/chain_probe.cpp, state_error):
+# each cached likelihood and prior term equals its fresh rescore, and each
+# saved copy equals its live one. A move that forgets to rescore a term, or
+# a rejected move that rolls back only part of what it changed, fails here
+# by name, where the running-total checks would not see it.
+
+state_sim <- function(within_host_evenness = NULL) {
+  set.seed(1)
+  moire::simulate_data(
+    coi_rate = 3, num_samples = 25,
+    locus_freq_alphas = replicate(4, rep(1, 6), simplify = FALSE),
+    epsilon_pos = 0.01, epsilon_neg = 0.1,
+    co_transmission_fraction = 0.4, co_transmission_duplication = 1 / 3,
+    within_host_evenness = within_host_evenness
+  )
+}
+
+# Stale state persists into the moves after it, so the first bad move is
+# the one to look at.
+expect_clean_state <- function(args) {
+  res <- moire:::sweep_state_probe(args, sweeps = 30)
+  bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
+  expect(
+    nrow(bad) == 0,
+    with(bad[1, ], sprintf(
+      "stale state after %s: fresh %s %.3g, saved %s %.3g, total %.3g",
+      move, fresh_field, fresh, saved_field, saved, total
+    ))
+  )
+}
+
+configurations <- list(
+  independent_strains = list(allow_relatedness = FALSE),
+  related_strains = list(),
+  co_transmission = list(co_transmission = TRUE),
+  populations = list(
+    num_populations = 3, population_concentration = 1, co_transmission = TRUE,
+    population_coi = TRUE, sample_ancestral = TRUE, hierarchical_drift = TRUE
+  ),
+  counts = list(.evenness = 2, num_populations = 3, population_concentration = 1)
+)
+
+for (name in names(configurations)) {
+  test_that(paste("every move leaves its cached state current:", name), {
+    opts <- configurations[[name]]
+    data <- state_sim(opts$.evenness)
+    opts$.evenness <- NULL
+    expect_clean_state(do.call(probe_args, c(list(data), opts)))
+  })
+}
+
+test_that("every move leaves its cached state current: spatial", {
+  knots <- cbind(seq(0, 100, by = 20), 0)
+  coordinates <- cbind(rep(knots[, 1], each = 6), 0)
+  set.seed(11)
+  sim <- moire::simulate_spatial_data(
+    coordinates, knots, ell = 60, knot_field = as.numeric(scale(knots[, 1])),
+    baselines = rep(list(c(-0.2, 0.4, 0.1, -0.3)), 4),
+    loadings = rep(list(c(1.4, 0.4, -0.4, -1.4)), 4),
+    resistance = list(
+      alpha = -0.2, knot_field = c(-1.2, -1.2, 1.3, 1.3, -1.2, -1.2),
+      ell = 25, allele = 2L
+    ),
+    mean_coi = NULL, sample_cois = rep(2L, nrow(coordinates)),
+    epsilon_pos = 0.01, epsilon_neg = 0.05,
+    internal_relatedness = rep(0.3, nrow(coordinates)), missingness = 0
+  )
+  expect_clean_state(probe_args(
+    sim, spatial = TRUE, coordinates = sim$coordinates, knots = sim$knots,
+    resistance_loci = sim$resistance$locus, resistance_allele = 2L,
+    spatial_length_range = c(10, 150), max_coi = 5
+  ))
+})

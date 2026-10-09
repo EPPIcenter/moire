@@ -5,6 +5,10 @@ label_kernel_probe <- function(args, sweeps, split_merge_attempts) {
     .Call(`_moire_label_kernel_probe`, args, sweeps, split_merge_attempts)
 }
 
+sweep_state_probe <- function(args, sweeps) {
+    .Call(`_moire_sweep_state_probe`, args, sweeps)
+}
+
 lineage_law <- function(model, par) {
     .Call(`_moire_lineage_law`, model, par)
 }
