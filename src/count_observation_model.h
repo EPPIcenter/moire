@@ -82,10 +82,15 @@ class CountObservationModel : public ObservationModel
 
     // The dropout probability of one of `size` equally concentrated
     // alleles at this depth, from the pipeline floor, the assay's
-    // expected-read threshold, and `q_neg`. Exposed for the tests, which
-    // check it against a direct quadrature.
+    // expected-read threshold, and `q_neg`.
     float dropout_probability(float kappa, int size, float depth,
                               float q_neg) const;
+
+    // tau at this depth: the read fraction below which an allele goes
+    // unreported. summarize_recovered_mass() reads it through
+    // count_reporting_floor() (src/observation_model_probe.cpp), so that
+    // the summary and the sampler use one definition.
+    float reporting_floor(float depth) const;
 
    private:
     // Per-allele inclusion probability of the proposal, which both the draw

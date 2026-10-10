@@ -1,0 +1,145 @@
+#include "binary_observation_model.h"
+#include "count_observation_model.h"
+#include "sampler.h"
+
+#include <Rcpp.h>
+
+#include <cmath>
+#include <memory>
+#include <vector>
+
+// Test hooks and the one definition of tau the R summaries share with the
+// sampler. Nothing here runs during a fit.
+
+// tau, the reporting floor of the count observation model, at each depth.
+// Depths that are not positive get the fraction floor alone.
+// [[Rcpp::export]]
+Rcpp::NumericVector count_reporting_floor(Rcpp::NumericVector depth,
+                                          double floor_fraction,
+                                          double floor_reads,
+                                          double detection_reads)
+{
+    const CountObservationModel model(1.0f, 1.0f, floor_fraction, floor_reads,
+                                      detection_reads);
+    Rcpp::NumericVector tau(depth.size());
+    for (R_xlen_t i = 0; i < depth.size(); ++i)
+    {
+        const double d = depth[i];
+        tau[i] = model.reporting_floor(std::isfinite(d) ? static_cast<float>(d) : 0.0f);
+    }
+    tau.attr("dim") = depth.attr("dim");
+    return tau;
+}
+
+// One sample's observation at one locus under either observation model:
+// for every latent genotype the lineage bound admits (each a 1-based
+// allele vector), its log likelihood and its log density under the latent
+// genotype proposal; then `draws` draws from the proposal, as indices into
+// those genotypes, with the log density each draw reported.
+// [[Rcpp::export]]
+Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
+                                   Rcpp::NumericVector reads, int max_lineages,
+                                   double eps_neg, double eps_pos, double kappa,
+                                   int max_latent, int draws, int seed,
+                                   double max_eps_neg = 2.0,
+                                   double max_eps_pos = 2.0,
+                                   double floor_fraction = 0.01,
+                                   double floor_reads = 0.0,
+                                   double detection_reads = 20.0)
+{
+    std::unique_ptr<ObservationModel> model;
+    if (counts)
+    {
+        model = std::make_unique<CountObservationModel>(
+            max_eps_neg, max_eps_pos, floor_fraction, floor_reads,
+            detection_reads);
+    }
+    else
+    {
+        model = std::make_unique<BinaryObservationModel>(max_eps_neg,
+                                                         max_eps_pos);
+    }
+    const std::vector<int> call_vec(calls.begin(), calls.end());
+    const std::vector<float> read_vec(reads.begin(), reads.end());
+    Observation obs;
+    obs.calls = &call_vec;
+    if (counts)
+    {
+        obs.reads = &read_vec;
+        for (const float r : read_vec)
+        {
+            obs.depth += r;
+        }
+    }
+    SampleErrorState state;
+    state.eps_neg = static_cast<float>(eps_neg);
+    state.eps_pos = static_cast<float>(eps_pos);
+    state.kappa = static_cast<float>(kappa);
+    state.max_latent = max_latent;
+
+    const int n = static_cast<int>(call_vec.size());
+    if (n > 16)
+    {
+        Rcpp::stop("the probe enumerates every latent genotype; use 16 alleles or fewer");
+    }
+    std::vector<std::vector<int>> genotypes;
+    Rcpp::List genotype_list;
+    Rcpp::NumericVector log_lik;
+    Rcpp::NumericVector log_density;
+    std::vector<int> index_of(1 << n, -1);
+    for (int mask = 1; mask < (1 << n); ++mask)
+    {
+        std::vector<int> latent;
+        for (int j = 0; j < n; ++j)
+        {
+            if (mask & (1 << j))
+            {
+                latent.push_back(j);
+            }
+        }
+        if (static_cast<int>(latent.size()) > max_lineages)
+        {
+            continue;
+        }
+        index_of[mask] = static_cast<int>(genotypes.size());
+        Rcpp::IntegerVector one_based(latent.begin(), latent.end());
+        genotype_list.push_back(one_based + 1);
+        log_lik.push_back(model->log_likelihood(latent, obs, state));
+        log_density.push_back(
+            model->latent_genotype_log_density(obs, max_lineages, state, latent));
+        genotypes.push_back(std::move(latent));
+    }
+
+    Sampler sampler(static_cast<std::uint32_t>(seed));
+    Rcpp::IntegerVector draw_index(draws);
+    Rcpp::NumericVector draw_log_density(draws);
+    std::vector<int> latent;
+    for (int t = 0; t < draws; ++t)
+    {
+        draw_log_density[t] =
+            model->sample_latent_genotype(sampler, obs, max_lineages, state, latent);
+        int mask = 0;
+        for (const int a : latent)
+        {
+            mask |= 1 << a;
+        }
+        draw_index[t] = index_of[mask] + 1;  // 0 when out of bounds
+    }
+    return Rcpp::List::create(
+        Rcpp::Named("genotypes") = genotype_list,
+        Rcpp::Named("log_likelihood") = log_lik,
+        Rcpp::Named("log_density") = log_density,
+        Rcpp::Named("draw") = draw_index,
+        Rcpp::Named("draw_log_density") = draw_log_density);
+}
+
+// The count model's dropout probability for one of `size` alleles.
+// [[Rcpp::export]]
+double count_dropout_probability(double kappa, int size, double depth,
+                                 double q_neg, double floor_fraction,
+                                 double floor_reads, double detection_reads)
+{
+    const CountObservationModel model(1.0f, 1.0f, floor_fraction, floor_reads,
+                                      detection_reads);
+    return model.dropout_probability(kappa, size, depth, q_neg);
+}

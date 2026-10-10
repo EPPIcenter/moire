@@ -605,7 +605,8 @@ summarize_recovered_mass <- function(mcmc_results, lower_quantile = .025,
     detection_reads <- 20
   }
   missing <- recovered_mass_missing(mcmc_results, dim(depth))
-  tau <- assay_tau(depth, floor_fraction, floor_reads, detection_reads)
+  # The sampler's own floor (CountObservationModel::reporting_floor).
+  tau <- count_reporting_floor(depth, floor_fraction, floor_reads, detection_reads)
   tau[missing | !is.finite(depth) | depth <= 0] <- NA_real_
   sample_ids <- data$sample_ids
 
@@ -629,18 +630,6 @@ summarize_recovered_mass <- function(mcmc_results, lower_quantile = .025,
                       lower_quantile, upper_quantile)
     )
   }, merge_chains)
-}
-
-# Reporting floor at each depth, matching CountObservationModel::dropout_probability.
-assay_tau <- function(depth, floor_fraction, floor_reads, detection_reads) {
-  tau <- array(floor_fraction, dim = dim(depth))
-  storage.mode(tau) <- "double"
-  reads_floor <- max(floor_reads, detection_reads)
-  if (reads_floor > 0) {
-    pos <- is.finite(depth) & depth > 0
-    tau[pos] <- pmax(tau[pos], (reads_floor - 0.5) / depth[pos])
-  }
-  pmin(pmax(tau, 1e-6), 0.5)
 }
 
 recovered_mass_missing <- function(mcmc_results, dim_depth) {

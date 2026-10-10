@@ -68,6 +68,62 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// count_reporting_floor
+Rcpp::NumericVector count_reporting_floor(Rcpp::NumericVector depth, double floor_fraction, double floor_reads, double detection_reads);
+RcppExport SEXP _moire_count_reporting_floor(SEXP depthSEXP, SEXP floor_fractionSEXP, SEXP floor_readsSEXP, SEXP detection_readsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type depth(depthSEXP);
+    Rcpp::traits::input_parameter< double >::type floor_fraction(floor_fractionSEXP);
+    Rcpp::traits::input_parameter< double >::type floor_reads(floor_readsSEXP);
+    Rcpp::traits::input_parameter< double >::type detection_reads(detection_readsSEXP);
+    rcpp_result_gen = Rcpp::wrap(count_reporting_floor(depth, floor_fraction, floor_reads, detection_reads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// observation_model_probe
+Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls, Rcpp::NumericVector reads, int max_lineages, double eps_neg, double eps_pos, double kappa, int max_latent, int draws, int seed, double max_eps_neg, double max_eps_pos, double floor_fraction, double floor_reads, double detection_reads);
+RcppExport SEXP _moire_observation_model_probe(SEXP countsSEXP, SEXP callsSEXP, SEXP readsSEXP, SEXP max_lineagesSEXP, SEXP eps_negSEXP, SEXP eps_posSEXP, SEXP kappaSEXP, SEXP max_latentSEXP, SEXP drawsSEXP, SEXP seedSEXP, SEXP max_eps_negSEXP, SEXP max_eps_posSEXP, SEXP floor_fractionSEXP, SEXP floor_readsSEXP, SEXP detection_readsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type counts(countsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type calls(callsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type reads(readsSEXP);
+    Rcpp::traits::input_parameter< int >::type max_lineages(max_lineagesSEXP);
+    Rcpp::traits::input_parameter< double >::type eps_neg(eps_negSEXP);
+    Rcpp::traits::input_parameter< double >::type eps_pos(eps_posSEXP);
+    Rcpp::traits::input_parameter< double >::type kappa(kappaSEXP);
+    Rcpp::traits::input_parameter< int >::type max_latent(max_latentSEXP);
+    Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    Rcpp::traits::input_parameter< double >::type max_eps_neg(max_eps_negSEXP);
+    Rcpp::traits::input_parameter< double >::type max_eps_pos(max_eps_posSEXP);
+    Rcpp::traits::input_parameter< double >::type floor_fraction(floor_fractionSEXP);
+    Rcpp::traits::input_parameter< double >::type floor_reads(floor_readsSEXP);
+    Rcpp::traits::input_parameter< double >::type detection_reads(detection_readsSEXP);
+    rcpp_result_gen = Rcpp::wrap(observation_model_probe(counts, calls, reads, max_lineages, eps_neg, eps_pos, kappa, max_latent, draws, seed, max_eps_neg, max_eps_pos, floor_fraction, floor_reads, detection_reads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// count_dropout_probability
+double count_dropout_probability(double kappa, int size, double depth, double q_neg, double floor_fraction, double floor_reads, double detection_reads);
+RcppExport SEXP _moire_count_dropout_probability(SEXP kappaSEXP, SEXP sizeSEXP, SEXP depthSEXP, SEXP q_negSEXP, SEXP floor_fractionSEXP, SEXP floor_readsSEXP, SEXP detection_readsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type kappa(kappaSEXP);
+    Rcpp::traits::input_parameter< int >::type size(sizeSEXP);
+    Rcpp::traits::input_parameter< double >::type depth(depthSEXP);
+    Rcpp::traits::input_parameter< double >::type q_neg(q_negSEXP);
+    Rcpp::traits::input_parameter< double >::type floor_fraction(floor_fractionSEXP);
+    Rcpp::traits::input_parameter< double >::type floor_reads(floor_readsSEXP);
+    Rcpp::traits::input_parameter< double >::type detection_reads(detection_readsSEXP);
+    rcpp_result_gen = Rcpp::wrap(count_dropout_probability(kappa, size, depth, q_neg, floor_fraction, floor_reads, detection_reads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // start_profiler
 SEXP start_profiler(SEXP str);
 RcppExport SEXP _moire_start_profiler(SEXP strSEXP) {
@@ -124,6 +180,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},
+    {"_moire_count_reporting_floor", (DL_FUNC) &_moire_count_reporting_floor, 4},
+    {"_moire_observation_model_probe", (DL_FUNC) &_moire_observation_model_probe, 15},
+    {"_moire_count_dropout_probability", (DL_FUNC) &_moire_count_dropout_probability, 7},
     {"_moire_start_profiler", (DL_FUNC) &_moire_start_profiler, 1},
     {"_moire_stop_profiler", (DL_FUNC) &_moire_stop_profiler, 0},
     {"_moire_spatial_interpolate_rcpp", (DL_FUNC) &_moire_spatial_interpolate_rcpp, 4},

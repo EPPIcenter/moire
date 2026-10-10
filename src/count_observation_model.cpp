@@ -64,6 +64,17 @@ std::shared_ptr<const ObservationModel> make_observation_model(
 // allele is unreported, and it is why eps_neg goes on meaning something
 // here: the reads identify the proportion-driven half, leaving eps_neg
 // the half they cannot see.
+float CountObservationModel::reporting_floor(float depth) const
+{
+    float tau = floor_fraction;
+    const float reads_floor = std::max(floor_reads, detection_reads);
+    if (depth > 0.0f and reads_floor > 0.0f)
+    {
+        tau = std::max(tau, (reads_floor - 0.5f) / depth);
+    }
+    return std::min(std::max(tau, 1e-6f), 0.5f);
+}
+
 float CountObservationModel::dropout_probability(float kappa, int size,
                                                  float depth,
                                                  float q_neg) const
@@ -74,13 +85,7 @@ float CountObservationModel::dropout_probability(float kappa, int size,
         // lose it. Expected reads are the depth, well above T.
         return std::min(1.0f - 1e-7f, std::max(1e-7f, q_neg));
     }
-    float tau = floor_fraction;
-    const float reads_floor = std::max(floor_reads, detection_reads);
-    if (depth > 0.0f and reads_floor > 0.0f)
-    {
-        tau = std::max(tau, (reads_floor - 0.5f) / depth);
-    }
-    tau = std::min(std::max(tau, 1e-6f), 0.5f);
+    const float tau = reporting_floor(depth);
     const double p = boost::math::ibeta(
         static_cast<double>(kappa), static_cast<double>(kappa) * (size - 1),
         static_cast<double>(tau));
