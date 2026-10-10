@@ -195,19 +195,17 @@ class ChainProbe
         e.add_fresh("samples_by_population", mismatch(members == r.samples_by_population_));
         e.add_saved("latent_genotypes",
                     mismatch(c.latent_genotypes_old == c.latent_genotypes_new));
-        for (std::size_t i = 0; i < c.obs_cache_new_.size(); ++i)
+        const int num_samples = static_cast<int>(c.z.size());
+        for (int i = 0; i < num_samples; ++i)
         {
-            both("obs_cache", c.obs_cache_new_[i].values, c.obs_cache_old_[i].values,
-                 r.obs_cache_new_[i].values);
-            const auto &live = c.obs_terms_new_[i];
-            const auto &saved = c.obs_terms_old_[i];
-            for (std::size_t l = 0; l < live.size(); ++l)
+            const SampleObservation &live = c.obs_.live(i);
+            const SampleObservation &saved = c.obs_.saved(i);
+            both("obs_cache", live.cache.values, saved.cache.values,
+                 r.obs_.live(i).cache.values);
+            for (std::size_t l = 0; l < live.terms.size(); ++l)
             {
-                e.add_saved("obs_terms",
-                            std::max({diff(saved[l].log_true_positive, live[l].log_true_positive),
-                                      diff(saved[l].log_false_negative, live[l].log_false_negative),
-                                      diff(saved[l].log_true_negative, live[l].log_true_negative),
-                                      diff(saved[l].log_false_positive, live[l].log_false_positive)}));
+                e.add_saved("obs_terms", terms_diff(saved.terms[l], live.terms[l]));
+                e.add_fresh("obs_terms", terms_diff(live.terms[l], r.obs_.live(i).terms[l]));
             }
         }
         return e;
@@ -216,6 +214,20 @@ class ChainProbe
     Chain &c;
 
    private:
+    static double terms_diff(ObservationErrorTerms const &a,
+                             ObservationErrorTerms const &b)
+    {
+        const bool same_layout = a.by_size == b.by_size and
+                                 a.max_size == b.max_size and
+                                 a.dm_alleles == b.dm_alleles and
+                                 a.dm_norm == b.dm_norm and
+                                 a.num_reported == b.num_reported;
+        return std::max({mismatch(same_layout),
+                         diff(a.log_true_positive, b.log_true_positive),
+                         diff(a.log_false_negative, b.log_false_negative),
+                         diff(a.log_true_negative, b.log_true_negative),
+                         diff(a.log_false_positive, b.log_false_positive)});
+    }
     static double mismatch(bool same)
     {
         return same ? 0.0 : std::numeric_limits<double>::infinity();

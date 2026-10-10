@@ -20,7 +20,8 @@ class BinaryObservationModel : public ObservationModel
         const ObservationSampleCache &cache) const override;
     float log_likelihood(const std::vector<int> &latent_alleles,
                          const Observation &obs,
-                         const ObservationErrorTerms &terms) const override;
+                         const ObservationErrorTerms &terms,
+                         const ObservationSampleCache &cache) const override;
     using ObservationModel::log_likelihood;
 
     // Draws the number of false negatives and false positives allele by

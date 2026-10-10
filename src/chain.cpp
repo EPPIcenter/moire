@@ -12,14 +12,16 @@
 //   error rates, evenness update_eps_pos, update_eps_neg, update_kappa*
 //   joint sample move     update_samples
 //   mean COI              update_mean_coi, update_mean_coi_collapsed
-//   likelihood and prior  calc_transmission_process, obs_*, calc_new_*,
+//   likelihood and prior  calc_transmission_process, compute_obs_terms,
+//                         obs_log_likelihood, calc_new_*,
 //                         resync_totals, calculate_*_likelihood
 //   F-model               update_p_anc, update_drift, update_drift_hyper,
 //                         calculate_p_prior
 //   running totals        initialize_likelihood, save_*, restore_*
 // The spatial moves (initialize_spatial, update_spatial, update_spatial_coi
 // and their helpers) are in spatial_field.cpp; the population parameters
-// that split-merge and the label moves share are in population_parameter.cpp.
+// that split-merge and the label moves share are in population_parameter.cpp;
+// the observation terms and their saved copies are in observation_state.cpp.
 
 #include "chain.h"
 
@@ -72,7 +74,7 @@ void Chain::initialize_latent_genotypes()
                 SampleErrorState init_state = error_state(ii);
                 init_state.eps_neg = .2f;
                 init_state.eps_pos = .2f;
-                observation_model->sample_latent_genotype(
+                obs_.model().sample_latent_genotype(
                     sampler, observation_at(jj, ii),
                     sample_law(ii).max_lineages(), init_state, latent);
             }
@@ -422,7 +424,7 @@ float Chain::latent_reverse_log_density(int sample, int lo_bound) const
         {
             continue;
         }
-        total += observation_model->latent_genotype_log_density(
+        total += obs_.model().latent_genotype_log_density(
             observation_at(jj, sample), bound, error_state(sample),
             latent_genotypes_new[jj][sample]);
     }
@@ -446,9 +448,9 @@ void Chain::update_latent_genotypes(int iteration)
             auto &latent = latent_genotypes_new[l][i];
             const int idx = i * num_loci + l;
             const float curr_llik = genotyping_llik_new[idx];
-            const float log_q_curr = observation_model->latent_genotype_log_density(
+            const float log_q_curr = obs_.model().latent_genotype_log_density(
                 observed, bound, state, latent);
-            const float log_q_prop = observation_model->sample_latent_genotype(
+            const float log_q_prop = obs_.model().sample_latent_genotype(
                 sampler, observed, bound, state, latent_prop_);
             std::swap(latent, latent_prop_);
             calculate_genotype_likelihood(i, l);
@@ -521,7 +523,7 @@ void Chain::update_m(int iteration)
                 }
                 if (redraw_locus(ii, jj, lo_bound))
                 {
-                    adj_ratio -= observation_model->sample_latent_genotype(
+                    adj_ratio -= obs_.model().sample_latent_genotype(
                         sampler, observation_at(jj, ii),
                         sample_law(ii).max_lineages(), error_state(ii),
                         latent_genotypes_new[jj][ii]);
@@ -2791,7 +2793,7 @@ void Chain::update_eps_pos(int iteration)
             {
                 eps_pos[i] = prev_eps_pos;
                 restore_eps_pos_likelihood(i);
-                restore_obs_terms(i);
+                obs_.restore(i);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     restore_genotype_likelihood(i, jj);
@@ -2802,7 +2804,7 @@ void Chain::update_eps_pos(int iteration)
                 llik = new_llik;
                 prior = new_prior;
                 save_eps_pos_likelihood(i);
-                save_obs_terms(i);
+                obs_.save(i);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     save_genotype_likelihood(i, jj);
@@ -2858,7 +2860,7 @@ void Chain::update_eps_neg(int iteration)
             {
                 eps_neg[i] = prev_eps_neg;
                 restore_eps_neg_likelihood(i);
-                restore_obs_terms(i);
+                obs_.restore(i);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     restore_genotype_likelihood(i, jj);
@@ -2869,7 +2871,7 @@ void Chain::update_eps_neg(int iteration)
                 llik = new_llik;
                 prior = new_prior;
                 save_eps_neg_likelihood(i);
-                save_obs_terms(i);
+                obs_.save(i);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     save_genotype_likelihood(i, jj);
@@ -2898,7 +2900,7 @@ void Chain::update_eps_neg(int iteration)
 // count, which is what breaks the error-rate/lineage confound.
 void Chain::update_kappa(int iteration)
 {
-    if (!observation_model->uses_reads())
+    if (!obs_.model().uses_reads())
     {
         return;
     }
@@ -2936,7 +2938,7 @@ void Chain::update_kappa(int iteration)
         {
             kappa[i] = prev_kappa;
             restore_kappa_likelihood(i);
-            restore_obs_terms(i);
+            obs_.restore(i);
             for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
             {
                 restore_genotype_likelihood(i, jj);
@@ -2947,7 +2949,7 @@ void Chain::update_kappa(int iteration)
             llik = new_llik;
             prior = new_prior;
             save_kappa_likelihood(i);
-            save_obs_terms(i);
+            obs_.save(i);
             for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
             {
                 save_genotype_likelihood(i, jj);
@@ -3108,7 +3110,7 @@ void Chain::update_samples(int iteration)
                 }
                 if (redraw_locus(ii, jj, lo_bound))
                 {
-                    adj_ratio -= observation_model->sample_latent_genotype(
+                    adj_ratio -= obs_.model().sample_latent_genotype(
                         sampler, observation_at(jj, ii),
                         sample_law(ii).max_lineages(), error_state(ii),
                         latent_genotypes_new[jj][ii]);
@@ -3125,7 +3127,7 @@ void Chain::update_samples(int iteration)
                 prior = new_prior;
                 save_eps_neg_likelihood(ii);
                 save_eps_pos_likelihood(ii);
-                save_obs_terms(ii);
+                obs_.save(ii);
                 save_relatedness_likelihood(ii);
                 save_coi_likelihood(ii);
                 if (params.co_transmission)
@@ -3148,7 +3150,7 @@ void Chain::update_samples(int iteration)
                 b[ii] = prev_b;
                 restore_eps_neg_likelihood(ii);
                 restore_eps_pos_likelihood(ii);
-                restore_obs_terms(ii);
+                obs_.restore(ii);
                 restore_relatedness_likelihood(ii);
                 restore_coi_likelihood(ii);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
@@ -3538,60 +3540,13 @@ SampleErrorState Chain::error_state(int sample) const
 
 void Chain::compute_obs_terms(int sample)
 {
-    const SampleErrorState state = error_state(sample);
-    auto &row = obs_terms_new_[sample];
-    if (observation_model->uses_reads())
-    {
-        obs_row_.assign(genotyping_data.num_loci, Observation{});
-        for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
-        {
-            if (genotyping_data.is_missing(l, sample))
-            {
-                continue;
-            }
-            obs_row_[l] = genotyping_data.get_observation(l, sample);
-            obs_row_[l].locus = static_cast<int>(l);
-        }
-        observation_model->compute_sample_cache(
-            state, GenotypingData::bucket_depths, obs_row_,
-            obs_cache_new_[sample]);
-    }
-    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
-    {
-        Observation obs = genotyping_data.get_observation(l, sample);
-        obs.locus = static_cast<int>(l);
-        row[l] = observation_model->error_terms(state, obs,
-                                                obs_cache_new_[sample]);
-    }
-}
-
-void Chain::save_obs_terms(int sample)
-{
-    obs_terms_old_[sample] = obs_terms_new_[sample];
-    obs_cache_old_[sample] = obs_cache_new_[sample];
-}
-
-void Chain::restore_obs_terms(int sample)
-{
-    if (!observation_model->uses_reads())
-    {
-        obs_terms_new_[sample] = obs_terms_old_[sample];
-        return;
-    }
-    // A count model's terms hold pointers into the sample cache, and
-    // copying the saved numbers back would leave them aimed at a buffer
-    // the recompute may have moved. The caller restores the parameters
-    // first, so rebuilding from them lands on exactly the saved state.
-    compute_obs_terms(sample);
+    obs_.compute(sample, error_state(sample), genotyping_data);
 }
 
 float Chain::obs_log_likelihood(int sample, int locus,
                                 std::vector<int> const &latent) const
 {
-    Observation obs = genotyping_data.get_observation(locus, sample);
-    obs.locus = locus;
-    return observation_model->log_likelihood(latent, obs,
-                                             obs_terms_new_[sample][locus]);
+    return obs_.log_likelihood(sample, observation_at(locus, sample), latent);
 }
 
 double Chain::calc_new_likelihood() { return genotyping_llik_total_.value(); }
@@ -3816,7 +3771,7 @@ void Chain::calculate_eps_neg_likelihood(int sample_idx)
 // so that the density is over kappa itself.
 void Chain::calculate_kappa_likelihood(int sample_idx)
 {
-    if (!observation_model->uses_reads())
+    if (!obs_.model().uses_reads())
     {
         // Exactly zero, so that the prior total is untouched by a
         // parameter the presence/absence model never reads.
@@ -4188,15 +4143,11 @@ void Chain::initialize_likelihood()
     const int num_samples = genotyping_data.num_samples;
     const int num_loci = genotyping_data.num_loci;
 
-    obs_terms_new_.assign(num_samples,
-                          std::vector<ObservationErrorTerms>(num_loci));
-    obs_terms_old_ = obs_terms_new_;
-    obs_cache_new_.assign(num_samples, ObservationSampleCache{});
-    obs_cache_old_ = obs_cache_new_;
+    obs_.reset(num_samples, num_loci);
     for (int i = 0; i < num_samples; ++i)
     {
         compute_obs_terms(i);
-        save_obs_terms(i);
+        obs_.save(i);
     }
 
     genotyping_llik_new.resize(num_samples * num_loci);
@@ -4372,8 +4323,7 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     : genotyping_data(genotyping_data),
       params(params),
       sampler(seed),
-      observation_model(
-          make_observation_model(params, GenotypingData::has_reads))
+      obs_(make_observation_model(params, GenotypingData::has_reads))
 
 {
     tx_terms_.assign(params.max_coi + 1, 0.0f);

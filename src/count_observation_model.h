@@ -62,7 +62,8 @@ class CountObservationModel : public ObservationModel
 
     float log_likelihood(const std::vector<int> &latent_alleles,
                          const Observation &obs,
-                         const ObservationErrorTerms &terms) const override;
+                         const ObservationErrorTerms &terms,
+                         const ObservationSampleCache &cache) const override;
     using ObservationModel::log_likelihood;
 
     // Proposes from the read fractions rather than from a flat error rate:

@@ -71,9 +71,10 @@ struct ObservationSampleCache
 // form. A presence/absence model has a per-allele false-negative rate and
 // fills only the constants; a count model's dropout depends on how many
 // alleles the latent genotype carries, since that is what sets each one's
-// expected read fraction, and fills the tables instead. `by_size` points
-// into the sample cache and is indexed by latent genotype size minus one,
-// clamped at `max_size`.
+// expected read fraction, and fills a table instead. Tables live in the
+// sample's cache, and the terms hold offsets into it rather than pointers,
+// so that copying a sample's terms and cache together (saving, restoring,
+// copying a chain) keeps them consistent.
 struct ObservationErrorTerms
 {
     float log_true_positive = 0.0f;
@@ -81,20 +82,29 @@ struct ObservationErrorTerms
     float log_true_negative = 0.0f;
     float log_false_positive = 0.0f;
 
-    const float *log_true_positive_by_size = nullptr;
-    const float *log_false_negative_by_size = nullptr;
+    // Offset of the per-size table: (log true positive, log false negative)
+    // pairs indexed by latent genotype size minus one, clamped at
+    // `max_size`. -1 when the model has none.
+    int by_size = -1;
     int max_size = 0;
 
-    // Read-count terms for this locus, pointing into the sample cache:
-    // `log_dm_alleles` holds, for each allele, the Dirichlet-multinomial
-    // contribution of its count under the latent and under the error
-    // concentration (two entries per allele, latent first), and
-    // `log_dm_norm` the normaliser indexed by (present, spurious) reported
-    // counts. Null when the locus reports fewer than two alleles, where the
+    // Read-count terms for this locus: at `dm_alleles`, for each allele, the
+    // Dirichlet-multinomial contribution of its count under the latent and
+    // under the error concentration (two entries per allele, latent first);
+    // at `dm_norm`, the normaliser indexed by (present, spurious) reported
+    // counts. -1 when the locus reports fewer than two alleles, where the
     // counts carry no information.
-    const float *log_dm_alleles = nullptr;
-    const float *log_dm_norm = nullptr;
+    int dm_alleles = -1;
+    int dm_norm = -1;
     int num_reported = 0;
+};
+
+// One sample's observation terms: the model's per-sample cache and the
+// per-locus terms that index into it. A value, so a copy is complete.
+struct SampleObservation
+{
+    ObservationSampleCache cache;
+    std::vector<ObservationErrorTerms> terms;
 };
 
 class ObservationModel
@@ -129,10 +139,11 @@ class ObservationModel
         const ObservationSampleCache &cache) const = 0;
 
     // log P(observed | latent alleles) given the terms for this sample and
-    // locus.
+    // locus, and the sample cache they index into.
     virtual float log_likelihood(const std::vector<int> &latent_alleles,
                                  const Observation &obs,
-                                 const ObservationErrorTerms &terms) const = 0;
+                                 const ObservationErrorTerms &terms,
+                                 const ObservationSampleCache &cache) const = 0;
 
     // log P(observed | latent alleles, sample error parameters).
     float log_likelihood(const std::vector<int> &latent_alleles,
@@ -145,7 +156,7 @@ class ObservationModel
         local.locus = 0;
         compute_sample_cache(state, {obs.depth}, {local}, cache);
         return log_likelihood(latent_alleles, local,
-                              error_terms(state, local, cache));
+                              error_terms(state, local, cache), cache);
     }
 
     // Draw a latent genotype of at most `max_lineages` alleles given the

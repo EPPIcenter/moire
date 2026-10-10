@@ -8,6 +8,7 @@
 #include "genotyping_data.h"
 #include "lineage_law.h"
 #include "observation_model.h"
+#include "observation_state.h"
 #include "parameters.h"
 #include "population_parameter.h"
 #include "mcmc_utils.h"
@@ -47,25 +48,12 @@ class Chain
     GenotypingData genotyping_data;
     Parameters params;
     Sampler sampler;
-    // Error process from latent genotype to observation; stateless, so
-    // shared between copies of the chain.
-    std::shared_ptr<const ObservationModel> observation_model;
-    // Observation log terms per (sample, locus) at the current error rates,
-    // with the last accepted copy; recomputed only when a sample's rates
-    // are proposed.
-    std::vector<std::vector<ObservationErrorTerms>> obs_terms_new_{};
-    std::vector<std::vector<ObservationErrorTerms>> obs_terms_old_{};
-    // Per-sample quantities the terms above point into. A count model keeps
-    // its dropout table and read-count terms here; the presence/absence
-    // model leaves it empty.
-    std::vector<ObservationSampleCache> obs_cache_new_{};
-    std::vector<ObservationSampleCache> obs_cache_old_{};
-    // The sample's locus-ordered observations, rebuilt in place rather than
-    // stored: three words each, and the cache needs the whole row.
-    std::vector<Observation> obs_row_{};
+    // The error process from latent genotype to observation, with each
+    // sample's terms at its current error parameters and the copy saved at
+    // the last acceptance.
+    ObservationState obs_;
+    // Recompute a sample's live observation terms at its error parameters.
     void compute_obs_terms(int sample);
-    void save_obs_terms(int sample);
-    void restore_obs_terms(int sample);
     float obs_log_likelihood(int sample, int locus,
                              std::vector<int> const &latent) const;
     // The error parameters an observation model reads for one sample. The

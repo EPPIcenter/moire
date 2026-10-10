@@ -231,8 +231,7 @@ ObservationErrorTerms CountObservationModel::error_terms(
 
     const int max_size = std::max(1, state.max_latent);
     const int at = (obs.depth_bucket * max_size) * 2;
-    terms.log_true_positive_by_size = &cache.values[at];
-    terms.log_false_negative_by_size = &cache.values[at + 1];
+    terms.by_size = at;
     terms.max_size = max_size;
     // The scalar is the assay's half of the reporting probability alone.
     // Where the counts are informative only that half survives into the
@@ -247,8 +246,8 @@ ObservationErrorTerms CountObservationModel::error_terms(
                         : -1;
     if (off >= 0)
     {
-        terms.log_dm_alleles = &cache.values[off];
-        terms.log_dm_norm = &cache.values[off + n + 1];
+        terms.dm_alleles = off;
+        terms.dm_norm = off + n + 1;
         int reported = 0;
         for (const int e : *obs.calls)
         {
@@ -261,9 +260,12 @@ ObservationErrorTerms CountObservationModel::error_terms(
 
 float CountObservationModel::log_likelihood(
     const std::vector<int> &latent_alleles, const Observation &obs,
-    const ObservationErrorTerms &terms) const
+    const ObservationErrorTerms &terms, const ObservationSampleCache &cache) const
 {
     const std::vector<int> &observed = *obs.calls;
+    const float *by_size = &cache.values[terms.by_size];
+    const float *dm_alleles =
+        terms.dm_alleles >= 0 ? &cache.values[terms.dm_alleles] : nullptr;
     const int size = static_cast<int>(latent_alleles.size());
     if (size == 0)
     {
@@ -277,12 +279,12 @@ float CountObservationModel::log_likelihood(
     }
     int tp = 0;
     float dm = 0.0f;
-    if (terms.log_dm_alleles != nullptr)
+    if (dm_alleles != nullptr)
     {
         for (const int a : latent_alleles)
         {
             tp += (observed[a] & 1);
-            dm += terms.log_dm_alleles[a];
+            dm += dm_alleles[a];
         }
     }
     else
@@ -317,21 +319,20 @@ float CountObservationModel::log_likelihood(
     float res = 0.0f;
     if (tp > 0)
     {
-        res += (terms.log_dm_alleles != nullptr
-                    ? terms.log_true_positive
-                    : terms.log_true_positive_by_size[idx * stride]) *
+        res += (dm_alleles != nullptr ? terms.log_true_positive
+                                      : by_size[idx * stride]) *
                tp;
     }
-    if (fn > 0) res += terms.log_false_negative_by_size[idx * stride] * fn;
+    if (fn > 0) res += by_size[idx * stride + 1] * fn;
     if (tn > 0) res += terms.log_true_negative * tn;
     if (fp > 0) res += terms.log_false_positive * fp;
 
-    if (terms.log_dm_alleles != nullptr)
+    if (dm_alleles != nullptr)
     {
         const int n = static_cast<int>(observed.size());
         const int reported = terms.num_reported;
-        res += dm + terms.log_dm_alleles[n] +
-               terms.log_dm_norm[tp * (reported + 1) + (reported - tp)];
+        res += dm + dm_alleles[n] +
+               cache.values[terms.dm_norm + tp * (reported + 1) + (reported - tp)];
     }
     return res;
 }

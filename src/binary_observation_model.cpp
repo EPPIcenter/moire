@@ -30,8 +30,9 @@ ObservationErrorTerms BinaryObservationModel::error_terms(
 
 float BinaryObservationModel::log_likelihood(
     const std::vector<int> &latent_alleles, const Observation &obs,
-    const ObservationErrorTerms &terms) const
+    const ObservationErrorTerms &terms, const ObservationSampleCache &cache) const
 {
+    (void)cache;
     const std::vector<int> &observed = *obs.calls;
     // Confusion counts from the latent alleles alone: every latent allele
     // is a true positive or a false negative according to its observation,
