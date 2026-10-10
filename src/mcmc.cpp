@@ -473,7 +473,7 @@ void MCMC::sample(int step)
                 eps_neg_store[jj].push_back(chain.eps_neg[jj]);
                 if (!kappa_store.empty())
                 {
-                    kappa_store[jj].push_back(chain.kappa[jj]);
+                    kappa_store[jj].push_back(chain.evenness()->kappa[jj]);
                 }
                 eps_pos_store[jj].push_back(chain.eps_pos[jj]);
                 r_store[jj].push_back(chain.r[jj]);
@@ -545,8 +545,8 @@ void MCMC::sample(int step)
             }
             if (params.count_observation)
             {
-                kappa_mu_store.push_back(chain.kappa_mu);
-                kappa_sigma_store.push_back(chain.kappa_sigma);
+                kappa_mu_store.push_back(chain.evenness()->mu);
+                kappa_sigma_store.push_back(chain.evenness()->sigma);
             }
         }
     }

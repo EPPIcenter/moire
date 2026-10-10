@@ -39,6 +39,8 @@ naming `eps_neg` and `eps_neg_prior`.
 
 A rollback bug reaches a fit despite the probe, or a new kind of state
 (a cache with pointers into another, as the count model's terms have)
-makes the save/restore pairs too many to keep in step by hand. The
-observation model's cache is being moved behind its own save and restore
-for that reason.
+makes the save/restore pairs too many to keep in step by hand. The count
+model's cache was one: its terms pointed into it, so a rejected move
+recomputed them rather than copying them back. It now sits with the terms
+in `ObservationState` (`src/observation_state.h`), whose save and restore
+are plain copies.

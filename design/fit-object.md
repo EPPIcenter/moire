@@ -170,8 +170,8 @@ exists.
 | Field | Shape | Term | Notes |
 |---|---|---|---|
 | `within_host_evenness` | list over samples of numeric over steps | **Within-host evenness** (κ_i) | |
-| `evenness_log_mean` | numeric over steps | | Mean of log κ across samples (`kappa_mu`). No glossary term. Never read in R. |
-| `evenness_log_sd` | numeric over steps | | SD of log κ (`kappa_sigma`). Never read in R. |
+| `evenness_log_mean` | numeric over steps | | Mean of log κ across samples (`WithinHostEvenness::mu`). No glossary term. Never read in R. |
+| `evenness_log_sd` | numeric over steps | | SD of log κ (`WithinHostEvenness::sigma`). Never read in R. |
 
 **Recovered mass** and **detected richness** are not stored;
 `summarize_recovered_mass()` derives them from `within_host_evenness`, the

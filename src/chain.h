@@ -626,17 +626,12 @@ class Chain
     std::vector<int> eps_neg_accept{};
     std::vector<float> eps_neg_var{};
 
-    // Within-host evenness under the count observation model: the
-    // Dirichlet concentration on a host's strain proportions. Small is an
-    // uneven host, whose minor lineages fall under the reporting floor.
-    // Unused, and left at its initial value, under the presence/absence
-    // model.
-    std::vector<float> kappa{};
-    std::vector<int> kappa_accept{};
-    std::vector<float> kappa_var{};
-    // Lognormal hierarchy: log kappa_i ~ N(kappa_mu, kappa_sigma^2).
-    float kappa_mu{};
-    float kappa_sigma{};
+    // The count model's parameters (within-host evenness); null under
+    // presence/absence.
+    const WithinHostEvenness *evenness() const
+    {
+        return obs_.has_evenness() ? &obs_.evenness() : nullptr;
+    }
 
     std::vector<int> sample_accept{};
 

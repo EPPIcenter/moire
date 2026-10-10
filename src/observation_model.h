@@ -50,8 +50,8 @@ struct SampleErrorState
 };
 
 // Per-sample quantities shared by every locus, which a model recomputes
-// when the sample's error parameters change. The chain owns it (one live
-// and one saved copy per sample) so that the model itself stays stateless
+// when the sample's error parameters change. ObservationState owns it (one
+// live and one saved copy per sample) so that the model itself stays stateless
 // and can be shared across the tempering ladder. Its layout is the model's
 // business; the presence/absence model leaves it empty.
 struct ObservationSampleCache
@@ -63,8 +63,8 @@ struct ObservationSampleCache
 };
 
 // The per-outcome log terms of an observation model at one sample's error
-// parameters and one locus. They depend on nothing else, so the chain
-// caches them per (sample, locus) and refreshes them only when an error
+// parameters and one locus. They depend on nothing else, so
+// ObservationState caches them per (sample, locus) and refreshes them only when an error
 // parameter changes.
 //
 // The two positive-allele terms come in a constant form and a per-size
@@ -112,11 +112,11 @@ class ObservationModel
    public:
     virtual ~ObservationModel() = default;
 
-    // Whether the model reads `Observation::reads`. The chain uses this to
-    // decide whether to sample the parameters only a count model has.
+    // Whether the model reads `Observation::reads`. ObservationState uses
+    // this to decide whether to hold the parameters only a count model has.
     virtual bool uses_reads() const { return false; }
 
-    // Fill the per-sample cache `error_terms` will point into. Called once
+    // Fill the per-sample cache `error_terms` will index into. Called once
     // per sample whenever its error parameters change, before the sample's
     // per-locus terms are recomputed.
     // `observations` is the sample's locus-ordered observations, with a

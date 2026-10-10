@@ -290,31 +290,13 @@ void Chain::initialize_eps_neg()
     eps_neg_var.resize(genotyping_data.num_samples, 1);
 }
 
-// kappa starts at the hierarchy's prior mean, jittered. The scale that
-// matters is around 1: below it a host is dominated by one strain, above
-// it the strains are near equal.
+// Under presence/absence there is no kappa, and no draws are spent on one.
 void Chain::initialize_kappa()
 {
-    kappa.clear();
-    kappa_accept.clear();
-    kappa_var.clear();
-    kappa_mu = params.kappa_mu_mean;
-    kappa_sigma = std::sqrt(params.kappa_sigma_scale /
-                            std::max(1.0f, params.kappa_sigma_shape));
-    kappa.reserve(genotyping_data.num_samples);
-    for (size_t i = 0; i < genotyping_data.num_samples; ++i)
+    if (obs_.has_evenness())
     {
-        // Without the count model this parameter is never read, and
-        // jittering it would spend draws the presence/absence path did not
-        // spend before, moving every later draw with it.
-        kappa.push_back(params.count_observation
-                            ? std::exp(kappa_mu +
-                                       kappa_sigma *
-                                           (sampler.sample_unif() - .5f))
-                            : std::exp(kappa_mu));
+        obs_.evenness().initialize(genotyping_data.num_samples, params, sampler);
     }
-    kappa_accept.resize(genotyping_data.num_samples, 0);
-    kappa_var.resize(genotyping_data.num_samples, .25f);
 }
 
 void Chain::initialize_eps_pos()
@@ -2900,20 +2882,21 @@ void Chain::update_eps_neg(int iteration)
 // count, which is what breaks the error-rate/lineage confound.
 void Chain::update_kappa(int iteration)
 {
-    if (!obs_.model().uses_reads())
+    if (!obs_.has_evenness())
     {
         return;
     }
+    WithinHostEvenness &ev = obs_.evenness();
     auto indices = std::vector<int>(genotyping_data.num_samples);
     std::iota(indices.begin(), indices.end(), 0);
     sampler.shuffle_vec(indices);
 
     for (const auto i : indices)
     {
-        const float prev_kappa = kappa[i];
+        const float prev_kappa = ev.kappa[i];
         const float prop_kappa =
             std::exp(std::log(prev_kappa) +
-                     sampler.sample_normal(0.0f, std::sqrt(kappa_var[i])));
+                     sampler.sample_normal(0.0f, std::sqrt(ev.proposal_var[i])));
         // Symmetric in log kappa; the Jacobian of the transform is already
         // in the prior, which is a density over kappa.
         const float adj = std::log(prop_kappa) - std::log(prev_kappa);
@@ -2922,7 +2905,7 @@ void Chain::update_kappa(int iteration)
             continue;
         }
 
-        kappa[i] = prop_kappa;
+        ev.kappa[i] = prop_kappa;
         calculate_kappa_likelihood(i);
         compute_obs_terms(i);
         for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
@@ -2936,7 +2919,7 @@ void Chain::update_kappa(int iteration)
 
         if (mh_reject(new_post - get_posterior() + adj))
         {
-            kappa[i] = prev_kappa;
+            ev.kappa[i] = prev_kappa;
             restore_kappa_likelihood(i);
             obs_.restore(i);
             for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
@@ -2954,63 +2937,27 @@ void Chain::update_kappa(int iteration)
             {
                 save_genotype_likelihood(i, jj);
             }
-            ++kappa_accept[i];
+            ++ev.accept[i];
         }
 
         if (iteration < params.burnin and iteration > 15)
         {
-            const float acceptance_rate = kappa_accept[i] / float(iteration);
+            const float acceptance_rate = ev.accept[i] / float(iteration);
             const float update =
                 (acceptance_rate - .23) / std::pow(iteration + 1, .5);
-            kappa_var[i] = std::max(kappa_var[i] + update, .01f);
+            ev.proposal_var[i] = std::max(ev.proposal_var[i] + update, .01f);
         }
     }
 
     update_kappa_hyper();
 }
 
-// The hierarchy's mean and scale, both conjugate given log kappa: a normal
-// mean under a normal prior and an inverse-gamma variance. Neither enters
-// the likelihood, so no genotype likelihood moves with them.
+// The hierarchy's mean and scale (WithinHostEvenness::update_hyper). Neither
+// enters the likelihood, so only the kappa prior terms move with them.
 void Chain::update_kappa_hyper()
 {
-    const int n = static_cast<int>(kappa.size());
-    if (n == 0)
-    {
-        return;
-    }
-    double sum = 0.0;
-    for (const float k : kappa)
-    {
-        sum += std::log(k);
-    }
-
-    const double prior_prec =
-        1.0 / (params.kappa_mu_sd * params.kappa_mu_sd);
-    const double data_prec = n / (kappa_sigma * kappa_sigma);
-    const double post_var = 1.0 / (prior_prec + data_prec);
-    const double post_mean =
-        post_var * (prior_prec * params.kappa_mu_mean +
-                    sum / (kappa_sigma * kappa_sigma));
-    kappa_mu = sampler.sample_normal(static_cast<float>(post_mean),
-                                     static_cast<float>(std::sqrt(post_var)));
-
-    double ss = 0.0;
-    for (const float k : kappa)
-    {
-        const double d = std::log(k) - kappa_mu;
-        ss += d * d;
-    }
-    const double shape = params.kappa_sigma_shape + 0.5 * n;
-    const double scale = params.kappa_sigma_scale + 0.5 * ss;
-    // sigma^2 ~ InvGamma(shape, scale), drawn as the reciprocal of a gamma.
-    const float precision =
-        sampler.sample_gamma(static_cast<float>(shape),
-                             static_cast<float>(1.0 / scale));
-    kappa_sigma = std::sqrt(1.0f / std::max(precision, 1e-12f));
-    kappa_sigma = std::min(std::max(kappa_sigma, 1e-3f), 10.0f);
-
-    for (int i = 0; i < n; ++i)
+    obs_.evenness().update_hyper(params, sampler);
+    for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
     {
         calculate_kappa_likelihood(i);
         save_kappa_likelihood(i);
@@ -3529,7 +3476,7 @@ SampleErrorState Chain::error_state(int sample) const
     SampleErrorState state;
     state.eps_neg = eps_neg[sample];
     state.eps_pos = eps_pos[sample];
-    state.kappa = kappa.empty() ? 1.0f : kappa[sample];
+    state.kappa = obs_.kappa(sample);
     // How far the per-size dropout tables are filled. The latent genotype
     // can in principle run to the lineage bound, but it stays close to what
     // the sample reports, and the tables cost a Beta tail per entry.
@@ -3767,22 +3714,14 @@ void Chain::calculate_eps_neg_likelihood(int sample_idx)
                                       params.eps_neg_beta));
 }
 
-// log kappa_i ~ N(kappa_mu, kappa_sigma^2), with the Jacobian of the log
-// so that the density is over kappa itself.
+// The kappa_i prior term (WithinHostEvenness::log_prior).
 void Chain::calculate_kappa_likelihood(int sample_idx)
 {
-    if (!obs_.model().uses_reads())
-    {
-        // Exactly zero, so that the prior total is untouched by a
-        // parameter the presence/absence model never reads.
-        sample_prior_total_.set(kappa_prior_new, sample_idx, 0.0f);
-        return;
-    }
-    const float k = kappa[sample_idx];
-    const float z = (std::log(k) - kappa_mu) / kappa_sigma;
+    // Exactly zero without the count model, so that the prior total is
+    // untouched by a parameter it does not have.
     sample_prior_total_.set(
         kappa_prior_new, sample_idx,
-        -0.5f * z * z - std::log(kappa_sigma) - std::log(k));
+        obs_.has_evenness() ? obs_.evenness().log_prior(sample_idx) : 0.0f);
 }
 
 void Chain::calculate_eps_pos_likelihood(int sample_idx)
