@@ -479,274 +479,20 @@ run_mcmc <-
            kappa_sigma_shape = 2,
            kappa_sigma_scale = 0.5) {
     start_time <- Sys.time()
-    is_missing <- resolve_is_missing(is_missing, data)
-    n_pt <- if (length(pt_chains) == 1L) {
-      as.integer(pt_chains)
-    } else {
-      length(pt_chains)
-    }
-    seeds <- resolve_mcmc_seeds(seed, num_chains, n_pt)
-    seed <- seeds$seed
-    chain_seeds <- seeds$chain_seeds
-    args <- mget(names(formals()), envir = environment(), inherits = FALSE)
-    mcmc_args <- args
-    mcmc_args$data <- data$data
-    mcmc_args$sample_ids <- data$sample_ids
-    mcmc_args$loci <- data$loci
-
-
-    total_alleles <- lapply(mcmc_args$data, function(x) {
-      return(length(x[[1]]))
-    })
-
-    if (any(total_alleles < 2)) {
-      stop("Loci with less than 2 alleles present, remove these loci")
-    }
-
-    if (max_coi < 1) {
-      stop("Max COI must be greater than 1")
-    }
-
-    if (length(pt_chains) == 1) {
-      mcmc_args$pt_chains <- seq(1, 0, length.out = pt_chains)**pt_grad
-    }
-
-    num_populations <- as.integer(num_populations)
-    if (length(num_populations) != 1L || is.na(num_populations) || num_populations < 1L) {
-      stop("`num_populations` must be a single integer of at least 1")
-    }
-    mcmc_args$num_populations <- num_populations
-    if (length(population_concentration) == 1L) {
-      population_concentration <- rep(population_concentration, num_populations)
-    }
-    if (length(population_concentration) != num_populations ||
-      any(!is.finite(population_concentration)) ||
-      any(population_concentration <= 0)) {
-      stop(
-        "`population_concentration` must be a positive scalar or a positive ",
-        "vector of length `num_populations`"
-      )
-    }
-    mcmc_args$population_concentration <- as.numeric(population_concentration)
-    if (!is.null(initial_population_labels)) {
-      labels <- as.integer(initial_population_labels)
-      if (length(labels) != length(mcmc_args$sample_ids) || anyNA(labels) ||
-        any(labels < 1L) || any(labels > num_populations)) {
-        stop(
-          "`initial_population_labels` must be one integer per sample in ",
-          "1..`num_populations`"
-        )
-      }
-      mcmc_args$initial_population_labels <- labels
-    }
-    for (nm in c("drift_alpha", "drift_beta")) {
-      value <- get(nm)
-      if (length(value) != 1L || !is.finite(value) || value <= 0) {
-        stop(sprintf("`%s` must be a single positive number", nm))
-      }
-    }
-    split_merge_interval <- as.integer(split_merge_interval)
-    if (length(split_merge_interval) != 1L || is.na(split_merge_interval) ||
-      split_merge_interval < 0L) {
-      stop("`split_merge_interval` must be a single non-negative integer")
-    }
-    mcmc_args$split_merge_interval <- split_merge_interval
-    if (identical(label_gibbs_interval, "auto")) {
-      mcmc_args$label_gibbs_auto <- TRUE
-      mcmc_args$label_gibbs_interval <- 1L
-    } else {
-      label_gibbs_interval <- suppressWarnings(as.integer(label_gibbs_interval))
-      if (length(label_gibbs_interval) != 1L || is.na(label_gibbs_interval) ||
-        label_gibbs_interval < 1L) {
-        stop("`label_gibbs_interval` must be \"auto\" or a single positive integer")
-      }
-      mcmc_args$label_gibbs_auto <- FALSE
-      mcmc_args$label_gibbs_interval <- label_gibbs_interval
-    }
-    if (!is.logical(hierarchical_drift) || length(hierarchical_drift) != 1L ||
-      is.na(hierarchical_drift)) {
-      stop("`hierarchical_drift` must be TRUE or FALSE")
-    }
-    mcmc_args$hierarchical_drift <- hierarchical_drift
-    if (length(ancestral_offset) != 1L || !is.finite(ancestral_offset) ||
-      ancestral_offset < 0) {
-      stop("`ancestral_offset` must be a single non-negative number")
-    }
-    if (!is.logical(sample_ancestral) || length(sample_ancestral) != 1L ||
-      is.na(sample_ancestral)) {
-      stop("`sample_ancestral` must be TRUE or FALSE")
-    }
-    mcmc_args$ancestral_offset <- as.numeric(ancestral_offset)
-    mcmc_args$sample_ancestral <- sample_ancestral
-    if (!is.logical(population_coi) || length(population_coi) != 1L ||
-      is.na(population_coi)) {
-      stop("`population_coi` must be TRUE or FALSE")
-    }
-    mcmc_args$population_coi <- population_coi && num_populations > 1
-    if (!is.logical(co_transmission) || length(co_transmission) != 1L ||
-      is.na(co_transmission)) {
-      stop("`co_transmission` must be TRUE or FALSE")
-    }
-    if (!is.logical(fixed_psi) || length(fixed_psi) != 1L || is.na(fixed_psi)) {
-      stop("`fixed_psi` must be TRUE or FALSE")
-    }
-    for (nm in c("omega_alpha", "omega_beta", "psi_alpha", "psi_beta")) {
-      value <- get(nm)
-      if (!is.numeric(value) || length(value) != 1L || is.na(value) ||
-        value <= 0) {
-        stop("`", nm, "` must be a single positive number")
-      }
-    }
-    for (nm in c(
-      "kappa_mu_mean", "kappa_mu_sd", "kappa_sigma_shape", "kappa_sigma_scale"
-    )) {
-      value <- get(nm)
-      if (!is.numeric(value) || length(value) != 1L || !is.finite(value)) {
-        stop("`", nm, "` must be a single finite number")
-      }
-      if (nm != "kappa_mu_mean" && value <= 0) {
-        stop("`", nm, "` must be positive")
-      }
-    }
-    if (!is.numeric(detection_reads) || length(detection_reads) != 1L ||
-      !is.finite(detection_reads) || detection_reads < 0) {
-      stop("`detection_reads` must be a single non-negative number")
-    }
-    have_reads <- !is.null(data$read_counts)
-    if (is.null(count_observation)) {
-      count_observation <- have_reads
-    }
-    if (!is.logical(count_observation) || length(count_observation) != 1L ||
-      is.na(count_observation)) {
-      stop("`count_observation` must be TRUE, FALSE or NULL")
-    }
-    if (count_observation && !have_reads) {
-      stop(
-        "`count_observation = TRUE` needs read counts; load the data with ",
-        "`load_long_form_data()` on a table that has a `reads` column"
-      )
-    }
-    mcmc_args$count_observation <- count_observation
-    mcmc_args$read_counts <- if (count_observation) data$read_counts else NULL
-    floor <- data$detection_floor
-    mcmc_args$floor_fraction <- if (is.null(floor$min_fraction)) {
-      0
-    } else {
-      as.numeric(floor$min_fraction)
-    }
-    mcmc_args$floor_reads <- if (is.null(floor$min_reads)) {
-      0
-    } else {
-      as.numeric(floor$min_reads)
-    }
-    mcmc_args$kappa_mu_mean <- as.numeric(kappa_mu_mean)
-    mcmc_args$kappa_mu_sd <- as.numeric(kappa_mu_sd)
-    mcmc_args$kappa_sigma_shape <- as.numeric(kappa_sigma_shape)
-    mcmc_args$kappa_sigma_scale <- as.numeric(kappa_sigma_scale)
-    mcmc_args$co_transmission <- co_transmission
-    mcmc_args$omega_alpha <- as.numeric(omega_alpha)
-    mcmc_args$omega_beta <- as.numeric(omega_beta)
-    mcmc_args$psi_alpha <- as.numeric(psi_alpha)
-    mcmc_args$psi_beta <- as.numeric(psi_beta)
-    mcmc_args$fixed_psi <- fixed_psi
-
-    if (!is.logical(spatial) || length(spatial) != 1L || is.na(spatial)) {
-      stop("`spatial` must be TRUE or FALSE")
-    }
-    mcmc_args$spatial <- spatial
-    check_option_rules(mcmc_args, changed_options(args, names(match.call())[-1]))
-    if (!is.numeric(spatial_baseline_sd) || length(spatial_baseline_sd) != 1L ||
-      !is.finite(spatial_baseline_sd) || spatial_baseline_sd <= 0) {
-      stop("`spatial_baseline_sd` must be a single positive number")
-    }
-    if (!is.numeric(spatial_loading_sd) || length(spatial_loading_sd) != 1L ||
-      !is.finite(spatial_loading_sd) || spatial_loading_sd <= 0) {
-      stop("`spatial_loading_sd` must be a single positive number")
-    }
-    resistance_allele <- as.integer(resistance_allele)
-    if (length(resistance_allele) != 1L || is.na(resistance_allele) ||
-      !resistance_allele %in% c(1L, 2L)) {
-      stop("`resistance_allele` must be 1 or 2")
-    }
-    if (!spatial) {
-      mcmc_args$spatial_x <- numeric(0)
-      mcmc_args$spatial_y <- numeric(0)
-      mcmc_args$knot_x <- numeric(0)
-      mcmc_args$knot_y <- numeric(0)
-      mcmc_args$resistance_loci <- integer(0)
-      mcmc_args$resistance_allele <- resistance_allele
-      mcmc_args$spatial_ell_min <- 1
-      mcmc_args$spatial_ell_max <- 2
-      mcmc_args$spatial_baseline_sd <- spatial_baseline_sd
-      mcmc_args$spatial_loading_sd <- spatial_loading_sd
-    } else {
-      if (is.null(coordinates)) {
-        stop("`spatial = TRUE` needs `coordinates`, one row per sample")
-      }
-      coordinates <- as.matrix(coordinates)
-      n_samples <- length(mcmc_args$sample_ids)
-      if (ncol(coordinates) != 2L || nrow(coordinates) != n_samples ||
-        any(!is.finite(coordinates))) {
-        stop(
-          "`coordinates` must be a finite numeric matrix with one row per ",
-          "sample and two columns, in kilometres"
-        )
-      }
-      if (is.null(knots)) {
-        knots <- place_spatial_knots(coordinates, max_spatial_knots)
-      }
-      knots <- as.matrix(knots)
-      if (ncol(knots) != 2L || nrow(knots) < 2L || any(!is.finite(knots))) {
-        stop("`knots` must be a finite numeric matrix with at least two rows and two columns")
-      }
-      if (is.null(resistance_loci)) {
-        resistance_idx <- integer(0)
-      } else if (is.character(resistance_loci)) {
-        resistance_idx <- match(resistance_loci, mcmc_args$loci)
-        if (anyNA(resistance_idx)) {
-          stop("`resistance_loci` names a locus that is not in the data")
+    call <- sys.call()
+    supplied <- setdiff(names(match.call())[-1], "data")
+    resolved <- tryCatch(
+      do.call(resolve_mcmc_args, c(list(data), mget(supplied))),
+      error = function(e) {
+        if (!is.null(e$call)) {
+          e$call <- call
         }
-      } else {
-        resistance_idx <- as.integer(resistance_loci)
-        if (anyNA(resistance_idx) || any(resistance_idx < 1L) ||
-          any(resistance_idx > length(mcmc_args$loci))) {
-          stop("`resistance_loci` must be locus names or positions in the data")
-        }
+        stop(e)
       }
-      for (j in resistance_idx) {
-        n_alleles <- length(mcmc_args$data[[j]][[1]])
-        if (n_alleles != 2L) {
-          stop("resistance loci must be biallelic")
-        }
-      }
-      distances <- as.numeric(stats::dist(knots))
-      ell_max <- if (is.null(spatial_length_range)) {
-        max(distances)
-      } else {
-        spatial_length_range[2]
-      }
-      ell_min <- if (is.null(spatial_length_range)) {
-        min(10, ell_max / 5)
-      } else {
-        spatial_length_range[1]
-      }
-      if (length(ell_min) != 1L || length(ell_max) != 1L ||
-        !is.finite(ell_min) || !is.finite(ell_max) || ell_min <= 0 ||
-        ell_min >= ell_max) {
-        stop("`spatial_length_range` must be two positive numbers, shortest then longest")
-      }
-      mcmc_args$spatial_x <- as.numeric(coordinates[, 1])
-      mcmc_args$spatial_y <- as.numeric(coordinates[, 2])
-      mcmc_args$knot_x <- as.numeric(knots[, 1])
-      mcmc_args$knot_y <- as.numeric(knots[, 2])
-      mcmc_args$resistance_loci <- as.integer(resistance_idx)
-      mcmc_args$resistance_allele <- resistance_allele
-      mcmc_args$spatial_ell_min <- as.numeric(ell_min)
-      mcmc_args$spatial_ell_max <- as.numeric(ell_max)
-      mcmc_args$spatial_baseline_sd <- as.numeric(spatial_baseline_sd)
-      mcmc_args$spatial_loading_sd <- as.numeric(spatial_loading_sd)
-    }
-    mcmc_args$spatial <- spatial
+    )
+    mcmc_args <- resolved$args
+    seed <- mcmc_args$seed
+    num_chains <- mcmc_args$num_chains
 
     # Registered here, after every argument check, so that it fires only
     # for a run that started and did not finish -- an initialization
@@ -763,7 +509,6 @@ run_mcmc <-
       }
     }, add = TRUE)
 
-    chains <- list()
     handle_chain_result <- function(chain) {
       if (isTRUE(chain$initialization_failed)) {
         stop_initialization_failure(
@@ -782,100 +527,22 @@ run_mcmc <-
       }
       chain
     }
-    if (num_chains > 1) {
-      chains <- parallel::mclapply(
-        1:num_chains,
-        function(i) {
-          mcmc_args$chain_number <- i
-          mcmc_args$seed <- chain_seeds[[i]]
-          mcmc_args$simple_verbose <- (mcmc_args$num_chains > 1)
-          mcmc_args$samples <- round(mcmc_args$samples_per_chain)
-          handle_chain_result(run_mcmc_rcpp(mcmc_args))
-        },
-        mc.cores = num_cores
-      )
+    run_chain <- function(i) {
+      handle_chain_result(run_mcmc_rcpp(chain_args(resolved, i)))
+    }
+    chains <- if (num_chains > 1) {
+      parallel::mclapply(seq_len(num_chains), run_chain, mc.cores = num_cores)
     } else {
-      mcmc_args$chain_number <- 1
-      mcmc_args$simple_verbose <- FALSE
-      mcmc_args$samples <- mcmc_args$samples_per_chain
-      chains[[1]] <- handle_chain_result(run_mcmc_rcpp(mcmc_args))
+      list(run_chain(1))
     }
 
     res <- new_moire_fit(
-      chains, args,
+      chains, resolved$call_args,
       model = resolved_fit_model(mcmc_args, chains),
-      seed = seed, chain_seeds = chain_seeds,
+      seed = seed, chain_seeds = resolved$chain_seeds,
       runtime = Sys.time() - start_time
     )
 
     run_completed <- TRUE
     res
   }
-
-# The arguments a run_mcmc() call supplied with a value other than their
-# default.
-changed_options <- function(args, supplied) {
-  defaults <- formals(run_mcmc)
-  Filter(function(nm) {
-    if (identical(defaults[[nm]], quote(expr = ))) {
-      return(TRUE)
-    }
-    !isTRUE(all.equal(args[[nm]], eval(defaults[[nm]], baseenv()),
-                      check.attributes = FALSE))
-  }, intersect(supplied, names(defaults)))
-}
-
-# NULL takes the data's matrix, or none missing if the data has none. FALSE
-# means none missing. A matrix is loci by samples.
-resolve_is_missing <- function(is_missing, data) {
-  dims <- c(length(data$loci), length(data$sample_ids))
-  if (is.null(is_missing)) {
-    is_missing <- data$is_missing
-  }
-  if (is.null(is_missing) || isFALSE(is_missing)) {
-    return(matrix(FALSE, nrow = dims[1], ncol = dims[2]))
-  }
-  if (!is.logical(is_missing) || !is.matrix(is_missing) ||
-    !identical(dim(is_missing), as.integer(dims))) {
-    stop(sprintf(
-      "is_missing must be a logical matrix with %d rows (loci) and %d columns (samples), or FALSE",
-      dims[1], dims[2]
-    ))
-  }
-  is_missing
-}
-
-# PT replicas use parent+0, parent+1, ... so independent MCMCs are spaced
-# by the replica count. See Seed::pt_replica in src/seed.h.
-resolve_mcmc_seeds <- function(seed, num_chains, n_pt) {
-  n_pt <- as.integer(n_pt)
-  if (length(n_pt) != 1L || is.na(n_pt) || n_pt < 1L) {
-    stop("`pt_chains` must specify at least one temperature")
-  }
-  seed_stride <- n_pt
-  offset_span <- as.double(seed_stride) * max(num_chains - 1L, 0L)
-  if (offset_span > .Machine$integer.max - 1) {
-    stop("`num_chains` is too large to form integer chain seeds")
-  }
-  max_seed <- as.integer(.Machine$integer.max - offset_span)
-  if (max_seed < 1L) {
-    stop("`num_chains` is too large to form integer chain seeds")
-  }
-  if (is.null(seed)) {
-    seed <- sample.int(max_seed, 1L)
-  }
-  seed <- as.integer(seed)
-  if (length(seed) != 1L || is.na(seed)) {
-    stop("`seed` must be a single integer")
-  }
-  if (seed > max_seed) {
-    stop(
-      "`seed` is too large for num_chains = ", num_chains,
-      " with ", n_pt, " parallel-tempering replicas; maximum is ", max_seed
-    )
-  }
-  list(
-    seed = seed,
-    chain_seeds = seed + (seq_len(num_chains) - 1L) * seed_stride
-  )
-}

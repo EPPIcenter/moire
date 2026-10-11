@@ -1,0 +1,70 @@
+# resolve_mcmc_args() (R/options.R): run_mcmc()'s options resolved into the
+# sampler's argument list, with no sampler run.
+
+options_data <- function(within_host_evenness = NULL) {
+  set.seed(3)
+  moire::simulate_data(
+    coi_rate = 2, num_samples = 12,
+    locus_freq_alphas = replicate(3, rep(1, 4), simplify = FALSE),
+    epsilon_pos = 0.01, epsilon_neg = 0.1,
+    within_host_evenness = within_host_evenness
+  )
+}
+
+resolve <- function(data, ...) moire:::resolve_mcmc_args(data, seed = 1L, ...)
+
+test_that("defaults come from run_mcmc()'s formals", {
+  r <- resolve(options_data())
+  expect_equal(r$args$burnin, 1e4)
+  expect_equal(r$args$eps_neg_alpha, 10)
+  expect_identical(r$changed, "seed")
+  expect_identical(r$call_args$seed, 1L)
+  expect_identical(r$model$within_host, "related_strains")
+  expect_identical(r$model$observation, "binary")
+})
+
+test_that("an unknown option is an error", {
+  expect_error(resolve(options_data(), burn_in = 10), "unknown option `burn_in`")
+})
+
+test_that("each part of the model resolves its own options", {
+  data <- options_data()
+  r <- resolve(data, num_populations = 3, population_concentration = 2,
+               label_gibbs_interval = "auto", population_coi = TRUE)
+  expect_identical(r$args$population_concentration, c(2, 2, 2))
+  expect_true(r$args$label_gibbs_auto)
+  expect_true(r$model$population_coi)
+  expect_false(resolve(data, population_coi = FALSE)$args$population_coi)
+
+  r <- resolve(data, pt_chains = 3, pt_grad = 2)
+  expect_equal(r$args$pt_chains, c(1, 0.25, 0))
+})
+
+test_that("count_observation follows the data's read counts", {
+  counts <- options_data(within_host_evenness = 2)
+  r <- resolve(counts)
+  expect_true(r$args$count_observation)
+  expect_identical(r$model$observation, "counts")
+  expect_identical(r$args$read_counts, counts$read_counts)
+  expect_null(resolve(counts, count_observation = FALSE)$args$read_counts)
+  expect_error(
+    resolve(options_data(), count_observation = TRUE),
+    "needs read counts"
+  )
+})
+
+test_that("the rules between options are checked before any part resolves", {
+  expect_error(
+    resolve(options_data(), spatial = TRUE, num_populations = 2),
+    "`num_populations` must be 1"
+  )
+})
+
+test_that("chain_args() adds each independent chain's own fields", {
+  r <- resolve(options_data(), num_chains = 3, samples_per_chain = 10)
+  args <- moire:::chain_args(r, 2)
+  expect_identical(args$chain_number, 2)
+  expect_identical(args$seed, r$chain_seeds[[2]])
+  expect_true(args$simple_verbose)
+  expect_equal(args$samples, 10)
+})

@@ -1,9 +1,9 @@
 # MOIRE
 
 An R package (`R/`) over a C++ MCMC sampler (`src/`, via Rcpp). `run_mcmc()`
-in `R/mcmc.R` checks arguments and calls `src/main.cpp`, which builds
-`Parameters`, runs the sweep in `src/mcmc.cpp` over `Chain` (`src/chain.cpp`,
-indexed at its top), and returns the fit list.
+in `R/mcmc.R` resolves its options (`R/options.R`) and calls `src/main.cpp`,
+which builds `Parameters`, runs the sweep in `src/mcmc.cpp` over `Chain`
+(`src/chain.cpp`, indexed at its top), and returns the fit list.
 
 ## Docs
 
