@@ -15,41 +15,6 @@ chain_of <- function(n, coi, relatedness = NULL, mean = 1.5, ...) {
   )
 }
 
-# A fit built by hand, through the same constructor as run_mcmc(), with its
-# model declared rather than inferred from the fields the chains carry.
-fit_of <- function(chains, num_populations = 1, allow_relatedness = TRUE,
-                   within_host = if (allow_relatedness) "related_strains" else "independent_strains",
-                   ...) {
-  n <- length(chains[[1]]$coi)
-  model <- list(
-    within_host = within_host, observation = "binary",
-    num_populations = as.integer(num_populations), population_coi = FALSE,
-    learned_drift_prior = FALSE, sampled_ancestor = FALSE, spatial = FALSE,
-    thin = 1L, label_gibbs_interval = NA_integer_
-  )
-  moire:::new_moire_fit(
-    chains = chains,
-    model = model,
-    args = list(
-      data = list(
-        sample_ids = paste0("S", seq_len(n)),
-        loci = c("L1", "L2"),
-        data = lapply(1:2, function(locus) {
-          lapply(seq_len(n), function(sample) c(1, 0, 0))
-        })
-      ),
-      num_populations = num_populations,
-      num_chains = length(chains),
-      allow_relatedness = allow_relatedness,
-      omega_alpha = 1,
-      omega_beta = 1,
-      psi_alpha = 2,
-      psi_beta = 4,
-      ...
-    )
-  )
-}
-
 quiet_check <- function(...) {
   flags <- NULL
   capture.output(flags <- check_fit(...))
@@ -67,7 +32,7 @@ test_that("effective sample size is the length of a constant series and small fo
 
 test_that("summarize_coi pools chains and drops the polyclonal probability", {
   n <- 10
-  fit <- fit_of(list(
+  fit <- fake_fit(list(
     chain_of(n, list(steps(n, 1))),
     chain_of(n, list(steps(n, 3)))
   ))
@@ -80,14 +45,14 @@ test_that("summarize_coi pools chains and drops the polyclonal probability", {
 test_that("the sample table names inoculations under co-transmission", {
   n <- 12
   psi <- steps(n, 0.5)
-  fit <- fit_of(list(chain_of(
+  fit <- fake_fit(list(chain_of(
     n,
     coi = list(steps(n, 1)),
     relatedness = list(steps(n, 0.5)),
     co_transmitting = list(steps(n, 1)),
     co_transmission_fraction = list(steps(n, 0.4)),
     co_transmission_duplication = psi
-  )), within_host = "co_transmission")
+  )), co_transmission = TRUE)
   tab <- summarize_fit(fit)
   expect_equal(tab$samples$post_effective_coi_mean, 1.5)
   expect_equal(tab$samples$post_inoculations_mean, 1)
@@ -104,7 +69,7 @@ test_that("the sample table names inoculations under co-transmission", {
 
 test_that("relatedness is omitted when it was not a parameter", {
   n <- 8
-  fit <- fit_of(
+  fit <- fake_fit(
     list(chain_of(n, list(steps(n, 2)), relatedness = list(steps(n, 0)))),
     allow_relatedness = FALSE
   )
@@ -115,13 +80,13 @@ test_that("relatedness is omitted when it was not a parameter", {
 
 test_that("a wide co-transmission fraction is flagged and a shifted duplication probability is not", {
   n <- 200
-  fit <- fit_of(list(chain_of(
+  fit <- fake_fit(list(chain_of(
     n,
     coi = list(steps(n, 2)),
     co_transmission_fraction = list(seq(0.01, 0.99, length.out = n)),
     co_transmission_duplication = steps(n, 0.03),
     co_transmitting = list(steps(n, 0))
-  )), within_host = "co_transmission")
+  )), co_transmission = TRUE)
   flags <- quiet_check(fit)
   frac <- flags$parameter == "co_transmission_fraction"
   expect_true(any(frac & grepl("covers the central", flags$reason)))
@@ -145,9 +110,9 @@ test_that("a spare population's drift is not flagged and its weight still is", {
       })
     )
   }
-  fit <- fit_of(
+  fit <- fake_fit(
     list(one(0.01, 0.2), one(0.8, 0.9)),
-    num_populations = 2
+    num_populations = 2, hierarchical_drift = FALSE, sample_ancestral = FALSE
   )
   flags <- quiet_check(fit)
   drift2 <- flags$parameter == "drift" & flags$population == 2
@@ -165,7 +130,7 @@ test_that("chains that disagree on effective COI are flagged", {
   stuck <- function(level) {
     chain_of(n, coi = list(steps(n, level), steps(n, 2)))
   }
-  fit <- fit_of(list(stuck(1), stuck(6)))
+  fit <- fake_fit(list(stuck(1), stuck(6)))
   flags <- quiet_check(fit, ess_min = 1)
   expect_true(any(flags$sample_id == "S1" & grepl("split-R-hat", flags$reason)))
   expect_false(any(flags$sample_id == "S2" & grepl("split-R-hat", flags$reason)))
@@ -194,7 +159,7 @@ test_that("relabelling moves the co-transmission fraction with the labels", {
 
 test_that("printing a fit runs the check", {
   n <- 20
-  fit <- fit_of(list(chain_of(n, list(steps(n, 1)))))
+  fit <- fake_fit(list(chain_of(n, list(steps(n, 1)))))
   out <- capture.output(print(fit))
   expect_true(any(grepl("effective sample size", out)))
   expect_true(any(grepl("1 sample, 2 loci, 1 chain, 20 retained draws", out)))

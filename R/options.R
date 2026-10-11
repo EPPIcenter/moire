@@ -54,6 +54,12 @@ resolve_mcmc_args <- function(data, ...) {
   )
 }
 
+# The sampler arguments a fit records (`fit$sampler_args`): the run's, less
+# the data, which the fit holds in `fit$args$data`.
+recorded_sampler_args <- function(args) {
+  args[setdiff(names(args), c("data", "read_counts", "sample_ids", "loci"))]
+}
+
 # The sampler arguments of independent chain `i` of a resolved run.
 chain_args <- function(resolved, i) {
   args <- resolved$args
@@ -343,6 +349,9 @@ resolve_spatial <- function(args) {
     ell_min >= ell_max) {
     stop("`spatial_length_range` must be two positive numbers, shortest then longest")
   }
+  args$coordinates <- coordinates
+  args$knots <- knots
+  args$spatial_length_range <- c(as.numeric(ell_min), as.numeric(ell_max))
   args$spatial_x <- as.numeric(coordinates[, 1])
   args$spatial_y <- as.numeric(coordinates[, 2])
   args$knot_x <- as.numeric(knots[, 1])

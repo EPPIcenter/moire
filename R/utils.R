@@ -438,7 +438,7 @@ as_delimited_data <- function(data, sep = ";") {
 plot_chain_swaps <- function(mcmc_results) {
   plots <- lapply(mcmc_results$chains, function(chain) {
     # swaps for a chain happen every 2 samples
-    swaps_per_chain <- mcmc_results$args$samples_per_chain / 2
+    swaps_per_chain <- mcmc_results$sampler_args$samples_per_chain / 2
     swap_dist <- chain$swap_acceptances / swaps_per_chain
     temps <- chain$temp_gradient
     swap_idx <- (temps[1:length(temps) - 1] + temps[2:length(temps)]) / 2 # nolint: seq_linter.

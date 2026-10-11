@@ -31,6 +31,7 @@ fit. The chains' layout is internal: users read fits through
 | `chains` | list over chains (`num_chains`) | One per independent MCMC. Fields below. |
 | `args` | named list | The formals of `run_mcmc()` as captured by `mget(names(formals()))`. See below. |
 | `model` | named list | The model the run used, every option resolved. Read it with `fit_model()`. See below. |
+| `sampler_args` | named list | The arguments the sampler ran with, every option resolved, less the data. See below. |
 | `seed` | integer | Resolved seed (drawn when `seed = NULL`). |
 | `chain_seeds` | integer over chains | `seed + (i - 1) * n_pt`; `resolve_mcmc_seeds()`. |
 | `runtime` | `difftime` | Wall clock of the whole call. Units chosen by R. |
@@ -62,19 +63,30 @@ ran with:
 
 Fits saved before `model` existed have it inferred from the fields each
 option adds (`inferred_fit_model()`); `test-fit-model.R` checks that the
-two agree. Other arguments as passed:
+two agree.
 
-| Argument | In `args` | Resolved value, if returned |
+### `sampler_args` is what the sampler read
+
+`resolve_mcmc_args()` (`R/options.R`) turns `args` into the list
+`src/parameters.cpp` reads; `sampler_args` is that list less the data,
+which `args$data` holds (`data`, `read_counts`, `sample_ids`, `loci`), and
+less each chain's own fields (`chain_number`, its seed, `samples`,
+`simple_verbose`). Summaries read resolved values here, not from `args`.
+Where the two differ:
+
+| Option | In `args` (as passed) | In `sampler_args` |
 |---|---|---|
-| `seed` | resolved | same as `fit$seed` |
+| `seed` | resolved | same; each chain ran with `chain_seeds[i]` |
 | `is_missing` | resolved logical matrix (loci x samples) | same |
-| `data` | the whole data object (`data`, `sample_ids`, `loci`, and when loaded with reads `read_counts`, `depth`, `detection_floor`, `is_missing`) | |
-| `population_concentration` | as passed (may be scalar) | not stored (expanded to length K) |
-| `pt_chains` | as passed (count or ladder) | initial ladder not stored; final ladder is `chain$temp_gradient` |
-| `knots` | as passed, default `NULL` | `chain$spatial_knots` |
-| `resistance_loci` | names or positions, default `NULL` | `chain$resistance_loci` (1-based positions) |
-| `spatial_length_range` | as passed, default `NULL` | not stored |
-| `detection_reads` | as passed | used as is by `summarize_recovered_mass()` |
+| `count_observation` | as passed, may be `NULL` | `TRUE` or `FALSE`, from the data when `NULL` |
+| `population_concentration` | as passed, may be scalar | length K |
+| `population_coi` | as passed | `FALSE` when K = 1 |
+| `label_gibbs_interval` | as passed, may be `"auto"` | integer; `label_gibbs_auto` says whether the sampler chose it (the cadence it chose is `model$label_gibbs_interval`) |
+| `pt_chains` | as passed, count or ladder | the starting ladder; the final one is `chain$temp_gradient` |
+| `coordinates`, `knots` | as passed, `knots` may be `NULL` | matrices (km); also `spatial_x`/`_y`, `knot_x`/`_y` |
+| `spatial_length_range` | as passed, may be `NULL` | shortest and longest correlation length; also `spatial_ell_min`/`_max` |
+| `resistance_loci` | names or positions, may be `NULL` | 1-based positions |
+| `detection_reads`, `kappa_*` | as passed | numeric; plus `floor_fraction`, `floor_reads` from `args$data$detection_floor` |
 
 ## Chain fields
 
@@ -175,8 +187,8 @@ exists.
 
 **Recovered mass** and **detected richness** are not stored;
 `summarize_recovered_mass()` derives them from `within_host_evenness`, the
-strain count, `args$data$depth`, `args$data$detection_floor` and
-`args$detection_reads`.
+strain count, `args$data$depth`, and `sampler_args`' `floor_fraction`,
+`floor_reads`, `detection_reads` and `is_missing`.
 
 ### Spatial (`spatial = TRUE`, K = 1)
 
@@ -262,9 +274,9 @@ unless `"auto"` with K > 1).
 Ask `fit_model(fit)` (`R/fit_model.R`): `model$within_host`,
 `model$observation`, `model$num_populations` (or `population_count()`),
 `model$population_coi`, `model$learned_drift_prior`,
-`model$sampled_ancestor`, `model$spatial`, `model$thin`. Do not read
-`args$count_observation` or `args$population_coi`, which hold the unresolved
-values, and do not test which fields a chain carries:
+`model$sampled_ancestor`, `model$spatial`, `model$thin`. Read option
+values from `fit$sampler_args`, never from `args`, which holds them
+unresolved; and do not test which fields a chain carries:
 `inferred_fit_model()` is the one place that does, for fits saved before
 `model` existed.
 
@@ -293,8 +305,9 @@ quantity in `sample_quantities(model)`.
    `fit_model(fit)` in the summaries (`R/summary.R`, `R/fit_summary.R`, `R/populations.R`,
    `R/spatial.R`); add a parameter-table row in `R/fit_summary.R:fit_series`
    if it is a population-level parameter.
-5. Update the hand-built fits in tests: `chain_of()` and `fit_of()` in
-   `tests/testthat/test-fit-summary.R`, and the legacy fixture in
+5. Update the hand-built fits in tests: `chain_of()` in
+   `tests/testthat/test-fit-summary.R` (fits go through `fake_fit()`,
+   `tests/testthat/helper-fit.R`), and the legacy fixture in
    `tests/testthat/test-populations.R` that strips fields from
    `moire::mcmc_results`. Regenerate `data/mcmc_results.rda` with
    `data-raw/mcmc_results.R` if the field is always present.

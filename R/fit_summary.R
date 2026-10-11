@@ -314,7 +314,7 @@ omega_matrix <- function(chain) {
 
 fit_series <- function(mcmc_results) {
   chains <- mcmc_results$chains
-  args <- mcmc_results$args
+  args <- mcmc_results$sampler_args
   model <- fit_model(mcmc_results)
   k_pop <- model$num_populations
   out <- list()

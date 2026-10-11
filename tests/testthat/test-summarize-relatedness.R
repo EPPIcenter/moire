@@ -6,10 +6,7 @@ relatedness_fit <- function(co_transmitting = NULL) {
     relatedness = list(c(0.9, 0.2, 0.4), c(0.1, 0.3, 0.8))
   )
   chain$co_transmitting <- co_transmitting
-  list(
-    chains = list(chain, chain),
-    args = list(data = list(sample_ids = c("a", "b")))
-  )
+  fake_fit(list(chain, chain), co_transmission = !is.null(co_transmitting))
 }
 
 test_that("relatedness summarises only draws with more than one strain", {

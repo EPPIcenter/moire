@@ -597,17 +597,11 @@ summarize_recovered_mass <- function(mcmc_results, lower_quantile = .025,
   if (is.null(depth)) {
     stop("`summarize_recovered_mass()` needs a depth matrix on the data")
   }
-  floor <- data$detection_floor
-  floor_fraction <- if (is.null(floor$min_fraction)) 0 else as.numeric(floor$min_fraction)
-  floor_reads <- if (is.null(floor$min_reads)) 0 else as.numeric(floor$min_reads)
-  detection_reads <- mcmc_results$args$detection_reads
-  if (is.null(detection_reads)) {
-    detection_reads <- 20
-  }
-  missing <- recovered_mass_missing(mcmc_results, dim(depth))
+  sampler <- mcmc_results$sampler_args
   # The sampler's own floor (CountObservationModel::reporting_floor).
-  tau <- count_reporting_floor(depth, floor_fraction, floor_reads, detection_reads)
-  tau[missing | !is.finite(depth) | depth <= 0] <- NA_real_
+  tau <- count_reporting_floor(depth, sampler$floor_fraction, sampler$floor_reads,
+                               sampler$detection_reads)
+  tau[sampler$is_missing | !is.finite(depth) | depth <= 0] <- NA_real_
   sample_ids <- data$sample_ids
 
   per_chain(mcmc_results, function(chains) {
@@ -630,18 +624,6 @@ summarize_recovered_mass <- function(mcmc_results, lower_quantile = .025,
                       lower_quantile, upper_quantile)
     )
   }, merge_chains)
-}
-
-recovered_mass_missing <- function(mcmc_results, dim_depth) {
-  missing <- mcmc_results$args$is_missing
-  if (is.null(missing) || (is.logical(missing) && length(missing) == 1L &&
-    isFALSE(missing))) {
-    missing <- mcmc_results$args$data$is_missing
-  }
-  if (is.null(missing) || (is.logical(missing) && length(missing) == 1L)) {
-    return(array(FALSE, dim = dim_depth))
-  }
-  missing
 }
 
 # Mean recovered mass and detected richness over loci, one value per draw.

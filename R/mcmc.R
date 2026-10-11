@@ -539,6 +539,7 @@ run_mcmc <-
     res <- new_moire_fit(
       chains, resolved$call_args,
       model = resolved_fit_model(mcmc_args, chains),
+      sampler_args = recorded_sampler_args(mcmc_args),
       seed = seed, chain_seeds = resolved$chain_seeds,
       runtime = Sys.time() - start_time
     )

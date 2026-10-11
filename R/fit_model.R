@@ -106,12 +106,12 @@ strain_count <- function(chain, sample, model) {
   }
 }
 
-new_moire_fit <- function(chains, args, model, seed = NULL, chain_seeds = NULL,
-                          runtime = NULL) {
+new_moire_fit <- function(chains, args, model, sampler_args, seed = NULL,
+                          chain_seeds = NULL, runtime = NULL) {
   structure(
     list(
       runtime = runtime, chains = chains, args = args, seed = seed,
-      chain_seeds = chain_seeds, model = model
+      chain_seeds = chain_seeds, model = model, sampler_args = sampler_args
     ),
     class = "moire_fit"
   )

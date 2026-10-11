@@ -164,10 +164,12 @@ test_that("load_delimited_data() passes warn_uninformative on", {
 })
 
 test_that("plot_chain_swaps() places each chain's swaps on its own ladder", {
-  chain <- function(ladder) list(temp_gradient = ladder, swap_acceptances = c(5, 5))
-  fit <- list(
-    chains = list(chain(c(1, 0.5, 0)), chain(c(1, 0.2, 0))),
-    args = list(samples_per_chain = 20)
+  chain <- function(ladder) {
+    list(coi = list(1), temp_gradient = ladder, swap_acceptances = c(5, 5))
+  }
+  fit <- fake_fit(
+    list(chain(c(1, 0.5, 0)), chain(c(1, 0.2, 0))),
+    samples_per_chain = 20
   )
   plots <- moire::plot_chain_swaps(fit)
   expect_equal(plots[[1]]$data$temp, c(0.75, 0.25))

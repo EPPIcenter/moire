@@ -68,3 +68,28 @@ test_that("chain_args() adds each independent chain's own fields", {
   expect_true(args$simple_verbose)
   expect_equal(args$samples, 10)
 })
+
+test_that("a fit records the sampler arguments it ran with, less the data", {
+  data <- options_data(within_host_evenness = 2)
+  fit <- moire::run_mcmc(
+    data, burnin = 2, samples_per_chain = 2, verbose = FALSE, seed = 1L,
+    pt_chains = 2
+  )
+  r <- resolve(data, burnin = 2, samples_per_chain = 2, verbose = FALSE,
+               pt_chains = 2)
+  expect_identical(fit$sampler_args, moire:::recorded_sampler_args(r$args))
+  expect_false(any(c("data", "read_counts", "sample_ids", "loci") %in%
+    names(fit$sampler_args)))
+  expect_identical(fit$sampler_args$floor_reads, as.numeric(data$detection_floor$min_reads))
+  expect_identical(fit$args$pt_chains, 2)
+  expect_identical(fit$sampler_args$pt_chains, c(1, 0))
+})
+
+test_that("the spatial surface records its resolved knots and length range", {
+  data <- options_data()
+  coordinates <- cbind(seq(0, 110, by = 10), 0)
+  r <- resolve(data, spatial = TRUE, coordinates = coordinates)
+  expect_identical(r$args$knots, coordinates)
+  expect_identical(r$args$spatial_length_range, c(10, 110))
+  expect_null(r$call_args$knots)
+})
