@@ -44,18 +44,13 @@ test_that("a fit's model resolves every option", {
   expect_equal(counts$model$observation, "counts")
 })
 
-test_that("a fit saved without its model has the same one inferred", {
-  fits <- list(
-    model_fit(model_sim(), num_populations = 2, co_transmission = TRUE,
-              population_coi = TRUE, sample_ancestral = TRUE),
-    model_fit(model_sim(), allow_relatedness = FALSE),
-    model_fit(model_sim(within_host_evenness = 2), thin = 2)
-  )
-  for (fit in fits) {
-    saved <- fit
-    saved$model <- NULL
-    expect_identical(moire:::fit_model(saved), fit$model)
-  }
+test_that("a fit is read only through the fields this version writes", {
+  fit <- model_fit(model_sim())
+  saved <- unclass(fit)
+  expect_error(moire:::fit_model(saved), "not a fit from this version")
+  saved <- fit
+  saved$model <- NULL
+  expect_error(moire::summarize_effective_coi(saved), "not a fit from this version")
 })
 
 test_that("relabelling permutes the per-population COI rate with the labels", {

@@ -1,5 +1,12 @@
 # moire (development version)
 
+## Breaking Changes
+
+* This is a new major release. Fits saved by earlier versions of moire,
+  including development builds of this one, are not read: summaries stop
+  with an error instead of guessing the model from the fields present. Rerun
+  `run_mcmc()` to summarize them.
+
 ## New Features
 
 * `run_mcmc()` warns when an option is set away from its default in a
@@ -15,7 +22,10 @@
   resolved: the within-host model, the observation model, the number of
   populations, whether the mean COI is per population, the drift prior and
   ancestral table, the spatial surface, `thin`, and the Gibbs label pass
-  cadence the sampler chose. `fit$args` still holds the arguments as passed.
+  cadence the sampler chose. `fit$sampler_args` holds the arguments the
+  sampler ran with, every option resolved: the knots placed, the range of
+  correlation lengths, the reporting floor, the expanded concentration.
+  `fit$args` still holds the arguments as passed.
   The layout of `fit$chains` is internal and may change; read fits through
   `summarize_fit()` and the `summarize_*()` functions.
 

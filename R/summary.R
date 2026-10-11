@@ -26,15 +26,6 @@ calculate_med_allele_freqs <- function(mcmc_results, merge_chains = TRUE) {
   })
 }
 
-# Allele-frequency store of one chain as list[population][locus][step].
-# Results saved before population structure existed store list[locus][step];
-# those are wrapped as a single population.
-chain_allele_freqs_by_population <- function(chain) {
-  af <- chain$allele_freqs
-  legacy <- length(af) > 0 && length(af[[1]]) > 0 && is.numeric(af[[1]][[1]])
-  if (legacy) list(af) else af
-}
-
 # Apply `fn` to `mcmc_results` once per population, with each chain's
 # `allele_freqs` replaced by that population's list[locus][step]. With one
 # population the result is returned as is. With several, data frames are
@@ -42,7 +33,7 @@ chain_allele_freqs_by_population <- function(chain) {
 # with one entry per population.
 by_population <- function(mcmc_results, fn) {
   mcmc_results <- ensure_relabeled(mcmc_results)
-  pops <- lapply(mcmc_results$chains, chain_allele_freqs_by_population)
+  pops <- lapply(mcmc_results$chains, `[[`, "allele_freqs")
   num_populations <- length(pops[[1]])
   res <- lapply(seq_len(num_populations), function(k) {
     sub <- mcmc_results

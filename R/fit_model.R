@@ -1,7 +1,8 @@
 # What a fit was run with. `fit$args` holds the arguments as passed, which is
 # not always what ran (count_observation = NULL, population_coi with one
-# population), so summaries ask fit_model() instead, and never test which
-# fields a chain happens to carry. design/fit-object.md describes the fields.
+# population), so summaries ask fit_model() for the model and read values
+# from `fit$sampler_args`, and never test which fields a chain happens to
+# carry. design/fit-object.md describes the fields.
 
 # The resolved model of a run, from run_mcmc()'s argument list after
 # defaulting, and the chains it returned (NULL before the run, when the
@@ -47,32 +48,18 @@ gibbs_interval_used <- function(chains) {
   as.integer(schedule[[1]][["gibbs_interval"]])
 }
 
+# The model of a fit. A fit is read only through the fields the current
+# version writes; anything else is refused here rather than half-read.
 #' @noRd
 fit_model <- function(mcmc_results) {
-  if (!is.null(mcmc_results$model)) {
-    return(mcmc_results$model)
+  if (!inherits(mcmc_results, "moire_fit") || is.null(mcmc_results$model)) {
+    stop(
+      "not a fit from this version of moire's run_mcmc(); fits saved by ",
+      "earlier versions are not read",
+      call. = FALSE
+    )
   }
-  inferred_fit_model(mcmc_results)
-}
-
-# Fits saved before fit$model existed: the same descriptor, read from the
-# fields each option adds. The only place that tests field presence.
-inferred_fit_model <- function(mcmc_results) {
-  args <- mcmc_results$args
-  chain <- mcmc_results$chains[[1]]
-  k <- if (is.null(args$num_populations)) 1L else as.integer(args$num_populations)
-  allow_relatedness <- if (is.null(args$allow_relatedness)) TRUE else args$allow_relatedness
-  list(
-    within_host = within_host_model(!is.null(chain$co_transmitting), allow_relatedness),
-    observation = if (is.null(chain$within_host_evenness)) "binary" else "counts",
-    num_populations = k,
-    population_coi = is.list(chain$lam_coi),
-    learned_drift_prior = k > 1 && length(chain$population_drift_mean) > 0,
-    sampled_ancestor = k > 1 && length(chain$ancestral_freqs) > 0,
-    spatial = isTRUE(args$spatial),
-    thin = if (is.null(args$thin)) 1L else max(1L, as.integer(args$thin)),
-    label_gibbs_interval = gibbs_interval_used(mcmc_results$chains)
-  )
+  mcmc_results$model
 }
 
 # Fields indexed by population that relabelling permutes, with their layout:

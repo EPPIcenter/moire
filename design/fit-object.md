@@ -61,9 +61,9 @@ ran with:
 | `thin` | integer | `thin`, at least 1 |
 | `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`) |
 
-Fits saved before `model` existed have it inferred from the fields each
-option adds (`inferred_fit_model()`); `test-fit-model.R` checks that the
-two agree.
+A fit is read only through the fields the current version writes:
+`fit_model()` refuses anything that is not a `moire_fit` with a `model`, and
+fits saved by earlier versions are not read.
 
 ### `sampler_args` is what the sampler read
 
@@ -100,7 +100,7 @@ Where the two differ:
 | `coi` | list over samples of integer over steps | **COI** (m) | Under co-transmission holds **inoculations** J, not the strain count. |
 | `lam_coi` | numeric over steps; list over populations of numeric over steps with `population_coi` | **Mean COI** (λ) | The ZTP rate. Spatial: see Spatial. |
 | `mean_coi` | same shape as `lam_coi` | **Mean COI** | Added in R: `λ / (1 − e^−λ)`, the ZTP mean. Not the average sampled COI (`summarize_population_coi()`). |
-| `allele_freqs` | list over populations of list over loci of list over steps of numeric over alleles | **Allele frequencies** | Always population-first, K = 1 included. Results from before population structure stored `[locus][step]`; `chain_allele_freqs_by_population()` detects that by shape. Spatial: see Spatial. |
+| `allele_freqs` | list over populations of list over loci of list over steps of numeric over alleles | **Allele frequencies** | Always population-first, K = 1 included. Spatial: see Spatial. |
 | `eps_neg` | list over samples of numeric over steps | **False-negative rate** | Under the count model, the assay's half of dropout only. |
 | `eps_pos` | list over samples of numeric over steps | **False-positive rate** | |
 | `relatedness` | list over samples of numeric over steps | **Relatedness** (r) | All 0 with `allow_relatedness = FALSE`. Under co-transmission derived from (J, B, ψ), not sampled. Meaningless at `coi == 1`; `summarize_relatedness()` masks those draws. |
@@ -276,13 +276,10 @@ Ask `fit_model(fit)` (`R/fit_model.R`): `model$within_host`,
 `model$population_coi`, `model$learned_drift_prior`,
 `model$sampled_ancestor`, `model$spatial`, `model$thin`. Read option
 values from `fit$sampler_args`, never from `args`, which holds them
-unresolved; and do not test which fields a chain carries:
-`inferred_fit_model()` is the one place that does, for fits saved before
-`model` existed.
+unresolved; and do not test which fields a chain carries.
 
-Two checks are about data, not the model, and stay where they are:
-`!is.null(fit$pivot)` (already relabelled; `ensure_relabeled()`), and the
-pre-population `allele_freqs` layout (`chain_allele_freqs_by_population()`).
+One check is about the fit, not the model: `!is.null(fit$pivot)` (already
+relabelled; `ensure_relabeled()`).
 Per-draw quantities that depend on the model go through helpers that take it:
 `strain_count()`, `sample_effective_coi()`, `multi_strain_relatedness()`.
 Summaries of draws go through `R/draws.R`: `summarize_sample_draws()` and
@@ -301,14 +298,12 @@ quantity in `sample_quantities(model)`.
 3. If it is indexed by population, list it with its layout in
    `R/fit_model.R:population_fields`, or summaries will mix labels.
 4. If a new option produces it, add the option to `model` in
-   `resolved_fit_model()` and `inferred_fit_model()`, and branch on
+   `resolved_fit_model()`, and branch on
    `fit_model(fit)` in the summaries (`R/summary.R`, `R/fit_summary.R`, `R/populations.R`,
    `R/spatial.R`); add a parameter-table row in `R/fit_summary.R:fit_series`
    if it is a population-level parameter.
 5. Update the hand-built fits in tests: `chain_of()` in
    `tests/testthat/test-fit-summary.R` (fits go through `fake_fit()`,
-   `tests/testthat/helper-fit.R`), and the legacy fixture in
-   `tests/testthat/test-populations.R` that strips fields from
-   `moire::mcmc_results`. Regenerate `data/mcmc_results.rda` with
+   `tests/testthat/helper-fit.R`). Regenerate `data/mcmc_results.rda` with
    `data-raw/mcmc_results.R` if the field is always present.
 6. Document it in the `run_mcmc()` roxygen and in this file.

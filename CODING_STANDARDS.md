@@ -46,6 +46,13 @@ checks it and turns it into sampler arguments, so that setting it while the
 part is off warns. A combination the sampler cannot run is an error in
 `check_option_rules()`, not in the per-argument checks.
 
+## Fits
+
+moire-ps is a new major release, so a fit is read only through the fields
+the current version writes (`fit$model`, `fit$sampler_args`, the chain
+fields in `design/fit-object.md`). A fallback for fits saved by an earlier
+version, or a summary that tests whether a field is present, is a finding.
+
 ## Numbers
 
 Tunable values (prior parameters, thresholds, step sizes, read floors) are
