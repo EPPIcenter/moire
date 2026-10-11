@@ -298,7 +298,7 @@ columns, easting and northing in kilometres. Required when
 
 \item{knots}{Numeric matrix of knot locations in kilometres, or \code{NULL}
 to place one knot per distinct coordinate (k-means centres when there
-are more than \code{max_spatial_knots}).}
+are more than \code{max_spatial_knots}, placed from \code{seed}).}
 
 \item{resistance_loci}{Loci that get their own spatial field rather than
 a loading on the shared one: a character vector of locus names, an

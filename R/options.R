@@ -66,11 +66,7 @@ chain_args <- function(resolved, i) {
   args$chain_number <- i
   args$seed <- resolved$chain_seeds[[i]]
   args$simple_verbose <- args$num_chains > 1
-  args$samples <- if (args$num_chains > 1) {
-    round(args$samples_per_chain)
-  } else {
-    args$samples_per_chain
-  }
+  args$samples <- round(args$samples_per_chain)
   args
 }
 
@@ -314,7 +310,8 @@ resolve_spatial <- function(args) {
   }
   knots <- args$knots
   if (is.null(knots)) {
-    knots <- place_spatial_knots(coordinates, args$max_spatial_knots)
+    # k-means draws its starts; the run's seed makes them reproducible.
+    knots <- with_seed(args$seed, place_spatial_knots(coordinates, args$max_spatial_knots))
   }
   knots <- as.matrix(knots)
   if (ncol(knots) != 2L || nrow(knots) < 2L || any(!is.finite(knots))) {
@@ -362,6 +359,25 @@ resolve_spatial <- function(args) {
   args$spatial_baseline_sd <- as.numeric(args$spatial_baseline_sd)
   args$spatial_loading_sd <- as.numeric(args$spatial_loading_sd)
   args
+}
+
+# Evaluate `expr` with R's generator seeded by `seed`, leaving the caller's
+# generator state as it was.
+with_seed <- function(seed, expr) {
+  env <- globalenv()
+  had_seed <- exists(".Random.seed", envir = env, inherits = FALSE)
+  if (had_seed) {
+    saved <- get(".Random.seed", envir = env, inherits = FALSE)
+  }
+  on.exit({
+    if (had_seed) {
+      assign(".Random.seed", saved, envir = env)
+    } else if (exists(".Random.seed", envir = env, inherits = FALSE)) {
+      rm(".Random.seed", envir = env)
+    }
+  })
+  set.seed(seed)
+  expr
 }
 
 # The rules between run_mcmc()'s options, checked once the model's shape is

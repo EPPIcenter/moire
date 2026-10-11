@@ -93,3 +93,26 @@ test_that("the spatial surface records its resolved knots and length range", {
   expect_identical(r$args$spatial_length_range, c(10, 110))
   expect_null(r$call_args$knots)
 })
+
+test_that("one chain rounds samples_per_chain like several do", {
+  r <- resolve(options_data(), samples_per_chain = 10.6)
+  expect_equal(moire:::chain_args(r, 1)$samples, 11)
+})
+
+test_that("knots placed by k-means follow the run's seed, not the caller's", {
+  data <- options_data()
+  set.seed(4)
+  coordinates <- cbind(runif(12, 0, 100), runif(12, 0, 100))
+  place <- function(seed) {
+    moire:::resolve_mcmc_args(data, seed = seed, spatial = TRUE,
+                              coordinates = coordinates, max_spatial_knots = 4)$args$knots
+  }
+  set.seed(1)
+  first <- place(7L)
+  after <- runif(1)
+  set.seed(2)
+  expect_identical(place(7L), first)
+  set.seed(1)
+  invisible(place(8L))
+  expect_identical(runif(1), after)
+})

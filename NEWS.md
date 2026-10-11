@@ -253,6 +253,13 @@
 
 ## Bug Fixes
 
+* `run_mcmc(spatial = TRUE)` with more sites than `max_spatial_knots` placed
+  its k-means knots from R's global random state, so `seed` did not
+  reproduce the run. The knots are now placed from `seed`, and the caller's
+  random state is left as it was. Such runs place different knots than
+  before.
+* A single chain (`num_chains = 1`) now rounds a fractional
+  `samples_per_chain` as several chains do, instead of truncating it.
 * With parallel tempering, the temperature-1 chain recorded no draws until
   a swap with it was accepted or the ladder was first adapted, so
   `adapt_temp = FALSE` or a short burn-in could return an empty chain. It is

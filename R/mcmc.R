@@ -204,7 +204,7 @@
 #'  `spatial = TRUE`.
 #' @param knots Numeric matrix of knot locations in kilometres, or `NULL`
 #'  to place one knot per distinct coordinate (k-means centres when there
-#'  are more than `max_spatial_knots`).
+#'  are more than `max_spatial_knots`, placed from `seed`).
 #' @param resistance_loci Loci that get their own spatial field rather than
 #'  a loading on the shared one: a character vector of locus names, an
 #'  integer vector of positions, or `NULL`. Each must be biallelic. The
