@@ -89,3 +89,24 @@ test_that("every move leaves its cached state current: spatial", {
     spatial_length_range = c(10, 150), max_coi = 5
   ))
 })
+
+test_that("clone formation holds the labels, weights and split-merge still, then lets them run", {
+  data <- state_sim(clone_sharing_fraction = 0.6)
+  moves_seen <- function(burnin) {
+    args <- probe_args(
+      data, clone_sharing = TRUE, max_coi = 8, num_populations = 3,
+      population_concentration = 1, burnin = burnin,
+      clone_formation_fraction = 0.5
+    )
+    moire:::sweep_state_probe(args, sweeps = 30)$move
+  }
+  label_moves <- c("z", "pi", "split_merge")
+  clone_moves <- c("clone_slots", "founders", "clone_fill", "clone_concentration",
+                   "founder_mismatch")
+  # Burn-in of 60: the first 30 sweeps form clones.
+  forming <- moves_seen(60)
+  expect_false(any(label_moves %in% forming))
+  expect_true(all(c(clone_moves, "p", "latent_genotypes", "m") %in% forming))
+  # Burn-in of 40: the label moves run from sweep 20.
+  expect_true(all(c(label_moves, clone_moves) %in% moves_seen(40)))
+})

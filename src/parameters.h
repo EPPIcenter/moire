@@ -103,6 +103,11 @@ class Parameters
     float clone_concentration_rate;
     float founder_mismatch_alpha;
     float founder_mismatch_beta;
+    // Clone formation: the first clone_formation_steps sweeps of burn-in,
+    // clone_formation_fraction of it rounded down, hold the population
+    // labels, the mixing weights and split-merge still, so shared clones
+    // form before populations can divide their carriers.
+    int clone_formation_steps;
 
     // Population structure
     int num_populations;

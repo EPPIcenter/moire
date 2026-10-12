@@ -251,6 +251,11 @@
 #'  Beta prior on the founder mismatch rate \eqn{\eta}, the chance a
 #'  carrier's strain lacks its clone's founder allele at a locus. Only used
 #'  with `clone_sharing = TRUE`.
+#' @param clone_formation_fraction Number in \eqn{[0, 1)}. Share of burn-in,
+#'  from its start, during which the population labels, the mixing weights
+#'  and split-merge are held still, so that shared clones form before
+#'  populations can divide their carriers. `0` holds nothing. Only used with
+#'  `clone_sharing = TRUE`.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and
@@ -509,7 +514,8 @@ run_mcmc <-
            clone_concentration_shape = 1,
            clone_concentration_rate = 0.01,
            founder_mismatch_alpha = 1,
-           founder_mismatch_beta = 19) {
+           founder_mismatch_beta = 19,
+           clone_formation_fraction = 0.25) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")

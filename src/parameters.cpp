@@ -3,6 +3,8 @@
 
 #include "mcmc_utils.h"
 
+#include <cmath>
+
 Parameters::Parameters(const Rcpp::List &args)
 {
     // MCMC
@@ -65,6 +67,8 @@ Parameters::Parameters(const Rcpp::List &args)
         UtilFunctions::r_to_float(args["founder_mismatch_alpha"]);
     founder_mismatch_beta =
         UtilFunctions::r_to_float(args["founder_mismatch_beta"]);
+    clone_formation_steps = static_cast<int>(std::floor(
+        Rcpp::as<double>(args["clone_formation_fraction"]) * burnin));
 
     // Population structure
     num_populations = UtilFunctions::r_to_int(args["num_populations"]);
