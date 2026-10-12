@@ -290,6 +290,8 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         done("clone_fill");
         chain.update_clone_concentration(step);
         done("clone_concentration");
+        chain.update_founder_mismatch(step);
+        done("founder_mismatch");
     }
 }
 
@@ -568,6 +570,7 @@ void MCMC::sample(int step)
                 record_clone_founders(chain);
                 clone_fill_store.push_back(chain.clone_fill_rate);
                 clone_concentration_store.push_back(chain.clone_concentration);
+                founder_mismatch_store.push_back(chain.founder_mismatch_rate);
             }
             if (params.count_observation)
             {

@@ -43,9 +43,8 @@ feature changes state.
 - ω_k. It fails the across-locus dispersion check on Namibia (ADR-0009). It
   needs multiallelic markers, `num_populations > 1` on structured data, and
   error-rate priors from the assay.
-- Shared clones, `clone_sharing = TRUE` (ADR-0014), at K = 1 only, with
-  the founder mismatch rate held at its prior mean. Not yet with K > 1,
-  co-transmission or the spatial surface. Leaves "exploratory" when
+- Shared clones, `clone_sharing = TRUE` (ADR-0014), at K = 1 only. Not
+  yet with K > 1, co-transmission or the spatial surface. Leaves "exploratory" when
   ADR-0014's five checks pass. Until it runs at K > 1, K > 1 on
   low-transmission data reports shared clones as populations.
 

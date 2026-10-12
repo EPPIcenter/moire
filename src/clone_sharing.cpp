@@ -77,6 +77,8 @@ void Chain::initialize_clones()
     founder_mismatch_rate =
         params.founder_mismatch_alpha /
         (params.founder_mismatch_alpha + params.founder_mismatch_beta);
+    founder_mismatch_var = 1.0f;
+    founder_mismatch_accept = 0;
 }
 
 std::vector<float> const &Chain::founder_table(int locus) const
@@ -314,7 +316,15 @@ void Chain::calculate_clone_hyper_prior()
                                        std::lgamma(shape) +
                                        (shape - 1.0) * std::log(gamma) -
                                        rate * gamma;
-    clone_hyper_prior_ = ewens + fill_prior + concentration_prior;
+    const double eta = founder_mismatch_rate;
+    const double ea = params.founder_mismatch_alpha;
+    const double eb = params.founder_mismatch_beta;
+    const double mismatch_prior = (ea - 1.0) * std::log(eta) +
+                                  (eb - 1.0) * std::log1p(-eta) +
+                                  std::lgamma(ea + eb) - std::lgamma(ea) -
+                                  std::lgamma(eb);
+    clone_hyper_prior_ =
+        ewens + fill_prior + concentration_prior + mismatch_prior;
 }
 
 void Chain::update_clone_slots(int iteration)
@@ -570,4 +580,74 @@ void Chain::update_clone_concentration(int iteration)
         std::max(sampler.sample_gamma(draw_shape, 1.0f / rate), min_sampled);
     calculate_clone_hyper_prior();
     prior = calc_new_prior();
+}
+
+void Chain::update_founder_mismatch(int iteration)
+{
+    if (!params.clone_sharing)
+    {
+        return;
+    }
+    const auto prop_adj = sampler.sample_constrained(
+        founder_mismatch_rate, founder_mismatch_var, min_sampled, max_fraction);
+    const float prev = founder_mismatch_rate;
+    founder_mismatch_rate = std::get<0>(prop_adj);
+    const int num_samples = static_cast<int>(carried_clones.size());
+    const std::size_t num_loci = genotyping_data.num_loci;
+    // eta enters only the carriers' transmission terms.
+    for (int i = 0; i < num_samples; ++i)
+    {
+        if (carried_count(i) == 0)
+        {
+            continue;
+        }
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            calculate_genotype_likelihood(i, l);
+        }
+    }
+    calculate_clone_hyper_prior();
+    const double new_llik = calc_new_likelihood();
+    const double new_prior = calc_new_prior();
+    const bool reject =
+        mh_reject(new_llik * temp + new_prior - get_posterior() +
+                  std::get<1>(prop_adj));
+    if (reject)
+    {
+        founder_mismatch_rate = prev;
+        calculate_clone_hyper_prior();
+    }
+    else
+    {
+        llik = new_llik;
+        prior = new_prior;
+        ++founder_mismatch_accept;
+    }
+    for (int i = 0; i < num_samples; ++i)
+    {
+        if (carried_count(i) == 0)
+        {
+            continue;
+        }
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            if (reject)
+            {
+                restore_genotype_likelihood(i, l);
+            }
+            else
+            {
+                save_genotype_likelihood(i, l);
+            }
+        }
+    }
+
+    // Robbins-Monro towards the usual 0.23, as for the other random walks.
+    if (iteration < params.burnin and iteration > 15)
+    {
+        founder_mismatch_var +=
+            (founder_mismatch_accept / float(iteration) - .23f) /
+            std::pow(iteration + 1, .5f);
+        founder_mismatch_var = std::max(founder_mismatch_var, .01f);
+    }
 }

@@ -158,6 +158,10 @@ Rcpp::List run_mcmc(Rcpp::List args)
                           field.coi_scale_accept, field.coi_scale_attempt,
                           field.coi_alpha_accept, field.coi_alpha_attempt));
         }
+        if (params.clone_sharing)
+        {
+            rates.add("founder_mismatch_accept", chain.founder_mismatch_accept);
+        }
         acceptance_rates.push_back(rates.list());
 
         NamedList variances;
@@ -168,6 +172,10 @@ Rcpp::List run_mcmc(Rcpp::List args)
         variances.add("eff_coi_var", chain.eff_coi_var);
         variances.add("mean_coi_var", chain.mean_coi_var);
         variances.add("drift_var", chain.drift_var);
+        if (params.clone_sharing)
+        {
+            variances.add("founder_mismatch_var", chain.founder_mismatch_var);
+        }
         sampling_variances.push_back(variances.list());
     }
 
@@ -245,6 +253,7 @@ Rcpp::List run_mcmc(Rcpp::List args)
         res.add("clone_founders", founders);
         res.add("clone_fill_rate", mcmc.clone_fill_store);
         res.add("clone_concentration", mcmc.clone_concentration_store);
+        res.add("founder_mismatch_rate", mcmc.founder_mismatch_store);
     }
     res.add("latent_genotypes", mcmc.latent_genotypes_store);
     res.add("population_labels", mcmc.z_store);

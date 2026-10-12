@@ -21,8 +21,10 @@
   clones, the clones came back with an adjusted Rand index of 0.999, and
   a sweep took about three times as long. Exploratory: for now it needs
   `num_populations = 1`, cannot be combined with `co_transmission` or
-  `spatial`, and holds the founder mismatch rate at its prior mean. With
-  `clone_sharing = FALSE`, the default, fits are unchanged.
+  `spatial`. The founder mismatch rate, the chance a carrier's strain lacks
+  its clone's founder allele at a locus, is learned and recorded as
+  `founder_mismatch_rate`. With `clone_sharing = FALSE`, the default, fits
+  are unchanged.
 
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a
@@ -31,8 +33,10 @@
   frequencies or, with `founder_tilt` below 1, tilted towards rare alleles.
   A carrier carries its clone's founders as one of its strains. The result
   records each sample's clone in `sample_clone` and each clone's founders in
-  `clone_founders`. With `clone_sharing_fraction = 0`, the default, the
-  draws for a seed are unchanged.
+  `clone_founders`. `founder_mismatch_rate` makes a carrier lack its
+  founder at a locus with that chance, drawing a fresh lineage instead.
+  With `clone_sharing_fraction = 0`, the default, the draws for a seed are
+  unchanged.
 
 * `run_mcmc()` warns when an option is set away from its default in a
   part of the model that is off: a population option with

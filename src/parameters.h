@@ -94,7 +94,7 @@ class Parameters
     // concentration gamma ~ Gamma(clone_concentration_shape,
     // rate clone_concentration_rate). A carrier lacks a founder allele with
     // the founder mismatch rate eta ~ Beta(founder_mismatch_alpha,
-    // founder_mismatch_beta), held at its prior mean for now.
+    // founder_mismatch_beta).
     bool clone_sharing;
     int max_shared_clones;
     float clone_fill_alpha;

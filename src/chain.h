@@ -388,8 +388,8 @@ class Chain
     void save_founder_prior(int locus);
     void restore_founder_prior(int locus);
     /// The partition of filled slots under the Chinese restaurant process
-    /// (Ewens), plus the Beta prior on rho and the Gamma prior on gamma,
-    /// from the carrier counts.
+    /// (Ewens), plus the Beta priors on rho and eta and the Gamma prior on
+    /// gamma, from the carrier counts.
     void calculate_clone_hyper_prior();
     /// Recount clone_carriers from carried_clones.
     void count_clone_carriers();
@@ -493,10 +493,12 @@ class Chain
     std::vector<std::vector<int>> clone_founders{};
     std::vector<int> clone_carriers{};
     // Clone fill rate rho, clone concentration gamma, founder mismatch
-    // rate eta (held at its prior mean).
+    // rate eta, and the logit-scale step and acceptances of eta's move.
     float clone_fill_rate{0.0f};
     float clone_concentration{0.0f};
     float founder_mismatch_rate{0.0f};
+    float founder_mismatch_var{1.0f};
+    int founder_mismatch_accept{0};
     // Slot term of each sample's prior (clone_slot_log_prior), in
     // sample_prior_total_.
     std::vector<float> clone_slot_prior_new{};
@@ -517,6 +519,9 @@ class Chain
     void update_clone_fill(int iteration);
     /// Escobar and West's auxiliary-variable draw of gamma.
     void update_clone_concentration(int iteration);
+    /// Metropolis step on eta, a logit random walk, rescoring every
+    /// carrier's transmission terms.
+    void update_founder_mismatch(int iteration);
 
     // Latent Genotypes
     std::vector<std::vector<std::vector<int>>> latent_genotypes_old{};

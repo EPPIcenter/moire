@@ -235,8 +235,9 @@
 #'  then count each shared clone once, however many samples carry it.
 #'  Exploratory. Needs `num_populations = 1`, and cannot be combined with
 #'  `co_transmission` or `spatial` yet. Adds `carried_clones`,
-#'  `clone_founders`, `clone_fill_rate` and `clone_concentration` to each
-#'  chain; [summarize_shared_clones()] reads them.
+#'  `clone_founders`, `clone_fill_rate`, `clone_concentration` and
+#'  `founder_mismatch_rate` to each chain; [summarize_shared_clones()]
+#'  reads them.
 #' @param max_shared_clones Positive integer. Most shared clones one sample
 #'  can carry. Only used with `clone_sharing = TRUE`.
 #' @param clone_fill_alpha,clone_fill_beta Positive numeric. Beta prior on
@@ -248,9 +249,8 @@
 #'  than joining one. Only used with `clone_sharing = TRUE`.
 #' @param founder_mismatch_alpha,founder_mismatch_beta Positive numeric.
 #'  Beta prior on the founder mismatch rate \eqn{\eta}, the chance a
-#'  carrier's strain lacks its clone's founder allele at a locus. For now
-#'  \eqn{\eta} is held at the prior mean. Only used with
-#'  `clone_sharing = TRUE`.
+#'  carrier's strain lacks its clone's founder allele at a locus. Only used
+#'  with `clone_sharing = TRUE`.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and

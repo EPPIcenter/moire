@@ -27,6 +27,7 @@ simulate_data(
   clone_sharing_fraction = 0,
   clone_concentration = 1,
   founder_tilt = 1,
+  founder_mismatch_rate = 0,
   mean_coi = NULL
 )
 }
@@ -112,6 +113,11 @@ probability proportional to \eqn{p_a^t}, where \eqn{p} is the locus's
 allele frequencies. The default 1 draws founders from the frequencies, 0
 uniformly over the alleles, and a negative value favours rare alleles.
 Alleles of frequency 0 are never founders.}
+
+\item{founder_mismatch_rate}{Founder mismatch rate: the chance that a
+carrier's strain lacks its clone's founder allele at a locus, drawing a
+fresh lineage there instead. The default 0 gives every carrier its
+founders at every locus.}
 
 \item{mean_coi}{Deprecated name for \code{coi_rate}, which it always was.}
 }

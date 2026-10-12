@@ -54,6 +54,7 @@ test_that("a clone-sharing fit records its clones, and its seed reproduces it", 
   chain <- fit$chains[[1]]
   expect_length(chain$clone_fill_rate, 10)
   expect_length(chain$clone_concentration, 10)
+  expect_length(chain$founder_mismatch_rate, 10)
   expect_length(chain$clone_founders, 10)
   expect_length(chain$carried_clones, 30)
   for (t in 1:10) {
@@ -171,13 +172,15 @@ test_that("allele frequencies count each shared clone once", {
 test_that("without data the clone moves sample their prior", {
   # One slot per sample, so no sample can hold a clone twice and the
   # restricted prior is the plain one: rho ~ Beta(2, 3) (mean 0.4, a slot
-  # filled with that chance), gamma ~ Gamma(4, rate 2) (mean 2, sd 1).
+  # filled with that chance), gamma ~ Gamma(4, rate 2) (mean 2, sd 1),
+  # eta ~ Beta(2, 6) (mean 0.25, sd sqrt(12 / 576) = 0.144).
   data <- clone_sim(num_samples = 8)
   missing <- matrix(TRUE, nrow = length(data$loci), ncol = 8)
   fit <- moire::run_mcmc(
     data, is_missing = missing, clone_sharing = TRUE, max_shared_clones = 1,
     clone_fill_alpha = 2, clone_fill_beta = 3,
     clone_concentration_shape = 4, clone_concentration_rate = 2,
+    founder_mismatch_alpha = 2, founder_mismatch_beta = 6,
     burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
   )
   chain <- fit$chains[[1]]
@@ -185,6 +188,10 @@ test_that("without data the clone moves sample their prior", {
   expect_equal(sd(chain$clone_fill_rate), 0.2, tolerance = 0.05)
   expect_equal(mean(chain$clone_concentration), 2, tolerance = 0.05)
   expect_equal(sd(chain$clone_concentration), 1, tolerance = 0.05)
+  # A Metropolis step, so its draws are correlated: 0.05 relative still
+  # leaves several standard errors at 20000 steps.
+  expect_equal(mean(chain$founder_mismatch_rate), 0.25, tolerance = 0.05)
+  expect_equal(sd(chain$founder_mismatch_rate), sqrt(12 / 576), tolerance = 0.05)
   carrying <- mean(unlist(lapply(chain$carried_clones, lengths)))
   expect_equal(carrying, 0.4, tolerance = 0.05)
   # Given N filled slots and gamma, the Chinese restaurant process seats

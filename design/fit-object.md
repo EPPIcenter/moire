@@ -179,12 +179,13 @@ Inserted before `latent_genotypes`. Exploratory (ADR-0014).
 | `clone_founders` | list over steps of integer matrix, loci x clones | **Founder** | 1-based allele indices. Column `c` is the clone with id `c` at that step; every clone has a carrier. |
 | `clone_fill_rate` | numeric over steps | **Clone fill rate** (ρ) | |
 | `clone_concentration` | numeric over steps | **Clone concentration** (γ) | |
+| `founder_mismatch_rate` | numeric over steps | **Founder mismatch rate** (η) | |
 
 Clone ids are arbitrary and change between steps and chains, like
 population labels: summaries must not depend on them
-(`summarize_shared_clones()`). The founder mismatch rate η is held at
-the mean of its prior (`founder_mismatch_alpha`, `founder_mismatch_beta`
-in `sampler_args`) and not recorded.
+(`summarize_shared_clones()`). `acceptance_rates` reports
+`founder_mismatch_accept` and `sampling_variances` `founder_mismatch_var`
+for η's Metropolis step.
 
 ### `allow_relatedness = FALSE`
 

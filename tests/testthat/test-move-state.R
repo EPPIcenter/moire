@@ -21,8 +21,8 @@ state_sim <- function(within_host_evenness = NULL, clone_sharing_fraction = 0) {
 expect_clean_state <- function(args) {
   res <- moire:::sweep_state_probe(args, sweeps = 30)
   if (isTRUE(args$clone_sharing)) {
-    expect_true(all(c("clone_slots", "founders", "clone_fill", "clone_concentration") %in%
-      res$move))
+    expect_true(all(c("clone_slots", "founders", "clone_fill", "clone_concentration",
+                      "founder_mismatch") %in% res$move))
   }
   bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
   expect(

@@ -366,8 +366,9 @@ every locus, drawn once from the allele frequencies. Allele frequencies
 then count each shared clone once, however many samples carry it.
 Exploratory. Needs \code{num_populations = 1}, and cannot be combined with
 \code{co_transmission} or \code{spatial} yet. Adds \code{carried_clones},
-\code{clone_founders}, \code{clone_fill_rate} and \code{clone_concentration} to each
-chain; \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} reads them.}
+\code{clone_founders}, \code{clone_fill_rate}, \code{clone_concentration} and
+\code{founder_mismatch_rate} to each chain; \code{\link[=summarize_shared_clones]{summarize_shared_clones()}}
+reads them.}
 
 \item{max_shared_clones}{Positive integer. Most shared clones one sample
 can carry. Only used with \code{clone_sharing = TRUE}.}
@@ -383,9 +384,8 @@ than joining one. Only used with \code{clone_sharing = TRUE}.}
 
 \item{founder_mismatch_alpha, founder_mismatch_beta}{Positive numeric.
 Beta prior on the founder mismatch rate \eqn{\eta}, the chance a
-carrier's strain lacks its clone's founder allele at a locus. For now
-\eqn{\eta} is held at the prior mean. Only used with
-\code{clone_sharing = TRUE}.}
+carrier's strain lacks its clone's founder allele at a locus. Only used
+with \code{clone_sharing = TRUE}.}
 }
 \value{
 List with elements:

@@ -59,13 +59,14 @@ class MCMC
     // Clone sharing only. [sample][step] the 1-based ids of the shared
     // clones carried; [step] each clone's founders (1-based alleles, locus
     // within clone, the clones in id order) and the number of clones; and
-    // traces of the clone fill rate and clone concentration. Ids are
-    // arbitrary and differ between steps.
+    // traces of the clone fill rate, clone concentration and founder
+    // mismatch rate. Ids are arbitrary and differ between steps.
     std::vector<std::vector<std::vector<int>>> carried_clones_store{};
     std::vector<std::vector<int>> clone_founders_store{};
     std::vector<int> clone_count_store{};
     std::vector<float> clone_fill_store{};
     std::vector<float> clone_concentration_store{};
+    std::vector<float> founder_mismatch_store{};
     std::vector<int> live_clone_ids(Chain const &chain,
                                     std::vector<int> const &ids) const;
     void record_clone_founders(Chain const &chain);
