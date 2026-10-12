@@ -49,7 +49,7 @@ spatial_transport_rcpp <- function(knots, w, ell_old, ell_new) {
     .Call(`_moire_spatial_transport_rcpp`, knots, w, ell_old, ell_new)
 }
 
-transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE) {
-    .Call(`_moire_transmission_probe`, latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut)
+transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE, founders = integerVector(), mismatch_rate = 0.0) {
+    .Call(`_moire_transmission_probe`, latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut, founders, mismatch_rate)
 }
 

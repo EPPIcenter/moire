@@ -174,8 +174,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // transmission_probe
-Rcpp::List transmission_probe(Rcpp::IntegerVector latent, Rcpp::NumericVector frequencies, int base, int trials, double rate, int max_coi, bool point_mass_shortcut);
-RcppExport SEXP _moire_transmission_probe(SEXP latentSEXP, SEXP frequenciesSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP point_mass_shortcutSEXP) {
+Rcpp::List transmission_probe(Rcpp::IntegerVector latent, Rcpp::NumericVector frequencies, int base, int trials, double rate, int max_coi, bool point_mass_shortcut, Rcpp::IntegerVector founders, double mismatch_rate);
+RcppExport SEXP _moire_transmission_probe(SEXP latentSEXP, SEXP frequenciesSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP point_mass_shortcutSEXP, SEXP foundersSEXP, SEXP mismatch_rateSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -186,7 +186,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type rate(rateSEXP);
     Rcpp::traits::input_parameter< int >::type max_coi(max_coiSEXP);
     Rcpp::traits::input_parameter< bool >::type point_mass_shortcut(point_mass_shortcutSEXP);
-    rcpp_result_gen = Rcpp::wrap(transmission_probe(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut));
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type founders(foundersSEXP);
+    Rcpp::traits::input_parameter< double >::type mismatch_rate(mismatch_rateSEXP);
+    rcpp_result_gen = Rcpp::wrap(transmission_probe(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut, founders, mismatch_rate));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -204,7 +206,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_stop_profiler", (DL_FUNC) &_moire_stop_profiler, 0},
     {"_moire_spatial_interpolate_rcpp", (DL_FUNC) &_moire_spatial_interpolate_rcpp, 4},
     {"_moire_spatial_transport_rcpp", (DL_FUNC) &_moire_spatial_transport_rcpp, 4},
-    {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 7},
+    {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 9},
     {NULL, NULL, 0}
 };
 

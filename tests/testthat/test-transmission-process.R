@@ -3,9 +3,10 @@
 # describes: d lineages each draw an allele from the frequencies, and the
 # latent genotype is the set they drew.
 
-probe <- function(latent, freqs, law, max_coi = 6, shortcut = FALSE) {
+probe <- function(latent, freqs, law, max_coi = 6, shortcut = FALSE,
+                  founders = integer(), mismatch = 0) {
   moire:::transmission_probe(latent, freqs, law$base, law$trials, law$rate,
-                             max_coi, shortcut)
+                             max_coi, shortcut, founders, mismatch)
 }
 
 # P(d draws give exactly `latent`), enumerating every sequence of draws.
@@ -102,4 +103,90 @@ test_that("large latent genotypes keep their precision", {
   expected <- vapply(k:20, function(d) cover(d) * (k / 15)^d, numeric(1))
   expect_equal(exp(res$offset) * res$factors[k:20], expected, tolerance = 1e-4)
   expect_equal(res$log_likelihood, log(expected[length(expected)]), tolerance = 1e-4)
+})
+
+# With founders: each founder is present with probability 1 - eta and then
+# takes one of the d lineages; the other lineages draw from the
+# frequencies. Enumerates every presence pattern and every sequence of the
+# remaining draws.
+founder_draws_give <- function(latent, freqs, d, founders, eta) {
+  patterns <- as.matrix(expand.grid(rep(list(c(FALSE, TRUE)), length(founders))))
+  total <- 0
+  for (row in seq_len(nrow(patterns))) {
+    present <- patterns[row, ]
+    n_present <- sum(present)
+    if (n_present > d) next
+    weight <- (1 - eta)^n_present * eta^(length(founders) - n_present)
+    fixed <- founders[present]
+    fresh <- d - n_present
+    if (fresh == 0) {
+      total <- total + weight * setequal(unique(fixed), latent)
+      next
+    }
+    seqs <- as.matrix(expand.grid(rep(list(seq_along(freqs)), fresh)))
+    hits <- apply(seqs, 1, function(s) setequal(unique(c(fixed, s)), latent))
+    total <- total + weight *
+      sum(apply(seqs[hits, , drop = FALSE], 1, function(s) prod(freqs[s])))
+  }
+  total
+}
+
+# Founder sets: one in the latent genotype, two, one absent from it, and a
+# duplicate (two clones with the same founder allele).
+founder_cases <- list(
+  list(latent = c(1L, 3L), founders = 3L),
+  list(latent = c(1L, 2L, 3L), founders = c(1L, 2L)),
+  list(latent = c(2L, 3L), founders = 4L),
+  list(latent = c(2L, 4L), founders = c(4L, 4L)),
+  list(latent = 1L, founders = c(1L, 2L))
+)
+eta <- 0.15
+
+test_that("with founders, the likelihood is the law's average of what the draws give", {
+  for (law in laws) {
+    for (case in founder_cases) {
+      d <- law$base:(law$base + law$trials)
+      expected <- sum(law_weight(law, d) * vapply(d, function(x) {
+        founder_draws_give(case$latent, freqs, x, case$founders, eta)
+      }, numeric(1)))
+      got <- probe(case$latent, freqs, law, founders = case$founders,
+                   mismatch = eta)$log_likelihood
+      expect_equal(got, log(expected), tolerance = 1e-5)
+    }
+  }
+})
+
+test_that("with founders, the factors are what d lineages give, and weighted by a law give its likelihood", {
+  for (case in founder_cases) {
+    res <- probe(case$latent, freqs, laws$related, max_coi = 5,
+                 founders = case$founders, mismatch = eta)
+    f <- exp(res$offset) * res$factors
+    expected <- vapply(1:5, function(d) {
+      founder_draws_give(case$latent, freqs, d, case$founders, eta)
+    }, numeric(1))
+    expect_equal(f, expected, tolerance = 1e-5)
+    expect_equal(max(res$factors), 1)
+    expect_equal(res$log_one_lineage, log(expected[1]), tolerance = 1e-6)
+    for (law in laws) {
+      d <- law$base:(law$base + law$trials)
+      expect_equal(log(sum(law_weight(law, d) * f[d])),
+                   probe(case$latent, freqs, law, max_coi = 5,
+                         founders = case$founders, mismatch = eta)$log_likelihood,
+                   tolerance = 1e-5)
+    }
+  }
+})
+
+test_that("founders that are never present leave today's results", {
+  # At eta = 1 no founder is present, so every lineage is a fresh draw.
+  for (law in laws) {
+    for (case in founder_cases) {
+      without <- probe(case$latent, freqs, law, max_coi = 6)
+      with <- probe(case$latent, freqs, law, max_coi = 6,
+                    founders = case$founders, mismatch = 1)
+      expect_equal(with$log_likelihood, without$log_likelihood, tolerance = 1e-5)
+      expect_equal(with$factors, without$factors, tolerance = 1e-5)
+      expect_equal(with$offset, without$offset, tolerance = 1e-5)
+    }
+  }
 })
