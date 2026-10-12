@@ -372,6 +372,10 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  allele frequencies. The default 1 draws founders from the frequencies, 0
 #'  uniformly over the alleles, and a negative value favours rare alleles.
 #'  Alleles of frequency 0 are never founders.
+#' @param founder_mismatch_rate Founder mismatch rate: the chance that a
+#'  carrier's strain lacks its clone's founder allele at a locus, drawing a
+#'  fresh lineage there instead. The default 0 gives every carrier its
+#'  founders at every locus.
 #' @param mean_coi Deprecated name for `coi_rate`, which it always was.
 #' @return List structured for [run_mcmc()], with elements `data`,
 #'  `sample_ids`, `loci`, and `is_missing`, along with the simulated truth
@@ -415,10 +419,11 @@ simulate_data <- function(coi_rate = NULL,
                           clone_sharing_fraction = 0,
                           clone_concentration = 1,
                           founder_tilt = 1,
+                          founder_mismatch_rate = 0,
                           mean_coi = NULL) {
   coi_rate <- deprecated_coi_rate(coi_rate, mean_coi)
   check_shared_clone_args(clone_sharing_fraction, clone_concentration,
-                          founder_tilt)
+                          founder_tilt, founder_mismatch_rate)
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
     allele_freq_names <- paste0("L", 1:length(locus_freq_alphas))
@@ -464,7 +469,8 @@ simulate_data <- function(coi_rate = NULL,
 
   true_sample_genotypes <- lapply(seq_along(allele_freqs), function(l) {
     founder_alleles <- if (ncol(clones$founders) > 0L) {
-      clones$founders[l, clones$sample_clone]
+      carried_founders(clones$founders[l, clones$sample_clone],
+                       founder_mismatch_rate)
     }
     simulate_sample_genotype(sample_cois, allele_freqs[[l]],
                              internal_relatedness, co_transmitting,
@@ -518,7 +524,8 @@ simulate_data <- function(coi_rate = NULL,
 }
 
 check_shared_clone_args <- function(clone_sharing_fraction,
-                                    clone_concentration, founder_tilt) {
+                                    clone_concentration, founder_tilt,
+                                    founder_mismatch_rate) {
   if (length(clone_sharing_fraction) != 1L || is.na(clone_sharing_fraction) ||
       clone_sharing_fraction < 0 || clone_sharing_fraction > 1) {
     stop("`clone_sharing_fraction` must be a single number in [0, 1]")
@@ -530,6 +537,23 @@ check_shared_clone_args <- function(clone_sharing_fraction,
   if (length(founder_tilt) != 1L || !is.finite(founder_tilt)) {
     stop("`founder_tilt` must be a single finite number")
   }
+  if (length(founder_mismatch_rate) != 1L || is.na(founder_mismatch_rate) ||
+      founder_mismatch_rate < 0 || founder_mismatch_rate > 1) {
+    stop("`founder_mismatch_rate` must be a single number in [0, 1]")
+  }
+}
+
+# The founders the carriers show at one locus: each is lost (NA) with the
+# founder mismatch rate. Draws nothing at rate 0, so that the draws for a
+# seed stay as they were.
+carried_founders <- function(founders, founder_mismatch_rate) {
+  if (founder_mismatch_rate == 0) {
+    return(founders)
+  }
+  carriers <- which(!is.na(founders))
+  lost <- carriers[stats::runif(length(carriers)) < founder_mismatch_rate]
+  founders[lost] <- NA_integer_
+  founders
 }
 
 # Which shared clone each sample carries, and each clone's founders. Samples

@@ -148,6 +148,44 @@ test_that("carriers carry their founders under co-transmission too", {
   }
 })
 
+test_that("founder_mismatch_rate is the chance a carrier lacks its founder", {
+  # One-strain carriers, and founders on an allele of frequency 1e-4, so a
+  # fresh lineage almost never lands on the founder: a carrier lacks it at
+  # a locus with probability eta (1 - 1e-4).
+  freqs <- lapply(1:50, function(l) {
+    stats::setNames(c(0.6, 0.4 - 1e-4, 1e-4), paste0("L", l, "_", 1:3))
+  })
+  names(freqs) <- paste0("L", 1:50)
+  set.seed(16)
+  sim <- moire::simulate_data(
+    sample_cois = rep(1, 200), num_samples = 200,
+    epsilon_pos = 0.01, epsilon_neg = 0.1, allele_freqs = freqs,
+    clone_sharing_fraction = 1, clone_concentration = 1,
+    founder_tilt = -10, founder_mismatch_rate = 0.3
+  )
+  carriers <- which(!is.na(sim$sample_clone))
+  lacks <- unlist(lapply(seq_along(sim$loci), function(l) {
+    founders <- sim$clone_founders[l, sim$sample_clone[carriers]]
+    mapply(function(g, a) g[a] == 0, sim$true_genotypes[[l]][carriers],
+           founders)
+  }))
+  # Over 10,000 (carrier, locus) pairs the standard error is about 0.005.
+  expect_gt(length(lacks), 5000)
+  expect_equal(mean(lacks), 0.3, tolerance = 0.02 / 0.3)
+})
+
+test_that("a founder mismatch rate of 0 leaves the draws for a seed as they were", {
+  draw <- function(...) {
+    set.seed(18)
+    moire::simulate_data(
+      coi_rate = 2, num_samples = 30, epsilon_pos = 0.01, epsilon_neg = 0.1,
+      allele_freqs = shared_clone_freqs(),
+      clone_sharing_fraction = 0.7, clone_concentration = 2, ...
+    )$true_genotypes
+  }
+  expect_identical(draw(founder_mismatch_rate = 0), draw())
+})
+
 test_that("clone sharing rejects a spatial frequency surface and bad arguments", {
   freqs <- lapply(shared_clone_freqs(), function(p) {
     matrix(p, nrow = 4, ncol = length(p), byrow = TRUE)
@@ -172,5 +210,13 @@ test_that("clone sharing rejects a spatial frequency surface and bad arguments",
       allele_freqs = shared_clone_freqs(), clone_concentration = 0
     ),
     "clone_concentration"
+  )
+  expect_error(
+    moire::simulate_data(
+      coi_rate = 1, num_samples = 4, epsilon_pos = 0.01, epsilon_neg = 0.1,
+      allele_freqs = shared_clone_freqs(), clone_sharing_fraction = 0.5,
+      founder_mismatch_rate = 1.2
+    ),
+    "founder_mismatch_rate"
   )
 })
