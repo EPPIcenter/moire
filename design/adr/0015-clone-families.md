@@ -1,0 +1,105 @@
+---
+status: proposed
+date: 2026-10-12
+---
+
+# Shared clones form families of relatives
+
+ADR-0014 lets samples carry shared clones: strains that recent transmission
+spread to several sampled hosts, near-identical up to a founder mismatch
+rate η. Its Zambezi check found 83.5% of Dcifer's near-clonal pairs
+(r ≥ 0.9). In the pairs it missed, both samples carry a clone, but
+different clones whose founders differ at 4 to 10 of 26 loci: relatives,
+such as recombinant siblings, which a clone of near-identical strains does
+not describe and which the clone layer counts as unrelated.
+
+## Evidence
+
+The prototype on the branch `prototype/clone-families` (`f9ddc18`; R over
+the strain-level prototype, COI taken from a MOIRE fit):
+
+- **Zambezi.** Same-clone covers 90.0% of Dcifer's near-clonal pairs;
+  same-clone-or-same-family 99.7%. Pairs carrying different clones 4 to 10
+  loci apart share a family in 99.8% of draws. φ = 0.75 (90% interval
+  0.61 to 0.83), with 3 to 5 families of two or more clones. Families link
+  254 further pairs, which Dcifer calls related (median r 0.74, 84%
+  significant).
+- **Simulation.** At φ = 0.6 families are recovered (pair recall 0.92
+  against 0.50 without them), φ is estimated at 0.54, and clone recovery is
+  unchanged. At φ = 0.85 relatives differ at 1 to 9 loci and, with η's
+  prior then at Beta(1, 19), the clone layer merges a family into one clone.
+- **Identifiability.** φ is well defined when families are real (0.848 for
+  0.85; 0.55 for 0.6). With no real families (φ ≤ 0.3) it drifts towards 0
+  and about 13 spurious families appear, since grouping clones costs nothing
+  at φ = 0.
+
+## Decision
+
+An opt-in layer of **clone families** over shared clones
+(`clone_families = TRUE`, which needs `clone_sharing = TRUE`), settled in
+review on 2026-10-12:
+
+- **Families.** Shared clones join clone families by a Chinese restaurant
+  process with **family concentration** δ ~ Gamma(1, 1), so a clone stands
+  alone unless the data link it. A family has a **family founder** at each
+  locus, drawn from its population's frequencies; a clone's founder copies
+  it with the **family copying rate** φ ~ Beta(4, 2) and otherwise is a
+  fresh draw. A clone alone in its family has exactly ADR-0014's founder.
+  A family, its clones and their carriers share one population.
+- **What a clone is.** η's default prior becomes Beta(1, 49) (mean 0.02,
+  about half a locus in 26) for all clone sharing, families or not: a
+  shared clone is near-identical strains, and recombinant relatives belong
+  to families. η and φ leave different marks (a clone's carriers mismatch
+  independently; a family's clones each carry their own founder), so they
+  separate when clones have two or more carriers.
+- **Moves.** A Gibbs step for each clone over the families of its
+  population, family founders summed out; the slot move's new clone sums
+  exactly over joining an existing family or a new one and draws its family
+  with it; founder updates carry the family term; φ and δ are updated each
+  sweep. Population moves and split-merge act on **family groups**
+  (families linked through shared carriers) where ADR-0014 had clone groups;
+  how often the group cap (512 founder classes) binds is measured, and the
+  cap raised if it does. The clone formation phase holds these moves too.
+- **Reported.** The posterior probability that two samples carry clones of
+  one family (co-family), next to co-carriage; φ with its interval; the
+  number of families with two or more clones; posterior families with their
+  clones and carriers. φ joins the parameter table, and `check_fit()` flags
+  the family summaries when φ's interval reaches below about 0.3.
+- **Options.** `clone_families`, `family_copy_alpha`/`_beta`,
+  `family_concentration_shape`/`_rate`, in their own option-layer entry.
+
+## Before it leaves "exploratory"
+
+1. With `clone_families = FALSE`, chains bit-identical to clone sharing
+   alone.
+2. Simulation-based calibration of φ and δ, and the exact clone-slot test
+   (`clone_slot_probe`) extended to families.
+3. Simulated families at φ = 0.6 and 0.85: family recovery with ARI ≥ 0.9,
+   φ inside its 90% interval, clone recovery no worse than without families.
+4. With no real families (φ = 0 in simulation): no family of two or more
+   clones holds in the posterior majority, and `check_fit()` flags the
+   family summaries. This guards against what the prototype showed.
+5. Zambezi: ≥ 95% of Dcifer's r ≥ 0.9 pairs same-clone or same-family, and
+   every chain agrees.
+
+ADR-0014's checks are rerun under the new η default, with 4,000 more
+calibration replicates for the lean it recorded.
+
+## Considered options
+
+- **Looser η instead of families.** A clone wide enough to hold relatives
+  loses the meaning "the same strain", and carriers of one clone would no
+  longer share their differences.
+- **φ ~ Beta(1, 1) with a reporting rule only.** The prior must say that a
+  family with no shared alleles is not a family; the flag alone leaves the
+  spurious families in the posterior.
+- **A spike-and-slab prior on φ.** More machinery than the question needs.
+- **Family founders from the ancestral table, families across
+  populations.** The founder source ADR-0014 rejected for clones: carriers
+  float free of their population.
+
+## Process
+
+Built on the branch `clone-families` off `clone-sharing`. Neither merges
+into `moire-ps` before a comparison study of no clone sharing, clone
+sharing, and clone sharing with families across the metrics MOIRE reports.

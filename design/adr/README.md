@@ -21,6 +21,7 @@ lines and link each file to the other.
 | [0012](0012-spatial-frequency-surface-and-ecoi-prior.md) | Coordinates can replace populations: a smooth frequency surface and a spatial prior on effective COI. | proposed | `R/spatial.R`, `src/spatial_field.*` (10 `Chain::` methods), `spatial_ecoi_log_prior*` in `chain.cpp`; `spatial = TRUE`, `coordinates`, `spatial_length_range`, `max_spatial_knots` |
 | [0013](0013-moves-keep-their-own-rollback.md) | Moves keep their own save/restore, checked after every move by a state probe; no move transaction. | accepted | `save_*`/`restore_*` in `chain.cpp`; `MCMC::sweep`; `sweep_state_probe()`, `label_kernel_probe()` (`src/chain_probe.cpp`) |
 | [0014](0014-shared-clones.md) | Samples can carry shared clones (slots per strain, a founder per clone); populations stop absorbing them. Amends 0004 and 0009. | proposed | `clone_sharing` (not built); `src/transmission_process.*`; `data-raw/between_host_relatedness/`; branch `prototype/clonal-clusters` |
+| [0015](0015-clone-families.md) | Shared clones form families of relatives; a clone means near-identical strains (η ~ Beta(1, 49)). Extends 0014. | proposed | `clone_families` (not built); branch `prototype/clone-families` |
 
 Shipped but not recorded as an ADR: ECR post-hoc relabelling against a
 max-posterior pivot (`relabel_populations()`). Background is in

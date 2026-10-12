@@ -219,6 +219,25 @@ clone's most frequent founders. Shared-clone ids switch between steps;
 posterior clones do not depend on them.
 _Avoid_: consensus clone (too near **Founder**'s _consensus allele_), cluster
 
+**Clone family**:
+Shared clones descended from one recent ancestor, whose founders copy the
+family's at most loci.
+_Avoid_: lineage, clade, cluster
+
+**Family founder**:
+A clone family's allele at one locus, which each of its clones' founders
+copies or not.
+_Avoid_: ancestral allele (that is the ancestral frequencies')
+
+**Family copying rate** (\(\phi\)):
+The probability that a clone's founder copies its family founder at a locus.
+_Avoid_: family relatedness, IBD
+
+**Family concentration** (\(\delta\)):
+How readily a shared clone starts a family of its own rather than joining
+one.
+_Avoid_: family alpha
+
 ### Populations
 
 **Population**:
