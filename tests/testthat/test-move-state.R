@@ -51,6 +51,9 @@ configurations <- list(
     .clones = 0.6, clone_sharing = TRUE, max_coi = 8,
     num_populations = 3, population_concentration = 1, population_coi = TRUE,
     sample_ancestral = TRUE, hierarchical_drift = TRUE
+  ),
+  clone_sharing_counts = list(
+    .evenness = 2, .clones = 0.6, clone_sharing = TRUE, max_coi = 8
   )
 )
 
