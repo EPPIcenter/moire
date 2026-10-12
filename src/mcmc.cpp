@@ -262,14 +262,17 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
     done("drift_hyper");
     chain.update_p_anc(step);
     done("p_anc");
-    chain.update_z(step);
-    done("z");
-    chain.update_pi(step);
-    done("pi");
-    if (split_merge)
+    if (!forming_clones(step))
     {
-        chain.update_split_merge(step);
-        done("split_merge");
+        chain.update_z(step);
+        done("z");
+        chain.update_pi(step);
+        done("pi");
+        if (split_merge)
+        {
+            chain.update_split_merge(step);
+            done("split_merge");
+        }
     }
     chain.update_latent_genotypes(step);
     done("latent_genotypes");
@@ -299,6 +302,11 @@ bool MCMC::split_merge_due(int step) const
 {
     return params.split_merge_interval > 0 and
            step % params.split_merge_interval == 0;
+}
+
+bool MCMC::forming_clones(int step) const
+{
+    return params.clone_sharing and step < params.clone_formation_steps;
 }
 
 void MCMC::burnin(int step)

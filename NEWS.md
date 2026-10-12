@@ -24,7 +24,10 @@
   any population. Exploratory: it cannot be combined with `co_transmission`
   or `spatial`. The founder mismatch rate, the chance a carrier's strain
   lacks its clone's founder allele at a locus, is learned and recorded as
-  `founder_mismatch_rate`. At K > 1 the spare populations still take
+  `founder_mismatch_rate`. The first quarter of burn-in
+  (`clone_formation_fraction`) holds the population labels, mixing weights
+  and split-merge still, so shared clones form before populations can
+  divide their carriers. At K > 1 the spare populations still take
   clones, and carriers whose strains are all clones are not placed in their
   population. With `clone_sharing = FALSE`, the default, fits are
   unchanged.

@@ -74,7 +74,7 @@ design review on 2026-10-12:
   probe (ADR-0013) covers the clone state and terms.
 - **Options.** `clone_sharing`, `max_shared_clones`, `clone_fill_alpha`/
   `_beta`, `clone_concentration_shape`/`_rate`, `founder_mismatch_alpha`/
-  `_beta`, one `option_layers` entry. With `co_transmission = TRUE` or
+  `_beta`, `clone_formation_fraction`, one `option_layers` entry. With `co_transmission = TRUE` or
   `spatial = TRUE` it is an error for now. It works unchanged with read
   counts: evenness stays a property of the sample.
 - **The fit** records each sample's slots and each clone's founders at
