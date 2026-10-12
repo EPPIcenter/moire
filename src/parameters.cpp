@@ -53,6 +53,19 @@ Parameters::Parameters(const Rcpp::List &args)
     psi_beta = UtilFunctions::r_to_float(args["psi_beta"]);
     fixed_psi = UtilFunctions::r_to_bool(args["fixed_psi"]);
 
+    clone_sharing = UtilFunctions::r_to_bool(args["clone_sharing"]);
+    max_shared_clones = UtilFunctions::r_to_int(args["max_shared_clones"]);
+    clone_fill_alpha = UtilFunctions::r_to_float(args["clone_fill_alpha"]);
+    clone_fill_beta = UtilFunctions::r_to_float(args["clone_fill_beta"]);
+    clone_concentration_shape =
+        UtilFunctions::r_to_float(args["clone_concentration_shape"]);
+    clone_concentration_rate =
+        UtilFunctions::r_to_float(args["clone_concentration_rate"]);
+    founder_mismatch_alpha =
+        UtilFunctions::r_to_float(args["founder_mismatch_alpha"]);
+    founder_mismatch_beta =
+        UtilFunctions::r_to_float(args["founder_mismatch_beta"]);
+
     // Population structure
     num_populations = UtilFunctions::r_to_int(args["num_populations"]);
     population_concentration =

@@ -4,14 +4,15 @@
 # a rejected move that rolls back only part of what it changed, fails here
 # by name, where the running-total checks would not see it.
 
-state_sim <- function(within_host_evenness = NULL) {
+state_sim <- function(within_host_evenness = NULL, clone_sharing_fraction = 0) {
   set.seed(1)
   moire::simulate_data(
     coi_rate = 3, num_samples = 25,
     locus_freq_alphas = replicate(4, rep(1, 6), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     co_transmission_fraction = 0.4, co_transmission_duplication = 1 / 3,
-    within_host_evenness = within_host_evenness
+    within_host_evenness = within_host_evenness,
+    clone_sharing_fraction = clone_sharing_fraction, clone_concentration = 2
   )
 }
 
@@ -19,6 +20,10 @@ state_sim <- function(within_host_evenness = NULL) {
 # the one to look at.
 expect_clean_state <- function(args) {
   res <- moire:::sweep_state_probe(args, sweeps = 30)
+  if (isTRUE(args$clone_sharing)) {
+    expect_true(all(c("clone_slots", "founders", "clone_fill", "clone_concentration") %in%
+      res$move))
+  }
   bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
   expect(
     nrow(bad) == 0,
@@ -37,14 +42,19 @@ configurations <- list(
     num_populations = 3, population_concentration = 1, co_transmission = TRUE,
     population_coi = TRUE, sample_ancestral = TRUE, hierarchical_drift = TRUE
   ),
-  counts = list(.evenness = 2, num_populations = 3, population_concentration = 1)
+  counts = list(.evenness = 2, num_populations = 3, population_concentration = 1),
+  clone_sharing = list(.clones = 0.6, clone_sharing = TRUE, max_coi = 8),
+  clone_sharing_independent = list(
+    .clones = 0.6, clone_sharing = TRUE, allow_relatedness = FALSE, max_coi = 8
+  )
 )
 
 for (name in names(configurations)) {
   test_that(paste("every move leaves its cached state current:", name), {
     opts <- configurations[[name]]
-    data <- state_sim(opts$.evenness)
+    data <- state_sim(opts$.evenness, if (is.null(opts$.clones)) 0 else opts$.clones)
     opts$.evenness <- NULL
+    opts$.clones <- NULL
     expect_clean_state(do.call(probe_args, c(list(data), opts)))
   })
 }

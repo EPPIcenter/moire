@@ -83,6 +83,8 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     b_store.resize(params.co_transmission ? genotyping_data.num_samples : 0);
     omega_store.resize(
         params.co_transmission ? (params.num_populations > 1 ? params.num_populations : 1) : 0);
+    carried_clones_store.resize(
+        params.clone_sharing ? genotyping_data.num_samples : 0);
     eps_neg_store.resize(genotyping_data.num_samples);
     kappa_store.resize(
         params.count_observation ? genotyping_data.num_samples : 0);
@@ -276,6 +278,19 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
     within_host_moves(chain, step, after_move);
     chain.update_samples(step);
     done("samples");
+    // Outside the eff-COI and mean-COI pair, whose cached terms read the
+    // founders.
+    if (params.clone_sharing)
+    {
+        chain.update_clone_slots(step);
+        done("clone_slots");
+        chain.update_founders(step);
+        done("founders");
+        chain.update_clone_fill(step);
+        done("clone_fill");
+        chain.update_clone_concentration(step);
+        done("clone_concentration");
+    }
 }
 
 bool MCMC::split_merge_due(int step) const
@@ -481,6 +496,11 @@ void MCMC::sample(int step)
                 {
                     b_store[jj].push_back(chain.b[jj]);
                 }
+                if (params.clone_sharing)
+                {
+                    carried_clones_store[jj].push_back(
+                        live_clone_ids(chain, chain.carried_clones[jj]));
+                }
                 data_llik_store[jj].push_back(chain.get_llik(jj));
                 z_store[jj].push_back(chain.z[jj] + 1);
                 membership_store[jj].push_back(chain.membership[jj]);
@@ -543,6 +563,12 @@ void MCMC::sample(int step)
                 }
                 psi_store.push_back(chain.psi);
             }
+            if (params.clone_sharing)
+            {
+                record_clone_founders(chain);
+                clone_fill_store.push_back(chain.clone_fill_rate);
+                clone_concentration_store.push_back(chain.clone_concentration);
+            }
             if (params.count_observation)
             {
                 kappa_mu_store.push_back(chain.evenness()->mu);
@@ -555,6 +581,46 @@ void MCMC::sample(int step)
     posterior_sample.push_back(get_posterior());
 
     swap_chains(step, false);
+}
+
+std::vector<int> MCMC::live_clone_ids(Chain const &chain,
+                                      std::vector<int> const &ids) const
+{
+    // 1-based rank of each id among the ids with carriers, so that the
+    // recorded ids index the recorded founders' columns.
+    std::vector<int> out;
+    out.reserve(ids.size());
+    for (const int c : ids)
+    {
+        int rank = 1;
+        for (int d = 0; d < c; ++d)
+        {
+            rank += chain.clone_carriers[d] > 0;
+        }
+        out.push_back(rank);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void MCMC::record_clone_founders(Chain const &chain)
+{
+    std::vector<int> founders;
+    int clones = 0;
+    for (std::size_t c = 0; c < chain.clone_founders.size(); ++c)
+    {
+        if (chain.clone_carriers[c] == 0)
+        {
+            continue;
+        }
+        ++clones;
+        for (const int a : chain.clone_founders[c])
+        {
+            founders.push_back(a + 1);
+        }
+    }
+    clone_founders_store.push_back(std::move(founders));
+    clone_count_store.push_back(clones);
 }
 
 void MCMC::finalize()

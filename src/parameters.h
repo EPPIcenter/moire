@@ -87,6 +87,23 @@ class Parameters
     // Hold psi at its prior mean instead of sampling it.
     bool fixed_psi;
 
+    // Shared clones (ADR-0014). A sample has min(m, max_shared_clones)
+    // clone slots; each holds a shared clone with the clone fill rate rho ~
+    // Beta(clone_fill_alpha, clone_fill_beta), and filled slots seat at
+    // shared clones by a Chinese restaurant process with clone
+    // concentration gamma ~ Gamma(clone_concentration_shape,
+    // rate clone_concentration_rate). A carrier lacks a founder allele with
+    // the founder mismatch rate eta ~ Beta(founder_mismatch_alpha,
+    // founder_mismatch_beta), held at its prior mean for now.
+    bool clone_sharing;
+    int max_shared_clones;
+    float clone_fill_alpha;
+    float clone_fill_beta;
+    float clone_concentration_shape;
+    float clone_concentration_rate;
+    float founder_mismatch_alpha;
+    float founder_mismatch_beta;
+
     // Population structure
     int num_populations;
     // Dirichlet concentration on the mixing weights, length num_populations

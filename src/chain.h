@@ -208,6 +208,12 @@ class Chain
     float calc_transmission_process(
         std::vector<int> const &allele_index_vec,
         std::vector<float> const &allele_frequencies, LineageLaw const &law);
+    /// As above, with the founders the sample carries at the locus and the
+    /// founder mismatch rate.
+    float calc_transmission_process(
+        std::vector<int> const &allele_index_vec,
+        std::vector<float> const &allele_frequencies, LineageLaw const &law,
+        std::vector<int> const &founders);
 
 
     std::vector<float> calc_obs_genotype_lliks(
@@ -329,6 +335,70 @@ class Chain
     // Prior density of the spatial field. Zero unless params.spatial.
     double spatial_prior_{0.0};
 
+    // Shared clones (ADR-0014), in clone_sharing.cpp. Everything here is
+    // empty or zero unless params.clone_sharing, and nothing draws from the
+    // sampler then.
+    void initialize_clones();
+    /// Number of shared clones sample i carries; 0 without clone sharing.
+    int carried_count(int sample) const
+    {
+        return params.clone_sharing
+                   ? static_cast<int>(carried_clones[sample].size())
+                   : 0;
+    }
+    /// log of the slot term of sample i's prior were its COI `coi`:
+    /// n! / (n - f)! rho^f (1 - rho)^(n - f) for its f carried clones in
+    /// n = min(coi, max_shared_clones) slots, -inf when f > n. The falling
+    /// factorial counts the slots the carried clones could sit in, since
+    /// the clones a sample carries are kept without slot positions.
+    double clone_slot_log_prior(int coi, int carried) const;
+    /// The founder alleles sample i carries at a locus, in founder_scratch_.
+    std::vector<int> const &founders_at(int sample, int locus);
+    std::vector<int> founder_scratch_{};
+    /// Transmission log likelihood of sample i at a locus, its latent
+    /// genotype taken from the founders in `founders` (no founders: the
+    /// founder-free term).
+    float founder_transmission(int sample, int locus,
+                               std::vector<int> const &founders);
+    /// The table founders are drawn from: the population's at K = 1.
+    std::vector<float> const &founder_table(int locus) const;
+    /// Sample i's transmission term at a locus with each allele added to
+    /// the founders it carries apart from clone `except` (or -1), into
+    /// `row` [allele], and without an added one into `base`. Zeros at a
+    /// missing locus, which tells the founders nothing.
+    void founder_row(int sample, int locus, int except,
+                     std::vector<double> &row, double &base);
+    std::vector<int> founder_plus_{};
+    /// founder_row at every locus into clone_with_[locus] and
+    /// clone_base_[locus]. Current only within one slot's Gibbs step.
+    void founder_tables(int sample, int except);
+    std::vector<std::vector<double>> clone_with_{};
+    std::vector<double> clone_base_{};
+    /// Rescore every term that reads sample i's carried clones and take it
+    /// as accepted.
+    void commit_clone_sample(int sample);
+    /// A free clone id with founders drawn at each locus from
+    /// log p + temp * clone_with_ (clone_with_ filled for the sample).
+    int new_clone_from_tables();
+    void calculate_clone_slot_prior(int sample);
+    void save_clone_slot_prior(int sample);
+    void restore_clone_slot_prior(int sample);
+    /// sum over clones of log p[locus][founder] into founder_prior_new.
+    void calculate_founder_prior(int locus);
+    void save_founder_prior(int locus);
+    void restore_founder_prior(int locus);
+    /// The partition of filled slots under the Chinese restaurant process
+    /// (Ewens), plus the Beta prior on rho and the Gamma prior on gamma,
+    /// from the carrier counts.
+    void calculate_clone_hyper_prior();
+    /// Recount clone_carriers from carried_clones.
+    void count_clone_carriers();
+    // Scratch for the slot move.
+    std::vector<int> slot_scratch_{};
+    std::vector<float> clone_log_weights_{};
+    std::vector<float> clone_probs_{};
+    std::vector<int> clone_choices_{};
+
    public:
     std::vector<float> genotyping_llik_old{};
     std::vector<float> genotyping_llik_new{};
@@ -407,8 +477,46 @@ class Chain
     // maintained at every write and re-derived by resync_totals() once per
     // sweep.
     RunningTotal genotyping_llik_total_{};
-    RunningTotal sample_prior_total_{};   // eps_neg, eps_pos, relatedness, coi
+    // eps_neg, eps_pos, relatedness, coi, kappa, clone_slot
+    RunningTotal sample_prior_total_{};
     RunningTotal f_model_prior_total_{};  // p_prior_new and drift_prior_new
+    RunningTotal founder_prior_total_{};  // founder_prior_new
+
+    // Shared clones (ADR-0014); empty unless params.clone_sharing.
+    // The shared clones each sample carries, as clone ids, distinct and in
+    // no order: at most min(m, max_shared_clones) of them, so m is at least
+    // their number.
+    std::vector<std::vector<int>> carried_clones{};
+    // Founder allele of each clone id at each locus, [clone][locus], and
+    // its number of carriers; an id with none is free and its founders
+    // are stale.
+    std::vector<std::vector<int>> clone_founders{};
+    std::vector<int> clone_carriers{};
+    // Clone fill rate rho, clone concentration gamma, founder mismatch
+    // rate eta (held at its prior mean).
+    float clone_fill_rate{0.0f};
+    float clone_concentration{0.0f};
+    float founder_mismatch_rate{0.0f};
+    // Slot term of each sample's prior (clone_slot_log_prior), in
+    // sample_prior_total_.
+    std::vector<float> clone_slot_prior_new{};
+    std::vector<float> clone_slot_prior_old{};
+    // The founders as draws from the population table, per locus.
+    std::vector<float> founder_prior_new{};
+    std::vector<float> founder_prior_old{};
+    // calculate_clone_hyper_prior's sum; added in calc_new_prior.
+    double clone_hyper_prior_{0.0};
+    /// Gibbs step on every clone slot of every sample, over each shared
+    /// clone the sample does not carry, a new clone with founders from
+    /// their conditional, or empty.
+    void update_clone_slots(int iteration);
+    /// Gibbs step on every founder of every shared clone given its
+    /// carriers and the population table.
+    void update_founders(int iteration);
+    /// Exact draw of rho from its Beta conditional.
+    void update_clone_fill(int iteration);
+    /// Escobar and West's auxiliary-variable draw of gamma.
+    void update_clone_concentration(int iteration);
 
     // Latent Genotypes
     std::vector<std::vector<std::vector<int>>> latent_genotypes_old{};

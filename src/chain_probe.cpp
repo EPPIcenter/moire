@@ -186,6 +186,30 @@ class ChainProbe
                     diff(c.drift_hyper_prior_new, r.drift_hyper_prior_new));
         e.add_fresh("co_transmission_hyper_prior",
                     diff(c.co_transmission_hyper_prior_, r.co_transmission_hyper_prior_));
+        if (c.params.clone_sharing)
+        {
+            both("clone_slot_prior", c.clone_slot_prior_new, c.clone_slot_prior_old,
+                 r.clone_slot_prior_new);
+            both("founder_prior", c.founder_prior_new, c.founder_prior_old,
+                 r.founder_prior_new);
+            e.add_fresh("clone_hyper_prior",
+                        diff(c.clone_hyper_prior_, r.clone_hyper_prior_));
+            e.add_fresh("clone_carriers",
+                        mismatch(c.clone_carriers == r.clone_carriers));
+            // A filled clone slot is one of the m strains, and a sample
+            // holds a clone at most once.
+            bool slots_ok = true;
+            for (std::size_t i = 0; i < c.carried_clones.size(); ++i)
+            {
+                auto ids = c.carried_clones[i];
+                std::sort(ids.begin(), ids.end());
+                slots_ok = slots_ok and
+                           static_cast<int>(ids.size()) <=
+                               std::min(c.m[i], c.params.max_shared_clones) and
+                           std::adjacent_find(ids.begin(), ids.end()) == ids.end();
+            }
+            e.add_fresh("carried_clones", mismatch(slots_ok));
+        }
         // The moves keep each population's members in no particular order.
         auto members = c.samples_by_population_;
         for (auto &m : members)

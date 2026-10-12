@@ -394,6 +394,7 @@ void Chain::initialize_parameters()
     initialize_populations();
     initialize_p();
     initialize_spatial();
+    initialize_clones();
     initialize_likelihood();
 }
 
@@ -475,7 +476,9 @@ void Chain::update_m(int iteration)
         const bool valid_b =
             !params.co_transmission or
             (prop_b >= 0 and prop_m > 0 and prop_b <= max_b(prop_m));
-        if (prop_m > 0 and prop_m <= params.max_coi and valid_b)
+        // A filled clone slot is one of the m strains.
+        if (prop_m > 0 and prop_m <= params.max_coi and valid_b and
+            prop_m >= carried_count(ii))
         {
             const int lo_bound = std::min(
                 sample_law(ii).max_lineages(),
@@ -494,6 +497,7 @@ void Chain::update_m(int iteration)
                 calculate_relatedness_likelihood(ii);
             }
             calculate_coi_likelihood(ii);
+            calculate_clone_slot_prior(ii);
 
             // The law (and, in update_samples, the error rates) moved for
             // the whole sample, so every locus's likelihood is recomputed;
@@ -522,6 +526,7 @@ void Chain::update_m(int iteration)
                 llik = new_llik;
                 prior = new_prior;
                 save_coi_likelihood(ii);
+                save_clone_slot_prior(ii);
                 if (params.co_transmission)
                 {
                     save_relatedness_likelihood(ii);
@@ -538,6 +543,7 @@ void Chain::update_m(int iteration)
             {
                 m[ii] = prev_m;
                 restore_coi_likelihood(ii);
+                restore_clone_slot_prior(ii);
                 if (params.co_transmission)
                 {
                     b[ii] = prev_b;
@@ -638,7 +644,9 @@ void Chain::update_eff_coi(int iteration)
         // Log target at the atom, r integrated against its prior.
         const double log_mono =
             sampler.get_coi_log_prior(1, coi_mean(i)) + temp * ecoi_loglik_mono_ +
-            spatial_ecoi_log_prior(i, 1.0);
+            spatial_ecoi_log_prior(i, 1.0) +
+            (params.clone_sharing ? clone_slot_log_prior(1, carried_count(i))
+                                  : 0.0);
 
         if (m[i] == 1)
         {
@@ -698,8 +706,9 @@ void Chain::update_eff_coi(int iteration)
             eff_coi_var[i] = std::max(eff_coi_var[i] + update, .01f);
         }
 
-        // Jump to the atom from the (possibly new) current e.
-        if (ecoi_max_latent_ <= 1)
+        // Jump to the atom from the (possibly new) current e; a sample
+        // carrying two shared clones has two strains.
+        if (ecoi_max_latent_ <= 1 and carried_count(i) <= 1)
         {
             const float e_now = 1.0f + (m[i] - 1) * (1.0f - r[i]);
             const double log_ratio =
@@ -744,8 +753,10 @@ void Chain::eff_coi_commit(int sample, EffCoiTerms const &terms,
     r[i] = terms.r[new_m - 1];
     calculate_coi_likelihood(i);
     calculate_relatedness_likelihood(i);
+    calculate_clone_slot_prior(i);
     save_coi_likelihood(i);
     save_relatedness_likelihood(i);
+    save_clone_slot_prior(i);
     for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
     {
         if (genotyping_data.is_missing(l, i))
@@ -770,10 +781,12 @@ void Chain::eff_coi_commit_mono(int sample)
     m[i] = 1;
     r[i] = sampler.sample_beta(params.r_alpha, params.r_beta, min_sampled,
                                1.0f - std::numeric_limits<float>::epsilon());
-        calculate_coi_likelihood(i);
-        calculate_relatedness_likelihood(i);
+    calculate_coi_likelihood(i);
+    calculate_relatedness_likelihood(i);
+    calculate_clone_slot_prior(i);
     save_coi_likelihood(i);
     save_relatedness_likelihood(i);
+    save_clone_slot_prior(i);
     if (!was_mono)
     {
         for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
@@ -820,12 +833,19 @@ int Chain::eff_coi_locus_factors(int sample)
         min_m = std::max(min_m, num_alleles);
         ecoi_max_latent_ = std::max(ecoi_max_latent_, num_alleles);
         ecoi_min_draws_[l] = num_alleles;
-        ecoi_loglik_mono_ += transmission_.locus_factors(
-            latent, frequency_table(sample, static_cast<int>(l)), row,
-            ecoi_f_offset_[l]);
+        ecoi_loglik_mono_ +=
+            carried_count(sample) > 0
+                ? transmission_.locus_factors(
+                      latent, frequency_table(sample, static_cast<int>(l)),
+                      founders_at(sample, static_cast<int>(l)),
+                      founder_mismatch_rate, row, ecoi_f_offset_[l])
+                : transmission_.locus_factors(
+                      latent, frequency_table(sample, static_cast<int>(l)), row,
+                      ecoi_f_offset_[l]);
         ecoi_f_offset_sum_ += ecoi_f_offset_[l];
     }
-    return min_m;
+    // A filled clone slot is one of the m strains.
+    return std::max(min_m, carried_count(sample));
 }
 
 double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
@@ -890,6 +910,12 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
             sampler.get_relatedness_log_prior(r_float, params.r_alpha,
                                               params.r_beta) -
             std::log(static_cast<double>(mm - 1));
+        // The slot count follows m, so the slot term is part of the sum.
+        if (params.clone_sharing)
+        {
+            out.log_rest[mm - 1] +=
+                clone_slot_log_prior(mm, carried_count(sample));
+        }
     }
 
     return eff_coi_log_sum(out, coi_mean(sample));
@@ -1604,6 +1630,7 @@ void Chain::update_p_for_population(int pop, int iteration)
                 calculate_genotype_likelihood(ii, j);
             }
             calculate_p_prior(pop, j);
+            calculate_founder_prior(j);
 
             const double new_llik = calc_new_likelihood();
             const double new_prior = calc_new_prior();
@@ -1617,6 +1644,7 @@ void Chain::update_p_for_population(int pop, int iteration)
                     restore_genotype_likelihood(ii, j);
                 }
                 restore_p_prior(pop, j);
+                restore_founder_prior(j);
             }
             else
             {
@@ -1627,6 +1655,7 @@ void Chain::update_p_for_population(int pop, int iteration)
                     save_genotype_likelihood(ii, j);
                 }
                 save_p_prior(pop, j);
+                save_founder_prior(j);
                 ++p_accept_pop[j][idx];
             }
 
@@ -2938,6 +2967,7 @@ void Chain::update_samples(int iteration)
             params.co_transmission ? b[ii] + sampler.sample_coi_delta(1) : 0;
         const bool valid_prop_m =
             prop_m > 0 && prop_m <= params.max_coi &&
+            prop_m >= carried_count(ii) &&
             (!params.co_transmission or
              (prop_b >= 0 and prop_b <= max_b(prop_m)));
 
@@ -2976,6 +3006,7 @@ void Chain::update_samples(int iteration)
             }
             calculate_relatedness_likelihood(ii);
             calculate_coi_likelihood(ii);
+            calculate_clone_slot_prior(ii);
 
             // The law (and, in update_samples, the error rates) moved for
             // the whole sample, so every locus's likelihood is recomputed;
@@ -3008,6 +3039,7 @@ void Chain::update_samples(int iteration)
                 obs_.save(ii);
                 save_relatedness_likelihood(ii);
                 save_coi_likelihood(ii);
+                save_clone_slot_prior(ii);
                 if (params.co_transmission)
                 {
                     r[ii] = implied_relatedness(ii);
@@ -3031,6 +3063,7 @@ void Chain::update_samples(int iteration)
                 obs_.restore(ii);
                 restore_relatedness_likelihood(ii);
                 restore_coi_likelihood(ii);
+                restore_clone_slot_prior(ii);
                 for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
                 {
                     restore_genotype_likelihood(ii, jj);
@@ -3277,6 +3310,16 @@ float Chain::calc_transmission_process(
                                         law);
 }
 
+float Chain::calc_transmission_process(
+    std::vector<int> const &allele_index_vec,
+    std::vector<float> const &allele_frequencies, LineageLaw const &law,
+    std::vector<int> const &founders)
+{
+    ++tx_evals_;
+    return transmission_.log_likelihood(allele_index_vec, allele_frequencies,
+                                        law, founders, founder_mismatch_rate);
+}
+
 // One MH decision. A NaN ratio (a proposal that fell outside the parameter
 // space, or an undefined Jacobian) is a rejection, whatever else it contains.
 bool Chain::mh_reject(double log_ratio)
@@ -3335,6 +3378,10 @@ double Chain::calc_new_prior()
         sum += spatial_prior_;
     }
     sum += spatial_ecoi_log_prior_sum();
+    if (params.clone_sharing)
+    {
+        sum += founder_prior_total_.value() + clone_hyper_prior_;
+    }
     return sum;
 }
 
@@ -3374,8 +3421,10 @@ void Chain::resync_totals()
 {
     genotyping_llik_total_.reset(genotyping_llik_new);
     sample_prior_total_.reset(eps_neg_prior_new);
+    // clone_slot_prior_new is empty without clone sharing.
     for (const auto *terms : {&eps_pos_prior_new, &relatedness_prior_new,
-                              &coi_prior_new, &kappa_prior_new})
+                              &coi_prior_new, &kappa_prior_new,
+                              &clone_slot_prior_new})
     {
         for (const float t : *terms)
         {
@@ -3390,6 +3439,7 @@ void Chain::resync_totals()
             f_model_prior_total_.add(t);
         }
     }
+    founder_prior_total_.reset(founder_prior_new);
     llik = calc_new_likelihood();
     prior = calc_new_prior();
 }
@@ -3470,6 +3520,20 @@ void Chain::collect_nonfinite_prior_terms(
             bump("drift_prior");
         }
     }
+    for (const float term : clone_slot_prior_new)
+    {
+        if (!std::isfinite(term))
+        {
+            bump("clone_slot_prior");
+        }
+    }
+    for (const float term : founder_prior_new)
+    {
+        if (!std::isfinite(term))
+        {
+            bump("founder_prior");
+        }
+    }
 }
 
 float Chain::get_llik(int sample) { 
@@ -3517,9 +3581,15 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
     else
     {
         float res;
-        const float transmission_prob = calc_transmission_process(
-            latent_genotypes_new[locus_idx][sample_idx],
-            frequency_table(sample_idx, locus_idx), sample_law(sample_idx));
+        const auto &latent = latent_genotypes_new[locus_idx][sample_idx];
+        const float transmission_prob =
+            carried_count(sample_idx) > 0
+                ? calc_transmission_process(
+                      latent, frequency_table(sample_idx, locus_idx),
+                      sample_law(sample_idx), founders_at(sample_idx, locus_idx))
+                : calc_transmission_process(
+                      latent, frequency_table(sample_idx, locus_idx),
+                      sample_law(sample_idx));
         const float obs_prob = obs_log_likelihood(
             sample_idx, locus_idx, latent_genotypes_new[locus_idx][sample_idx]);
         res = transmission_prob + obs_prob;
@@ -3988,6 +4058,22 @@ void Chain::initialize_likelihood()
                 p_prior_old[k][j] = p_prior_new[k][j];
             }
         }
+    }
+
+    if (params.clone_sharing)
+    {
+        count_clone_carriers();
+        for (int ii = 0; ii < num_samples; ++ii)
+        {
+            calculate_clone_slot_prior(ii);
+            save_clone_slot_prior(ii);
+        }
+        for (int jj = 0; jj < num_loci; ++jj)
+        {
+            calculate_founder_prior(jj);
+            save_founder_prior(jj);
+        }
+        calculate_clone_hyper_prior();
     }
 
     resync_totals();

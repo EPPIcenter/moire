@@ -228,6 +228,24 @@ Rcpp::List run_mcmc(Rcpp::List args)
         res.add("co_transmission_fraction", mcmc.omega_store);
         res.add("co_transmission_duplication", mcmc.psi_store);
     }
+    if (params.clone_sharing)
+    {
+        // Each step's founders as a loci x clones matrix.
+        const int num_loci = static_cast<int>(mcmc.genotyping_data.num_loci);
+        Rcpp::List founders(mcmc.clone_founders_store.size());
+        for (std::size_t t = 0; t < mcmc.clone_founders_store.size(); ++t)
+        {
+            Rcpp::IntegerVector step(mcmc.clone_founders_store[t].begin(),
+                                     mcmc.clone_founders_store[t].end());
+            step.attr("dim") =
+                Rcpp::Dimension(num_loci, mcmc.clone_count_store[t]);
+            founders[t] = step;
+        }
+        res.add("carried_clones", mcmc.carried_clones_store);
+        res.add("clone_founders", founders);
+        res.add("clone_fill_rate", mcmc.clone_fill_store);
+        res.add("clone_concentration", mcmc.clone_concentration_store);
+    }
     res.add("latent_genotypes", mcmc.latent_genotypes_store);
     res.add("population_labels", mcmc.z_store);
     res.add("population_membership", mcmc.membership_store);
