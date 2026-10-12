@@ -387,11 +387,14 @@ class ChainProbe
     class CloneStateEnumeration;
 
     /// Fix the clone moves' scenario: each sample's COI, label and latent
-    /// genotypes ([sample][locus], 0-based), and rho, gamma and eta.
+    /// genotypes ([sample][locus], 0-based), and rho, gamma, eta, and with
+    /// families phi and delta.
     void set_clone_scenario(Rcpp::IntegerVector coi, Rcpp::IntegerVector z,
                             Rcpp::List latent, double rho, double gamma,
-                            double eta)
+                            double eta, double phi, double delta)
     {
+        c.family_copying_rate = static_cast<float>(phi);
+        c.family_concentration = static_cast<float>(delta);
         const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
         for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
         {
@@ -411,11 +414,15 @@ class ChainProbe
         c.founder_mismatch_rate = static_cast<float>(eta);
     }
 
-    void run_clone_moves(bool slots, bool founders, int iteration)
+    void run_clone_moves(bool slots, bool families, bool founders, int iteration)
     {
         if (slots)
         {
             c.update_clone_slots(iteration);
+        }
+        if (families)
+        {
+            c.update_clone_families(iteration);
         }
         if (founders)
         {
@@ -600,11 +607,12 @@ class ChainProbe::CloneStateEnumeration
 {
    public:
     /// A clone state without slot positions or ids: each clone's carriers
-    /// and founders.
+    /// and founders, and with families each clone's family (any numbering).
     struct State
     {
         std::vector<std::vector<int>> carriers;
         std::vector<std::vector<int>> founders;
+        std::vector<int> family;
     };
 
     explicit CloneStateEnumeration(Chain &chain) : c(chain)
@@ -639,7 +647,8 @@ class ChainProbe::CloneStateEnumeration
         }
     }
 
-    /// Canonical key of a state: its clones as (carriers, founders), sorted.
+    /// Canonical key of a state: its clones as (carriers, founders), sorted,
+    /// and with families, after a "|", each family as its clones' keys.
     static std::string key_of(State const &s)
     {
         std::vector<std::string> parts;
@@ -647,11 +656,39 @@ class ChainProbe::CloneStateEnumeration
         {
             parts.push_back(clone_key(s.carriers[b], s.founders[b]));
         }
+        std::vector<std::string> families;
+        if (!s.family.empty())
+        {
+            std::map<int, std::vector<std::string>> members;
+            for (std::size_t b = 0; b < parts.size(); ++b)
+            {
+                members[s.family[b]].push_back(parts[b]);
+            }
+            for (auto &kv : members)
+            {
+                std::sort(kv.second.begin(), kv.second.end());
+                std::string fam = "(";
+                for (auto const &part : kv.second)
+                {
+                    fam += part + "+";
+                }
+                families.push_back(fam + ")");
+            }
+            std::sort(families.begin(), families.end());
+        }
         std::sort(parts.begin(), parts.end());
         std::string res;
         for (auto const &part : parts)
         {
             res += part + ";";
+        }
+        if (!s.family.empty())
+        {
+            res += "|";
+            for (auto const &fam : families)
+            {
+                res += fam;
+            }
         }
         return res;
     }
@@ -677,6 +714,10 @@ class ChainProbe::CloneStateEnumeration
             }
             s.carriers.push_back(carriers);
             s.founders.push_back(c.clone_founders[k]);
+            if (c.params.clone_families)
+            {
+                s.family.push_back(c.clone_family[k]);
+            }
         }
         return s;
     }
@@ -702,6 +743,23 @@ class ChainProbe::CloneStateEnumeration
                 c.carried_clones[i].push_back(id[b]);
             }
         }
+        if (c.params.clone_families)
+        {
+            // Family ids are as arbitrary as clone ids.
+            const int num_families =
+                s.family.empty()
+                    ? 0
+                    : *std::max_element(s.family.begin(), s.family.end()) + 1;
+            std::vector<int> family_id(num_families);
+            std::iota(family_id.begin(), family_id.end(), 0);
+            c.sampler.shuffle_vec(family_id);
+            c.clone_family.assign(num_clones, -1);
+            c.family_clones.assign(num_families, 0);
+            for (int b = 0; b < num_clones; ++b)
+            {
+                c.clone_family[id[b]] = family_id[s.family[b]];
+            }
+        }
         for (auto &held : c.carried_clones)
         {
             c.sampler.shuffle_vec(held);
@@ -709,30 +767,38 @@ class ChainProbe::CloneStateEnumeration
         c.initialize_likelihood();
     }
 
-    /// log of the product of k! over each class of k identical clones (same
-    /// carriers and founders): the positioned states a state stands for are
-    /// fewer by that factor than the slot term's falling factorials count.
+    /// log of the number of permutations of identical clones (same
+    /// carriers and founders) that keep the families: without families, the
+    /// product of k! over each class of k identical clones. The positioned
+    /// states a state stands for are fewer by that factor than the slot
+    /// term's falling factorials count, and of the family partitions of a
+    /// positioned state's clones, that many give one state.
     static double log_automorphisms(State const &s)
     {
+        const int n = static_cast<int>(s.carriers.size());
         std::vector<std::string> parts;
-        for (std::size_t b = 0; b < s.carriers.size(); ++b)
+        for (int b = 0; b < n; ++b)
         {
             parts.push_back(clone_key(s.carriers[b], s.founders[b]));
         }
-        std::sort(parts.begin(), parts.end());
-        double res = 0.0;
-        std::size_t run = 1;
-        for (std::size_t q = 1; q <= parts.size(); ++q)
+        std::vector<int> perm(n);
+        std::iota(perm.begin(), perm.end(), 0);
+        int count = 0;
+        do
         {
-            if (q < parts.size() and parts[q] == parts[q - 1])
+            bool keeps = true;
+            for (int a = 0; keeps and a < n; ++a)
             {
-                ++run;
-                continue;
+                keeps = parts[perm[a]] == parts[a];
+                for (int b = 0; keeps and b < n and !s.family.empty(); ++b)
+                {
+                    keeps = (s.family[a] == s.family[b]) ==
+                            (s.family[perm[a]] == s.family[perm[b]]);
+                }
             }
-            res += std::lgamma(run + 1.0);
-            run = 1;
-        }
-        return res;
+            count += keeps;
+        } while (std::next_permutation(perm.begin(), perm.end()));
+        return std::log(static_cast<double>(count));
     }
 
     std::vector<std::string> keys;
@@ -843,6 +909,10 @@ class ChainProbe::CloneStateEnumeration
                 combos *= c.genotyping_data.num_alleles[l];
             }
         }
+        const bool families = c.params.clone_families;
+        const std::vector<std::vector<int>> family_partitions =
+            families ? set_partitions(num_blocks)
+                     : std::vector<std::vector<int>>(1);
         s.founders.assign(num_blocks, std::vector<int>(num_loci, 0));
         std::vector<int> founders;
         for (int t = 0; t < combos; ++t)
@@ -857,7 +927,10 @@ class ChainProbe::CloneStateEnumeration
                     const int a = rem % c.genotyping_data.num_alleles[l];
                     rem /= c.genotyping_data.num_alleles[l];
                     s.founders[b][l] = a;
-                    w += std::log(static_cast<double>(c.p[k][l][a]));
+                    if (!families)
+                    {
+                        w += std::log(static_cast<double>(c.p[k][l][a]));
+                    }
                 }
             }
             for (int i = 0; i < num_samples; ++i)
@@ -882,11 +955,87 @@ class ChainProbe::CloneStateEnumeration
                                       c.p[c.z[i]][l], c.sample_law(i), founders);
                 }
             }
-            const std::string key = key_of(s);
-            log_weight[key].push_back(w);
-            rep.emplace(key, s);
-            ++positioned_states;
+            for (auto const &family : family_partitions)
+            {
+                s.family = family;
+                const double wf = families ? w + family_log_weight(s) : w;
+                const std::string key = key_of(s);
+                log_weight[key].push_back(wf);
+                rep.emplace(key, s);
+                ++positioned_states;
+            }
         }
+    }
+
+    // Every partition of n clones into families, in restricted-growth form.
+    static std::vector<std::vector<int>> set_partitions(int n)
+    {
+        std::vector<std::vector<int>> out;
+        std::vector<int> f(n, 0);
+        const auto grow = [&](auto &&self, int pos, int blocks) -> void {
+            if (pos == n)
+            {
+                out.push_back(f);
+                return;
+            }
+            for (int g = 0; g <= blocks; ++g)
+            {
+                f[pos] = g;
+                self(self, pos + 1, g == blocks ? blocks + 1 : blocks);
+            }
+        };
+        grow(grow, 0, 0);
+        return out;
+    }
+
+    // The families' terms: the Chinese restaurant process over clones with
+    // concentration delta, and at each locus each family's founders with
+    // the family founder G enumerated: sum_G p_G prod_c [phi 1(F_c = G) +
+    // (1 - phi) p_(F_c)].
+    double family_log_weight(State const &s) const
+    {
+        const double phi = c.family_copying_rate;
+        const double delta = c.family_concentration;
+        const int n = static_cast<int>(s.family.size());
+        const int num_families =
+            n == 0 ? 0 : *std::max_element(s.family.begin(), s.family.end()) + 1;
+        double w = num_families * std::log(delta) + std::lgamma(delta) -
+                   std::lgamma(delta + n);
+        for (int g = 0; g < num_families; ++g)
+        {
+            const int size = static_cast<int>(
+                std::count(s.family.begin(), s.family.end(), g));
+            w += std::lgamma(static_cast<double>(size));
+            int k = -1;
+            for (int b = 0; b < n; ++b)
+            {
+                if (s.family[b] == g)
+                {
+                    k = c.z[s.carriers[b][0]];
+                }
+            }
+            for (std::size_t l = 0; l < c.genotyping_data.num_loci; ++l)
+            {
+                auto const &table = c.p[k][l];
+                double q = 0.0;
+                for (std::size_t a = 0; a < table.size(); ++a)
+                {
+                    double term = table[a];
+                    for (int b = 0; b < n; ++b)
+                    {
+                        if (s.family[b] == g)
+                        {
+                            const int f = s.founders[b][l];
+                            term *= (f == static_cast<int>(a) ? phi : 0.0) +
+                                    (1.0 - phi) * table[f];
+                        }
+                    }
+                    q += term;
+                }
+                w += std::log(q);
+            }
+        }
+        return w;
     }
 
     Chain &c;
@@ -903,9 +1052,14 @@ class ChainProbe::CloneStateEnumeration
 /// enumerated from the positioned model (slots filled with rho, the
 /// Chinese restaurant process over filled slots, at most one slot of a
 /// sample per clone, founders from the table, the founder-aware
-/// transmission terms), then positions are forgotten. `draws` times, an
-/// exact draw goes into the chain, `move` ("slots", "founders" or "both")
-/// runs once, and the state it leaves is counted: a kernel that keeps the
+/// transmission terms), then positions are forgotten. With clone families,
+/// every partition of the clones into families is enumerated too (the
+/// Chinese restaurant process over clones with delta, the family founders
+/// enumerated per family and locus, phi and delta as given), and the
+/// founders' table term is the families'. `draws` times, an exact draw goes
+/// into the chain, `move` ("slots", "founders", "families", "both" for the
+/// first two, or "all", in the sweep's order) runs once, and the state it
+/// leaves is counted: a kernel that keeps the
 /// posterior leaves exact draws, so the counts are multinomial with the
 /// enumerated probabilities. `latent` is [sample][locus] of 0-based
 /// alleles, `z` 0-based.
@@ -913,7 +1067,8 @@ class ChainProbe::CloneStateEnumeration
 Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             Rcpp::IntegerVector z, Rcpp::List latent,
                             double rho, double gamma, double eta, int draws,
-                            std::string move)
+                            std::string move, double phi = 0.5,
+                            double delta = 1.0)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -921,11 +1076,18 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     {
         Rcpp::stop("the probe needs clone_sharing = TRUE");
     }
-    const bool slots = move == "slots" or move == "both";
-    const bool founders = move == "founders" or move == "both";
-    if (!slots and !founders)
+    const bool slots = move == "slots" or move == "both" or move == "all";
+    const bool founders = move == "founders" or move == "both" or move == "all";
+    const bool families = move == "families" or move == "all";
+    if (!slots and !founders and !families)
     {
-        Rcpp::stop("move must be \"slots\", \"founders\" or \"both\"");
+        Rcpp::stop(
+            "move must be \"slots\", \"founders\", \"families\", \"both\" or "
+            "\"all\"");
+    }
+    if (families and !params.clone_families)
+    {
+        Rcpp::stop("the family move needs clone_families = TRUE");
     }
     MCMC mcmc(genotyping_data, params);
     if (mcmc.initialization_failed)
@@ -934,7 +1096,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     }
     Chain &c = mcmc.chains[0];
     ChainProbe probe(c);
-    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta);
+    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, phi, delta);
     using Enumeration = ChainProbe::CloneStateEnumeration;
 
     Enumeration exact(c);
@@ -973,7 +1135,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                              cumulative.begin()),
             num_keys - 1);
         exact.set_chain_state(exact.states[q]);
-        probe.run_clone_moves(slots, founders, d);
+        probe.run_clone_moves(slots, families, founders, d);
         if (d % 500 == 0)
         {
             drift = std::max(drift, probe.drift_from_fresh());

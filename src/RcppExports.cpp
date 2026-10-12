@@ -36,8 +36,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // clone_slot_probe
-Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, std::string move);
-RcppExport SEXP _moire_clone_slot_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP moveSEXP) {
+Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, std::string move, double phi, double delta);
+RcppExport SEXP _moire_clone_slot_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP moveSEXP, SEXP phiSEXP, SEXP deltaSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -50,7 +50,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
     Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
     Rcpp::traits::input_parameter< std::string >::type move(moveSEXP);
-    rcpp_result_gen = Rcpp::wrap(clone_slot_probe(args, coi, z, latent, rho, gamma, eta, draws, move));
+    Rcpp::traits::input_parameter< double >::type phi(phiSEXP);
+    Rcpp::traits::input_parameter< double >::type delta(deltaSEXP);
+    rcpp_result_gen = Rcpp::wrap(clone_slot_probe(args, coi, z, latent, rho, gamma, eta, draws, move, phi, delta));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -217,7 +219,7 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
     {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 2},
-    {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 9},
+    {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 11},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},

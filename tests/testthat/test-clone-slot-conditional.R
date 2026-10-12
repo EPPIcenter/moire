@@ -66,3 +66,32 @@ for (name in names(slot_scenarios)) {
     })
   }
 }
+
+# With clone families the enumeration also runs over every partition of the
+# clones into families, the family founders summed out by enumerating them,
+# and the family moves join the slot and founder moves; phi and delta fixed.
+# Four slots keep the enumeration to seconds. A high fill rate, clone
+# concentration and a low family concentration put weight on states of three
+# or four clones and on families of several clones, without which a family
+# move missing its Ewens term, or a predictive 10% off, still passed. The
+# probe goes red on each of these, on the slot move offering a new clone a
+# new family only, and on the founder move ignoring the family.
+test_that("the clone moves keep the clone posterior with clone families", {
+  for (move in c("slots", "founders", "families", "all")) {
+    args <- probe_args(slot_probe_data(),
+      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+    )
+    res <- moire:::clone_slot_probe(args,
+      coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
+      latent = list(list(0L, c(0L, 1L)), list(0L, 1L), list(1L, 2L)),
+      rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = move,
+      phi = 0.7, delta = 0.7
+    )
+    # Some states differ only in how their clones form families.
+    expect_gt(length(res$key), length(unique(sub("\\|.*", "", res$key))))
+    expect_lt(res$joint_spread, 1e-3)
+    expect_lt(res$drift, 1e-3)
+    expect_identical(res$outside, 0L)
+    expect_gt(slot_probe_p_value(res), 1e-4)
+  }
+})
