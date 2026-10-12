@@ -3,16 +3,21 @@
 # chain's modal labels against the true populations, over every sample and
 # separately over clone carriers and the rest. Run from the package root:
 #
-#   Rscript data-raw/shared_clone_checks/two_populations.R [lib] [K] [burnin] [samples]
+#   Rscript data-raw/shared_clone_checks/two_populations.R [lib] [K] [burnin] [samples] [families]
 #
 # `lib` is a library holding the moire build to check (default: the
-# installed one).
+# installed one). With `families` TRUE (ADR-0015, ticket 04) each
+# population's shared clones form clone families (phi = 0.6), and the fits
+# are with clone families and with clone sharing alone; the report adds
+# how often the group-label move's class cap left a group in place, and the
+# posterior families of two or more clones with their populations.
 
 args <- commandArgs(trailingOnly = TRUE)
 lib <- if (length(args) >= 1 && nzchar(args[1])) args[1] else NULL
 num_populations <- if (length(args) >= 2) as.integer(args[2]) else 2L
 burnin <- if (length(args) >= 3) as.integer(args[3]) else 300L
 samples <- if (length(args) >= 4) as.integer(args[4]) else 200L
+families <- length(args) >= 5 && as.logical(args[5])
 library(moire, lib.loc = lib)
 
 set.seed(31)
@@ -24,6 +29,7 @@ population <- function(allele_freqs, prefix) {
     coi_rate = 1.5, num_samples = 60, allele_freqs = allele_freqs,
     epsilon_pos = 0.005, epsilon_neg = 0.1,
     clone_sharing_fraction = 0.6, clone_concentration = 4,
+    clone_families = families, family_copying_rate = 0.6,
     sample_ids = paste0(prefix, 1:60)
   )
 }
@@ -41,12 +47,27 @@ adjusted_rand <- function(a, b) {
   (pairs(tab) - expected) / (maximum - expected)
 }
 
-for (clone_sharing in c(TRUE, FALSE)) {
-  fit <- run_mcmc(
-    sim, num_populations = num_populations, clone_sharing = clone_sharing,
+group_cap <- function(fit) {
+  rates <- lapply(fit$chains, function(chain) chain$acceptance_rates[[1]])
+  attempts <- sum(vapply(rates, function(r) as.numeric(r$clone_group_attempt), 1))
+  capped <- sum(vapply(rates, function(r) as.numeric(r$clone_group_capped), 1))
+  sprintf("group cap: %d of %d group visits left in place (%.2f%%)",
+          capped, attempts, 100 * capped / max(attempts, 1))
+}
+
+runs <- if (families) {
+  list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE),
+       clone_sharing = list(clone_sharing = TRUE))
+} else {
+  list(clone_sharing = list(clone_sharing = TRUE),
+       none = list(clone_sharing = FALSE))
+}
+for (name in names(runs)) {
+  fit <- do.call(run_mcmc, c(list(
+    sim, num_populations = num_populations,
     num_chains = 2, num_cores = 2, burnin = burnin,
     samples_per_chain = samples, verbose = FALSE, seed = 3L
-  )
+  ), runs[[name]]))
   res <- t(vapply(fit$chains, function(chain) {
     labels <- moire:::label_matrix(chain)
     modal <- apply(labels, 2, function(x) as.integer(names(which.max(table(x)))))
@@ -55,6 +76,13 @@ for (clone_sharing in c(TRUE, FALSE)) {
       others = adjusted_rand(sim$group[!carrier], modal[!carrier]),
       occupied = length(unique(labels[nrow(labels), ])))
   }, numeric(4)))
-  cat(sprintf("\nclone_sharing = %s\n", clone_sharing))
+  cat(sprintf("\n%s\n", name))
   print(round(res, 3))
+  if (isTRUE(runs[[name]]$clone_sharing)) cat(group_cap(fit), "\n")
+  if (isTRUE(runs[[name]]$clone_families)) {
+    fams <- summarize_shared_clones(fit)$families
+    cat(sprintf("posterior families: %d, %d of two or more clones\n",
+                nrow(fams), sum(fams$clones >= 2)))
+    print(head(fams[fams$clones >= 2, ], 10))
+  }
 }

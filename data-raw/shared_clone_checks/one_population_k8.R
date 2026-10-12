@@ -3,16 +3,20 @@
 # population in every chain; without it, the spare populations take the
 # clones. Run from the package root:
 #
-#   Rscript data-raw/shared_clone_checks/one_population_k8.R [lib] [chains] [burnin] [samples]
+#   Rscript data-raw/shared_clone_checks/one_population_k8.R [lib] [chains] [burnin] [samples] [families]
 #
 # `lib` is a library holding the moire build to check (default: the
-# installed one).
+# installed one). With `families` TRUE (ADR-0015, ticket 04) the shared
+# clones form clone families (phi = 0.6), and the fits are with clone
+# families and with clone sharing alone; the report adds how often the
+# group-label move's class cap left a group in place.
 
 args <- commandArgs(trailingOnly = TRUE)
 lib <- if (length(args) >= 1 && nzchar(args[1])) args[1] else NULL
 num_chains <- if (length(args) >= 2) as.integer(args[2]) else 4L
 burnin <- if (length(args) >= 3) as.integer(args[3]) else 500L
 samples <- if (length(args) >= 4) as.integer(args[4]) else 300L
+families <- length(args) >= 5 && as.logical(args[5])
 library(moire, lib.loc = lib)
 
 set.seed(21)
@@ -20,11 +24,17 @@ sim <- simulate_data(
   coi_rate = 1.5, num_samples = 120,
   locus_freq_alphas = replicate(30, rep(1, 8), simplify = FALSE),
   epsilon_pos = 0.005, epsilon_neg = 0.1,
-  clone_sharing_fraction = 0.6, clone_concentration = 8
+  clone_sharing_fraction = 0.6, clone_concentration = 8,
+  clone_families = families, family_copying_rate = 0.6
 )
 cat(sprintf("%d samples, %d carriers of %d shared clones\n",
             length(sim$sample_ids), sum(!is.na(sim$sample_clone)),
             ncol(sim$clone_founders)))
+if (families) {
+  cat(sprintf("%d clone families, %d of two or more clones\n",
+              length(unique(sim$clone_family)),
+              sum(table(sim$clone_family) >= 2)))
+}
 
 occupancy <- function(fit) {
   t(vapply(fit$chains, function(chain) {
@@ -35,14 +45,32 @@ occupancy <- function(fit) {
   }, numeric(4)))
 }
 
-for (clone_sharing in c(TRUE, FALSE)) {
+# Groups the group-label move visited and those it left in place (cold
+# chain), summed over chains.
+group_cap <- function(fit) {
+  rates <- lapply(fit$chains, function(chain) chain$acceptance_rates[[1]])
+  attempts <- sum(vapply(rates, function(r) as.numeric(r$clone_group_attempt), 1))
+  capped <- sum(vapply(rates, function(r) as.numeric(r$clone_group_capped), 1))
+  sprintf("group cap: %d of %d group visits left in place (%.2f%%)",
+          capped, attempts, 100 * capped / max(attempts, 1))
+}
+
+runs <- if (families) {
+  list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE),
+       clone_sharing = list(clone_sharing = TRUE))
+} else {
+  list(clone_sharing = list(clone_sharing = TRUE),
+       none = list(clone_sharing = FALSE))
+}
+for (name in names(runs)) {
   started <- Sys.time()
-  fit <- run_mcmc(
-    sim, num_populations = 8, clone_sharing = clone_sharing,
+  fit <- do.call(run_mcmc, c(list(
+    sim, num_populations = 8,
     num_chains = num_chains, num_cores = num_chains,
     burnin = burnin, samples_per_chain = samples, verbose = FALSE, seed = 5L
-  )
-  cat(sprintf("\nclone_sharing = %s (%.1f min)\n", clone_sharing,
+  ), runs[[name]]))
+  cat(sprintf("\n%s (%.1f min)\n", name,
               as.numeric(difftime(Sys.time(), started, units = "mins"))))
   print(round(occupancy(fit), 3))
+  if (isTRUE(runs[[name]]$clone_sharing)) cat(group_cap(fit), "\n")
 }
