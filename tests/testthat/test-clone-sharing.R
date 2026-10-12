@@ -467,3 +467,32 @@ test_that("without data the clone moves sample their prior", {
   clones <- vapply(chain$clone_founders, ncol, integer(1))
   expect_equal(mean(clones), mean(expected_clones), tolerance = 0.05)
 })
+
+test_that("without data the family moves sample their prior", {
+  # phi ~ Beta(4, 2) (mean 2/3, sd sqrt(8 / 252) = 0.178), delta ~
+  # Gamma(3, rate 2) (mean 1.5, sd 0.866). Summed over the founders, a
+  # family's founders weigh the same at every phi, so phi keeps its prior.
+  data <- clone_sim(num_samples = 8)
+  missing <- matrix(TRUE, nrow = length(data$loci), ncol = 8)
+  fit <- moire::run_mcmc(
+    data, is_missing = missing, clone_sharing = TRUE, max_shared_clones = 1,
+    clone_fill_alpha = 4, clone_fill_beta = 1, clone_concentration_shape = 8,
+    clone_concentration_rate = 2, clone_families = TRUE,
+    family_concentration_shape = 3, family_concentration_rate = 2,
+    burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
+  )
+  chain <- fit$chains[[1]]
+  expect_equal(mean(chain$family_copying_rate), 2 / 3, tolerance = 0.05)
+  expect_equal(sd(chain$family_copying_rate), sqrt(8 / 252), tolerance = 0.05)
+  expect_equal(mean(chain$family_concentration), 1.5, tolerance = 0.05)
+  expect_equal(sd(chain$family_concentration), sqrt(3) / 2, tolerance = 0.05)
+  # Given C clones and delta, the Chinese restaurant process seats them in
+  # sum_i delta / (delta + i), i = 0..C - 1, families on average.
+  clones <- lengths(chain$clone_family)
+  expected_families <- mapply(function(n, delta) {
+    if (n == 0) 0 else sum(delta / (delta + 0:(n - 1)))
+  }, clones, chain$family_concentration)
+  families <- vapply(chain$clone_family, function(f) length(unique(f)), integer(1))
+  expect_gt(mean(clones), 2)
+  expect_equal(mean(families), mean(expected_families), tolerance = 0.05)
+})
