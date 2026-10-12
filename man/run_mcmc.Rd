@@ -76,7 +76,12 @@ run_mcmc(
   clone_concentration_rate = 0.01,
   founder_mismatch_alpha = 1,
   founder_mismatch_beta = 49,
-  clone_formation_fraction = 0.25
+  clone_formation_fraction = 0.25,
+  clone_families = FALSE,
+  family_copy_alpha = 4,
+  family_copy_beta = 2,
+  family_concentration_shape = 1,
+  family_concentration_rate = 1
 )
 }
 \arguments{
@@ -397,6 +402,25 @@ from its start, during which the population labels, the mixing weights
 and split-merge are held still, so that shared clones form before
 populations can divide their carriers. \code{0} holds nothing. Only used with
 \code{clone_sharing = TRUE}.}
+
+\item{clone_families}{Logical. Let shared clones form clone families:
+clones descended from one recent ancestor, such as recombinant siblings,
+whose founders copy the family's at most loci. Needs \code{clone_sharing = TRUE}, and cannot be combined with \code{num_populations > 1} yet.
+Exploratory. Adds \code{clone_family}, \code{family_copying_rate} and
+\code{family_concentration} to each chain; \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds
+the co-family probability of each pair of samples.}
+
+\item{family_copy_alpha, family_copy_beta}{Positive numeric. Beta prior on
+the family copying rate \eqn{\phi}, the chance a clone's founder copies
+its family founder at a locus. The default, Beta(4, 2) with mean 2/3,
+says a family whose clones share no alleles is not a family. Only used
+with \code{clone_families = TRUE}.}
+
+\item{family_concentration_shape, family_concentration_rate}{Positive
+numeric. Gamma prior (shape, rate) on the family concentration
+\eqn{\delta}, how readily a shared clone starts a family of its own
+rather than joining one. The default Gamma(1, 1) keeps a clone alone
+unless the data link it. Only used with \code{clone_families = TRUE}.}
 }
 \value{
 List with elements:
@@ -570,6 +594,23 @@ linked through samples carrying more than one, with their carriers,
 change population together, and the population labels are held still
 for the first \code{clone_formation_fraction} of burn-in, so that shared
 clones form before populations can divide their carriers.
+}
+
+\section{Clone families}{
+
+Shared clones can be relatives rather than one strain: recombinant
+siblings that differ at several loci, which a shared clone, the same
+strain give or take rare differences, does not describe. With
+\code{clone_families = TRUE} shared clones join clone families by a Chinese
+restaurant process with the family concentration \eqn{\delta}. A family
+has a family founder at each locus, drawn from the allele frequencies,
+and a clone's founder copies it with the family copying rate \eqn{\phi}
+and is otherwise a fresh draw. A clone alone in its family has the
+founders it has without families. The family founders are summed out,
+not sampled. \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds the posterior probability
+that two samples carry clones of one family.
+
+Clone families are exploratory, and need one population for now.
 }
 
 \section{Initialization failure}{

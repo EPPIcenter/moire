@@ -54,6 +54,15 @@ feature changes state.
   of Dcifer's near-clonal pairs on Zambezi, against 90%, though the K = 8
   chains agree (one population each). Clone sharing costs 3.5x to 5.9x
   per sweep. Scripts in `data-raw/shared_clone_checks/`.
+- Clone families, `clone_families = TRUE` (ADR-0015), over shared
+  clones, at one population only. Leaves "exploratory" when ADR-0015's
+  five checks pass. So far: bit-identical chains with families off
+  (clone sharing on and off), the exact clone-slot test extended to
+  families, and one simulation at φ = 0.6 (family ARI 1, φ inside its 90%
+  interval, clone recovery as without families; `test-clone-sharing.R`).
+  Not yet: calibration of φ and δ, φ = 0.85, no real families, Zambezi,
+  K > 1, and the family reports (posterior families, φ in the parameter
+  table, `check_fit()`'s low-φ flag).
 
 ## Parked
 

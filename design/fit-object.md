@@ -59,6 +59,7 @@ ran with:
 | `sampled_ancestor` | logical | K > 1 and `sample_ancestral` |
 | `spatial` | logical | `spatial` |
 | `clone_sharing` | logical | `clone_sharing` |
+| `clone_families` | logical | `clone_families` (which needs `clone_sharing`) |
 | `thin` | integer | `thin`, at least 1 |
 | `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`) |
 
@@ -194,6 +195,24 @@ priors. `check_fit()` also reads `carried_clones` for the split-R-hat of
 the carriage indicator of the pairs with co-carriage nearest one half. `acceptance_rates[[r]]` gains `founder_mismatch_accept` and
 `sampling_variances[[r]]` `founder_mismatch_var`, for η's Metropolis step.
 
+### `clone_families = TRUE`
+
+Inserted after `founder_mismatch_rate`. Needs `clone_sharing = TRUE` and,
+for now, one population. Exploratory (ADR-0015).
+
+| Field | Shape | Term | Notes |
+|---|---|---|---|
+| `clone_family` | list over steps of integer | **Clone family** | Element `c` is the family of the clone with id `c` at that step (the columns of `clone_founders`); families are numbered 1, 2, ... with no gaps. |
+| `family_copying_rate` | numeric over steps | **Family copying rate** (φ) | |
+| `family_concentration` | numeric over steps | **Family concentration** (δ) | |
+
+Family numbers are as arbitrary as clone ids. Family founders are summed
+out by the sampler, so they are not recorded. `summarize_shared_clones()`
+reads `clone_family` with `carried_clones` into `post_co_family`, the
+co-family probability of each pair of samples. `acceptance_rates[[r]]`
+gains `family_copying_accept` and `sampling_variances[[r]]`
+`family_copying_var`, for φ's Metropolis step.
+
 ### `allow_relatedness = FALSE`
 
 No fields change. `relatedness` is all 0, so effective COI equals `coi`.
@@ -301,6 +320,7 @@ Ask `fit_model(fit)` (`R/fit_model.R`): `model$within_host`,
 `model$observation`, `model$num_populations` (or `population_count()`),
 `model$population_coi`, `model$learned_drift_prior`,
 `model$sampled_ancestor`, `model$spatial`, `model$clone_sharing`,
+`model$clone_families`,
 `model$thin`. Read option
 values from `fit$sampler_args`, never from `args`, which holds them
 unresolved; and do not test which fields a chain carries.

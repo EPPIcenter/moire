@@ -8,7 +8,7 @@ summarize_shared_clones(mcmc_results, merge_chains = TRUE, threshold = 0.5)
 }
 \arguments{
 \item{mcmc_results}{Result of calling \code{\link[=run_mcmc]{run_mcmc()}} with
-\code{clone_sharing = TRUE}.}
+\code{clone_sharing = TRUE}, and optionally \code{clone_families = TRUE}.}
 
 \item{merge_chains}{Logical. Pool the chains (default) or summarise each
 one, with a \code{chain} column. Unpooled, each chain has its own posterior
@@ -22,7 +22,9 @@ A list of data frames:
 \describe{
 \item{\code{pairs}}{One row per pair of samples: \code{sample_1}, \code{sample_2},
 and \code{post_co_carriage}, the posterior probability that they share
-a clone.}
+a clone. With \code{clone_families = TRUE}, also \code{post_co_family}, the
+posterior probability that they carry clones of one clone family
+(one clone counts), at least \code{post_co_carriage}.}
 \item{\code{steps}}{One row per recorded step of each chain: \code{chain},
 \code{step}, \code{shared_clones} (the number of shared clones) and
 \code{carriers} (the number of samples carrying one). Always per chain.}
@@ -49,6 +51,10 @@ steps, like population labels, so the summaries here never report
 them. Two samples share a clone at a step when they carry the same
 shared clone there; their co-carriage probability is the share of
 recorded steps at which they do.
+
+With clone families, two samples are co-family at a step when a clone
+one carries and a clone the other carries are in one family there, or
+are one clone. Family numbers are as arbitrary as clone ids.
 
 A shared clone has two or more carriers. The sampler can seat a clone in
 one sample only; such a clone is not counted here.

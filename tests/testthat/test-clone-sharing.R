@@ -236,6 +236,7 @@ test_that("a clone-family fit records each clone's family, phi and delta", {
     expect_length(family, ncol(chain$clone_founders[[t]]))
     expect_setequal(unique(family), seq_len(max(c(0L, family))))
   }
+  expect_no_error(moire::summarize_fit(fit))
 
   again <- run()
   again$runtime <- fit$runtime
@@ -440,6 +441,40 @@ test_that("shared clones are recovered from read counts", {
     truth[match(pairs$sample_2, sim$sample_ids)]
   expect_gt(stats::quantile(pairs$post_co_carriage[same], 0.05), 0.9)
   expect_lt(stats::quantile(pairs$post_co_carriage[!same], 0.95), 0.1)
+})
+
+test_that("clone families are recovered, with phi, and the clones as well as without them", {
+  skip_unless_slow()
+  # 15 shared clones in 5 families (4, 1, 5, 2 and 3 clones) at phi = 0.6,
+  # where ADR-0015's prototype first recovered families. On 2026-10-12:
+  # family ARI 1, phi's 90% interval 0.525 to 0.618, clone ARI 1 with
+  # families and 0.989 without; co-carriage alone gives a family ARI of 0.37.
+  sim <- recovery_sim(24, founder_tilt = 1, clone_families = TRUE,
+                      family_concentration = 1, family_copying_rate = 0.6)
+  on <- recovery_fit(sim, clone_sharing = TRUE, clone_families = TRUE)
+  off <- recovery_fit(sim, clone_sharing = TRUE)
+
+  n <- length(sim$sample_ids)
+  alone <- seq_len(n) + 1000L
+  true_clone <- ifelse(is.na(sim$sample_clone), alone, sim$sample_clone)
+  true_family <- ifelse(is.na(sim$sample_clone), alone,
+                        sim$clone_family[sim$sample_clone])
+  pairs_on <- moire::summarize_shared_clones(on)$pairs
+  pairs_off <- moire::summarize_shared_clones(off)$pairs
+  co_family <- co_carriage_partition(
+    transform(pairs_on, post_co_carriage = post_co_family), sim$sample_ids
+  )
+  expect_gte(adjusted_rand(true_family, co_family), 0.9)
+
+  phi <- on$chains[[1]]$family_copying_rate
+  interval <- stats::quantile(phi, c(0.05, 0.95))
+  expect_gt(0.6, interval[[1]])
+  expect_lt(0.6, interval[[2]])
+
+  clone_ari <- function(pairs) {
+    adjusted_rand(true_clone, co_carriage_partition(pairs, sim$sample_ids))
+  }
+  expect_gte(clone_ari(pairs_on), clone_ari(pairs_off) - 0.01)
 })
 
 test_that("allele frequencies count each shared clone once", {
