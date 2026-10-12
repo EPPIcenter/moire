@@ -45,15 +45,15 @@ feature changes state.
   error-rate priors from the assay.
 - Shared clones, `clone_sharing = TRUE` (ADR-0014), with the founder
   mismatch rate learned. Not yet with co-transmission or the spatial
-  surface. Leaves "exploratory" when ADR-0014's five checks pass.
-  At K > 1 clones belong to populations (ticket 05b). On one-population
-  clonal data at K = 8, with the clone formation phase, 3 of 4 chains end
-  with one occupied population; the fourth has one at 99.3% of its steps
-  and two at its last (6 to 7 without clone sharing;
-  `data-raw/shared_clone_checks/one_population_k8.R`).
-  With two real populations, both chains find them with adjusted Rand
-  index 1.0, on carriers too
-  (`data-raw/shared_clone_checks/two_populations.R`).
+  surface. Leaves "exploratory" when ADR-0014's five checks pass; its
+  "Results" section has them as of 2026-10-12. Checks 1 (bit identity),
+  3 (recovery, rare-allele frequencies) and 4 (one occupied population at
+  K = 8 on 97.7% to 99.3% of steps) pass. Check 2 is marginal: ρ, γ, η
+  and the founders calibrate, the number of shared clones leans high
+  (rank mean 0.481, KS p = 0.007, 2000 replicates). Check 5 fails: 83.5%
+  of Dcifer's near-clonal pairs on Zambezi, against 90%, though the K = 8
+  chains agree (one population each). Clone sharing costs 3.5x to 5.9x
+  per sweep. Scripts in `data-raw/shared_clone_checks/`.
 
 ## Parked
 

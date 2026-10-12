@@ -104,7 +104,7 @@ design review on 2026-10-12:
   every recorded step, and traces of ρ, γ and η. Clone ids switch like
   population labels, so R computes the summaries that do not depend on
   them: the posterior probability that two samples share a clone, the
-  number of shared clones and their carriers, and consensus clones with
+  number of shared clones and their carriers, and posterior clones with
   their founders (`summarize_shared_clones()`).
 
 The amendments: ADR-0009's seam stays the only place a within-host model
@@ -128,6 +128,77 @@ reports clones as populations.
    steps, not on the last one.)
 5. On Zambezi, >= 90% of Dcifer's near-clonal pairs found, and K = 8 chains
    agreeing on the partition.
+
+## Results
+
+Run on 2026-10-12 on `ticket-08-readiness-checks` (`clone-sharing` at
+`e8e7c2b`; the review fixes merged after it leave clone-sharing chains
+bit-identical, checked on a K = 1 and a K = 4 fit). Scripts in
+`data-raw/shared_clone_checks/`. The machine was heavily oversubscribed
+by other jobs (load 50 to 200 on 14 cores), so the run times are
+inflated; their on/off ratios are the usable part.
+
+Three pass, one is marginal, one fails, so the layer stays exploratory.
+
+1. **Pass.** `bit_identity.R` against `1d0016b`: 8 of 8 configurations
+   (default, independent, co-transmission, co-transmission at K = 3,
+   K = 3, counts, counts at K = 3, spatial; tempering on) identical, on
+   the build these checks used and on the `clone-sharing` tip.
+2. **Marginal.** `calibration.R`: 2000 replicates, 30 samples, 10 loci of
+   5 alleles, two slots, every parameter drawn from the fit's prior with
+   the repeat restriction applied by rejection; 200 draws per fit. Rank
+   means (uniform: 0.5) and KS p-values: ρ 0.484 (p = 0.09), γ 0.495
+   (0.65), η 0.497 (0.95), COI rate 0.504 (0.50), mean frequency of the
+   founders' alleles 0.500 (0.80), founders at allele 1 0.486 (KS 0.08,
+   χ² 0.02), number of shared clones 0.481 (0.007), carriers 0.488
+   (0.047). ρ, γ, η and the founders' alleles calibrate. The number of
+   shared clones leans: the posterior sits above the truth by about 0.07
+   of a posterior sd, in both halves of the replicates (0.481 at 1000
+   too). Without data the sampler reproduces the restricted prior to
+   about 1% (filled slots, clones, shared clones; the sign of the gap
+   changed between two long runs), so the lean comes with data. Not run
+   down here. The state probe with the clone moves is clean
+   (`test-move-state.R`, `test-label-conditional.R`: 92 expectations).
+3. **Pass, with one miss.** `zambezi_like.R`, three seeds, 457 samples,
+   about 250 carriers of 41 to 48 clones each, 2000 + 2000 sweeps at
+   K = 1. Founders drawn from the frequencies: ARI 0.995, 0.989, 0.981.
+   Rare-allele founders: ARI 0.990, 0.995, 0.917. Rare-allele frequency
+   error with clone sharing 0.0100, 0.0093, 0.0105, against 0.0124,
+   0.0119, 0.0137 fitting one sample per true clone and 0.0285 to 0.0296
+   without clone sharing (founders' alleles: 0.009 to 0.010, 0.011 to
+   0.013, 0.030 to 0.031). The 0.917: 99.9% of true pairs found, but 14
+   false pairs at co-carriage >= 0.5, all involving samples of COI 3 to 7,
+   mostly non-carriers, several given two clones by the fit; the ARI takes
+   connected components of the co-carriage graph, so two such links merge
+   whole true clones.
+4. **Pass.** `one_population_k8.R`, four chains: one occupied population
+   at 97.7%, 99.3%, 98.7% and 99.3% of recorded steps (the fourth ends at
+   two). Without clone sharing every chain holds 5 to 7. `two_populations.R`:
+   ARI 1.0 against the two populations, on carriers too, both chains.
+5. **Fails on Dcifer's pairs; chains agree.** `zambezi.R`, K = 8, four
+   chains, 5000 + 5000 sweeps (96.5 minutes under load). Of Dcifer's 701
+   near-clonal pairs, 585 (83.5%) are found at co-carriage >= 0.5
+   (chains 83.5% to 85.7%), short of 90%. The chains' modal labels agree
+   (pairwise ARI 1.00): every chain puts all 457 samples in one
+   population, with one occupied population at 72.5% to 92.5% of steps.
+   Of the 116 missed pairs, both samples carry a clone at nearly every
+   step, but mostly different ones: at chain 1's last step 30 pairs share
+   one and the other 86 carry clones whose founders differ at 4 to 10 of
+   26 loci. Missed pairs run from 32% of those with Dcifer r < 0.95 down to
+   9% of those at r >= 0.99; 62 of the 116 have co-carriage between 0.05
+   and 0.5, not zero. η is 0.031 (0.024 to 0.038). The likely reading: a
+   carrier whose strain differs from a clone's founders at more than a
+   locus or two is better explained by a different clone, while Dcifer's
+   r >= 0.9 admits strains that differ at a few loci. 189 pairs Dcifer does not call near-clonal are found
+   (Dcifer r median 0.82). The prototype's 91% came from a different
+   model (one clone per strain, conditioned on MOIRE's COI); closing the
+   gap needs a decision on what a shared clone is, or a clone
+   split-merge move if the partial co-carriage is mixing.
+
+Run time (`run_time.R`, one chain, same sweeps, seconds per sweep, off
+then on): Zambezi K = 1, 0.059 and 0.207 (3.5x); Zambezi K = 8, 0.062
+and 0.366 (5.9x); Kavango, all 2128 samples, K = 1, 0.223 and 0.917
+(4.1x).
 
 ## Considered options
 
