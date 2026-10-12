@@ -75,7 +75,8 @@ run_mcmc(
   clone_concentration_shape = 1,
   clone_concentration_rate = 0.01,
   founder_mismatch_alpha = 1,
-  founder_mismatch_beta = 19
+  founder_mismatch_beta = 19,
+  clone_formation_fraction = 0.25
 )
 }
 \arguments{
@@ -386,6 +387,12 @@ than joining one. Only used with \code{clone_sharing = TRUE}.}
 Beta prior on the founder mismatch rate \eqn{\eta}, the chance a
 carrier's strain lacks its clone's founder allele at a locus. Only used
 with \code{clone_sharing = TRUE}.}
+
+\item{clone_formation_fraction}{Number in \eqn{[0, 1)}. Share of burn-in,
+from its start, during which the population labels, the mixing weights
+and split-merge are held still, so that shared clones form before
+populations can divide their carriers. \code{0} holds nothing. Only used with
+\code{clone_sharing = TRUE}.}
 }
 \value{
 List with elements:
