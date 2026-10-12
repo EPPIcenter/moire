@@ -283,13 +283,35 @@ class Chain
     /// Transmission log-likelihood of `sample` under `tables`, given its
     /// current latent genotypes, COI and relatedness. Missing loci skipped.
     float transmission_llik(int sample, Tables const &tables);
-    /// Sequential allocation of `others` between k and k2, seeded with one
-    /// anchor each. With `sample` the labels are drawn and written to
-    /// `labels`; otherwise `labels` is read and the log-probability of that
-    /// allocation is returned. `labels` is parallel to `others`.
+    /// What split-merge allocates: a clone group, or a sample carrying no
+    /// clone, since a clone's carriers share its population. Without clone
+    /// sharing every sample is its own unit and unit ids are sample ids.
+    struct AllocationUnits
+    {
+        std::vector<std::vector<int>> samples;  // [unit]
+        std::vector<std::vector<int>> clones;   // [unit], empty for a sample
+        std::vector<int> of;                    // [sample] -> unit
+    };
+    AllocationUnits allocation_units() const;
+    /// The units with a member in `members`, in the order their first
+    /// member appears there, less `skip_a` and `skip_b`.
+    static std::vector<int> units_among(AllocationUnits const &units,
+                                        std::vector<int> const &members,
+                                        int skip_a, int skip_b);
+    /// A unit's samples' transmission terms under `tables`, and its
+    /// clones' founders as draws from them.
+    float unit_transmission_llik(AllocationUnits const &units, int unit,
+                                 Tables const &tables);
+    float unit_founder_log_prior(AllocationUnits const &units, int unit,
+                                 Tables const &tables) const;
+    /// Sequential allocation of the units `others` between k and k2,
+    /// seeded with one anchor unit each. With `sample` the labels are drawn
+    /// and written to `labels`; otherwise `labels` is read and the
+    /// log-probability of that allocation is returned. `labels` is parallel
+    /// to `others`.
     float sequential_allocation(int k, int k2, float theta_k, float theta_k2,
-                                int anchor_k, int anchor_k2,
-                                std::vector<int> const &others,
+                                AllocationUnits const &units, int anchor_k,
+                                int anchor_k2, std::vector<int> const &others,
                                 std::vector<int> &labels, bool sample);
     void propose_split(int i, int j);
     void propose_merge(int i, int j);
@@ -365,9 +387,9 @@ class Chain
     /// founder-free term).
     float founder_transmission(int sample, int locus,
                                std::vector<int> const &founders);
-    /// The table founders are drawn from: the population's at K = 1, the
-    /// ancestral table at K > 1.
-    std::vector<float> const &founder_table(int locus) const;
+    /// The table a clone of `population` draws its founders from: that
+    /// population's.
+    std::vector<float> const &founder_table(int population, int locus) const;
     /// Sample i's transmission term at a locus with each allele added to
     /// the founders it carries apart from clone `except` (or -1), into
     /// `row` [allele], and without an added one into `base`. Zeros at a
@@ -383,9 +405,9 @@ class Chain
     /// Rescore every term that reads sample i's carried clones and take it
     /// as accepted.
     void commit_clone_sample(int sample);
-    /// A free clone id with founders drawn at each locus from
-    /// log p + temp * clone_with_ (clone_with_ filled for the sample).
-    int new_clone_from_tables();
+    /// A free clone id in `population`, with founders drawn at each locus
+    /// from log p + temp * clone_with_ (clone_with_ filled for the sample).
+    int new_clone_from_tables(int population);
     void calculate_clone_slot_prior(int sample);
     void save_clone_slot_prior(int sample);
     void restore_clone_slot_prior(int sample);
@@ -399,6 +421,34 @@ class Chain
     void calculate_clone_hyper_prior();
     /// Recount clone_carriers from carried_clones.
     void count_clone_carriers();
+    /// Set clone_population from the carriers' labels (-1 for a free id).
+    void index_clone_populations();
+    /// Clone groups: shared clones linked through samples carrying more
+    /// than one, with their carriers. Ordered by their first carrier.
+    struct CloneGroup
+    {
+        std::vector<int> samples;
+        std::vector<int> clones;
+    };
+    std::vector<CloneGroup> find_clone_groups() const;
+    /// A clone group's founders at one locus, by class: each clone's
+    /// alleles in some carrier's latent genotype, then, if any remain, one
+    /// class for the rest, which every carrier sees as absent.
+    struct GroupLocusClasses
+    {
+        std::vector<std::vector<int>> alleles;  // [clone in group]
+        std::vector<std::vector<int>> rest;     // [clone in group]
+        std::vector<int> radix;                 // classes per clone
+        int configurations{1};
+    };
+    void group_locus_classes(CloneGroup const &group, int locus,
+                             GroupLocusClasses &out) const;
+    /// log weight of every joint founder class of the group's clones at a
+    /// locus under population k: the founders' table mass and the carriers'
+    /// tempered transmission terms. Returns their log sum.
+    double group_locus_log_weights(CloneGroup const &group, int locus, int k,
+                                   GroupLocusClasses const &classes,
+                                   std::vector<double> &out);
     // Scratch for the slot move.
     std::vector<int> slot_scratch_{};
     std::vector<float> clone_log_weights_{};
@@ -521,6 +571,18 @@ class Chain
     /// Gibbs step on every founder of every shared clone given its
     /// carriers and the population table.
     void update_founders(int iteration);
+    /// Gibbs step on each clone group's population, its founders summed
+    /// out under each population's table, then its founders drawn under
+    /// the chosen one. K > 1 only.
+    void update_clone_groups(int iteration);
+    // The population of each clone id: its carriers' label, -1 when free.
+    std::vector<int> clone_population{};
+    // Left by update_clone_groups for the label-kernel probe: the groups,
+    // and each one's conditional over populations (empty when it had too
+    // many founder classes to sum and stayed put).
+    std::vector<CloneGroup> clone_groups_seen_{};
+    std::vector<std::vector<double>> clone_group_probs_{};
+    int clone_group_moves{0};
     /// Exact draw of rho from its Beta conditional.
     void update_clone_fill(int iteration);
     /// Escobar and West's auxiliary-variable draw of gamma.

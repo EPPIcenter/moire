@@ -51,10 +51,12 @@ for (opts in list(
 }
 
 test_that("label moves score the joint density with shared clones", {
-  # A carrier's founders come from the ancestral table whatever its label,
-  # so each label it could take scores its latent genotype with them.
+  # A clone's founders come from its population's table and its carriers
+  # share that population, so carriers move only with their clone group,
+  # whose Gibbs conditional sums the founders out under each table.
   moved <- 0
   carried <- 0
+  groups <- 0
   for (data in list(probe_sim(4, FALSE, 0.7), probe_sim(10, TRUE, 0.7))) {
     args <- probe_args(data, num_populations = 3, population_concentration = 1,
                        clone_sharing = TRUE, max_coi = 8)
@@ -64,11 +66,17 @@ test_that("label moves score the joint density with shared clones", {
     expect_lt(res$gibbs_membership, 1e-4)
     expect_lt(res$after_gibbs, 1e-3)
     expect_lt(res$after_mh, 1e-3)
+    expect_lt(res$group_membership, 1e-4)
+    expect_lt(res$after_groups, 1e-3)
     expect_lt(res$after_split_merge, 1e-3)
-    moved <- moved + res$mh_accepts + res$split_accepts + res$merge_accepts
+    expect_true(res$carriers_share_labels)
+    moved <- moved + res$mh_accepts + res$split_accepts + res$merge_accepts +
+      res$group_moves
     carried <- carried + res$carriers
+    groups <- groups + res$groups_checked
   }
   expect_gt(moved, 0)
   # Otherwise no label move would have met a founder.
   expect_gt(carried, 0)
+  expect_gt(groups, 0)
 })

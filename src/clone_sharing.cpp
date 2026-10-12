@@ -3,13 +3,18 @@
 // A sample has n = min(m, max_shared_clones) clone slots. A slot holds a
 // shared clone with the clone fill rate rho, and filled slots seat at
 // shared clones by a Chinese restaurant process with clone concentration
-// gamma. A sample may not hold one clone in two slots; the target is the
-// product of these terms with that restriction, unnormalised, so that rho
-// and gamma keep their conjugate updates. Each shared clone has a founder
-// allele per locus, a draw from the shared table (the population's at
-// K = 1, the ancestral one at K > 1), and its carriers' transmission terms
-// take their founders (TransmissionProcess) and the founder mismatch rate
-// eta. A carrier's latent-genotype proposal keeps its founders, dropping
+// gamma. A sample may not hold one clone in two slots, and a clone's
+// carriers share one population, the clone's; the target is the product of
+// these terms with those restrictions, unnormalised, so that rho and gamma
+// keep their conjugate updates. Each shared clone has a founder allele per
+// locus, a draw from its population's table, and its carriers' transmission
+// terms take their founders (TransmissionProcess) and the founder mismatch
+// rate eta.
+//
+// At K > 1 a carrier's label moves only with its clone group (the clones
+// linked through carriers of several, and their carriers): the single-sample
+// label moves skip carriers, slot moves offer only clones of the sample's
+// population, and split-merge allocates clone groups whole. A carrier's latent-genotype proposal keeps its founders, dropping
 // each with probability eta (founder_latent_proposal.h).
 //
 // A sample's clones are kept without slot positions. Its slot term is then
@@ -58,6 +63,7 @@ void Chain::initialize_clones()
     carried_clones.assign(num_samples, {});
     clone_founders.clear();
     clone_carriers.clear();
+    clone_population.clear();
     clone_slot_prior_new.clear();
     clone_slot_prior_old.clear();
     founder_prior_new.clear();
@@ -85,11 +91,9 @@ void Chain::initialize_clones()
     founder_mismatch_accept = 0;
 }
 
-std::vector<float> const &Chain::founder_table(int locus) const
+std::vector<float> const &Chain::founder_table(int population, int locus) const
 {
-    // A clone's carriers may sit in any population, so with several its
-    // founders come from the table they all drift from.
-    return uses_f_model() ? p_anc[locus] : p[0][locus];
+    return p[population][locus];
 }
 
 double Chain::clone_slot_log_prior(int coi, int carried) const
@@ -171,7 +175,7 @@ void Chain::founder_tables(int sample, int except)
     }
 }
 
-int Chain::new_clone_from_tables()
+int Chain::new_clone_from_tables(int population)
 {
     const std::size_t num_loci = genotyping_data.num_loci;
     int id = 0;
@@ -184,10 +188,12 @@ int Chain::new_clone_from_tables()
     {
         clone_carriers.push_back(0);
         clone_founders.emplace_back(num_loci, 0);
+        clone_population.push_back(-1);
     }
+    clone_population[id] = population;
     for (std::size_t l = 0; l < num_loci; ++l)
     {
-        const auto &table = founder_table(static_cast<int>(l));
+        const auto &table = founder_table(population, static_cast<int>(l));
         clone_log_weights_.resize(table.size());
         for (std::size_t a = 0; a < table.size(); ++a)
         {
@@ -247,12 +253,12 @@ void Chain::calculate_founder_prior(int locus)
     {
         return;
     }
-    const auto &table = founder_table(locus);
     double res = 0.0;
     for (std::size_t c = 0; c < clone_founders.size(); ++c)
     {
         if (clone_carriers[c] > 0)
         {
+            const auto &table = founder_table(clone_population[c], locus);
             res += std::log(static_cast<double>(table[clone_founders[c][locus]]));
         }
     }
@@ -273,6 +279,18 @@ void Chain::restore_founder_prior(int locus)
     {
         founder_prior_total_.set(founder_prior_new, locus,
                                  founder_prior_old[locus]);
+    }
+}
+
+void Chain::index_clone_populations()
+{
+    clone_population.assign(clone_founders.size(), -1);
+    for (std::size_t i = 0; i < carried_clones.size(); ++i)
+    {
+        for (const int c : carried_clones[i])
+        {
+            clone_population[c] = z[i];
+        }
     }
 }
 
@@ -351,6 +369,7 @@ void Chain::update_clone_slots(int iteration)
 
     for (const int i : indices)
     {
+        const int pop = z[i];
         const int n = std::min(m[i], params.max_shared_clones);
         slot_scratch_ = carried_clones[i];
         slot_scratch_.resize(n, -1);
@@ -384,7 +403,9 @@ void Chain::update_clone_slots(int iteration)
             clone_log_weights_.assign(1, static_cast<float>(log_not_rho + temp * base));
             for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
             {
-                if (clone_carriers[c] == 0 or
+                // Only clones of the sample's population: their carriers
+                // share it.
+                if (clone_carriers[c] == 0 or clone_population[c] != pop or
                     std::find(carried.begin(), carried.end(), c) != carried.end())
                 {
                     continue;
@@ -399,11 +420,12 @@ void Chain::update_clone_slots(int iteration)
                     log_rho + std::log(static_cast<double>(clone_carriers[c])) -
                     log_seat + temp * lik));
             }
-            // A new clone, its founders summed against the table.
+            // A new clone in the sample's population, its founders summed
+            // against that population's table.
             double new_lik = 0.0;
             for (std::size_t l = 0; l < num_loci; ++l)
             {
-                const auto &table = founder_table(static_cast<int>(l));
+                const auto &table = founder_table(pop, static_cast<int>(l));
                 row.resize(table.size());
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
@@ -423,7 +445,7 @@ void Chain::update_clone_slots(int iteration)
             {
                 // It may take the id `held` has just freed, with new
                 // founders, so it is a change even then.
-                chosen = new_clone_from_tables();
+                chosen = new_clone_from_tables(pop);
                 clones_changed = true;
                 changed = true;
             }
@@ -485,7 +507,7 @@ void Chain::update_founders(int iteration)
         }
         for (int l = 0; l < num_loci; ++l)
         {
-            const auto &table = founder_table(l);
+            const auto &table = founder_table(clone_population[c], l);
             weights.resize(table.size());
             for (std::size_t a = 0; a < table.size(); ++a)
             {
@@ -696,4 +718,289 @@ float Chain::latent_proposal_log_density(int sample, int locus, int bound,
     return founder_latent_genotype_log_density(obs_.model(), observed, bound,
                                                state, founders,
                                                founder_mismatch_rate, latent);
+}
+
+namespace
+{
+// Joint founder classes of one clone group at one locus beyond which the
+// group-label move leaves the group where it is. The classes a group has
+// depend only on its carriers' latent genotypes, which the move does not
+// change, so skipping is itself a valid (identity) step. A single clone
+// has at most its carriers' alleles plus one; the bound bites only on
+// groups of several clones carried by samples with many alleles.
+constexpr int max_group_founder_classes = 512;
+}  // namespace
+
+std::vector<Chain::CloneGroup> Chain::find_clone_groups() const
+{
+    const int num_clones = static_cast<int>(clone_founders.size());
+    std::vector<int> parent(num_clones);
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto root = [&parent](int c) {
+        while (parent[c] != c)
+        {
+            parent[c] = parent[parent[c]];
+            c = parent[c];
+        }
+        return c;
+    };
+    for (auto const &carried : carried_clones)
+    {
+        for (std::size_t q = 1; q < carried.size(); ++q)
+        {
+            parent[root(carried[q])] = root(carried[0]);
+        }
+    }
+    std::vector<int> group_of(num_clones, -1);
+    std::vector<CloneGroup> groups;
+    for (int i = 0; i < static_cast<int>(carried_clones.size()); ++i)
+    {
+        if (carried_clones[i].empty())
+        {
+            continue;
+        }
+        const int r = root(carried_clones[i][0]);
+        if (group_of[r] < 0)
+        {
+            group_of[r] = static_cast<int>(groups.size());
+            groups.emplace_back();
+        }
+        groups[group_of[r]].samples.push_back(i);
+    }
+    for (int c = 0; c < num_clones; ++c)
+    {
+        if (clone_carriers[c] > 0)
+        {
+            groups[group_of[root(c)]].clones.push_back(c);
+        }
+    }
+    return groups;
+}
+
+void Chain::group_locus_classes(CloneGroup const &group, int locus,
+                                GroupLocusClasses &out) const
+{
+    const int num_clones = static_cast<int>(group.clones.size());
+    const int num_alleles = genotyping_data.num_alleles[locus];
+    out.alleles.assign(num_clones, {});
+    out.rest.assign(num_clones, {});
+    out.radix.assign(num_clones, 0);
+    out.configurations = 1;
+    std::vector<char> seen(num_alleles);
+    for (int q = 0; q < num_clones; ++q)
+    {
+        const int c = group.clones[q];
+        std::fill(seen.begin(), seen.end(), 0);
+        for (const int i : group.samples)
+        {
+            auto const &carried = carried_clones[i];
+            if (genotyping_data.is_missing(locus, i) or
+                std::find(carried.begin(), carried.end(), c) == carried.end())
+            {
+                continue;
+            }
+            for (const int a : latent_genotypes_new[locus][i])
+            {
+                seen[a] = 1;
+            }
+        }
+        for (int a = 0; a < num_alleles; ++a)
+        {
+            (seen[a] ? out.alleles[q] : out.rest[q]).push_back(a);
+        }
+        out.radix[q] = static_cast<int>(out.alleles[q].size()) +
+                       (out.rest[q].empty() ? 0 : 1);
+        // Saturates past the bound rather than overflow.
+        out.configurations = std::min(out.configurations * out.radix[q],
+                                      max_group_founder_classes + 1);
+    }
+}
+
+double Chain::group_locus_log_weights(CloneGroup const &group, int locus, int k,
+                                      GroupLocusClasses const &classes,
+                                      std::vector<double> &out)
+{
+    const int num_clones = static_cast<int>(group.clones.size());
+    const auto &table = p[k][locus];
+    // Each class's representative allele and log table mass; the rest
+    // class is represented by any of its alleles, absent in every carrier.
+    std::vector<std::vector<int>> rep(num_clones);
+    std::vector<std::vector<double>> log_mass(num_clones);
+    for (int q = 0; q < num_clones; ++q)
+    {
+        for (const int a : classes.alleles[q])
+        {
+            rep[q].push_back(a);
+            log_mass[q].push_back(std::log(static_cast<double>(table[a])));
+        }
+        if (!classes.rest[q].empty())
+        {
+            double mass = 0.0;
+            for (const int a : classes.rest[q])
+            {
+                mass += table[a];
+            }
+            rep[q].push_back(classes.rest[q][0]);
+            log_mass[q].push_back(std::log(mass));
+        }
+    }
+    // Each carrier's clones as positions in the group.
+    std::vector<std::vector<int>> held(group.samples.size());
+    for (std::size_t s = 0; s < group.samples.size(); ++s)
+    {
+        for (const int c : carried_clones[group.samples[s]])
+        {
+            held[s].push_back(static_cast<int>(
+                std::find(group.clones.begin(), group.clones.end(), c) -
+                group.clones.begin()));
+        }
+    }
+    out.assign(classes.configurations, 0.0);
+    std::vector<int> digit(num_clones, 0);
+    std::vector<int> founders;
+    for (int t = 0; t < classes.configurations; ++t)
+    {
+        int rem = t;
+        double w = 0.0;
+        for (int q = 0; q < num_clones; ++q)
+        {
+            digit[q] = rem % classes.radix[q];
+            rem /= classes.radix[q];
+            w += log_mass[q][digit[q]];
+        }
+        double tx = 0.0;
+        for (std::size_t s = 0; s < group.samples.size(); ++s)
+        {
+            const int i = group.samples[s];
+            if (genotyping_data.is_missing(locus, i))
+            {
+                continue;
+            }
+            founders.clear();
+            for (const int q : held[s])
+            {
+                founders.push_back(rep[q][digit[q]]);
+            }
+            tx += calc_transmission_process(latent_genotypes_new[locus][i],
+                                            table, sample_law(i), founders);
+        }
+        out[t] = w + temp * tx;
+    }
+    return log_sum_exp(out);
+}
+
+void Chain::update_clone_groups(int iteration)
+{
+    const int num_populations = params.num_populations;
+    if (!params.clone_sharing or num_populations == 1)
+    {
+        return;
+    }
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    clone_groups_seen_ = find_clone_groups();
+    clone_group_probs_.assign(clone_groups_seen_.size(), {});
+    std::vector<GroupLocusClasses> classes(num_loci);
+    std::vector<std::vector<std::vector<double>>> lw(
+        num_populations, std::vector<std::vector<double>>(num_loci));
+    std::vector<float> probs;
+
+    for (std::size_t g = 0; g < clone_groups_seen_.size(); ++g)
+    {
+        auto const &group = clone_groups_seen_[g];
+        bool fits = true;
+        for (int l = 0; l < num_loci; ++l)
+        {
+            group_locus_classes(group, l, classes[l]);
+            fits = fits and classes[l].configurations <= max_group_founder_classes;
+        }
+        if (!fits)
+        {
+            for (const int i : group.samples)
+            {
+                std::fill(membership[i].begin(), membership[i].end(), 0.0f);
+                membership[i][z[i]] = 1.0f;
+            }
+            continue;
+        }
+
+        // The population's conditional: every carrier's label terms, and
+        // the founders summed out locus by locus.
+        for (int k = 0; k < num_populations; ++k)
+        {
+            double w = 0.0;
+            for (const int i : group.samples)
+            {
+                w += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k);
+            }
+            for (int l = 0; l < num_loci; ++l)
+            {
+                w += group_locus_log_weights(group, l, k, classes[l], lw[k][l]);
+            }
+            z_log_weights_[k] = static_cast<float>(w);
+        }
+        const int k_new = sampler.sample_categorical_log(z_log_weights_, probs);
+        clone_group_probs_[g].assign(probs.begin(), probs.end());
+        if (k_new != z[group.samples[0]])
+        {
+            ++clone_group_moves;
+        }
+
+        // Then its founders from their conditional under that population.
+        const int num_clones = static_cast<int>(group.clones.size());
+        for (int l = 0; l < num_loci; ++l)
+        {
+            auto const &cl = classes[l];
+            clone_log_weights_.assign(lw[k_new][l].begin(), lw[k_new][l].end());
+            int rem = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
+            for (int q = 0; q < num_clones; ++q)
+            {
+                const int d = rem % cl.radix[q];
+                rem /= cl.radix[q];
+                int founder;
+                if (d < static_cast<int>(cl.alleles[q].size()))
+                {
+                    founder = cl.alleles[q][d];
+                }
+                else
+                {
+                    const auto &table = p[k_new][l];
+                    clone_log_weights_.clear();
+                    for (const int a : cl.rest[q])
+                    {
+                        clone_log_weights_.push_back(std::log(table[a]));
+                    }
+                    founder = cl.rest[q][sampler.sample_categorical_log(
+                        clone_log_weights_, clone_probs_)];
+                }
+                clone_founders[group.clones[q]][l] = founder;
+            }
+        }
+
+        for (const int c : group.clones)
+        {
+            clone_population[c] = k_new;
+        }
+        for (const int i : group.samples)
+        {
+            z[i] = k_new;
+            membership[i].assign(probs.begin(), probs.end());
+            for (int l = 0; l < num_loci; ++l)
+            {
+                calculate_genotype_likelihood(i, l);
+                save_genotype_likelihood(i, l);
+            }
+            commit_label_prior(i);
+        }
+    }
+
+    index_samples_by_population();
+    for (int l = 0; l < num_loci; ++l)
+    {
+        calculate_founder_prior(l);
+        save_founder_prior(l);
+    }
+    calculate_population_prior();
+    population_prior_old = population_prior_new;
+    llik = calc_new_likelihood();
+    prior = calc_new_prior();
 }

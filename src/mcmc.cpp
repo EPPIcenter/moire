@@ -264,6 +264,11 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
     done("p_anc");
     chain.update_z(step);
     done("z");
+    if (params.clone_sharing and params.num_populations > 1)
+    {
+        chain.update_clone_groups(step);
+        done("clone_groups");
+    }
     chain.update_pi(step);
     done("pi");
     if (split_merge)

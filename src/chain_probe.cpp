@@ -72,6 +72,11 @@ class ChainProbe
         double err = 0.0;
         for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
         {
+            // Carriers move only with their clone group.
+            if (c.carried_count(i) > 0)
+            {
+                continue;
+            }
             const int k = c.z[i];
             for (int k_new = 0; k_new < c.params.num_populations; ++k_new)
             {
@@ -102,6 +107,10 @@ class ChainProbe
         double err = 0.0;
         for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
         {
+            if (c.carried_count(i) > 0)
+            {
+                continue;
+            }
             for (int k = 0; k < num_populations; ++k)
             {
                 lw[k] = fresh_with_label(i, k);
@@ -116,6 +125,115 @@ class ChainProbe
             {
                 const double exact = std::exp(lw[k] - mx) / total;
                 err = std::max(err, std::abs(exact - c.membership[i][k]));
+            }
+        }
+        return err;
+    }
+
+    /// Whether every clone's carriers share its population.
+    bool carriers_share_labels() const
+    {
+        for (std::size_t i = 0; i < c.carried_clones.size(); ++i)
+        {
+            for (const int k : c.carried_clones[i])
+            {
+                if (c.clone_population[k] != c.z[i])
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// log of the joint with clone group g in population k, its founders
+    /// summed out by enumerating every allele at each locus. The joint
+    /// factorises over loci given the labels, so one locus at a time.
+    double fresh_group_marginal(Chain::CloneGroup const &g, int k) const
+    {
+        Chain copy = c;
+        for (const int i : g.samples)
+        {
+            copy.z[i] = k;
+        }
+        const double base = fresh(copy);
+        double res = base;
+        const int num_clones = static_cast<int>(g.clones.size());
+        for (int l = 0; l < static_cast<int>(c.genotyping_data.num_loci); ++l)
+        {
+            const int num_alleles = c.genotyping_data.num_alleles[l];
+            int configurations = 1;
+            for (int q = 0; q < num_clones; ++q)
+            {
+                configurations *= num_alleles;
+            }
+            std::vector<double> vals(configurations);
+            for (int t = 0; t < configurations; ++t)
+            {
+                int rem = t;
+                for (int q = 0; q < num_clones; ++q)
+                {
+                    copy.clone_founders[g.clones[q]][l] = rem % num_alleles;
+                    rem /= num_alleles;
+                }
+                vals[t] = fresh(copy);
+            }
+            for (int q = 0; q < num_clones; ++q)
+            {
+                copy.clone_founders[g.clones[q]][l] = c.clone_founders[g.clones[q]][l];
+            }
+            const double mx = *std::max_element(vals.begin(), vals.end());
+            double total = 0.0;
+            for (const double v : vals)
+            {
+                total += std::exp(v - mx);
+            }
+            res += mx + std::log(total) - base;
+        }
+        return res;
+    }
+
+    /// Largest error of the clone-group move's conditionals over
+    /// populations against the joint with the founders summed out, over
+    /// the groups small enough to enumerate. Groups are independent given
+    /// the weights and tables, so each conditional is the one at the state
+    /// the pass leaves.
+    double group_membership_error(int &checked)
+    {
+        constexpr int max_enumerated = 64;
+        c.update_clone_groups(1);
+        const int num_populations = c.params.num_populations;
+        std::vector<double> lw(num_populations);
+        double err = 0.0;
+        checked = 0;
+        for (std::size_t g = 0; g < c.clone_groups_seen_.size(); ++g)
+        {
+            auto const &group = c.clone_groups_seen_[g];
+            const auto &probs = c.clone_group_probs_[g];
+            int size = 1;
+            for (std::size_t q = 0; q < group.clones.size() and size <= max_enumerated; ++q)
+            {
+                size *= *std::max_element(c.genotyping_data.num_alleles.begin(),
+                                          c.genotyping_data.num_alleles.end());
+            }
+            if (probs.empty() or size > max_enumerated)
+            {
+                continue;
+            }
+            ++checked;
+            for (int k = 0; k < num_populations; ++k)
+            {
+                lw[k] = fresh_group_marginal(group, k);
+            }
+            const double mx = *std::max_element(lw.begin(), lw.end());
+            double total = 0.0;
+            for (const double v : lw)
+            {
+                total += std::exp(v - mx);
+            }
+            for (int k = 0; k < num_populations; ++k)
+            {
+                err = std::max(err, std::abs(std::exp(lw[k] - mx) / total - probs[k]));
             }
         }
         return err;
@@ -207,6 +325,7 @@ class ChainProbe
                         diff(c.clone_hyper_prior_, r.clone_hyper_prior_));
             e.add_fresh("clone_carriers",
                         mismatch(c.clone_carriers == r.clone_carriers));
+            e.add_fresh("clone_population", mismatch(carriers_share_labels()));
             // A filled clone slot is one of the m strains, and a sample
             // holds a clone at most once.
             bool slots_ok = true;
@@ -330,6 +449,11 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
     probe.run_mh_pass();
     const double after_mh = probe.drift_from_fresh();
     const int mh_accepts = probe.c.label_accept - accepts_before;
+    int groups_checked = 0;
+    const int group_moves_before = probe.c.clone_group_moves;
+    const double group_membership =
+        params.clone_sharing ? probe.group_membership_error(groups_checked) : 0.0;
+    const double after_groups = probe.drift_from_fresh();
     const double after_split_merge = probe.split_merge_drift(split_merge_attempts);
     const int carriers = probe.carriers();
 
@@ -340,6 +464,11 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
         Rcpp::Named("after_gibbs") = after_gibbs,
         Rcpp::Named("after_mh") = after_mh,
         Rcpp::Named("mh_accepts") = mh_accepts,
+        Rcpp::Named("group_membership") = group_membership,
+        Rcpp::Named("after_groups") = after_groups,
+        Rcpp::Named("groups_checked") = groups_checked,
+        Rcpp::Named("group_moves") = probe.c.clone_group_moves - group_moves_before,
+        Rcpp::Named("carriers_share_labels") = probe.carriers_share_labels(),
         Rcpp::Named("after_split_merge") = after_split_merge,
         Rcpp::Named("split_accepts") = probe.c.split_accept - splits_before,
         Rcpp::Named("merge_accepts") = probe.c.merge_accept - merges_before,

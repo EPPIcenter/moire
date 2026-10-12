@@ -1828,6 +1828,11 @@ void Chain::update_z_mh()
     const std::size_t num_loci = genotyping_data.num_loci;
     for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
     {
+        // A carrier moves with its clone group (update_clone_groups).
+        if (carried_count(i) > 0)
+        {
+            continue;
+        }
         const int k = z[i];
         const int k_new = sampler.sample_categorical(pi);
         std::fill(membership[i].begin(), membership[i].end(), 0.0f);
@@ -1908,6 +1913,11 @@ void Chain::update_z_gibbs()
 
     for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
     {
+        // A carrier moves with its clone group (update_clone_groups).
+        if (carried_count(i) > 0)
+        {
+            continue;
+        }
         // Transmission term under every population's table; the observation
         // term does not depend on the label and is computed once.
         for (std::size_t j = 0; j < num_loci; ++j)
@@ -2216,6 +2226,103 @@ float Chain::log_tables_density(Tables const &tables, Tables const &shape)
     return res;
 }
 
+Chain::AllocationUnits Chain::allocation_units() const
+{
+    const int num_samples = static_cast<int>(genotyping_data.num_samples);
+    AllocationUnits units;
+    units.of.assign(num_samples, -1);
+    if (!params.clone_sharing)
+    {
+        units.samples.resize(num_samples);
+        units.clones.resize(num_samples);
+        for (int i = 0; i < num_samples; ++i)
+        {
+            units.samples[i] = {i};
+            units.of[i] = i;
+        }
+        return units;
+    }
+    const std::vector<CloneGroup> groups = find_clone_groups();
+    std::vector<int> group_of(num_samples, -1);
+    for (std::size_t g = 0; g < groups.size(); ++g)
+    {
+        for (const int i : groups[g].samples)
+        {
+            group_of[i] = static_cast<int>(g);
+        }
+    }
+    for (int i = 0; i < num_samples; ++i)
+    {
+        if (units.of[i] >= 0)
+        {
+            continue;
+        }
+        const int u = static_cast<int>(units.samples.size());
+        if (group_of[i] < 0)
+        {
+            units.samples.push_back({i});
+            units.clones.emplace_back();
+        }
+        else
+        {
+            units.samples.push_back(groups[group_of[i]].samples);
+            units.clones.push_back(groups[group_of[i]].clones);
+        }
+        for (const int s : units.samples[u])
+        {
+            units.of[s] = u;
+        }
+    }
+    return units;
+}
+
+std::vector<int> Chain::units_among(AllocationUnits const &units,
+                                    std::vector<int> const &members,
+                                    int skip_a, int skip_b)
+{
+    std::vector<int> res;
+    res.reserve(members.size());
+    for (const int s : members)
+    {
+        const int u = units.of[s];
+        // A unit is listed at its first member, which is the first sample
+        // of a unit when members are in sample order, and any member when
+        // units are single samples.
+        if (u == skip_a or u == skip_b or
+            std::find(res.begin(), res.end(), u) != res.end())
+        {
+            continue;
+        }
+        res.push_back(u);
+    }
+    return res;
+}
+
+float Chain::unit_transmission_llik(AllocationUnits const &units, int unit,
+                                    Tables const &tables)
+{
+    float res = 0.0f;
+    for (const int s : units.samples[unit])
+    {
+        res += transmission_llik(s, tables);
+    }
+    return res;
+}
+
+float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
+                                    Tables const &tables) const
+{
+    float res = 0.0f;
+    for (const int c : units.clones[unit])
+    {
+        for (std::size_t l = 0; l < tables.size(); ++l)
+        {
+            res += std::log(tables[l][clone_founders[c][l]]);
+        }
+    }
+    return res;
+}
+
 float Chain::transmission_llik(int sample, Tables const &tables)
 {
     float res = 0.0f;
@@ -2259,14 +2366,15 @@ void build_count_table(std::vector<std::vector<float>> const &counts,
 }  // namespace
 
 float Chain::sequential_allocation(int k, int k2, float theta_k, float theta_k2,
-                                   int anchor_k, int anchor_k2,
-                                   std::vector<int> const &others,
+                                   AllocationUnits const &units, int anchor_k,
+                                   int anchor_k2, std::vector<int> const &others,
                                    std::vector<int> &labels, bool sample)
 {
-    Tables counts_k = effective_allele_counts({anchor_k});
-    Tables counts_k2 = effective_allele_counts({anchor_k2});
-    int n_k = 1;
-    int n_k2 = 1;
+    Tables counts_k = effective_allele_counts(units.samples[anchor_k]);
+    Tables counts_k2 = effective_allele_counts(units.samples[anchor_k2]);
+    // Samples allocated so far, as the mixing weights count them.
+    int n_k = static_cast<int>(units.samples[anchor_k].size());
+    int n_k2 = static_cast<int>(units.samples[anchor_k2].size());
     Tables table_k(genotyping_data.num_loci);
     Tables table_k2(genotyping_data.num_loci);
     if (sample)
@@ -2277,13 +2385,18 @@ float Chain::sequential_allocation(int k, int k2, float theta_k, float theta_k2,
     float log_q = 0.0f;
     for (std::size_t idx = 0; idx < others.size(); ++idx)
     {
-        const int s = others[idx];
+        const int u = others[idx];
         build_count_table(counts_k, p_anc, theta_k, table_k);
         build_count_table(counts_k2, p_anc, theta_k2, table_k2);
-        const float lw_k =
-            std::log(static_cast<float>(n_k)) + temp * transmission_llik(s, table_k);
-        const float lw_k2 = std::log(static_cast<float>(n_k2)) +
-                            temp * transmission_llik(s, table_k2);
+        float lw_k = std::log(static_cast<float>(n_k)) +
+                     temp * unit_transmission_llik(units, u, table_k);
+        float lw_k2 = std::log(static_cast<float>(n_k2)) +
+                      temp * unit_transmission_llik(units, u, table_k2);
+        if (!units.clones[u].empty())
+        {
+            lw_k += unit_founder_log_prior(units, u, table_k);
+            lw_k2 += unit_founder_log_prior(units, u, table_k2);
+        }
         const float mx = std::max(lw_k, lw_k2);
         const float w_k = std::exp(lw_k - mx);
         const float w_k2 = std::exp(lw_k2 - mx);
@@ -2293,17 +2406,24 @@ float Chain::sequential_allocation(int k, int k2, float theta_k, float theta_k2,
         {
             labels[idx] = sampler.sample_unif() < prob_k ? k : k2;
         }
+        const int size = static_cast<int>(units.samples[u].size());
         if (labels[idx] == k)
         {
             log_q += std::log(prob_k);
-            add_effective_alleles(counts_k, s);
-            ++n_k;
+            for (const int s : units.samples[u])
+            {
+                add_effective_alleles(counts_k, s);
+            }
+            n_k += size;
         }
         else
         {
             log_q += std::log(1.0f - prob_k);
-            add_effective_alleles(counts_k2, s);
-            ++n_k2;
+            for (const int s : units.samples[u])
+            {
+                add_effective_alleles(counts_k2, s);
+            }
+            n_k2 += size;
         }
     }
     return log_q;
@@ -2337,6 +2457,14 @@ float Chain::log_pi_proposal_density(std::vector<float> const &pi_value,
 
 void Chain::propose_split(int i, int j)
 {
+    const AllocationUnits units = allocation_units();
+    const int unit_i = units.of[i];
+    const int unit_j = units.of[j];
+    // One clone group cannot be split.
+    if (unit_i == unit_j)
+    {
+        return;
+    }
     const int k = z[i];
     std::vector<int> empties;
     for (int kk = 0; kk < params.num_populations; ++kk)
@@ -2356,15 +2484,7 @@ void Chain::propose_split(int i, int j)
         empties[sampler.sample_random_int(0, static_cast<int>(empties.size()) - 1)];
 
     const std::vector<int> members = samples_by_population_[k];
-    std::vector<int> others;
-    others.reserve(members.size());
-    for (const int s : members)
-    {
-        if (s != i and s != j)
-        {
-            others.push_back(s);
-        }
-    }
+    std::vector<int> others = units_among(units, members, unit_i, unit_j);
     sampler.shuffle_vec(others);
 
     const float theta_k = drift_to_theta(drift[k]);
@@ -2374,15 +2494,18 @@ void Chain::propose_split(int i, int j)
 
     std::vector<int> other_labels;
     const float log_q_alloc = sequential_allocation(
-        k, k2, theta_k, theta_k2, i, j, others, other_labels, true);
+        k, k2, theta_k, theta_k2, units, unit_i, unit_j, others, other_labels,
+        true);
 
     // Proposed membership of the two populations.
     std::vector<int> new_labels(members.size(), k);
-    std::vector<int> set_k{i};
-    std::vector<int> set_k2{j};
+    std::vector<int> set_k = units.samples[unit_i];
+    std::vector<int> set_k2 = units.samples[unit_j];
     for (std::size_t idx = 0; idx < others.size(); ++idx)
     {
-        (other_labels[idx] == k ? set_k : set_k2).push_back(others[idx]);
+        auto &set = other_labels[idx] == k ? set_k : set_k2;
+        set.insert(set.end(), units.samples[others[idx]].begin(),
+                   units.samples[others[idx]].end());
     }
     for (std::size_t idx = 0; idx < members.size(); ++idx)
     {
@@ -2451,6 +2574,7 @@ void Chain::propose_split(int i, int j)
 
 void Chain::propose_merge(int i, int j)
 {
+    const AllocationUnits units = allocation_units();
     const int k = z[i];
     const int k2 = z[j];
     ++merge_attempt;
@@ -2519,25 +2643,19 @@ void Chain::propose_merge(int i, int j)
             ++empties_after;
         }
     }
-    std::vector<int> others;
+    std::vector<int> others =
+        units_among(units, merged, units.of[i], units.of[j]);
     std::vector<int> current_labels;
-    others.reserve(merged.size());
-    for (const int s : merged)
-    {
-        if (s != i and s != j)
-        {
-            others.push_back(s);
-        }
-    }
     sampler.shuffle_vec(others);
     current_labels.reserve(others.size());
-    for (const int s : others)
+    for (const int u : others)
     {
-        current_labels.push_back(z[s]);
+        current_labels.push_back(z[units.samples[u][0]]);
     }
     const float theta_k2_old = drift_to_theta(drift[k2]);
-    const float log_q_alloc = sequential_allocation(
-        k, k2, theta_k, theta_k2_old, i, j, others, current_labels, false);
+    const float log_q_alloc =
+        sequential_allocation(k, k2, theta_k, theta_k2_old, units, units.of[i],
+                              units.of[j], others, current_labels, false);
 
     const Tables shape_k_old =
         table_proposal_shape(effective_allele_counts(set_k), theta_k);
@@ -2600,6 +2718,16 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     }
     pi = std::move(pi_new);
     index_samples_by_population();
+    // Clones go with their carriers, and their founders become draws from
+    // the new tables.
+    if (params.clone_sharing)
+    {
+        index_clone_populations();
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            calculate_founder_prior(static_cast<int>(l));
+        }
+    }
 
     for (const int s : affected)
     {
@@ -2644,6 +2772,14 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         }
         pi = std::move(pi_old);
         index_samples_by_population();
+        if (params.clone_sharing)
+        {
+            index_clone_populations();
+            for (std::size_t l = 0; l < num_loci; ++l)
+            {
+                restore_founder_prior(static_cast<int>(l));
+            }
+        }
         for (const int s : affected)
         {
             for (std::size_t l = 0; l < num_loci; ++l)
@@ -2691,6 +2827,10 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     for (const auto *param : population_parameters_)
     {
         param->save_hyper(*this, k2);
+    }
+    for (std::size_t l = 0; l < num_loci; ++l)
+    {
+        save_founder_prior(static_cast<int>(l));
     }
     population_prior_old = population_prior_new;
     return true;
@@ -3740,8 +3880,6 @@ void Chain::update_p_anc(int iteration)
             {
                 calculate_p_prior(pop, j);
             }
-            // Founders are draws from this table, each counted once.
-            calculate_founder_prior(j);
             const double new_prior = calc_new_prior();
             if (mh_reject(new_prior - prior + logAdj))
             {
@@ -3750,7 +3888,6 @@ void Chain::update_p_anc(int iteration)
                 {
                     restore_p_prior(pop, j);
                 }
-                restore_founder_prior(j);
             }
             else
             {
@@ -3759,7 +3896,6 @@ void Chain::update_p_anc(int iteration)
                 {
                     save_p_prior(pop, j);
                 }
-                save_founder_prior(j);
                 ++p_anc_accept[j][idx];
             }
 
@@ -4066,6 +4202,7 @@ void Chain::initialize_likelihood()
     if (params.clone_sharing)
     {
         count_clone_carriers();
+        index_clone_populations();
         for (int ii = 0; ii < num_samples; ++ii)
         {
             calculate_clone_slot_prior(ii);

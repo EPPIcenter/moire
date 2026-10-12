@@ -23,6 +23,7 @@ expect_clean_state <- function(args) {
   if (isTRUE(args$clone_sharing)) {
     expect_true(all(c("clone_slots", "founders", "clone_fill", "clone_concentration",
                       "founder_mismatch") %in% res$move))
+    if (isTRUE(args$num_populations > 1)) expect_true("clone_groups" %in% res$move)
   }
   bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
   expect(
