@@ -253,6 +253,13 @@
 
 ## Bug Fixes
 
+* `calculate_med_allele_freqs()` did not return the medoid of the draws. It
+  reshaped the draws so that each row mixed several of them and measured
+  distances between alleles, so at a locus with A alleles it returned one
+  of the first A recorded draws: in effect a single early draw. It now
+  returns the draw with the smallest summed distance to all the others, as
+  documented. On the shipped `mcmc_results` the error against the true
+  frequencies falls from 0.017 to 0.012. The bug dates from 3.x.
 * `run_mcmc(spatial = TRUE)` with more sites than `max_spatial_knots` placed
   its k-means knots from R's global random state, so `seed` did not
   reproduce the run. The knots are now placed from `seed`, and the caller's

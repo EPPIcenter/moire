@@ -57,26 +57,24 @@ by_population <- function(mcmc_results, fn) {
   res
 }
 
+# The draw with the smallest summed distance to the others, one draw per
+# row of the distance matrix.
+medoid_draw <- function(draws) {
+  d <- as.matrix(dist(do.call(rbind, draws)))
+  draws[[which.min(rowSums(d))]]
+}
+
 calculate_med_allele_freqs_impl <- function(mcmc_results, merge_chains = TRUE) {
   if (merge_chains) {
     chains <- mcmc_results$chains
     post_af <- purrr::transpose(purrr::map(chains, ~ .x$allele_freqs))
-    medians <- purrr::map(post_af, function(loc) {
-      samples <- purrr::flatten(loc)
-      mat <- matrix(unlist(samples), ncol = length(samples[[1]]))
-      d <- dist(t(mat))
-      samples[[which.min(rowSums(as.matrix(d)))]]
-    })
+    medians <- purrr::map(post_af, function(loc) medoid_draw(purrr::flatten(loc)))
     names(medians) <- mcmc_results$args$data$loci
   } else {
     chains <- mcmc_results$chains
     medians <- lapply(chains, function(chain) {
       post_af <- chain$allele_freqs
-      res <- purrr::map(post_af, function(samples) {
-        mat <- matrix(unlist(samples), ncol = length(samples[[1]]))
-        d <- dist(t(mat))
-        samples[[which.min(rowSums(as.matrix(d)))]]
-      })
+      res <- purrr::map(post_af, medoid_draw)
       names(res) <- mcmc_results$args$data$loci
       return(res)
     })

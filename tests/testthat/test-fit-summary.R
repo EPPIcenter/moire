@@ -164,3 +164,14 @@ test_that("printing a fit runs the check", {
   expect_true(any(grepl("effective sample size", out)))
   expect_true(any(grepl("1 sample, 2 loci, 1 chain, 20 retained draws", out)))
 })
+
+test_that("the allele-frequency medoid is chosen among every draw, by draw", {
+  # Two alleles, so the old column-major reshape could only return draw 1
+  # or 2; the medoid here is the fifth of five draws.
+  draws <- list(c(0.9, 0.1), c(0.1, 0.9), c(0.8, 0.2), c(0.2, 0.8), c(0.5, 0.5))
+  chain <- c(chain_of(5, list(steps(5, 1))), list(allele_freqs = list(list(draws, draws))))
+  fit <- fake_fit(list(chain))
+  med <- moire::calculate_med_allele_freqs(fit)
+  expect_equal(med[[1]], c(0.5, 0.5))
+  expect_equal(moire::calculate_med_allele_freqs(fit, merge_chains = FALSE)[[1]][[2]], c(0.5, 0.5))
+})
