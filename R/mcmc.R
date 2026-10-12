@@ -411,7 +411,10 @@
 #' linked through samples carrying more than one, with their carriers,
 #' change population together, and the population labels are held still
 #' for the first `clone_formation_fraction` of burn-in, so that shared
-#' clones form before populations can divide their carriers.
+#' clones form before populations can divide their carriers. Such a group
+#' with more than 512 joint founder classes at a locus stays where it is
+#' that sweep; `acceptance_rates` reports `clone_group_attempt` and
+#' `clone_group_capped`, the groups visited and those left in place.
 #'
 #' @section Clone families:
 #' Shared clones can be relatives rather than one strain: recombinant
@@ -426,7 +429,11 @@
 #' not sampled. [summarize_shared_clones()] adds the posterior probability
 #' that two samples carry clones of one family.
 #'
-#' Clone families are exploratory, and need one population for now.
+#' A family, its clones and their carriers share one population. With
+#' `num_populations > 1` a family group (clones linked through carriers of
+#' several or through a family, with their carriers) changes population
+#' together, and the 512-class bound applies to its families' family
+#' founders too. Clone families are exploratory.
 #'
 #' @section Initialization failure:
 #' If every initialization retry yields a non-finite genotyping log-likelihood,

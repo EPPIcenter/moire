@@ -593,7 +593,10 @@ Clone sharing is exploratory. With \code{num_populations > 1} the clones
 linked through samples carrying more than one, with their carriers,
 change population together, and the population labels are held still
 for the first \code{clone_formation_fraction} of burn-in, so that shared
-clones form before populations can divide their carriers.
+clones form before populations can divide their carriers. Such a group
+with more than 512 joint founder classes at a locus stays where it is
+that sweep; \code{acceptance_rates} reports \code{clone_group_attempt} and
+\code{clone_group_capped}, the groups visited and those left in place.
 }
 
 \section{Clone families}{
@@ -610,7 +613,11 @@ founders it has without families. The family founders are summed out,
 not sampled. \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds the posterior probability
 that two samples carry clones of one family.
 
-Clone families are exploratory, and need one population for now.
+A family, its clones and their carriers share one population. With
+\code{num_populations > 1} a family group (clones linked through carriers of
+several or through a family, with their carriers) changes population
+together, and the 512-class bound applies to its families' family
+founders too. Clone families are exploratory.
 }
 
 \section{Initialization failure}{

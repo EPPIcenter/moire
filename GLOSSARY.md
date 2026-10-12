@@ -238,6 +238,13 @@ How readily a shared clone starts a family of its own rather than joining
 one.
 _Avoid_: family alpha
 
+**Family group**:
+The shared clones linked through samples that carry more than one of them
+or through a clone family, together with their carriers. A family shares
+one population with its clones and carriers, so with clone families a
+family group, not a clone group, changes population as a whole.
+_Avoid_: component, cluster
+
 ### Populations
 
 **Population**:

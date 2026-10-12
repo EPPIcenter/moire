@@ -162,6 +162,11 @@ Rcpp::List run_mcmc(Rcpp::List args)
         {
             rates.add("founder_mismatch_accept", chain.founder_mismatch_accept);
         }
+        if (params.clone_sharing and params.num_populations > 1)
+        {
+            rates.add("clone_group_attempt", chain.clone_group_attempts);
+            rates.add("clone_group_capped", chain.clone_group_capped);
+        }
         if (params.clone_families)
         {
             rates.add("family_copying_accept", chain.family_copying_accept);
