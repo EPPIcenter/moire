@@ -61,10 +61,14 @@ design review on 2026-10-12:
   table with carriers anywhere (see "Considered options").
 - **At a locus**, each founder a sample carries is in its latent genotype
   with probability 1 - η and then takes one of its d lineages; the rest are
-  fresh draws, as now. η, the **founder mismatch rate** ~ Beta(1, 19), is
+  fresh draws, as now. η, the **founder mismatch rate** ~ Beta(1, 49), is
   one value per run and stands for a carrier whose strain differs at the
   locus (recombination); a missed call stays with the observation model. A
-  sample with no clones has exactly today's likelihood.
+  sample with no clones has exactly today's likelihood. The prior's mean,
+  0.02, makes a shared clone the same strain give or take rare
+  differences; recombinant relatives are left to clone families
+  (ADR-0015). The first default, Beta(1, 19), let a clone absorb relatives
+  that differ at one locus in twenty.
 - **The sampler.** The transmission process takes the sample's founders at
   the locus as input (`TransmissionProcess`, `src/transmission_process.h`),
   so the transmission term, the eff-COI factors and the label conditional

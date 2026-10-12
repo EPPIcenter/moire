@@ -157,6 +157,12 @@ test_that("a clone-sharing option set with clone sharing off warns", {
   expect_no_warning(resolve(data, clone_sharing = TRUE, clone_fill_alpha = 2))
 })
 
+test_that("the founder mismatch rate's default prior has mean 0.02", {
+  args <- resolve(options_data(), clone_sharing = TRUE)$args
+  expect_identical(args$founder_mismatch_alpha, 1)
+  expect_identical(args$founder_mismatch_beta, 49)
+})
+
 test_that("clone formation takes a fraction of burn-in, and only with clone sharing", {
   data <- options_data()
   expect_identical(resolve(data, clone_sharing = TRUE)$args$clone_formation_fraction, 0.25)

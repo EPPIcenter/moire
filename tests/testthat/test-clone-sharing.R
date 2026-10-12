@@ -333,7 +333,7 @@ test_that("shared clones are recovered, with COI and effective COI as without th
 
 test_that("the founder mismatch rate is recovered from recombinant carriers", {
   skip_unless_slow()
-  # Carriers lose their founder at 15% of loci, three times the prior
+  # Carriers lose their founder at 15% of loci, seven times the prior
   # mean, so the data have to move eta.
   sim <- recovery_sim(23, founder_tilt = 1, founder_mismatch_rate = 0.15)
   fit <- recovery_fit(sim, clone_sharing = TRUE)
