@@ -51,13 +51,14 @@ design review on 2026-10-12:
   and filled slots seat at shared clones by a Chinese restaurant process
   with **clone concentration** γ ~ Gamma(1, 0.01), so the number of shared
   clones is learned. Slots start empty.
-- **Founders.** A shared clone has one founder allele per locus, drawn from
-  the shared table: the ancestral frequencies when K > 1, the population's
-  own when K = 1. A clone's carriers may sit in any population, so the label
-  moves are unchanged, and population frequencies see only their samples'
-  fresh lineages: a clone gives no population a reason to form around it.
-  Founders are state, Gibbs-sampled given the clone's carriers, and count
-  once as draws from the shared table when it is updated.
+- **Founders.** A shared clone belongs to a population: its founders (one
+  allele per locus) are drawn from that population's table, and all its
+  carriers carry that population's label. Founders are state, Gibbs-sampled
+  given the clone's carriers, and count once as draws from the population's
+  table when it is updated, so population frequencies count the clone once
+  and a clone with many carriers weighs no more than one with few. Settled
+  in a second review on 2026-10-13, replacing founders from the ancestral
+  table with carriers anywhere (see "Considered options").
 - **At a locus**, each founder a sample carries is in its latent genotype
   with probability 1 - η and then takes one of its d lineages; the rest are
   fresh draws, as now. η, the **founder mismatch rate** ~ Beta(1, 19), is
@@ -67,11 +68,32 @@ design review on 2026-10-12:
 - **The sampler.** The transmission process takes the sample's founders at
   the locus as input (`TransmissionProcess`, `src/transmission_process.h`),
   so the transmission term, the eff-COI factors and the label conditional
-  are founder-aware. Slots move by a Gibbs step over existing clone, new
-  clone (its founders drawn from their conditional) or empty, every slot
-  every sweep; no clone split-merge. The latent-genotype proposal keeps a
-  sample's founder alleles, dropping each with probability η. The state
-  probe (ADR-0013) covers the clone state and terms.
+  are founder-aware. Slots move by a Gibbs step over existing clone of the
+  sample's population, new clone (in that population, its founders drawn
+  from their conditional) or empty, every slot every sweep; no clone
+  split-merge. The latent-genotype proposal keeps a sample's founder
+  alleles, dropping each with probability η. The state probe (ADR-0013)
+  covers the clone state and terms.
+- **Labels at K > 1.** A **clone group** is the clones linked through
+  samples carrying more than one, with their carriers; it is recomputed
+  each sweep. The single-sample label moves (Gibbs and Metropolized) skip
+  carriers. Each clone group moves by a Gibbs step over the K populations
+  that scores every carrier (its fresh lineages and its founders) with the
+  founders summed out under each population's table, then draws the
+  founders under the population chosen. The sum runs over each clone's
+  alleles in its carriers' latent genotypes plus one class for the rest,
+  which every carrier sees as absent; a group with more than 512 joint
+  classes at a locus stays put that sweep, which is still a valid step
+  because the classes do not depend on what the move changes. Split-merge
+  allocates units, a clone group or a sample carrying no clone, and its
+  ratio includes the founders as draws from the proposed tables. The
+  mixing weights still count samples. The label-kernel probe checks each
+  group's conditional against the joint with the founders enumerated.
+- **Clone formation in burn-in.** Slots start empty, so in the first sweeps
+  the populations would carve up clones before the slots fill. With clone
+  sharing on, the label, mixing-weight and split-merge moves are frozen for
+  the first `clone_formation_fraction` of burn-in (default 0.25), so clones
+  form first.
 - **Options.** `clone_sharing`, `max_shared_clones`, `clone_fill_alpha`/
   `_beta`, `clone_concentration_shape`/`_rate`, `founder_mismatch_alpha`/
   `_beta`, one `option_layers` entry. With `co_transmission = TRUE` or
@@ -114,6 +136,17 @@ reports clones as populations.
   add are ones Dcifer calls related (median r 0.80).
 - **Deduplicating before fitting.** Needs the clones known and discards the
   carriers' other strains.
+- **Founders from the ancestral table, carriers in any population**
+  (ticket 05's build, the first decision of the 2026-10-12 review). The
+  label moves stay per sample, and a clone gives no population a reason to
+  form around it. It fails on simulation: at K = 8 on one-population
+  clonal data, chains ended with 4 to 6 occupied populations (6 to 7
+  without clone sharing), because the populations take the clones in the
+  first sweeps, before the slots fill; with two real populations the
+  adjusted Rand index on carriers was 0.40 to 0.64, since a carrier whose
+  strains are all clones has nothing that places it, and a single-carrier
+  clone still leaks its carrier's population evidence into the ancestral
+  table.
 - **Parallel tempering** to move between partitions. Its cost grows with
   the data while these modes are in the partition; see the tempering
   checks.
@@ -127,6 +160,3 @@ reports clones as populations.
 - A clone split-merge move, if the checks show clones stuck on real data.
 - Seeding slots from near-identical observed allele sets, if burn-in finds
   clones slowly.
-- A clone's own population (founders from its carriers' table, carriers
-  sharing a label), if a population on real data turns out to be dominated
-  by one clone.

@@ -192,6 +192,13 @@ The probability that a carrier's strain does not have its clone's founder
 allele at a locus.
 _Avoid_: dropout (that is the observation model's), recombination rate
 
+**Clone group**:
+The shared clones linked through samples that carry more than one of them,
+together with their carriers. A clone and its carriers share one
+population, so with several populations a clone group changes population
+as a whole.
+_Avoid_: component, cluster
+
 ### Populations
 
 **Population**:

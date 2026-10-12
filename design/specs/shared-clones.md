@@ -150,10 +150,13 @@ Settled in the ADR-0014 review (2026-10-12):
   - Slots fill with the clone fill rate ρ ~ Beta(1, 1); filled slots seat
     at shared clones by a Chinese restaurant process with clone
     concentration γ ~ Gamma(shape 1, rate 0.01).
-  - Each shared clone has one founder allele per locus, drawn from the
-    shared table: the ancestral frequencies when K > 1, the single
-    population's frequencies when K = 1. A clone's carriers may be in any
-    population.
+  - Each shared clone belongs to a population and has one founder allele
+    per locus, drawn from that population's frequencies; all its carriers
+    are in that population (revised 2026-10-13, ticket 05b; see ADR-0014).
+    At K > 1 a clone group (clones linked through shared carriers, with
+    their carriers) changes population by a Gibbs step with the founders
+    summed out, the single-sample label moves skip carriers, and
+    split-merge allocates clone groups whole.
   - At a locus, each founder a sample carries is in its latent genotype with
     probability 1 - η (founder mismatch rate η ~ Beta(1, 19), one value per
     run) and then occupies one of the sample's d lineages; the other
@@ -182,8 +185,8 @@ Settled in the ADR-0014 review (2026-10-12):
     with probability η; the reverse density follows.
   - The eff-COI and COI moves respect m ≥ carried clones; their factors are
     founder-aware. The label conditional is founder-aware.
-  - The shared table's update (ancestral table at K > 1, population table at
-    K = 1) includes each founder once as a draw.
+  - Each population table's update includes its clones' founders once as
+    draws.
   - No split-merge for clones; slots start empty.
 - **State and the state probe.** The clone state (slots, founders, ρ, γ, η)
   and every term it touches have the same save/restore discipline as the
@@ -244,8 +247,6 @@ Settled in the ADR-0014 review (2026-10-12):
   error for now).
 - A split-merge move for clones, and seeding slots from observed allele
   sets.
-- A clone with its own population (founders from its carriers' table,
-  carriers sharing a label).
 - Learning η per clone or per locus.
 - Phased haplotypes or a strain dictionary across loci beyond founders.
 - Promoting the layer from exploratory: that follows the checks, separately.

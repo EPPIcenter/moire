@@ -19,15 +19,14 @@
   reports the posterior probability that two samples share a clone. On a
   simulation with 120 samples, 60% of them carrying one of ten shared
   clones, the clones came back with an adjusted Rand index of 0.999, and
-  a sweep took about three times as long. With `num_populations > 1` the
-  founders come from the ancestral table and a clone's carriers may be in
-  any population. Exploratory: it cannot be combined with `co_transmission`
-  or `spatial`. The founder mismatch rate, the chance a carrier's strain
-  lacks its clone's founder allele at a locus, is learned and recorded as
-  `founder_mismatch_rate`. At K > 1 the spare populations still take
-  clones, and carriers whose strains are all clones are not placed in their
-  population. With `clone_sharing = FALSE`, the default, fits are
-  unchanged.
+  a sweep took about three times as long. With `num_populations > 1` each
+  shared clone belongs to a population: its founders are drawn from that
+  population's frequencies, its carriers are all in it, and the clones
+  linked through shared carriers change population together. Exploratory:
+  it cannot be combined with `co_transmission` or `spatial`. The founder
+  mismatch rate, the chance a carrier's strain lacks its clone's founder
+  allele at a locus, is learned and recorded as `founder_mismatch_rate`.
+  With `clone_sharing = FALSE`, the default, fits are unchanged.
 
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a

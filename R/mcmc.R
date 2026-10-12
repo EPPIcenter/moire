@@ -231,9 +231,11 @@
 #'  that other samples also carry, spread by recent transmission. Each
 #'  sample has `min(coi, max_shared_clones)` clone slots, each empty or
 #'  holding a shared clone, and each shared clone has a founder allele at
-#'  every locus, drawn once from the allele frequencies (the ancestral ones
-#'  with `num_populations > 1`). Allele frequencies then count each shared
-#'  clone once, however many samples carry it. Exploratory. Cannot be
+#'  every locus, drawn once from the allele frequencies. With
+#'  `num_populations > 1` each shared clone belongs to a population: its
+#'  founders are drawn from that population's frequencies and all its
+#'  carriers are in it. Allele frequencies then count each shared clone
+#'  once, however many samples carry it. Exploratory. Cannot be
 #'  combined with `co_transmission` or `spatial` yet. Adds `carried_clones`,
 #'  `clone_founders`, `clone_fill_rate`, `clone_concentration` and
 #'  `founder_mismatch_rate` to each chain; [summarize_shared_clones()]

@@ -46,12 +46,13 @@ feature changes state.
 - Shared clones, `clone_sharing = TRUE` (ADR-0014), with the founder
   mismatch rate learned. Not yet with co-transmission or the spatial
   surface. Leaves "exploratory" when ADR-0014's five checks pass.
-  Check 4 fails: on one-population clonal data at K = 8, chains end with
-  4 to 6 occupied populations (6 to 7 without clone sharing), because the
-  populations take the clones in the first sweeps, before the clone slots
-  fill (`data-raw/shared_clone_checks/one_population_k8.R`). With two real
-  populations, a carrier whose strains are all clones is not placed in its
-  population (`data-raw/shared_clone_checks/two_populations.R`).
+  At K > 1 clones belong to populations (ticket 05b). On one-population
+  clonal data at K = 8, 3 of 4 chains end with one occupied population and
+  one with 3; with labels frozen for the first quarter of burn-in (05c),
+  all 4 end with one (`data-raw/shared_clone_checks/one_population_k8.R`).
+  With two real populations, both chains find them with adjusted Rand
+  index 1.0, on carriers too
+  (`data-raw/shared_clone_checks/two_populations.R`).
 
 ## Proposed
 
