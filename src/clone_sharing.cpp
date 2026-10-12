@@ -35,6 +35,20 @@ namespace
 {
 constexpr double neg_inf = -std::numeric_limits<double>::infinity();
 
+// Burn-in adaptation of the founder mismatch rate's random-walk step
+// (Robbins-Monro), with the values the sampler's other random walks use.
+// Iterations before adapting starts, so that the acceptance rate is not read
+// from a handful of proposals.
+constexpr int adaptation_start = 15;
+// The acceptance rate the step size is steered towards (Roberts, Gelman and
+// Gilks 1997).
+constexpr float target_acceptance = .23f;
+// Exponent of the step's decay, (iteration + 1)^-0.5: the steps shrink
+// slowly enough to reach the target and fast enough to settle.
+constexpr float adaptation_decay = .5f;
+// Smallest step, so that a run of rejections cannot freeze the walk.
+constexpr float min_founder_mismatch_var = .01f;
+
 // log sum_a exp(x[a]) of a row of log weights.
 double log_sum_exp(std::vector<double> const &x)
 {
@@ -670,13 +684,13 @@ void Chain::update_founder_mismatch(int iteration)
         }
     }
 
-    // Robbins-Monro towards the usual 0.23, as for the other random walks.
-    if (iteration < params.burnin and iteration > 15)
+    if (iteration < params.burnin and iteration > adaptation_start)
     {
         founder_mismatch_var +=
-            (founder_mismatch_accept / float(iteration) - .23f) /
-            std::pow(iteration + 1, .5f);
-        founder_mismatch_var = std::max(founder_mismatch_var, .01f);
+            (founder_mismatch_accept / float(iteration) - target_acceptance) /
+            std::pow(iteration + 1, adaptation_decay);
+        founder_mismatch_var =
+            std::max(founder_mismatch_var, min_founder_mismatch_var);
     }
 }
 
