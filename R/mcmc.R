@@ -351,6 +351,38 @@
 #' without co-transmission, `lam_coi` is the shared COI rate; otherwise it is
 #' the average of the per-sample surface values.
 #'
+#' @section Clone sharing:
+#' In a low-transmission setting one parasite clone reaches many hosts, and
+#' several of them end up in the data. Without `clone_sharing`, each sample
+#' is an independent draw from its population, so a clone counts once per
+#' sample that carries it: its alleles' frequencies are overstated, and with
+#' `num_populations > 1` the spare populations fill with groups of samples
+#' that share a clone. Such a fit reports clones as populations, and no
+#' amount of sampling fixes it, because the model prefers that state. Turn
+#' clone sharing on when the data may contain samples that share a clone.
+#'
+#' With `clone_sharing = TRUE`, each sample has `min(coi, max_shared_clones)`
+#' clone slots. A slot holds a shared clone with the clone fill rate
+#' \eqn{\rho}; a filled slot joins an existing shared clone or starts a new
+#' one, more readily the larger the clone concentration \eqn{\gamma}, so the
+#' number of shared clones is learned. Each shared clone has a founder
+#' allele at every locus, drawn once from the allele frequencies, and a
+#' carrier's strain lacks the founder at a locus with the founder mismatch
+#' rate \eqn{\eta}. COI, relatedness and effective COI keep their meaning.
+#'
+#' Clone ids are arbitrary and switch between steps, like population labels.
+#' [summarize_shared_clones()] reports what does not depend on them: the
+#' posterior probability that two samples share a clone, the number of
+#' shared clones and of carriers at each step, and consensus clones with
+#' their carriers and founders. [summarize_fit()] adds \eqn{\rho},
+#' \eqn{\gamma} and \eqn{\eta} to its parameter table, and [check_fit()]
+#' checks them.
+#'
+#' Clone sharing is exploratory. With `num_populations > 1` the spare
+#' populations can still take clones in the first sweeps, before the clone
+#' slots fill, and a carrier whose strains are all shared clones is not
+#' placed in its population.
+#'
 #' @section Initialization failure:
 #' If every initialization retry yields a non-finite genotyping log-likelihood,
 #' `run_mcmc` stops with a classed error

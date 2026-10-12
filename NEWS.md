@@ -16,7 +16,12 @@
   restaurant process, so the number of shared clones is learned. Each
   shared clone has a founder allele per locus, and allele frequencies count
   it once however many samples carry it. `summarize_shared_clones()`
-  reports the posterior probability that two samples share a clone. On a
+  reports the posterior probability that two samples share a clone, the
+  number of shared clones and of carriers at each step, and consensus
+  clones with their carriers and founders; clone ids, which switch between
+  steps, are never reported. `summarize_fit()` reports the clone fill rate,
+  clone concentration and founder mismatch rate, and `check_fit()` checks
+  them. On a
   simulation with 120 samples, 60% of them carrying one of ten shared
   clones, the clones came back with an adjusted Rand index of 0.999, and
   a sweep took about three times as long. With `num_populations > 1` the

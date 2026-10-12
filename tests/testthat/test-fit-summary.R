@@ -94,6 +94,57 @@ test_that("a wide co-transmission fraction is flagged and a shifted duplication 
   expect_false(any(psi & grepl("covers the central", flags$reason)))
 })
 
+test_that("the parameter table and the check cover the clone-sharing parameters", {
+  n <- 200
+  one <- function(gamma) {
+    chain_of(
+      n,
+      coi = list(steps(n, 2)),
+      carried_clones = list(rep(list(integer(0)), n)),
+      clone_founders = rep(list(matrix(0L, 2, 0)), n),
+      clone_fill_rate = rep(c(0.29, 0.31), n / 2),
+      clone_concentration = rep(c(gamma - 0.1, gamma + 0.1), n / 2),
+      # Spread well past the Beta(1, 19) prior's central half, [0.015, 0.070].
+      founder_mismatch_rate = rep(seq(0.0001, 0.3, length.out = n / 2), 2)
+    )
+  }
+  # The chains disagree on the clone concentration.
+  fit <- fake_fit(list(one(2), one(9)), clone_sharing = TRUE)
+  params <- summarize_fit(fit)$parameters
+  expect_identical(
+    params$parameter,
+    c("mean_coi", "clone_fill_rate", "clone_concentration", "founder_mismatch_rate")
+  )
+  expect_equal(params$post_mean[params$parameter == "clone_concentration"], 5.5)
+  expect_true(all(is.na(params$population[-1])))
+
+  flags <- quiet_check(fit)
+  gamma <- flags$parameter == "clone_concentration"
+  expect_true(any(gamma & grepl("split-R-hat", flags$reason)))
+  rho <- flags$parameter == "clone_fill_rate"
+  expect_false(any(rho & grepl("split-R-hat", flags$reason)))
+  eta <- flags$parameter == "founder_mismatch_rate"
+  expect_true(any(eta & grepl("covers the central", flags$reason)))
+  expect_false(any(gamma & grepl("covers the central", flags$reason)))
+})
+
+test_that("a clone concentration that stays on its Gamma prior is flagged", {
+  n <- 400
+  # Spread over the Gamma(1, rate 0.01) prior's central half, [28.8, 139].
+  fit <- fake_fit(list(chain_of(
+    n,
+    coi = list(steps(n, 2)),
+    carried_clones = list(rep(list(integer(0)), n)),
+    clone_founders = rep(list(matrix(0L, 2, 0)), n),
+    clone_fill_rate = steps(n, 0.3),
+    clone_concentration = seq(1, 400, length.out = n),
+    founder_mismatch_rate = steps(n, 0.05)
+  )), clone_sharing = TRUE)
+  flags <- quiet_check(fit, ess_min = 1)
+  gamma <- flags$parameter == "clone_concentration"
+  expect_true(any(gamma & grepl("covers the central", flags$reason)))
+})
+
 test_that("a spare population's drift is not flagged and its weight still is", {
   n <- 80
   labels <- list(steps(n, 1L), steps(n, 1L))

@@ -48,7 +48,9 @@ a shared parameter. Mean COI is the mean of the zero-truncated Poisson prior
 on COI, \eqn{\lambda/(1-e^{-\lambda})}, where \eqn{\lambda} is the
 COI rate (\code{coi_rate} in \code{\link[=simulate_data]{simulate_data()}}). With one
 population the table is that mean, plus the co-transmission rows when
-that model was fit.
+that model was fit. A clone-sharing fit adds the clone fill rate,
+clone concentration and founder mismatch rate, each shared; the shared
+clones themselves are in \code{\link[=summarize_shared_clones]{summarize_shared_clones()}}.
 }
 \examples{
 \dontrun{

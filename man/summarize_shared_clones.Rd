@@ -4,19 +4,41 @@
 \alias{summarize_shared_clones}
 \title{Summarize shared clones}
 \usage{
-summarize_shared_clones(mcmc_results, merge_chains = TRUE)
+summarize_shared_clones(mcmc_results, merge_chains = TRUE, threshold = 0.5)
 }
 \arguments{
 \item{mcmc_results}{Result of calling \code{\link[=run_mcmc]{run_mcmc()}} with
 \code{clone_sharing = TRUE}.}
 
 \item{merge_chains}{Logical. Pool the chains (default) or summarise each
-one, with a \code{chain} column.}
+one, with a \code{chain} column. Unpooled, each chain has its own consensus
+clones, numbered within it.}
+
+\item{threshold}{Posterior probability above which two samples are
+linked, and above which a sample carries a consensus clone.}
 }
 \value{
-List with \code{pairs}, a data frame with one row per pair of samples
-(per chain if \code{merge_chains} is \code{FALSE}): \code{sample_1}, \code{sample_2}, and
-\code{post_co_carriage}, the posterior probability that they share a clone.
+A list of data frames:
+\describe{
+\item{\code{pairs}}{One row per pair of samples: \code{sample_1}, \code{sample_2},
+and \code{post_co_carriage}, the posterior probability that they share
+a clone.}
+\item{\code{steps}}{One row per recorded step of each chain: \code{chain},
+\code{step}, \code{shared_clones} (the number of shared clones) and
+\code{carriers} (the number of samples carrying one). Always per chain.}
+\item{\code{clones}}{One row per consensus clone: \code{clone}, \code{carriers} (the
+number of carriers) and \code{post_present}, the share of steps at which
+the clone is present.}
+\item{\code{carriers}}{One row per consensus clone and carrier: \code{clone},
+\code{sample_id} and \code{post_carriage}, the posterior probability that the
+sample carries the clone.}
+\item{\code{founders}}{One row per consensus clone and locus: \code{clone},
+\code{locus}, \code{founder} (the allele index) and \code{post_founder}, the share
+of the steps at which the clone is present that give it this
+founder.}
+}
+With \code{merge_chains = FALSE}, every table but \code{steps} gains a \code{chain}
+column.
 }
 \description{
 Summarize shared clones
@@ -27,12 +49,30 @@ steps, like population labels, so the summaries here never report
 them. Two samples share a clone at a step when they carry the same
 shared clone there; their co-carriage probability is the share of
 recorded steps at which they do.
+
+A shared clone has two or more carriers. The sampler can seat a clone in
+one sample only; such a clone is not counted here.
+
+Consensus clones come from the co-carriage matrix. Two samples are
+linked when their co-carriage exceeds \code{threshold}, and each largest set
+of samples all linked to one another is the core of a consensus clone.
+A sample that carries two shared clones is linked to both sets and is in
+both cores. At each step, a consensus clone is the shared clone that
+more than half of its core carry, or is absent. Two cores that are the
+same shared clone in more than \code{threshold} of the steps are one
+consensus clone. A sample carries a consensus clone when it carries
+that shared clone in more than \code{threshold} of the steps. The clone's
+founder at a locus is the most frequent founder over the steps at which
+the clone is present. Consensus clones are numbered by their number of
+carriers, largest first.
 }
 \examples{
 \dontrun{
 res <- run_mcmc(sim, clone_sharing = TRUE,
                 burnin = 500, samples_per_chain = 500)
-pairs <- summarize_shared_clones(res)$pairs
-pairs[pairs$post_co_carriage > 0.5, ]
+clones <- summarize_shared_clones(res)
+clones$pairs[clones$pairs$post_co_carriage > 0.5, ]
+clones$carriers
+quantile(clones$steps$shared_clones, c(0.025, 0.5, 0.975))
 }
 }

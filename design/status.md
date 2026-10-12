@@ -53,8 +53,6 @@ feature changes state.
   populations, a carrier whose strains are all clones is not placed in its
   population (`data-raw/shared_clone_checks/two_populations.R`).
 
-## Proposed
-
 ## Parked
 
 - COI-law sensitivity sweep on stored e draws (ADR-0002, ADR-0007).
