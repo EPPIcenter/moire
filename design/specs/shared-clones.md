@@ -223,10 +223,15 @@ Settled in the ADR-0014 review (2026-10-12):
 - **`run_mcmc()` with clone sharing and its summaries** (highest seam;
   recovery tests in the slow tier): on a Zambezi-like simulation, clones
   recovered with adjusted Rand index ≥ 0.95; allele-frequency error with
-  rare-allele founders no worse than deduplicating by the true clones; on
-  one-population clonal data at K = 8, in every chain at least 95% of recorded steps have one occupied population; with real structure plus clones, the populations still found.
+  rare-allele founders no worse than deduplicating by the true clones.
   Prior art: the slow recovery tests in the count-observation and
   co-transmission test files.
+- **Population checks, as scripts** (`data-raw/shared_clone_checks/`, run
+  and recorded by the readiness checks, not slow tests, since each needs
+  several long multi-chain fits): on one-population clonal data at K = 8,
+  in every chain at least 95% of recorded steps have one occupied
+  population (`one_population_k8.R`); with real structure plus clones, the
+  populations still found (`two_populations.R`).
 - **`transmission_probe()`** extended with founders and η, against
   enumerated draws for each within-host law, against the founder-free
   results when there are no founders, and with the factors summed under a
