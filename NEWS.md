@@ -26,7 +26,10 @@
   it cannot be combined with `co_transmission` or `spatial`. The founder
   mismatch rate, the chance a carrier's strain lacks its clone's founder
   allele at a locus, is learned and recorded as `founder_mismatch_rate`.
-  With `clone_sharing = FALSE`, the default, fits are unchanged.
+  The first quarter of burn-in (`clone_formation_fraction`) holds the
+  population labels, mixing weights and split-merge still, so shared
+  clones form before populations can divide their carriers. With
+  `clone_sharing = FALSE`, the default, fits are unchanged.
 
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a
@@ -283,6 +286,15 @@
   allele-frequency summaries relabel first.
 
 ## Bug Fixes
+
+* With spare populations, an empty population whose drift was drawn near
+  its bound of 0.99 could record NaN allele frequencies and a non-finite log
+  prior. Its tables are drawn from Dirichlet concentrations near 0.003,
+  where the Gamma draws at a locus can sum to a subnormal float whose
+  reciprocal overflows, and normalising multiplied zeros by infinity. Such
+  draws are now normalised by division in double precision. Draws whose sum
+  is a normal float are unchanged, so chains that never hit the case are
+  identical.
 
 * `calculate_med_allele_freqs()` did not return the medoid of the draws. It
   reshaped the draws so that each row mixed several of them and measured

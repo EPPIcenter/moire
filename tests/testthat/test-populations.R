@@ -161,6 +161,19 @@ test_that("an empty population is redrawn from the drift prior", {
   expect_gt(mean(tables > 1e-3), 0.5)
 })
 
+test_that("an empty population's tables stay finite at drift near its bound", {
+  sim <- two_population_data(n_loci = 6, n_per_pop = 10)
+  # A drift prior piled against max_drift (0.99) puts theta near 0.01, so
+  # the spare population's tables are drawn from Dirichlet concentrations
+  # near 0.003, where all the Gamma draws at a locus can sum to a subnormal.
+  res <- run_pops(sim$data, num_populations = 3, burnin = 30, samples_per_chain = 30,
+                  drift_alpha = 20, drift_beta = 1, hierarchical_drift = FALSE)
+  chain <- res$chains[[1]]
+  expect_gt(max(unlist(chain$population_drift)), 0.98)
+  expect_true(all(is.finite(unlist(chain$allele_freqs))))
+  expect_true(all(is.finite(c(chain$prior_burnin, chain$prior_sample))))
+})
+
 test_that("the ancestral table is sampled and returned", {
   sim <- two_population_data(n_loci = 4, n_per_pop = 5)
   res <- run_pops(sim$data, num_populations = 2, burnin = 10, samples_per_chain = 7)

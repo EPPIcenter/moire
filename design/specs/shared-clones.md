@@ -195,7 +195,10 @@ Settled in the ADR-0014 review (2026-10-12):
 - **Options** (one option-layer entry, "clone sharing"): `clone_sharing`
   (default FALSE), `max_shared_clones` (3), `clone_fill_alpha`/`_beta`
   (1, 1), `clone_concentration_shape`/`_rate` (1, 0.01),
-  `founder_mismatch_alpha`/`_beta` (1, 19). Rules: an error with
+  `founder_mismatch_alpha`/`_beta` (1, 19), `clone_formation_fraction`
+  (0.25: the share of burn-in, from its start, that holds the label,
+  mixing-weight and split-merge moves still so clones form first; in
+  [0, 1)). Rules: an error with
   `co_transmission = TRUE` or `spatial = TRUE`; a warning when any other
   clone option is changed with clone sharing off.
 - **Fit model and sampler arguments.** `fit$model` gains whether clone

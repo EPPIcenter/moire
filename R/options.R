@@ -299,7 +299,8 @@ option_layers <- list(
     options = c(
       "max_shared_clones", "clone_fill_alpha", "clone_fill_beta",
       "clone_concentration_shape", "clone_concentration_rate",
-      "founder_mismatch_alpha", "founder_mismatch_beta"
+      "founder_mismatch_alpha", "founder_mismatch_beta",
+      "clone_formation_fraction"
     ),
     conflicts = function(args) {
       for (part in c("co_transmission", "spatial")) {
@@ -326,6 +327,12 @@ option_layers <- list(
         require_positive(args[[nm]], nm)
         args[[nm]] <- as.numeric(args[[nm]])
       }
+      fraction <- args$clone_formation_fraction
+      if (!is.numeric(fraction) || length(fraction) != 1L || is.na(fraction) ||
+        fraction < 0 || fraction >= 1) {
+        stop("`clone_formation_fraction` must be a single number in [0, 1)")
+      }
+      args$clone_formation_fraction <- as.numeric(fraction)
       args
     }
   )

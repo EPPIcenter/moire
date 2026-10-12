@@ -156,3 +156,22 @@ test_that("a clone-sharing option set with clone sharing off warns", {
   )
   expect_no_warning(resolve(data, clone_sharing = TRUE, clone_fill_alpha = 2))
 })
+
+test_that("clone formation takes a fraction of burn-in, and only with clone sharing", {
+  data <- options_data()
+  expect_identical(resolve(data, clone_sharing = TRUE)$args$clone_formation_fraction, 0.25)
+  expect_identical(
+    resolve(data, clone_sharing = TRUE, clone_formation_fraction = 0)$args$clone_formation_fraction,
+    0
+  )
+  for (bad in list(1, -0.1, 1.5, NA, c(0.1, 0.2), "a")) {
+    expect_error(
+      resolve(data, clone_sharing = TRUE, clone_formation_fraction = bad),
+      "`clone_formation_fraction` must be a single number in \\[0, 1\\)"
+    )
+  }
+  expect_warning(
+    resolve(data, clone_formation_fraction = 0.5),
+    "`clone_formation_fraction` has no effect without `clone_sharing = TRUE`"
+  )
+})

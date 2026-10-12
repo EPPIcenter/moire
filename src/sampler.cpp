@@ -113,6 +113,19 @@ std::vector<float> Sampler::rdirichlet(std::vector<float> const &shape_vec)
     }
 
     float res_sum_inv = 1.0 / res_sum;
+    if (std::isinf(res_sum_inv))
+    {
+        // With every shape near zero (an empty population's table at drift
+        // near max_drift has concentrations near 0.003) the draws can sum to
+        // a subnormal whose reciprocal overflows float, and 0 * inf is NaN.
+        // Divide in double instead. Only this branch divides, so draws whose
+        // sum is a normal float are unchanged.
+        for (size_t i = 0; i < res.size(); i++)
+        {
+            res[i] = static_cast<double>(res[i]) / res_sum;
+        }
+        return res;
+    }
     for (size_t i = 0; i < res.size(); i++)
     {
         res[i] *= res_sum_inv;
