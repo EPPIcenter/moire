@@ -11,11 +11,11 @@ summarize_shared_clones(mcmc_results, merge_chains = TRUE, threshold = 0.5)
 \code{clone_sharing = TRUE}.}
 
 \item{merge_chains}{Logical. Pool the chains (default) or summarise each
-one, with a \code{chain} column. Unpooled, each chain has its own consensus
+one, with a \code{chain} column. Unpooled, each chain has its own posterior
 clones, numbered within it.}
 
 \item{threshold}{Posterior probability above which two samples are
-linked, and above which a sample carries a consensus clone.}
+linked, and above which a sample carries a posterior clone.}
 }
 \value{
 A list of data frames:
@@ -26,13 +26,13 @@ a clone.}
 \item{\code{steps}}{One row per recorded step of each chain: \code{chain},
 \code{step}, \code{shared_clones} (the number of shared clones) and
 \code{carriers} (the number of samples carrying one). Always per chain.}
-\item{\code{clones}}{One row per consensus clone: \code{clone}, \code{carriers} (the
+\item{\code{clones}}{One row per posterior clone: \code{clone}, \code{carriers} (the
 number of carriers) and \code{post_present}, the share of steps at which
 the clone is present.}
-\item{\code{carriers}}{One row per consensus clone and carrier: \code{clone},
+\item{\code{carriers}}{One row per posterior clone and carrier: \code{clone},
 \code{sample_id} and \code{post_carriage}, the posterior probability that the
 sample carries the clone.}
-\item{\code{founders}}{One row per consensus clone and locus: \code{clone},
+\item{\code{founders}}{One row per posterior clone and locus: \code{clone},
 \code{locus}, \code{founder} (the allele index) and \code{post_founder}, the share
 of the steps at which the clone is present that give it this
 founder.}
@@ -53,17 +53,17 @@ recorded steps at which they do.
 A shared clone has two or more carriers. The sampler can seat a clone in
 one sample only; such a clone is not counted here.
 
-Consensus clones come from the co-carriage matrix. Two samples are
+Posterior clones come from the co-carriage matrix. Two samples are
 linked when their co-carriage exceeds \code{threshold}, and each largest set
-of samples all linked to one another is the core of a consensus clone.
+of samples all linked to one another is the core of a posterior clone.
 A sample that carries two shared clones is linked to both sets and is in
-both cores. At each step, a consensus clone is the shared clone that
+both cores. At each step, a posterior clone is the shared clone that
 more than half of its core carry, or is absent. Two cores that are the
 same shared clone in more than \code{threshold} of the steps are one
-consensus clone. A sample carries a consensus clone when it carries
+posterior clone. A sample carries a posterior clone when it carries
 that shared clone in more than \code{threshold} of the steps. The clone's
 founder at a locus is the most frequent founder over the steps at which
-the clone is present. Consensus clones are numbered by their number of
+the clone is present. Posterior clones are numbered by their number of
 carriers, largest first.
 }
 \examples{

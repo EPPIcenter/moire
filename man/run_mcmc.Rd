@@ -558,7 +558,7 @@ COI, relatedness and effective COI keep their meaning.
 Clone ids are arbitrary and switch between steps, like population labels.
 \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} reports what does not depend on them: the
 posterior probability that two samples share a clone, the number of
-shared clones and of carriers at each step, and consensus clones with
+shared clones and of carriers at each step, and posterior clones with
 their carriers and founders. \code{\link[=summarize_fit]{summarize_fit()}} adds \eqn{\rho},
 \eqn{\gamma} and \eqn{\eta} to its parameter table, and \code{\link[=check_fit]{check_fit()}}
 checks them.

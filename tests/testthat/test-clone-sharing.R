@@ -75,7 +75,7 @@ test_that("shared clones and their carriers are counted per step", {
   expect_identical(steps$carriers, c(4L, 4L, 4L, 3L, 3L))
 })
 
-test_that("consensus clones keep a sample that carries two clones in both", {
+test_that("posterior clones keep a sample that carries two clones in both", {
   fit <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
   out <- moire::summarize_shared_clones(fit)
   expect_identical(out$clones$clone, 1:2)
@@ -86,7 +86,7 @@ test_that("consensus clones keep a sample that carries two clones in both", {
   expect_equal(out$carriers$post_carriage, c(1, 1, 1, 0.6, 0.6))
 })
 
-test_that("a consensus clone's founders are the modal founders of the clones matched to it", {
+test_that("a posterior clone's founders are the modal founders of the clones matched to it", {
   steps <- clone_steps
   steps[[5]][[1]]$founders <- c(1, 3)
   fit <- fake_fit(list(chain_of_clones(steps, 5)), clone_sharing = TRUE)
@@ -110,7 +110,7 @@ test_that("an uncertain carrier does not split one clone into two", {
   expect_equal(out$carriers$post_carriage, c(0.8, 1, 1, 0.6))
 })
 
-test_that("each chain gets its own consensus clones when chains are not merged", {
+test_that("each chain gets its own posterior clones when chains are not merged", {
   first <- chain_of_clones(clone_steps, 5)
   second <- chain_of_clones(rep(list(list(clone(c(2, 5), c(2, 2)))), 5), 5)
   fit <- fake_fit(list(first, second), clone_sharing = TRUE)
@@ -124,7 +124,7 @@ test_that("each chain gets its own consensus clones when chains are not merged",
   expect_identical(out$steps$shared_clones, c(2L, 2L, 2L, 1L, 1L, rep(1L, 5)))
 })
 
-test_that("a fit in which no clone is shared has no consensus clones", {
+test_that("a fit in which no clone is shared has no posterior clones", {
   steps <- rep(list(list(clone(1, c(1, 1)), clone(2, c(2, 2)))), 3)
   fit <- fake_fit(list(chain_of_clones(steps, 3)), clone_sharing = TRUE)
   out <- moire::summarize_shared_clones(fit)
@@ -282,7 +282,7 @@ test_that("shared clones are recovered, with COI and effective COI as without th
     truth[match(pairs$sample_2, sim$sample_ids)]
   expect_gt(stats::quantile(pairs$post_co_carriage[same], 0.05), 0.9)
 
-  # Consensus clones: the true clones, carriers and founders. One clone of
+  # Posterior clones: the true clones, carriers and founders. One clone of
   # two carriers is never found by the fit (co-carriage 0), so 9 of 10.
   clones <- moire::summarize_shared_clones(on)
   carriers <- split(clones$carriers$sample_id, clones$carriers$clone)

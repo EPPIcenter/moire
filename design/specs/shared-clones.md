@@ -45,8 +45,8 @@ gives a population a reason to form around it, and allele frequencies
 count each clone once.
 
 The researcher gets, from the same fit: the posterior probability that any
-two samples share a clone, a consensus set of shared clones with their
-carriers and founders, the clone fill rate, clone concentration and founder
+two samples share a clone, the posterior clones with their carriers and
+founders, the clone fill rate, clone concentration and founder
 mismatch rate, and population structure and frequencies that are no longer
 distorted by clone sharing. Without `clone_sharing`, nothing changes.
 
@@ -70,7 +70,7 @@ distorted by clone sharing. Without `clone_sharing`, nothing changes.
 6. As a researcher, I want the posterior probability that each pair of
    samples shares a clone, so that I can describe transmission networks
    with uncertainty.
-7. As a researcher, I want a consensus set of shared clones, each with its
+7. As a researcher, I want a set of posterior clones (shared clones as the fit settles on them), each with its
    carriers and founder alleles, so that I can name and follow particular
    clones.
 8. As a researcher, I want a sample that carries two different shared
@@ -208,7 +208,7 @@ Settled in the ADR-0014 review (2026-10-12):
   arbitrary and switch between steps.
 - **Summaries.** `summarize_shared_clones()` returns label-free summaries:
   the posterior co-carriage probability for every pair of samples, the
-  number of shared clones and of carriers per step, and consensus clones
+  number of shared clones and of carriers per step, and posterior clones
   (from the co-carriage matrix) with their carriers and modal founders.
   The parameter table gains ρ, γ, η; `check_fit()` covers them and the
   co-carriage of the most uncertain pairs.

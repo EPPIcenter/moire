@@ -179,6 +179,13 @@ Two samples carrying the same shared clone; the between-sample counterpart
 of relatedness.
 _Avoid_: between-host relatedness, IBD (that is Dcifer's pairwise quantity)
 
+**Clone slot**:
+One of the \(\min(m, \text{max\_shared\_clones})\) places a sample has for
+a shared clone. Each holds one with the clone fill rate; a filled slot is
+one of the sample's \(m\) strains, and no sample holds one clone in two
+slots.
+_Avoid_: seat, table (those are the Chinese restaurant process's)
+
 **Clone fill rate** (\(\rho\)):
 The probability that one of a sample's clone slots holds a shared clone.
 _Avoid_: sharing rate, clonality
@@ -198,6 +205,19 @@ together with their carriers. A clone and its carriers share one
 population, so with several populations a clone group changes population
 as a whole.
 _Avoid_: component, cluster
+
+**Clone formation**:
+The first `clone_formation_fraction` of burn-in, during which the population
+labels, mixing weights and split-merge are held still, so that shared
+clones form before populations can divide their carriers.
+_Avoid_: warm-up, clone burn-in
+
+**Posterior clone**:
+A shared clone as `summarize_shared_clones()` reports it: a set of samples
+that carry one shared clone together at most recorded steps, with the
+clone's most frequent founders. Shared-clone ids switch between steps;
+posterior clones do not depend on them.
+_Avoid_: consensus clone (too near **Founder**'s _consensus allele_), cluster
 
 ### Populations
 

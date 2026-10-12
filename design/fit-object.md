@@ -186,7 +186,7 @@ population labels, and get no relabelling: summaries must not depend on
 them. `summarize_shared_clones()` reads `carried_clones` and
 `clone_founders` into label-free tables: co-carriage per pair, the number
 of shared clones (clones with two or more carriers) and of carriers per
-step, and consensus clones with their carriers and modal founders.
+step, and posterior clones with their carriers and modal founders.
 `fit_series()` reads the three traces into the parameter table as
 `clone_fill_rate`, `clone_concentration` and `founder_mismatch_rate`,
 shared rows that `check_fit()` checks for mixing and against their
