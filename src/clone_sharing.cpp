@@ -105,11 +105,6 @@ void Chain::initialize_clones()
     founder_mismatch_accept = 0;
 }
 
-std::vector<float> const &Chain::founder_table(int population, int locus) const
-{
-    return p[population][locus];
-}
-
 double Chain::clone_slot_log_prior(int coi, int carried) const
 {
     const int n = std::min(coi, params.max_shared_clones);
@@ -207,7 +202,7 @@ int Chain::new_clone_from_tables(int population)
     clone_population[id] = population;
     for (std::size_t l = 0; l < num_loci; ++l)
     {
-        const auto &table = founder_table(population, static_cast<int>(l));
+        const auto &table = p[population][l];
         clone_log_weights_.resize(table.size());
         for (std::size_t a = 0; a < table.size(); ++a)
         {
@@ -272,7 +267,7 @@ void Chain::calculate_founder_prior(int locus)
     {
         if (clone_carriers[c] > 0)
         {
-            const auto &table = founder_table(clone_population[c], locus);
+            const auto &table = p[clone_population[c]][locus];
             res += std::log(static_cast<double>(table[clone_founders[c][locus]]));
         }
     }
@@ -439,7 +434,7 @@ void Chain::update_clone_slots(int iteration)
             double new_lik = 0.0;
             for (std::size_t l = 0; l < num_loci; ++l)
             {
-                const auto &table = founder_table(pop, static_cast<int>(l));
+                const auto &table = p[pop][l];
                 row.resize(table.size());
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
@@ -521,7 +516,7 @@ void Chain::update_founders(int iteration)
         }
         for (int l = 0; l < num_loci; ++l)
         {
-            const auto &table = founder_table(clone_population[c], l);
+            const auto &table = p[clone_population[c]][l];
             weights.resize(table.size());
             for (std::size_t a = 0; a < table.size(); ++a)
             {

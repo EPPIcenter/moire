@@ -401,9 +401,6 @@ class Chain
     /// founder-free term).
     float founder_transmission(int sample, int locus,
                                std::vector<int> const &founders);
-    /// The table a clone of `population` draws its founders from: that
-    /// population's.
-    std::vector<float> const &founder_table(int population, int locus) const;
     /// Sample i's transmission term at a locus with each allele added to
     /// the founders it carries apart from clone `except` (or -1), into
     /// `row` [allele], and without an added one into `base`. Zeros at a
