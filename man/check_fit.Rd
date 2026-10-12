@@ -12,7 +12,8 @@ check_fit(
   prior_mass = 0.5,
   min_occupancy = 0.5,
   lower_quantile = 0.025,
-  upper_quantile = 0.975
+  upper_quantile = 0.975,
+  uncertain_pairs = 10
 )
 
 \method{print}{moire_fit}(x, ...)
@@ -35,6 +36,11 @@ this.}
 
 \item{lower_quantile, upper_quantile}{Quantiles that define the posterior
 interval in the prior check. Match \code{\link[=summarize_fit]{summarize_fit()}}.}
+
+\item{uncertain_pairs}{With clone sharing, how many pairs of samples,
+those with co-carriage nearest one half, to check for mixing. Pairs the
+chains place firmly together or apart carry little information on
+mixing, and checking every pair would flag some by chance alone.}
 
 \item{x}{A \code{moire_fit}, as returned by \code{\link[=run_mcmc]{run_mcmc()}}.}
 
@@ -73,6 +79,13 @@ always checked. The shared mean COI and the clone-sharing parameters
 are always checked. Split-R-hat is
 computed across \code{num_chains} and never across parallel-tempering
 temperatures. With one chain it is skipped.
+
+With clone sharing, the \code{uncertain_pairs} pairs of samples whose
+co-carriage is nearest one half are also checked: a pair is flagged when
+the split-R-hat of its carriage indicator (1 at a step where the two
+carry one shared clone) exceeds \code{rhat_max} across chains. Such a pair's
+co-carriage is an average of chains that disagree. The flag's
+\code{sample_id} is the pair's first sample and \code{reason} names the second.
 }
 \examples{
 \dontrun{

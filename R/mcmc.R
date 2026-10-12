@@ -386,7 +386,7 @@
 #' shared clones and of carriers at each step, and posterior clones with
 #' their carriers and founders. [summarize_fit()] adds \eqn{\rho},
 #' \eqn{\gamma} and \eqn{\eta} to its parameter table, and [check_fit()]
-#' checks them.
+#' checks them and the mixing of the most uncertain pairs' co-carriage.
 #'
 #' Clone sharing is exploratory. With `num_populations > 1` the clones
 #' linked through samples carrying more than one, with their carriers,

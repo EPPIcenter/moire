@@ -561,7 +561,7 @@ posterior probability that two samples share a clone, the number of
 shared clones and of carriers at each step, and posterior clones with
 their carriers and founders. \code{\link[=summarize_fit]{summarize_fit()}} adds \eqn{\rho},
 \eqn{\gamma} and \eqn{\eta} to its parameter table, and \code{\link[=check_fit]{check_fit()}}
-checks them.
+checks them and the mixing of the most uncertain pairs' co-carriage.
 
 Clone sharing is exploratory. With \code{num_populations > 1} the clones
 linked through samples carrying more than one, with their carriers,

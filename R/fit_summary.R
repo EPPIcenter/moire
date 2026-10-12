@@ -78,6 +78,13 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #'  computed across `num_chains` and never across parallel-tempering
 #'  temperatures. With one chain it is skipped.
 #'
+#'  With clone sharing, the `uncertain_pairs` pairs of samples whose
+#'  co-carriage is nearest one half are also checked: a pair is flagged when
+#'  the split-R-hat of its carriage indicator (1 at a step where the two
+#'  carry one shared clone) exceeds `rhat_max` across chains. Such a pair's
+#'  co-carriage is an average of chains that disagree. The flag's
+#'  `sample_id` is the pair's first sample and `reason` names the second.
+#'
 #' @param mcmc_results Result of calling [run_mcmc()].
 #' @param ess_min Flag a sample's effective COI, or a parameter, whose effective
 #'  sample size is below this.
@@ -90,6 +97,10 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #'  this.
 #' @param lower_quantile,upper_quantile Quantiles that define the posterior
 #'  interval in the prior check. Match [summarize_fit()].
+#' @param uncertain_pairs With clone sharing, how many pairs of samples,
+#'  those with co-carriage nearest one half, to check for mixing. Pairs the
+#'  chains place firmly together or apart carry little information on
+#'  mixing, and checking every pair would flag some by chance alone.
 #'
 #' @return A data frame with one row per flagged sample or parameter and
 #'  per reason: `sample_id`, `parameter`, `population`, and `reason`. Empty
@@ -103,14 +114,16 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #' }
 check_fit <- function(mcmc_results, ess_min = 50, rhat_max = 1.01,
                        prior_mass = 0.5, min_occupancy = 0.5,
-                       lower_quantile = 0.025, upper_quantile = 0.975) {
+                       lower_quantile = 0.025, upper_quantile = 0.975,
+                       uncertain_pairs = 10) {
   check_fit_args(ess_min, rhat_max, prior_mass, min_occupancy,
-                 lower_quantile, upper_quantile)
+                 lower_quantile, upper_quantile, uncertain_pairs)
   mcmc_results <- align_fit(mcmc_results)
   flags <- rbind(
     sample_flags(mcmc_results, ess_min, rhat_max),
     parameter_flags(mcmc_results, ess_min, rhat_max, prior_mass,
-                    min_occupancy, lower_quantile, upper_quantile)
+                    min_occupancy, lower_quantile, upper_quantile),
+    co_carriage_flags(mcmc_results, rhat_max, uncertain_pairs)
   )
   rownames(flags) <- NULL
   if (nrow(flags) == 0) {
@@ -152,7 +165,7 @@ align_fit <- function(mcmc_results) {
 }
 
 check_fit_args <- function(ess_min, rhat_max, prior_mass, min_occupancy,
-                            lower_quantile, upper_quantile) {
+                            lower_quantile, upper_quantile, uncertain_pairs) {
   one_number <- function(x, name) {
     if (length(x) != 1L || !is.finite(x)) {
       stop("`", name, "` must be a single finite number")
@@ -164,6 +177,10 @@ check_fit_args <- function(ess_min, rhat_max, prior_mass, min_occupancy,
   one_number(min_occupancy, "min_occupancy")
   one_number(lower_quantile, "lower_quantile")
   one_number(upper_quantile, "upper_quantile")
+  one_number(uncertain_pairs, "uncertain_pairs")
+  if (uncertain_pairs < 0 || uncertain_pairs != round(uncertain_pairs)) {
+    stop("`uncertain_pairs` must be a non-negative whole number")
+  }
   if (ess_min < 0) stop("`ess_min` must be non-negative")
   if (rhat_max <= 0) stop("`rhat_max` must be positive")
   if (prior_mass <= 0 || prior_mass >= 1) {
@@ -294,6 +311,41 @@ sample_flags <- function(mcmc_results, ess_min, rhat_max) {
     chains <- lapply(mcmc_results$chains, function(chain) sample_effective_coi(chain, s, model))
     for (reason in mixing_reasons(chains, ess_min, rhat_max)) {
       rows <- rbind(rows, flag_row(ids[[s]], "effective_coi", NA_integer_, reason))
+    }
+  }
+  rows
+}
+
+# The co-carriage of the `uncertain_pairs` pairs nearest one half, flagged
+# when its carriage indicator's split-R-hat across chains exceeds
+# `rhat_max`. Ties keep the pairs' order.
+co_carriage_flags <- function(mcmc_results, rhat_max, uncertain_pairs) {
+  chains <- mcmc_results$chains
+  if (!fit_model(mcmc_results)$clone_sharing || length(chains) < 2L ||
+      uncertain_pairs == 0) {
+    return(empty_flags())
+  }
+  ids <- mcmc_results$args$data$sample_ids
+  n <- length(ids)
+  pooled <- co_carriage_matrix(chains, n)
+  upper <- which(upper.tri(pooled), arr.ind = TRUE)
+  upper <- upper[order(upper[, 1], upper[, 2]), , drop = FALSE]
+  share <- pooled[upper]
+  checked <- order(abs(share - 0.5))[seq_len(min(uncertain_pairs, nrow(upper)))]
+  rows <- empty_flags()
+  for (k in checked) {
+    i <- upper[k, 1]
+    j <- upper[k, 2]
+    carriage <- lapply(chains, function(chain) {
+      as.numeric(mapply(function(a, b) length(intersect(a, b)) > 0L,
+                        chain$carried_clones[[i]], chain$carried_clones[[j]]))
+    })
+    rhat <- split_rhat(carriage)
+    if (!is.na(rhat) && rhat > rhat_max) {
+      rows <- rbind(rows, flag_row(ids[[i]], "co_carriage", NA_integer_, sprintf(
+        "co-carriage with %s (%.3g): split-R-hat %.3f exceeds rhat_max %g",
+        ids[[j]], share[[k]], rhat, rhat_max
+      )))
     }
   }
   rows
