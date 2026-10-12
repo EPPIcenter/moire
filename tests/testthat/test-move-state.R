@@ -37,7 +37,13 @@ configurations <- list(
     num_populations = 3, population_concentration = 1, co_transmission = TRUE,
     population_coi = TRUE, sample_ancestral = TRUE, hierarchical_drift = TRUE
   ),
-  counts = list(.evenness = 2, num_populations = 3, population_concentration = 1)
+  counts = list(.evenness = 2, num_populations = 3, population_concentration = 1),
+  # Drift piled against its bound, so the spare populations' tables are
+  # drawn from Dirichlet concentrations near 0.003.
+  drift_near_bound = list(
+    num_populations = 3, population_concentration = 1, sample_ancestral = TRUE,
+    drift_alpha = 20, drift_beta = 1, hierarchical_drift = FALSE
+  )
 )
 
 for (name in names(configurations)) {
