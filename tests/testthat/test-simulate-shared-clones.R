@@ -174,3 +174,38 @@ test_that("clone sharing rejects a spatial frequency surface and bad arguments",
     "clone_concentration"
   )
 })
+
+test_that("combine_simulated_data keeps the shared clones, numbered across datasets", {
+  set.seed(5)
+  sim <- function(n, prefix, fraction) {
+    moire::simulate_data(
+      coi_rate = 2, num_samples = n, epsilon_pos = 0.01, epsilon_neg = 0.1,
+      allele_freqs = shared_clone_freqs(), sample_ids = paste0(prefix, seq_len(n)),
+      clone_sharing_fraction = fraction, clone_concentration = 2
+    )
+  }
+  a <- sim(20, "A", 0.8)
+  none <- sim(5, "N", 0)
+  b <- sim(20, "B", 0.8)
+  clones_a <- ncol(a$clone_founders)
+  expect_gt(clones_a, 0L)
+  expect_gt(ncol(b$clone_founders), 0L)
+
+  ab <- moire::combine_simulated_data(a, none, b)
+  expect_identical(
+    ab$sample_clone,
+    c(a$sample_clone, none$sample_clone, b$sample_clone + clones_a)
+  )
+  expect_identical(
+    unname(ab$clone_founders),
+    unname(cbind(a$clone_founders, b$clone_founders))
+  )
+  expect_identical(rownames(ab$clone_founders), ab$loci)
+  # A carrier in either dataset still finds its founder in its genotype.
+  for (i in which(!is.na(ab$sample_clone))) {
+    for (l in seq_along(ab$loci)) {
+      founder <- ab$clone_founders[l, ab$sample_clone[i]]
+      expect_gte(ab$true_genotypes[[l]][[i]][founder], 1)
+    }
+  }
+})
