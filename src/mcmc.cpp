@@ -292,6 +292,11 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
     {
         chain.update_clone_slots(step);
         done("clone_slots");
+        if (params.clone_families)
+        {
+            chain.update_clone_families(step);
+            done("clone_families");
+        }
         chain.update_founders(step);
         done("founders");
         chain.update_clone_fill(step);
@@ -300,6 +305,13 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         done("clone_concentration");
         chain.update_founder_mismatch(step);
         done("founder_mismatch");
+        if (params.clone_families)
+        {
+            chain.update_family_copying(step);
+            done("family_copying");
+            chain.update_family_concentration(step);
+            done("family_concentration");
+        }
     }
 }
 
@@ -584,6 +596,13 @@ void MCMC::sample(int step)
                 clone_fill_store.push_back(chain.clone_fill_rate);
                 clone_concentration_store.push_back(chain.clone_concentration);
                 founder_mismatch_store.push_back(chain.founder_mismatch_rate);
+                if (params.clone_families)
+                {
+                    record_clone_families(chain);
+                    family_copying_store.push_back(chain.family_copying_rate);
+                    family_concentration_store.push_back(
+                        chain.family_concentration);
+                }
             }
             if (params.count_observation)
             {
@@ -637,6 +656,30 @@ void MCMC::record_clone_founders(Chain const &chain)
     }
     clone_founders_store.push_back(std::move(founders));
     clone_count_store.push_back(clones);
+}
+
+void MCMC::record_clone_families(Chain const &chain)
+{
+    // Each family's 1-based rank among the families with clones, so that
+    // families are numbered 1, 2, ... at every step.
+    std::vector<int> rank(chain.family_clones.size(), 0);
+    int families = 0;
+    for (std::size_t g = 0; g < chain.family_clones.size(); ++g)
+    {
+        if (chain.family_clones[g] > 0)
+        {
+            rank[g] = ++families;
+        }
+    }
+    std::vector<int> out;
+    for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
+    {
+        if (chain.clone_carriers[c] > 0)
+        {
+            out.push_back(rank[chain.clone_family[c]]);
+        }
+    }
+    clone_family_store.push_back(std::move(out));
 }
 
 void MCMC::finalize()

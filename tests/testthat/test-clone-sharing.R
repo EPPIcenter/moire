@@ -187,6 +187,34 @@ test_that("a clone-sharing fit records its clones, and its seed reproduces it", 
   expect_identical(again$chains, fit$chains)
 })
 
+test_that("a clone-family fit records each clone's family, phi and delta", {
+  data <- clone_sim()
+  run <- function() {
+    moire::run_mcmc(data, clone_sharing = TRUE, clone_families = TRUE,
+                    max_shared_clones = 2, burnin = 20, samples_per_chain = 10,
+                    verbose = FALSE, seed = 3L)
+  }
+  fit <- run()
+  expect_true(fit$model$clone_families)
+  chain <- fit$chains[[1]]
+  expect_length(chain$clone_family, 10)
+  expect_length(chain$family_copying_rate, 10)
+  expect_length(chain$family_concentration, 10)
+  expect_true(all(chain$family_copying_rate > 0 & chain$family_copying_rate < 1))
+  expect_true(all(chain$family_concentration > 0))
+  for (t in 1:10) {
+    family <- chain$clone_family[[t]]
+    # One family per clone, families numbered 1, 2, ... with no gaps.
+    expect_length(family, ncol(chain$clone_founders[[t]]))
+    expect_setequal(unique(family), seq_len(max(c(0L, family))))
+  }
+
+  again <- run()
+  again$runtime <- fit$runtime
+  again$chains[[1]]$total_runtime <- fit$chains[[1]]$total_runtime
+  expect_identical(again$chains, fit$chains)
+})
+
 test_that("clone sharing runs with read counts, and the count summaries still work", {
   set.seed(4)
   data <- moire::simulate_data(

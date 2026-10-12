@@ -69,6 +69,13 @@ Parameters::Parameters(const Rcpp::List &args)
         UtilFunctions::r_to_float(args["founder_mismatch_beta"]);
     clone_formation_steps = static_cast<int>(std::floor(
         Rcpp::as<double>(args["clone_formation_fraction"]) * burnin));
+    clone_families = UtilFunctions::r_to_bool(args["clone_families"]);
+    family_copy_alpha = UtilFunctions::r_to_float(args["family_copy_alpha"]);
+    family_copy_beta = UtilFunctions::r_to_float(args["family_copy_beta"]);
+    family_concentration_shape =
+        UtilFunctions::r_to_float(args["family_concentration_shape"]);
+    family_concentration_rate =
+        UtilFunctions::r_to_float(args["family_concentration_rate"]);
 
     // Population structure
     num_populations = UtilFunctions::r_to_int(args["num_populations"]);

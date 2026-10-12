@@ -70,6 +70,14 @@ class MCMC
     std::vector<int> live_clone_ids(Chain const &chain,
                                     std::vector<int> const &ids) const;
     void record_clone_founders(Chain const &chain);
+    // Clone families only. [step] each clone's family (1-based, the clones
+    // in id order as in clone_founders_store), and traces of the family
+    // copying rate and family concentration. Family numbers are arbitrary
+    // and differ between steps.
+    std::vector<std::vector<int>> clone_family_store{};
+    std::vector<float> family_copying_store{};
+    std::vector<float> family_concentration_store{};
+    void record_clone_families(Chain const &chain);
     // [group][step]: one group, or one per population with population_coi.
     std::vector<std::vector<float>> mean_coi_store{};
     // Spatial model only. Field at the knots per recorded step, the

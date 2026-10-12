@@ -432,6 +432,9 @@ class Chain
     /// (Ewens), plus the Beta priors on rho and eta and the Gamma prior on
     /// gamma, from the carrier counts.
     void calculate_clone_hyper_prior();
+    /// With families, the Ewens term of the partition of clones into
+    /// families and the priors on phi and delta, from family_clones.
+    double family_hyper_log_prior() const;
     /// Filled slots (carriers summed over clones) and shared clones with a
     /// carrier, from clone_carriers: the counts the Ewens term and the
     /// clone concentration update read.
@@ -471,6 +474,60 @@ class Chain
     double group_locus_log_weights(CloneGroup const &group, int locus, int k,
                                    GroupLocusClasses const &classes,
                                    std::vector<double> &out);
+    // Clone families (ADR-0015), in clone_families.cpp. Empty or zero
+    // unless params.clone_families, and nothing draws from the sampler then.
+    void initialize_families();
+    /// Family founders summed out of the founders of `clones` but `except`
+    /// (or -1) at a locus, under population k's table: returns log Q, where
+    /// Q = sum_a p_a prod_c [phi 1(F_c = a) + (1 - phi) p_(F_c)], and if
+    /// `predictive` is given fills it with the founder distribution of one
+    /// more clone of the family, (1 - phi) p_a + phi P(family founder a |
+    /// the founders). For no clones, log Q = 0 and the predictive is p; for
+    /// one clone, log Q = log p_(F_c), its founder prior without families.
+    double family_locus_log_mass(int k, std::vector<int> const &clones,
+                                 int except, int locus,
+                                 std::vector<double> *predictive);
+    std::vector<int> family_allele_counts_{};
+    std::vector<double> family_log_weights_{};
+    /// The clones of each family id, from clone_family, into family_members_.
+    void collect_family_members();
+    std::vector<std::vector<int>> family_members_{};
+    /// A family id with no clones, appending one if every id has clones.
+    int free_family_id();
+    /// Clone c leaves its family, or joins family g.
+    void leave_family(int clone);
+    void join_family(int clone, int family);
+    /// Recount family_clones from clone_family over clones with carriers.
+    void count_family_clones();
+    /// The predictive of each family at each locus for the slot move,
+    /// family_pred_[family][locus][allele]. Reads the family's founders,
+    /// the tables and phi, none of which the slot move changes; recomputed
+    /// when a family's membership changes (family_pred_stale_).
+    std::vector<std::vector<std::vector<double>>> family_pred_{};
+    std::vector<char> family_pred_stale_{};
+    void refresh_family_pred(int family);
+    /// The slot move's new-clone options with families: a new family, then
+    /// each family, appended to clone_choices_ (new_clone_choice - option)
+    /// and clone_log_weights_ (log_new_clone, the slot and clone terms of a
+    /// new clone, plus the family's Ewens term and the new clone's founders
+    /// summed against its predictive and clone_with_), the family ids
+    /// (-1 for new) in family_options_.
+    void append_family_options(int population, double log_new_clone);
+    std::vector<std::vector<double>> family_tilt_{};
+    std::vector<int> family_options_{};
+    /// A new clone id in `population` and family_options_[option], its
+    /// founders drawn at each locus from the family's predictive (the
+    /// table for a new family) times exp(temp * clone_with_).
+    int new_clone_in_family(int population, int option);
+    /// A free clone id in `population`, appending one if none is free.
+    int claim_clone_id(int population);
+    /// Robbins-Monro adaptation in burn-in of a logit random walk's step,
+    /// shared by the founder mismatch rate and the family copying rate.
+    void adapt_logit_step(float &var, int accepted, int iteration) const;
+    /// The slot move's choice code for a new clone (in a new family, with
+    /// families); a new clone in family option j is new_clone_choice - j.
+    static constexpr int new_clone_choice = -2;
+
     // Scratch for the slot move.
     std::vector<int> slot_scratch_{};
     std::vector<float> clone_log_weights_{};
@@ -612,6 +669,28 @@ class Chain
     /// Metropolis step on eta, a logit random walk, rescoring every
     /// carrier's transmission terms.
     void update_founder_mismatch(int iteration);
+
+    // Clone families (ADR-0015); empty unless params.clone_families. The
+    // family of each clone id (-1 for a free id) and the number of clones
+    // with carriers in each family id. A family's founders are summed out,
+    // so they are not state: founder_prior_new holds, per locus, the sum
+    // over families of family_locus_log_mass.
+    std::vector<int> clone_family{};
+    std::vector<int> family_clones{};
+    // Family copying rate phi, family concentration delta, and the
+    // logit-scale step and acceptances of phi's move.
+    float family_copying_rate{0.0f};
+    float family_concentration{0.0f};
+    float family_copying_var{1.0f};
+    int family_copying_accept{0};
+    /// Gibbs step on each clone's family, over every family and a new one,
+    /// the family founders summed out.
+    void update_clone_families(int iteration);
+    /// Metropolis step on phi, a logit random walk; it changes only the
+    /// founder prior.
+    void update_family_copying(int iteration);
+    /// Escobar and West's auxiliary-variable draw of delta.
+    void update_family_concentration(int iteration);
 
     // Latent Genotypes
     std::vector<std::vector<std::vector<int>>> latent_genotypes_old{};

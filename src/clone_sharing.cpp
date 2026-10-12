@@ -35,8 +35,8 @@ namespace
 {
 constexpr double neg_inf = -std::numeric_limits<double>::infinity();
 
-// Burn-in adaptation of the founder mismatch rate's random-walk step
-// (Robbins-Monro), with the values the sampler's other random walks use.
+// Burn-in adaptation of the founder mismatch rate's and the family copying
+// rate's random-walk steps (Robbins-Monro), with the values the sampler's other random walks use.
 // Iterations before adapting starts, so that the acceptance rate is not read
 // from a handful of proposals.
 constexpr int adaptation_start = 15;
@@ -47,7 +47,7 @@ constexpr float target_acceptance = .23f;
 // slowly enough to reach the target and fast enough to settle.
 constexpr float adaptation_decay = .5f;
 // Smallest step, so that a run of rejections cannot freeze the walk.
-constexpr float min_founder_mismatch_var = .01f;
+constexpr float min_logit_step = .01f;
 
 // log sum_a exp(x[a]) of a row of log weights.
 double log_sum_exp(std::vector<double> const &x)
@@ -82,6 +82,7 @@ void Chain::initialize_clones()
     clone_slot_prior_old.clear();
     founder_prior_new.clear();
     founder_prior_old.clear();
+    initialize_families();
     if (!params.clone_sharing)
     {
         return;
@@ -184,9 +185,8 @@ void Chain::founder_tables(int sample, int except)
     }
 }
 
-int Chain::new_clone_from_tables(int population)
+int Chain::claim_clone_id(int population)
 {
-    const std::size_t num_loci = genotyping_data.num_loci;
     int id = 0;
     while (id < static_cast<int>(clone_carriers.size()) and
            clone_carriers[id] > 0)
@@ -196,10 +196,21 @@ int Chain::new_clone_from_tables(int population)
     if (id == static_cast<int>(clone_carriers.size()))
     {
         clone_carriers.push_back(0);
-        clone_founders.emplace_back(num_loci, 0);
+        clone_founders.emplace_back(genotyping_data.num_loci, 0);
         clone_population.push_back(-1);
+        if (params.clone_families)
+        {
+            clone_family.push_back(-1);
+        }
     }
     clone_population[id] = population;
+    return id;
+}
+
+int Chain::new_clone_from_tables(int population)
+{
+    const std::size_t num_loci = genotyping_data.num_loci;
+    const int id = claim_clone_id(population);
     for (std::size_t l = 0; l < num_loci; ++l)
     {
         const auto &table = p[population][l];
@@ -263,6 +274,22 @@ void Chain::calculate_founder_prior(int locus)
         return;
     }
     double res = 0.0;
+    if (params.clone_families)
+    {
+        // Each family's founders with its family founders summed out.
+        collect_family_members();
+        for (auto const &members : family_members_)
+        {
+            if (!members.empty())
+            {
+                res += family_locus_log_mass(clone_population[members[0]],
+                                             members, -1, locus, nullptr);
+            }
+        }
+        founder_prior_total_.set(founder_prior_new, locus,
+                                 static_cast<float>(res));
+        return;
+    }
     for (std::size_t c = 0; c < clone_founders.size(); ++c)
     {
         if (clone_carriers[c] > 0)
@@ -371,6 +398,41 @@ void Chain::calculate_clone_hyper_prior()
                                   std::lgamma(eb);
     clone_hyper_prior_ =
         ewens + fill_prior + concentration_prior + mismatch_prior;
+    if (params.clone_families)
+    {
+        clone_hyper_prior_ += family_hyper_log_prior();
+    }
+}
+
+double Chain::family_hyper_log_prior() const
+{
+    // The partition of clones into families (Ewens), and the Beta prior on
+    // phi and the Gamma prior on delta.
+    const double delta = family_concentration;
+    int clones = 0;
+    int families = 0;
+    double res = 0.0;
+    for (const int n_g : family_clones)
+    {
+        if (n_g > 0)
+        {
+            clones += n_g;
+            ++families;
+            res += std::lgamma(static_cast<double>(n_g));
+        }
+    }
+    res += families * std::log(delta) + std::lgamma(delta) -
+           std::lgamma(delta + clones);
+    const double phi = family_copying_rate;
+    const double a = params.family_copy_alpha;
+    const double b = params.family_copy_beta;
+    res += (a - 1.0) * std::log(phi) + (b - 1.0) * std::log1p(-phi) +
+           std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b);
+    const double shape = params.family_concentration_shape;
+    const double rate = params.family_concentration_rate;
+    res += shape * std::log(rate) - std::lgamma(shape) +
+           (shape - 1.0) * std::log(delta) - rate * delta;
+    return res;
 }
 
 void Chain::update_clone_slots(int iteration)
@@ -388,6 +450,8 @@ void Chain::update_clone_slots(int iteration)
     auto indices = std::vector<int>(genotyping_data.num_samples);
     std::iota(indices.begin(), indices.end(), 0);
     sampler.shuffle_vec(indices);
+    // The founders, tables and phi have moved since the last slot move.
+    std::fill(family_pred_stale_.begin(), family_pred_stale_.end(), 1);
 
     for (const int i : indices)
     {
@@ -407,6 +471,11 @@ void Chain::update_clone_slots(int iteration)
             {
                 carried.erase(std::find(carried.begin(), carried.end(), held));
                 --clone_carriers[held];
+                // A clone with no carriers leaves the model, and its family.
+                if (params.clone_families and clone_carriers[held] == 0)
+                {
+                    leave_family(held);
+                }
             }
             founder_tables(i, -1);
             int filled_elsewhere = 0;
@@ -442,32 +511,43 @@ void Chain::update_clone_slots(int iteration)
                     log_rho + std::log(static_cast<double>(clone_carriers[c])) -
                     log_seat + temp * lik));
             }
-            // A new clone in the sample's population, its founders summed
-            // against that population's table.
-            double new_lik = 0.0;
-            for (std::size_t l = 0; l < num_loci; ++l)
+            if (params.clone_families)
             {
-                const auto &table = p[pop][l];
-                row.resize(table.size());
-                for (std::size_t a = 0; a < table.size(); ++a)
-                {
-                    row[a] = std::log(static_cast<double>(table[a])) +
-                             temp * clone_with_[l][a];
-                }
-                new_lik += log_sum_exp(row);
+                // A new clone in a new family or an existing one, its
+                // founders summed against the family's predictive.
+                append_family_options(pop,
+                                      log_rho + std::log(gamma) - log_seat);
             }
-            constexpr int new_clone = -2;
-            clone_choices_.push_back(new_clone);
-            clone_log_weights_.push_back(static_cast<float>(
-                log_rho + std::log(gamma) - log_seat + new_lik));
+            else
+            {
+                // A new clone in the sample's population, its founders
+                // summed against that population's table.
+                double new_lik = 0.0;
+                for (std::size_t l = 0; l < num_loci; ++l)
+                {
+                    const auto &table = p[pop][l];
+                    row.resize(table.size());
+                    for (std::size_t a = 0; a < table.size(); ++a)
+                    {
+                        row[a] = std::log(static_cast<double>(table[a])) +
+                                 temp * clone_with_[l][a];
+                    }
+                    new_lik += log_sum_exp(row);
+                }
+                clone_choices_.push_back(new_clone_choice);
+                clone_log_weights_.push_back(static_cast<float>(
+                    log_rho + std::log(gamma) - log_seat + new_lik));
+            }
 
             int chosen = clone_choices_[sampler.sample_categorical_log(
                 clone_log_weights_, clone_probs_)];
-            if (chosen == new_clone)
+            if (chosen <= new_clone_choice)
             {
                 // It may take the id `held` has just freed, with new
                 // founders, so it is a change even then.
-                chosen = new_clone_from_tables(pop);
+                chosen = params.clone_families
+                             ? new_clone_in_family(pop, new_clone_choice - chosen)
+                             : new_clone_from_tables(pop);
                 clones_changed = true;
                 changed = true;
             }
@@ -521,6 +601,10 @@ void Chain::update_founders(int iteration)
     std::vector<double> weights{};
     std::vector<double> row{};
     double base = 0.0;
+    if (params.clone_families)
+    {
+        collect_family_members();
+    }
     for (int c = 0; c < num_clones; ++c)
     {
         if (clone_carriers[c] == 0)
@@ -531,9 +615,23 @@ void Chain::update_founders(int iteration)
         {
             const auto &table = p[clone_population[c]][l];
             weights.resize(table.size());
-            for (std::size_t a = 0; a < table.size(); ++a)
+            if (params.clone_families)
             {
-                weights[a] = std::log(static_cast<double>(table[a]));
+                // The founder's prior given its family's other founders.
+                family_locus_log_mass(clone_population[c],
+                                      family_members_[clone_family[c]], c, l,
+                                      &weights);
+                for (double &w : weights)
+                {
+                    w = std::log(w);
+                }
+            }
+            else
+            {
+                for (std::size_t a = 0; a < table.size(); ++a)
+                {
+                    weights[a] = std::log(static_cast<double>(table[a]));
+                }
             }
             for (const int i : holders[c])
             {
@@ -685,13 +783,16 @@ void Chain::update_founder_mismatch(int iteration)
         }
     }
 
+    adapt_logit_step(founder_mismatch_var, founder_mismatch_accept, iteration);
+}
+
+void Chain::adapt_logit_step(float &var, int accepted, int iteration) const
+{
     if (iteration < params.burnin and iteration > adaptation_start)
     {
-        founder_mismatch_var +=
-            (founder_mismatch_accept / float(iteration) - target_acceptance) /
-            std::pow(iteration + 1, adaptation_decay);
-        founder_mismatch_var =
-            std::max(founder_mismatch_var, min_founder_mismatch_var);
+        var += (accepted / float(iteration) - target_acceptance) /
+               std::pow(iteration + 1, adaptation_decay);
+        var = std::max(var, min_logit_step);
     }
 }
 

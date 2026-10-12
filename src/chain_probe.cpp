@@ -342,6 +342,22 @@ class ChainProbe
             }
             e.add_fresh("carried_clones", mismatch(slots_ok));
         }
+        if (c.params.clone_families)
+        {
+            // Every clone with carriers is in a family, and the family
+            // counts are the recount.
+            bool families_ok = c.clone_family.size() == c.clone_carriers.size();
+            for (std::size_t k = 0; families_ok and k < c.clone_family.size(); ++k)
+            {
+                families_ok = c.clone_carriers[k] == 0 or
+                              (c.clone_family[k] >= 0 and
+                               c.clone_family[k] <
+                                   static_cast<int>(c.family_clones.size()));
+            }
+            e.add_fresh("clone_family", mismatch(families_ok));
+            e.add_fresh("family_clones",
+                        mismatch(families_ok and c.family_clones == r.family_clones));
+        }
         // The moves keep each population's members in no particular order.
         auto members = c.samples_by_population_;
         for (auto &m : members)

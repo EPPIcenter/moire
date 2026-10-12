@@ -108,6 +108,17 @@ class Parameters
     // labels, the mixing weights and split-merge still, so shared clones
     // form before populations can divide their carriers.
     int clone_formation_steps;
+    // Clone families (ADR-0015). Shared clones join families by a Chinese
+    // restaurant process with family concentration delta ~
+    // Gamma(family_concentration_shape, rate family_concentration_rate); a
+    // clone's founder copies its family founder with the family copying
+    // rate phi ~ Beta(family_copy_alpha, family_copy_beta). One population
+    // only for now.
+    bool clone_families;
+    float family_copy_alpha;
+    float family_copy_beta;
+    float family_concentration_shape;
+    float family_concentration_rate;
 
     // Population structure
     int num_populations;

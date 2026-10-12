@@ -4193,6 +4193,7 @@ void Chain::initialize_likelihood()
     if (params.clone_sharing)
     {
         count_clone_carriers();
+        count_family_clones();
         index_clone_populations();
         for (int ii = 0; ii < num_samples; ++ii)
         {

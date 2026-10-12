@@ -4,7 +4,8 @@
 # a rejected move that rolls back only part of what it changed, fails here
 # by name, where the running-total checks would not see it.
 
-state_sim <- function(within_host_evenness = NULL, clone_sharing_fraction = 0) {
+state_sim <- function(within_host_evenness = NULL, clone_sharing_fraction = 0,
+                      clone_families = FALSE) {
   set.seed(1)
   moire::simulate_data(
     coi_rate = 3, num_samples = 25,
@@ -12,7 +13,8 @@ state_sim <- function(within_host_evenness = NULL, clone_sharing_fraction = 0) {
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     co_transmission_fraction = 0.4, co_transmission_duplication = 1 / 3,
     within_host_evenness = within_host_evenness,
-    clone_sharing_fraction = clone_sharing_fraction, clone_concentration = 2
+    clone_sharing_fraction = clone_sharing_fraction, clone_concentration = 2,
+    clone_families = clone_families, family_copying_rate = 0.6
   )
 }
 
@@ -24,6 +26,10 @@ expect_clean_state <- function(args) {
     expect_true(all(c("clone_slots", "founders", "clone_fill", "clone_concentration",
                       "founder_mismatch") %in% res$move))
     if (isTRUE(args$num_populations > 1)) expect_true("clone_groups" %in% res$move)
+  }
+  if (isTRUE(args$clone_families)) {
+    expect_true(all(c("clone_families", "family_copying", "family_concentration")
+                    %in% res$move))
   }
   bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
   expect(
@@ -56,6 +62,10 @@ configurations <- list(
   clone_sharing_counts = list(
     .evenness = 2, .clones = 0.6, clone_sharing = TRUE, max_coi = 8
   ),
+  clone_families = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8
+  ),
   # Drift piled against its bound, so the spare populations' tables are
   # drawn from Dirichlet concentrations near 0.003.
   drift_near_bound = list(
@@ -67,9 +77,11 @@ configurations <- list(
 for (name in names(configurations)) {
   test_that(paste("every move leaves its cached state current:", name), {
     opts <- configurations[[name]]
-    data <- state_sim(opts$.evenness, if (is.null(opts$.clones)) 0 else opts$.clones)
+    data <- state_sim(opts$.evenness, if (is.null(opts$.clones)) 0 else opts$.clones,
+                      isTRUE(opts$.families))
     opts$.evenness <- NULL
     opts$.clones <- NULL
+    opts$.families <- NULL
     expect_clean_state(do.call(probe_args, c(list(data), opts)))
   })
 }
