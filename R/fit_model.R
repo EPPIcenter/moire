@@ -19,6 +19,7 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     sampled_ancestor = k > 1 && isTRUE(mcmc_args$sample_ancestral),
     spatial = isTRUE(mcmc_args$spatial),
     clone_sharing = isTRUE(mcmc_args$clone_sharing),
+    clone_families = isTRUE(mcmc_args$clone_families),
     thin = max(1L, as.integer(mcmc_args$thin)),
     label_gibbs_interval = gibbs_interval_used(chains)
   )

@@ -95,6 +95,7 @@ resolve_model_shape <- function(args, data) {
   }
   require_flag(args$spatial, "spatial")
   require_flag(args$clone_sharing, "clone_sharing")
+  require_flag(args$clone_families, "clone_families")
   args
 }
 
@@ -324,6 +325,24 @@ option_layers <- list(
       args$clone_formation_fraction <- as.numeric(fraction)
       args
     }
+  ),
+  clone_families = list(
+    used = function(model) model$clone_families,
+    without = "`clone_families = TRUE`",
+    options = c(
+      "family_copy_alpha", "family_copy_beta",
+      "family_concentration_shape", "family_concentration_rate"
+    ),
+    resolve = function(args, data) {
+      for (nm in c(
+        "family_copy_alpha", "family_copy_beta",
+        "family_concentration_shape", "family_concentration_rate"
+      )) {
+        require_positive(args[[nm]], nm)
+        args[[nm]] <- as.numeric(args[[nm]])
+      }
+      args
+    }
   )
 )
 
@@ -442,6 +461,17 @@ check_option_rules <- function(args, changed) {
           part
         ), call. = FALSE)
       }
+    }
+  }
+  if (args$clone_families) {
+    if (!args$clone_sharing) {
+      stop("`clone_families = TRUE` needs `clone_sharing = TRUE`", call. = FALSE)
+    }
+    if (args$num_populations > 1L) {
+      stop(
+        "`clone_families = TRUE` cannot be combined with `num_populations > 1` yet",
+        call. = FALSE
+      )
     }
   }
   model <- resolved_fit_model(args)

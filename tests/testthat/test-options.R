@@ -163,6 +163,38 @@ test_that("the founder mismatch rate's default prior has mean 0.02", {
   expect_identical(args$founder_mismatch_beta, 49)
 })
 
+test_that("clone families are their own part of the model, with their own options", {
+  data <- options_data()
+  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE)
+  expect_true(r$model$clone_families)
+  expect_identical(r$args$family_copy_alpha, 4)
+  expect_identical(r$args$family_copy_beta, 2)
+  expect_identical(r$args$family_concentration_shape, 1)
+  expect_identical(r$args$family_concentration_rate, 1)
+  expect_false(resolve(data, clone_sharing = TRUE)$model$clone_families)
+  expect_error(resolve(data, clone_families = NA), "`clone_families` must be TRUE or FALSE")
+  expect_error(
+    resolve(data, clone_sharing = TRUE, clone_families = TRUE, family_copy_beta = 0),
+    "`family_copy_beta` must be a single positive number"
+  )
+  expect_warning(
+    resolve(data, clone_sharing = TRUE, family_concentration_rate = 2),
+    "`family_concentration_rate` has no effect without `clone_families = TRUE`"
+  )
+})
+
+test_that("clone families need clone sharing, and one population for now", {
+  data <- options_data()
+  expect_error(
+    resolve(data, clone_families = TRUE),
+    "`clone_families = TRUE` needs `clone_sharing = TRUE`"
+  )
+  expect_error(
+    resolve(data, clone_sharing = TRUE, clone_families = TRUE, num_populations = 2),
+    "`clone_families = TRUE` cannot be combined with `num_populations > 1` yet"
+  )
+})
+
 test_that("clone formation takes a fraction of burn-in, and only with clone sharing", {
   data <- options_data()
   expect_identical(resolve(data, clone_sharing = TRUE)$args$clone_formation_fraction, 0.25)
