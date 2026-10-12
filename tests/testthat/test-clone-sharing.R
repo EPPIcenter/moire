@@ -1,8 +1,11 @@
 # Clone sharing (ADR-0014) through run_mcmc() and summarize_shared_clones().
 
 clone_chain <- function(carried) {
+  founders <- lapply(seq_along(carried[[1]]), function(t) {
+    matrix(1L, 2, max(c(0L, unlist(lapply(carried, `[[`, t)))))
+  })
   list(coi = lapply(carried, function(steps) rep(2L, length(steps))),
-       carried_clones = carried)
+       carried_clones = carried, clone_founders = founders)
 }
 
 test_that("co-carriage is the share of steps at which two samples carry one clone", {
@@ -29,6 +32,115 @@ test_that("co-carriage is the share of steps at which two samples carry one clon
 test_that("summarize_shared_clones() refuses a fit without clone sharing", {
   fit <- fake_fit(list(clone_chain(list(list(1L), list(1L)))))
   expect_error(moire::summarize_shared_clones(fit), "`clone_sharing = TRUE`")
+})
+
+# A chain from steps given as lists of clones, each `list(carriers, founders)`
+# (sample indices and one founder allele per locus). Each step's clones get
+# ids in the order `ids[[t]]` gives, so a test can permute them.
+chain_of_clones <- function(steps, n, ids = lapply(steps, seq_along)) {
+  carried <- lapply(seq_len(n), function(i) {
+    lapply(seq_along(steps), function(t) {
+      held <- vapply(steps[[t]], function(clone) i %in% clone$carriers, logical(1))
+      sort(ids[[t]][held])
+    })
+  })
+  founders <- lapply(seq_along(steps), function(t) {
+    out <- matrix(0L, 2, length(steps[[t]]))
+    for (c in seq_along(steps[[t]])) {
+      out[, ids[[t]][c]] <- as.integer(steps[[t]][[c]]$founders)
+    }
+    out
+  })
+  list(coi = lapply(seq_len(n), function(i) rep(3L, length(steps))),
+       carried_clones = carried, clone_founders = founders)
+}
+
+clone <- function(carriers, founders) list(carriers = carriers, founders = founders)
+
+# Clone A in samples 1-3, clone B in samples 3 and 4 (sample 3 carries
+# both), and a clone only sample 5 carries, which is not shared. At steps 4
+# and 5 clone B has left sample 4.
+clone_steps <- c(
+  rep(list(list(clone(1:3, c(1, 2)), clone(3:4, c(3, 1)), clone(5, c(2, 2)))), 3),
+  rep(list(list(clone(1:3, c(1, 2)), clone(3, c(3, 1)), clone(5, c(2, 2)))), 2)
+)
+permuted_ids <- list(c(1, 2, 3), c(3, 1, 2), c(2, 3, 1), c(1, 3, 2), c(3, 2, 1))
+
+test_that("shared clones and their carriers are counted per step", {
+  fit <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
+  steps <- moire::summarize_shared_clones(fit)$steps
+  expect_identical(steps$chain, rep(1L, 5))
+  expect_identical(steps$step, 1:5)
+  expect_identical(steps$shared_clones, c(2L, 2L, 2L, 1L, 1L))
+  expect_identical(steps$carriers, c(4L, 4L, 4L, 3L, 3L))
+})
+
+test_that("consensus clones keep a sample that carries two clones in both", {
+  fit <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
+  out <- moire::summarize_shared_clones(fit)
+  expect_identical(out$clones$clone, 1:2)
+  expect_identical(out$clones$carriers, c(3L, 2L))
+  expect_equal(out$clones$post_present, c(1, 0.6))
+  expect_identical(out$carriers$clone, c(1L, 1L, 1L, 2L, 2L))
+  expect_identical(out$carriers$sample_id, c("S1", "S2", "S3", "S3", "S4"))
+  expect_equal(out$carriers$post_carriage, c(1, 1, 1, 0.6, 0.6))
+})
+
+test_that("a consensus clone's founders are the modal founders of the clones matched to it", {
+  steps <- clone_steps
+  steps[[5]][[1]]$founders <- c(1, 3)
+  fit <- fake_fit(list(chain_of_clones(steps, 5)), clone_sharing = TRUE)
+  founders <- moire::summarize_shared_clones(fit)$founders
+  expect_identical(founders$clone, c(1L, 1L, 2L, 2L))
+  expect_identical(founders$locus, c("L1", "L2", "L1", "L2"))
+  expect_identical(founders$founder, c(1L, 2L, 3L, 1L))
+  # Clone 2 is matched at steps 1-3 only.
+  expect_equal(founders$post_founder, c(1, 0.8, 1, 1))
+})
+
+test_that("an uncertain carrier does not split one clone into two", {
+  # Sample 1 shares with 4 at only 4 of 10 steps, so the co-carriage links
+  # {1, 2, 3} and {2, 3, 4}; the steps hold them as one clone.
+  steps <- c(rep(list(list(clone(1:4, c(1, 1)))), 4),
+             rep(list(list(clone(2:4, c(1, 1)))), 2),
+             rep(list(list(clone(1:3, c(1, 1)))), 4))
+  fit <- fake_fit(list(chain_of_clones(steps, 4)), clone_sharing = TRUE)
+  out <- moire::summarize_shared_clones(fit)
+  expect_identical(out$clones$carriers, 4L)
+  expect_equal(out$carriers$post_carriage, c(0.8, 1, 1, 0.6))
+})
+
+test_that("each chain gets its own consensus clones when chains are not merged", {
+  first <- chain_of_clones(clone_steps, 5)
+  second <- chain_of_clones(rep(list(list(clone(c(2, 5), c(2, 2)))), 5), 5)
+  fit <- fake_fit(list(first, second), clone_sharing = TRUE)
+  out <- moire::summarize_shared_clones(fit, merge_chains = FALSE)
+  expect_identical(out$clones$chain, c(1L, 1L, 2L))
+  expect_identical(out$clones$clone, c(1L, 2L, 1L))
+  second_chain <- out$carriers[out$carriers$chain == 2, ]
+  expect_identical(second_chain$sample_id, c("S2", "S5"))
+  expect_identical(out$founders$founder[out$founders$chain == 2], c(2L, 2L))
+  expect_identical(out$steps$chain, rep(1:2, each = 5))
+  expect_identical(out$steps$shared_clones, c(2L, 2L, 2L, 1L, 1L, rep(1L, 5)))
+})
+
+test_that("a fit in which no clone is shared has no consensus clones", {
+  steps <- rep(list(list(clone(1, c(1, 1)), clone(2, c(2, 2)))), 3)
+  fit <- fake_fit(list(chain_of_clones(steps, 3)), clone_sharing = TRUE)
+  out <- moire::summarize_shared_clones(fit)
+  expect_identical(nrow(out$clones), 0L)
+  expect_identical(nrow(out$carriers), 0L)
+  expect_identical(nrow(out$founders), 0L)
+  expect_identical(out$steps$shared_clones, c(0L, 0L, 0L))
+  expect_identical(out$steps$carriers, c(0L, 0L, 0L))
+})
+
+test_that("the shared-clone summaries do not depend on clone ids", {
+  plain <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
+  permuted <- fake_fit(list(chain_of_clones(clone_steps, 5, permuted_ids)),
+                       clone_sharing = TRUE)
+  expect_identical(moire::summarize_shared_clones(permuted),
+                   moire::summarize_shared_clones(plain))
 })
 
 clone_sim <- function(num_samples = 30, seed = 4) {
@@ -169,6 +281,23 @@ test_that("shared clones are recovered, with COI and effective COI as without th
   same <- truth[match(pairs$sample_1, sim$sample_ids)] ==
     truth[match(pairs$sample_2, sim$sample_ids)]
   expect_gt(stats::quantile(pairs$post_co_carriage[same], 0.05), 0.9)
+
+  # Consensus clones: the true clones, carriers and founders. One clone of
+  # two carriers is never found by the fit (co-carriage 0), so 9 of 10.
+  clones <- moire::summarize_shared_clones(on)
+  carriers <- split(clones$carriers$sample_id, clones$carriers$clone)
+  carried <- !is.na(sim$sample_clone)
+  true_carriers <- split(sim$sample_ids[carried], sim$sample_clone[carried])
+  found <- vapply(true_carriers, function(truth) {
+    hit <- which(vapply(carriers, setequal, logical(1), truth))
+    if (length(hit)) hit else NA_integer_
+  }, integer(1))
+  expect_gte(mean(!is.na(found)), 0.9)
+  for (k in which(!is.na(found))) {
+    founders <- clones$founders[clones$founders$clone == found[[k]], ]
+    true_founders <- sim$clone_founders[, as.integer(names(true_carriers)[k])]
+    expect_gte(mean(founders$founder == true_founders), 0.95)
+  }
 
   coi_error <- function(fit) {
     mean(abs(moire::summarize_coi(fit)$post_coi_mean - sim$sample_cois))

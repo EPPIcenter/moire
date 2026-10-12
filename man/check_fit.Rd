@@ -63,12 +63,14 @@ their own. False-positive and false-negative rates are per sample and are left t
 false-positive rate that stays on its prior is the prior doing the job
 it was given.
 
-The prior check applies to the duplication probability and to each
-population's co-transmission fraction, using the Beta priors stored on
-the fit. Drift, that fraction, extra lineages per inoculation, and a
+The prior check applies to the duplication probability, to each
+population's co-transmission fraction, and to the clone fill rate,
+clone concentration and founder mismatch rate, using the priors stored
+on the fit. Drift, that fraction, extra lineages per inoculation, and a
 per-population mean COI are skipped when the population was occupied in
 fewer than \code{min_occupancy} of the retained steps. Mixing weights are
-always checked. The shared mean COI is always checked. Split-R-hat is
+always checked. The shared mean COI and the clone-sharing parameters
+are always checked. Split-R-hat is
 computed across \code{num_chains} and never across parallel-tempering
 temperatures. With one chain it is skipped.
 }

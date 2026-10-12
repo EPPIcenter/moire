@@ -55,8 +55,6 @@ feature changes state.
   index 1.0, on carriers too
   (`data-raw/shared_clone_checks/two_populations.R`).
 
-## Proposed
-
 ## Parked
 
 - COI-law sensitivity sweep on stored e draws (ADR-0002, ADR-0007).

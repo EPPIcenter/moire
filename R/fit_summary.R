@@ -21,7 +21,9 @@
 #'  on COI, \eqn{\lambda/(1-e^{-\lambda})}, where \eqn{\lambda} is the
 #'  COI rate (`coi_rate` in [simulate_data()]). With one
 #'  population the table is that mean, plus the co-transmission rows when
-#'  that model was fit.
+#'  that model was fit. A clone-sharing fit adds the clone fill rate,
+#'  clone concentration and founder mismatch rate, each shared; the shared
+#'  clones themselves are in [summarize_shared_clones()].
 #'
 #' @param mcmc_results Result of calling [run_mcmc()].
 #' @param lower_quantile,upper_quantile Quantiles of each posterior to
@@ -65,12 +67,14 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #'  false-positive rate that stays on its prior is the prior doing the job
 #'  it was given.
 #'
-#'  The prior check applies to the duplication probability and to each
-#'  population's co-transmission fraction, using the Beta priors stored on
-#'  the fit. Drift, that fraction, extra lineages per inoculation, and a
+#'  The prior check applies to the duplication probability, to each
+#'  population's co-transmission fraction, and to the clone fill rate,
+#'  clone concentration and founder mismatch rate, using the priors stored
+#'  on the fit. Drift, that fraction, extra lineages per inoculation, and a
 #'  per-population mean COI are skipped when the population was occupied in
 #'  fewer than `min_occupancy` of the retained steps. Mixing weights are
-#'  always checked. The shared mean COI is always checked. Split-R-hat is
+#'  always checked. The shared mean COI and the clone-sharing parameters
+#'  are always checked. Split-R-hat is
 #'  computed across `num_chains` and never across parallel-tempering
 #'  temperatures. With one chain it is skipped.
 #'
@@ -318,6 +322,8 @@ fit_series <- function(mcmc_results) {
   model <- fit_model(mcmc_results)
   k_pop <- model$num_populations
   out <- list()
+  # `prior` is the quantile function of a fixed prior, for the prior check.
+  beta_prior <- function(a, b) function(p) stats::qbeta(p, a, b)
   add <- function(parameter, population, occupied, series, prior = NULL) {
     out[[length(out) + 1L]] <- list(
       parameter = parameter,
@@ -365,7 +371,7 @@ fit_series <- function(mcmc_results) {
       occupied <- if (k_pop > 1L) occupancy_fraction(chains, k) else 1
       out <- add("co_transmission_fraction", k, occupied,
           lapply(chains, function(chain) omega_matrix(chain)[, k]),
-          prior = c(args$omega_alpha, args$omega_beta))
+          prior = beta_prior(args$omega_alpha, args$omega_beta))
       out <- add("extra_lineages", k, occupied,
           lapply(chains, function(chain) {
             omega_matrix(chain)[, k] * chain$co_transmission_duplication
@@ -373,7 +379,21 @@ fit_series <- function(mcmc_results) {
     }
     out <- add("duplication_probability", NA_integer_, NA_real_,
         lapply(chains, `[[`, "co_transmission_duplication"),
-        prior = c(args$psi_alpha, args$psi_beta))
+        prior = beta_prior(args$psi_alpha, args$psi_beta))
+  }
+  if (model$clone_sharing) {
+    out <- add("clone_fill_rate", NA_integer_, NA_real_,
+        lapply(chains, `[[`, "clone_fill_rate"),
+        prior = beta_prior(args$clone_fill_alpha, args$clone_fill_beta))
+    out <- add("clone_concentration", NA_integer_, NA_real_,
+        lapply(chains, `[[`, "clone_concentration"),
+        prior = function(p) {
+          stats::qgamma(p, shape = args$clone_concentration_shape,
+                        rate = args$clone_concentration_rate)
+        })
+    out <- add("founder_mismatch_rate", NA_integer_, NA_real_,
+        lapply(chains, `[[`, "founder_mismatch_rate"),
+        prior = beta_prior(args$founder_mismatch_alpha, args$founder_mismatch_beta))
   }
   out
 }
@@ -442,8 +462,8 @@ parameter_flags <- function(mcmc_results, ess_min, rhat_max, prior_mass,
     qs <- draw_quantiles(unlist(series$chains, use.names = FALSE),
                          lower_quantile, upper_quantile)
     tail <- (1 - prior_mass) / 2
-    prior_lo <- stats::qbeta(tail, series$prior[1], series$prior[2])
-    prior_hi <- stats::qbeta(1 - tail, series$prior[1], series$prior[2])
+    prior_lo <- series$prior(tail)
+    prior_hi <- series$prior(1 - tail)
     if (is.finite(qs[1]) && qs[1] <= prior_lo && qs[3] >= prior_hi) {
       rows <- rbind(rows, flag_row(
         NA_character_, series$parameter, series$population,

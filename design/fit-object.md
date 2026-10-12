@@ -182,10 +182,16 @@ Inserted before `latent_genotypes`. Exploratory (ADR-0014).
 | `founder_mismatch_rate` | numeric over steps | **Founder mismatch rate** (η) | |
 
 Clone ids are arbitrary and change between steps and chains, like
-population labels: summaries must not depend on them
-(`summarize_shared_clones()`). `acceptance_rates[[r]]` gains
-`founder_mismatch_accept` and `sampling_variances[[r]]`
-`founder_mismatch_var`, for η's Metropolis step.
+population labels, and get no relabelling: summaries must not depend on
+them. `summarize_shared_clones()` reads `carried_clones` and
+`clone_founders` into label-free tables: co-carriage per pair, the number
+of shared clones (clones with two or more carriers) and of carriers per
+step, and consensus clones with their carriers and modal founders.
+`fit_series()` reads the three traces into the parameter table as
+`clone_fill_rate`, `clone_concentration` and `founder_mismatch_rate`,
+shared rows that `check_fit()` checks for mixing and against their
+priors. `acceptance_rates[[r]]` gains `founder_mismatch_accept` and
+`sampling_variances[[r]]` `founder_mismatch_var`, for η's Metropolis step.
 
 ### `allow_relatedness = FALSE`
 
