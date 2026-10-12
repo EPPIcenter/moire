@@ -94,6 +94,7 @@ resolve_model_shape <- function(args, data) {
     )
   }
   require_flag(args$spatial, "spatial")
+  require_flag(args$clone_sharing, "clone_sharing")
   args
 }
 
@@ -111,8 +112,9 @@ require_positive <- function(value, name) {
 
 # The parts of the model, with the run_mcmc() options each one owns. A part
 # with `used` acts only when the resolved model has it: setting one of its
-# `options` away from the default while it is off warns. `resolve` checks
-# the part's options and turns them into sampler arguments.
+# `options` away from the default while it is off warns. `conflicts`, when
+# the part is on, stops on the other parts it cannot run with. `resolve`
+# checks the part's options and turns them into sampler arguments.
 option_layers <- list(
   run = list(
     resolve = function(args, data) {
@@ -290,6 +292,49 @@ option_layers <- list(
       }
       resolve_spatial(args)
     }
+  ),
+  clone_sharing = list(
+    used = function(model) model$clone_sharing,
+    without = "`clone_sharing = TRUE`",
+    options = c(
+      "max_shared_clones", "clone_fill_alpha", "clone_fill_beta",
+      "clone_concentration_shape", "clone_concentration_rate",
+      "founder_mismatch_alpha", "founder_mismatch_beta"
+    ),
+    conflicts = function(args) {
+      for (part in c("co_transmission", "spatial")) {
+        if (args[[part]]) {
+          stop(sprintf(
+            "`clone_sharing = TRUE` cannot be combined with `%s = TRUE` yet",
+            part
+          ), call. = FALSE)
+        }
+      }
+      if (args$num_populations > 1L) {
+        stop(
+          "`clone_sharing = TRUE` needs `num_populations = 1` for now; ",
+          "shared clones across several populations are not built yet",
+          call. = FALSE
+        )
+      }
+    },
+    resolve = function(args, data) {
+      max_shared_clones <- suppressWarnings(as.integer(args$max_shared_clones))
+      if (length(max_shared_clones) != 1L || is.na(max_shared_clones) ||
+        max_shared_clones < 1L || max_shared_clones != args$max_shared_clones) {
+        stop("`max_shared_clones` must be a single positive integer")
+      }
+      args$max_shared_clones <- max_shared_clones
+      for (nm in c(
+        "clone_fill_alpha", "clone_fill_beta", "clone_concentration_shape",
+        "clone_concentration_rate", "founder_mismatch_alpha",
+        "founder_mismatch_beta"
+      )) {
+        require_positive(args[[nm]], nm)
+        args[[nm]] <- as.numeric(args[[nm]])
+      }
+      args
+    }
   )
 )
 
@@ -401,6 +446,11 @@ check_option_rules <- function(args, changed) {
     )
   }
   model <- resolved_fit_model(args)
+  for (layer in option_layers) {
+    if (!is.null(layer$conflicts) && layer$used(model)) {
+      layer$conflicts(args)
+    }
+  }
   notes <- character(0)
   for (layer in option_layers) {
     unused <- intersect(changed, layer$options)

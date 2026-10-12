@@ -116,3 +116,46 @@ test_that("knots placed by k-means follow the run's seed, not the caller's", {
   invisible(place(8L))
   expect_identical(runif(1), after)
 })
+
+test_that("clone sharing is one part of the model, with its own options", {
+  data <- options_data()
+  r <- resolve(data, clone_sharing = TRUE, max_shared_clones = 2)
+  expect_true(r$model$clone_sharing)
+  expect_identical(r$args$max_shared_clones, 2L)
+  expect_false(resolve(data)$model$clone_sharing)
+  expect_error(resolve(data, clone_sharing = NA), "`clone_sharing` must be TRUE or FALSE")
+  expect_error(
+    resolve(data, clone_sharing = TRUE, max_shared_clones = 0),
+    "`max_shared_clones` must be a single positive integer"
+  )
+  expect_error(
+    resolve(data, clone_sharing = TRUE, clone_concentration_rate = -1),
+    "`clone_concentration_rate` must be a single positive number"
+  )
+})
+
+test_that("clone sharing refuses the parts of the model it has not been built for", {
+  data <- options_data()
+  expect_error(
+    resolve(data, clone_sharing = TRUE, co_transmission = TRUE),
+    "`clone_sharing = TRUE` cannot be combined with `co_transmission = TRUE`"
+  )
+  expect_error(
+    resolve(data, clone_sharing = TRUE, spatial = TRUE,
+            coordinates = cbind(seq(0, 110, by = 10), 0)),
+    "`clone_sharing = TRUE` cannot be combined with `spatial = TRUE`"
+  )
+  expect_error(
+    resolve(data, clone_sharing = TRUE, num_populations = 2),
+    "`clone_sharing = TRUE` needs `num_populations = 1`"
+  )
+})
+
+test_that("a clone-sharing option set with clone sharing off warns", {
+  data <- options_data()
+  expect_warning(
+    resolve(data, clone_fill_alpha = 2, founder_mismatch_beta = 9),
+    "`clone_fill_alpha`, `founder_mismatch_beta` have no effect without `clone_sharing = TRUE`"
+  )
+  expect_no_warning(resolve(data, clone_sharing = TRUE, clone_fill_alpha = 2))
+})
