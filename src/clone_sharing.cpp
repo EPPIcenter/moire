@@ -6,10 +6,11 @@
 // gamma. A sample may not hold one clone in two slots; the target is the
 // product of these terms with that restriction, unnormalised, so that rho
 // and gamma keep their conjugate updates. Each shared clone has a founder
-// allele per locus, a draw from the population table, and its carriers'
-// transmission terms take their founders (TransmissionProcess) and the
-// founder mismatch rate eta. A carrier's latent-genotype proposal keeps its
-// founders, dropping each with probability eta (founder_latent_proposal.h).
+// allele per locus, a draw from the shared table (the population's at
+// K = 1, the ancestral one at K > 1), and its carriers' transmission terms
+// take their founders (TransmissionProcess) and the founder mismatch rate
+// eta. A carrier's latent-genotype proposal keeps its founders, dropping
+// each with probability eta (founder_latent_proposal.h).
 //
 // A sample's clones are kept without slot positions. Its slot term is then
 // n! / (n - f)! rho^f (1 - rho)^(n - f): the positioned slots summed over
@@ -86,7 +87,9 @@ void Chain::initialize_clones()
 
 std::vector<float> const &Chain::founder_table(int locus) const
 {
-    return p[0][locus];
+    // A clone's carriers may sit in any population, so with several its
+    // founders come from the table they all drift from.
+    return uses_f_model() ? p_anc[locus] : p[0][locus];
 }
 
 double Chain::clone_slot_log_prior(int coi, int carried) const

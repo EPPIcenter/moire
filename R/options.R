@@ -310,13 +310,6 @@ option_layers <- list(
           ), call. = FALSE)
         }
       }
-      if (args$num_populations > 1L) {
-        stop(
-          "`clone_sharing = TRUE` needs `num_populations = 1` for now; ",
-          "shared clones across several populations are not built yet",
-          call. = FALSE
-        )
-      }
     },
     resolve = function(args, data) {
       max_shared_clones <- suppressWarnings(as.integer(args$max_shared_clones))

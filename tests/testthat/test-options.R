@@ -122,6 +122,7 @@ test_that("clone sharing is one part of the model, with its own options", {
   r <- resolve(data, clone_sharing = TRUE, max_shared_clones = 2)
   expect_true(r$model$clone_sharing)
   expect_identical(r$args$max_shared_clones, 2L)
+  expect_true(resolve(data, clone_sharing = TRUE, num_populations = 3)$model$clone_sharing)
   expect_false(resolve(data)$model$clone_sharing)
   expect_error(resolve(data, clone_sharing = NA), "`clone_sharing` must be TRUE or FALSE")
   expect_error(
@@ -144,10 +145,6 @@ test_that("clone sharing refuses the parts of the model it has not been built fo
     resolve(data, clone_sharing = TRUE, spatial = TRUE,
             coordinates = cbind(seq(0, 110, by = 10), 0)),
     "`clone_sharing = TRUE` cannot be combined with `spatial = TRUE`"
-  )
-  expect_error(
-    resolve(data, clone_sharing = TRUE, num_populations = 2),
-    "`clone_sharing = TRUE` needs `num_populations = 1`"
   )
 })
 

@@ -611,7 +611,9 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
 #'  Use this to give populations different evenness, COI, or frequency
 #'  tables, then fit them together. `group` records which argument each
 #'  sample came from, as an integer in argument order, and is also
-#'  attached to `pipeline` when counts were simulated.
+#'  attached to `pipeline` when counts were simulated. Shared clones are
+#'  kept: `sample_clone` and the columns of `clone_founders` are renumbered
+#'  so that each dataset's clones follow the previous datasets' clones.
 #'
 #' @export
 #'
@@ -713,6 +715,17 @@ combine_simulated_data <- function(...) {
     true_genotypes = concat_locus("true_genotypes"),
     group = group
   )
+  # Each dataset numbers its shared clones from 1, so offset them by the
+  # clones of the datasets before it.
+  if (all(vapply(sims, function(s) !is.null(s$clone_founders), logical(1)))) {
+    offsets <- cumsum(c(0L, vapply(sims, function(s) ncol(s$clone_founders),
+                                   integer(1))))
+    res$sample_clone <- unlist(lapply(seq_along(sims), function(k) {
+      sims[[k]]$sample_clone + offsets[k]
+    }), use.names = FALSE)
+    res$clone_founders <- do.call(cbind, lapply(sims, `[[`, "clone_founders"))
+    dimnames(res$clone_founders) <- list(loci, NULL)
+  }
   if (all(has_counts)) {
     floors <- lapply(sims, `[[`, "detection_floor")
     if (length(unique(lapply(floors, function(f) f$min_fraction))) > 1L) {

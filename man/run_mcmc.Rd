@@ -362,10 +362,10 @@ variance of log \eqn{\kappa} across samples.}
 that other samples also carry, spread by recent transmission. Each
 sample has \code{min(coi, max_shared_clones)} clone slots, each empty or
 holding a shared clone, and each shared clone has a founder allele at
-every locus, drawn once from the allele frequencies. Allele frequencies
-then count each shared clone once, however many samples carry it.
-Exploratory. Needs \code{num_populations = 1}, and cannot be combined with
-\code{co_transmission} or \code{spatial} yet. Adds \code{carried_clones},
+every locus, drawn once from the allele frequencies (the ancestral ones
+with \code{num_populations > 1}). Allele frequencies then count each shared
+clone once, however many samples carry it. Exploratory. Cannot be
+combined with \code{co_transmission} or \code{spatial} yet. Adds \code{carried_clones},
 \code{clone_founders}, \code{clone_fill_rate}, \code{clone_concentration} and
 \code{founder_mismatch_rate} to each chain; \code{\link[=summarize_shared_clones]{summarize_shared_clones()}}
 reads them.}

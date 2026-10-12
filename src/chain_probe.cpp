@@ -47,6 +47,17 @@ class ChainProbe
         return fresh(std::move(copy));
     }
 
+    /// Samples carrying at least one shared clone.
+    int carriers() const
+    {
+        int res = 0;
+        for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
+        {
+            res += c.carried_count(i) > 0 ? 1 : 0;
+        }
+        return res;
+    }
+
     /// The running totals the moves maintain, against the fresh joint.
     double drift_from_fresh() const
     {
@@ -320,6 +331,7 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
     const double after_mh = probe.drift_from_fresh();
     const int mh_accepts = probe.c.label_accept - accepts_before;
     const double after_split_merge = probe.split_merge_drift(split_merge_attempts);
+    const int carriers = probe.carriers();
 
     return Rcpp::List::create(
         Rcpp::Named("start_drift") = start_drift,
@@ -330,7 +342,8 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
         Rcpp::Named("mh_accepts") = mh_accepts,
         Rcpp::Named("after_split_merge") = after_split_merge,
         Rcpp::Named("split_accepts") = probe.c.split_accept - splits_before,
-        Rcpp::Named("merge_accepts") = probe.c.merge_accept - merges_before);
+        Rcpp::Named("merge_accepts") = probe.c.merge_accept - merges_before,
+        Rcpp::Named("carriers") = carriers);
 }
 
 /// Runs `sweeps` burn-in sweeps of a single chain built from run_mcmc's

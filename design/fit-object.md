@@ -169,7 +169,7 @@ Traps under this model:
 - `acceptance_rates[[r]]$eff_coi_accept` stays 0 (the move is not used).
   There is no acceptance count for ω or ψ.
 
-### `clone_sharing = TRUE` (K = 1)
+### `clone_sharing = TRUE`
 
 Inserted before `latent_genotypes`. Exploratory (ADR-0014).
 
