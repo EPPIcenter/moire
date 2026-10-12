@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -365,6 +367,48 @@ class ChainProbe
         return e;
     }
 
+    /// The exact posterior over the clone state, defined below.
+    class CloneStateEnumeration;
+
+    /// Fix the clone moves' scenario: each sample's COI, label and latent
+    /// genotypes ([sample][locus], 0-based), and rho, gamma and eta.
+    void set_clone_scenario(Rcpp::IntegerVector coi, Rcpp::IntegerVector z,
+                            Rcpp::List latent, double rho, double gamma,
+                            double eta)
+    {
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
+        {
+            c.m[i] = coi[i];
+            c.z[i] = z[i];
+            Rcpp::List by_locus = latent[i];
+            for (int l = 0; l < num_loci; ++l)
+            {
+                Rcpp::IntegerVector alleles = by_locus[l];
+                c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
+                c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+            }
+        }
+        c.index_samples_by_population();
+        c.clone_fill_rate = static_cast<float>(rho);
+        c.clone_concentration = static_cast<float>(gamma);
+        c.founder_mismatch_rate = static_cast<float>(eta);
+    }
+
+    void run_clone_moves(bool slots, bool founders, int iteration)
+    {
+        if (slots)
+        {
+            c.update_clone_slots(iteration);
+        }
+        if (founders)
+        {
+            c.update_founders(iteration);
+        }
+    }
+
+    float sample_unif() { return c.sampler.sample_unif(); }
+
     Chain &c;
 
    private:
@@ -532,4 +576,406 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
         Rcpp::Named("fresh_field") = fresh_field,
         Rcpp::Named("saved_field") = saved_field,
         Rcpp::Named("stringsAsFactors") = false);
+}
+
+/// The exact posterior over the clone state of a tiny chain, everything
+/// else fixed (see clone_slot_probe).
+class ChainProbe::CloneStateEnumeration
+{
+   public:
+    /// A clone state without slot positions or ids: each clone's carriers
+    /// and founders.
+    struct State
+    {
+        std::vector<std::vector<int>> carriers;
+        std::vector<std::vector<int>> founders;
+    };
+
+    explicit CloneStateEnumeration(Chain &chain) : c(chain)
+    {
+        const int num_samples = static_cast<int>(c.z.size());
+        for (int i = 0; i < num_samples; ++i)
+        {
+            const int n = std::min(c.m[i], c.params.max_shared_clones);
+            for (int s = 0; s < n; ++s)
+            {
+                slot_sample.push_back(i);
+            }
+        }
+        assign.assign(slot_sample.size(), -1);
+        enumerate(0, 0);
+        double mx = -std::numeric_limits<double>::infinity();
+        for (auto const &kv : log_weight)
+        {
+            mx = std::max(mx, log_sum(kv.second));
+        }
+        double total = 0.0;
+        for (auto const &kv : log_weight)
+        {
+            total += std::exp(log_sum(kv.second) - mx);
+        }
+        for (auto const &kv : log_weight)
+        {
+            keys.push_back(kv.first);
+            log_marginal.push_back(log_sum(kv.second));
+            prob.push_back(std::exp(log_sum(kv.second) - mx) / total);
+            states.push_back(rep.at(kv.first));
+        }
+    }
+
+    /// Canonical key of a state: its clones as (carriers, founders), sorted.
+    static std::string key_of(State const &s)
+    {
+        std::vector<std::string> parts;
+        for (std::size_t b = 0; b < s.carriers.size(); ++b)
+        {
+            parts.push_back(clone_key(s.carriers[b], s.founders[b]));
+        }
+        std::sort(parts.begin(), parts.end());
+        std::string res;
+        for (auto const &part : parts)
+        {
+            res += part + ";";
+        }
+        return res;
+    }
+
+    State chain_state() const
+    {
+        State s;
+        for (std::size_t k = 0; k < c.clone_carriers.size(); ++k)
+        {
+            if (c.clone_carriers[k] == 0)
+            {
+                continue;
+            }
+            std::vector<int> carriers;
+            for (std::size_t i = 0; i < c.carried_clones.size(); ++i)
+            {
+                auto const &held = c.carried_clones[i];
+                if (std::find(held.begin(), held.end(), static_cast<int>(k)) !=
+                    held.end())
+                {
+                    carriers.push_back(static_cast<int>(i));
+                }
+            }
+            s.carriers.push_back(carriers);
+            s.founders.push_back(c.clone_founders[k]);
+        }
+        return s;
+    }
+
+    /// Put a state in the chain under uniformly random clone ids 0, 1, ...
+    /// and rescore every term. The joint is symmetric in the ids, so this
+    /// is an exact draw of the labelled state; fixed ids would not be,
+    /// and a move that visits clones in id order (the founder move) would
+    /// not keep their distribution.
+    void set_chain_state(State const &s)
+    {
+        const int num_clones = static_cast<int>(s.carriers.size());
+        std::vector<int> id(num_clones);
+        std::iota(id.begin(), id.end(), 0);
+        c.sampler.shuffle_vec(id);
+        c.carried_clones.assign(c.z.size(), {});
+        c.clone_founders.assign(num_clones, {});
+        for (int b = 0; b < num_clones; ++b)
+        {
+            c.clone_founders[id[b]] = s.founders[b];
+            for (const int i : s.carriers[b])
+            {
+                c.carried_clones[i].push_back(id[b]);
+            }
+        }
+        for (auto &held : c.carried_clones)
+        {
+            c.sampler.shuffle_vec(held);
+        }
+        c.initialize_likelihood();
+    }
+
+    /// log of the product of k! over each class of k identical clones (same
+    /// carriers and founders): the positioned states a state stands for are
+    /// fewer by that factor than the slot term's falling factorials count.
+    static double log_automorphisms(State const &s)
+    {
+        std::vector<std::string> parts;
+        for (std::size_t b = 0; b < s.carriers.size(); ++b)
+        {
+            parts.push_back(clone_key(s.carriers[b], s.founders[b]));
+        }
+        std::sort(parts.begin(), parts.end());
+        double res = 0.0;
+        std::size_t run = 1;
+        for (std::size_t q = 1; q <= parts.size(); ++q)
+        {
+            if (q < parts.size() and parts[q] == parts[q - 1])
+            {
+                ++run;
+                continue;
+            }
+            res += std::lgamma(run + 1.0);
+            run = 1;
+        }
+        return res;
+    }
+
+    std::vector<std::string> keys;
+    std::vector<double> log_marginal;
+    std::vector<double> prob;
+    std::vector<State> states;
+    int positioned_states = 0;
+
+   private:
+    static std::string clone_key(std::vector<int> carriers,
+                                 std::vector<int> const &founders)
+    {
+        std::sort(carriers.begin(), carriers.end());
+        std::string res = "{";
+        for (std::size_t q = 0; q < carriers.size(); ++q)
+        {
+            res += (q ? "," : "") + std::to_string(carriers[q]);
+        }
+        res += "}";
+        for (const int f : founders)
+        {
+            res += ":" + std::to_string(f);
+        }
+        return res;
+    }
+
+    static double log_sum(std::vector<double> const &x)
+    {
+        double mx = -std::numeric_limits<double>::infinity();
+        for (const double v : x)
+        {
+            mx = std::max(mx, v);
+        }
+        double total = 0.0;
+        for (const double v : x)
+        {
+            total += std::exp(v - mx);
+        }
+        return mx + std::log(total);
+    }
+
+    // Each slot in turn either empty (-1) or a block of a set partition of
+    // the filled slots in restricted-growth form; a block takes at most one
+    // slot of a sample, and samples of one population.
+    void enumerate(std::size_t pos, int num_blocks)
+    {
+        if (pos == slot_sample.size())
+        {
+            score_partition(num_blocks);
+            return;
+        }
+        const int i = slot_sample[pos];
+        for (int b = -1; b <= num_blocks; ++b)
+        {
+            bool ok = true;
+            for (std::size_t q = 0; q < pos and b >= 0; ++q)
+            {
+                if (assign[q] == b)
+                {
+                    ok = ok and slot_sample[q] != i and
+                         c.z[slot_sample[q]] == c.z[i];
+                }
+            }
+            if (!ok)
+            {
+                continue;
+            }
+            assign[pos] = b;
+            enumerate(pos + 1, b == num_blocks ? num_blocks + 1 : num_blocks);
+        }
+        assign[pos] = -1;
+    }
+
+    // The positioned model: each slot filled with probability rho, the
+    // filled slots partitioned by the Chinese restaurant process, each
+    // block's founders drawn from its population's table, and each
+    // sample's transmission terms taking the founders of its blocks.
+    void score_partition(int num_blocks)
+    {
+        const double rho = c.clone_fill_rate;
+        const double gamma = c.clone_concentration;
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        const int num_samples = static_cast<int>(c.z.size());
+        State s;
+        s.carriers.assign(num_blocks, {});
+        int filled = 0;
+        for (std::size_t q = 0; q < assign.size(); ++q)
+        {
+            if (assign[q] >= 0)
+            {
+                s.carriers[assign[q]].push_back(slot_sample[q]);
+                ++filled;
+            }
+        }
+        const int empty = static_cast<int>(assign.size()) - filled;
+        double prior = filled * std::log(rho) + empty * std::log1p(-rho) +
+                       num_blocks * std::log(gamma) + std::lgamma(gamma) -
+                       std::lgamma(gamma + filled);
+        for (auto const &carriers : s.carriers)
+        {
+            prior += std::lgamma(static_cast<double>(carriers.size()));
+        }
+        int combos = 1;
+        for (int b = 0; b < num_blocks; ++b)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                combos *= c.genotyping_data.num_alleles[l];
+            }
+        }
+        s.founders.assign(num_blocks, std::vector<int>(num_loci, 0));
+        std::vector<int> founders;
+        for (int t = 0; t < combos; ++t)
+        {
+            int rem = t;
+            double w = prior;
+            for (int b = 0; b < num_blocks; ++b)
+            {
+                const int k = c.z[s.carriers[b][0]];
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    const int a = rem % c.genotyping_data.num_alleles[l];
+                    rem /= c.genotyping_data.num_alleles[l];
+                    s.founders[b][l] = a;
+                    w += std::log(static_cast<double>(c.p[k][l][a]));
+                }
+            }
+            for (int i = 0; i < num_samples; ++i)
+            {
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    if (c.genotyping_data.is_missing(l, i))
+                    {
+                        continue;
+                    }
+                    founders.clear();
+                    for (int b = 0; b < num_blocks; ++b)
+                    {
+                        auto const &cs = s.carriers[b];
+                        if (std::find(cs.begin(), cs.end(), i) != cs.end())
+                        {
+                            founders.push_back(s.founders[b][l]);
+                        }
+                    }
+                    w += c.temp * c.calc_transmission_process(
+                                      c.latent_genotypes_new[l][i],
+                                      c.p[c.z[i]][l], c.sample_law(i), founders);
+                }
+            }
+            const std::string key = key_of(s);
+            log_weight[key].push_back(w);
+            rep.emplace(key, s);
+            ++positioned_states;
+        }
+    }
+
+    Chain &c;
+    std::vector<int> slot_sample;
+    std::vector<int> assign;
+    std::map<std::string, std::vector<double>> log_weight;
+    std::map<std::string, State> rep;
+};
+
+/// The clone moves against the exact posterior over the clone state, on a
+/// tiny chain built from run_mcmc's argument list with its COI, labels and
+/// latent genotypes set as given and everything else fixed (rho, gamma
+/// and eta as given, the tables as initialised). The posterior is
+/// enumerated from the positioned model (slots filled with rho, the
+/// Chinese restaurant process over filled slots, at most one slot of a
+/// sample per clone, founders from the table, the founder-aware
+/// transmission terms), then positions are forgotten. `draws` times, an
+/// exact draw goes into the chain, `move` ("slots", "founders" or "both")
+/// runs once, and the state it leaves is counted: a kernel that keeps the
+/// posterior leaves exact draws, so the counts are multinomial with the
+/// enumerated probabilities. `latent` is [sample][locus] of 0-based
+/// alleles, `z` 0-based.
+// [[Rcpp::export]]
+Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
+                            Rcpp::IntegerVector z, Rcpp::List latent,
+                            double rho, double gamma, double eta, int draws,
+                            std::string move)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (!params.clone_sharing)
+    {
+        Rcpp::stop("the probe needs clone_sharing = TRUE");
+    }
+    const bool slots = move == "slots" or move == "both";
+    const bool founders = move == "founders" or move == "both";
+    if (!slots and !founders)
+    {
+        Rcpp::stop("move must be \"slots\", \"founders\" or \"both\"");
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    Chain &c = mcmc.chains[0];
+    ChainProbe probe(c);
+    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta);
+    using Enumeration = ChainProbe::CloneStateEnumeration;
+
+    Enumeration exact(c);
+    const int num_keys = static_cast<int>(exact.keys.size());
+
+    // The joint the sampler scores against the enumeration: a state's
+    // joint is its positioned weight times the permutations of identical
+    // clones, so the difference is one constant over states.
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -lo;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        exact.set_chain_state(exact.states[q]);
+        const double d = ChainProbe::fresh(c) -
+                         Enumeration::log_automorphisms(exact.states[q]) -
+                         exact.log_marginal[q];
+        lo = std::min(lo, d);
+        hi = std::max(hi, d);
+    }
+
+    std::vector<double> cumulative(num_keys);
+    std::partial_sum(exact.prob.begin(), exact.prob.end(), cumulative.begin());
+    std::map<std::string, int> index;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        index[exact.keys[q]] = q;
+    }
+    std::vector<int> counts(num_keys, 0);
+    int outside = 0;
+    double drift = 0.0;
+    for (int d = 0; d < draws; ++d)
+    {
+        const double u = probe.sample_unif() * cumulative.back();
+        const int q = std::min(
+            static_cast<int>(std::upper_bound(cumulative.begin(), cumulative.end(), u) -
+                             cumulative.begin()),
+            num_keys - 1);
+        exact.set_chain_state(exact.states[q]);
+        probe.run_clone_moves(slots, founders, d);
+        if (d % 500 == 0)
+        {
+            drift = std::max(drift, probe.drift_from_fresh());
+        }
+        const auto at = index.find(Enumeration::key_of(exact.chain_state()));
+        if (at == index.end())
+        {
+            ++outside;
+        }
+        else
+        {
+            ++counts[at->second];
+        }
+    }
+
+    return Rcpp::List::create(
+        Rcpp::Named("key") = exact.keys, Rcpp::Named("prob") = exact.prob,
+        Rcpp::Named("count") = counts, Rcpp::Named("outside") = outside,
+        Rcpp::Named("positioned_states") = exact.positioned_states,
+        Rcpp::Named("joint_spread") = hi - lo, Rcpp::Named("drift") = drift);
 }

@@ -159,6 +159,11 @@ Three pass, one is marginal, one fails, so the layer stays exploratory.
    changed between two long runs), so the lean comes with data. Not run
    down here. The state probe with the clone moves is clean
    (`test-move-state.R`, `test-label-conditional.R`: 92 expectations).
+   With observed data the slot and founder moves keep the exact
+   posterior over the clone state (`test-clone-slot-conditional.R`:
+   three samples, two loci, one or two populations, the posterior
+   enumerated with COI, latent genotypes, ρ, γ and η fixed), so the
+   lean is not in their conditionals.
 3. **Pass, with one miss.** `zambezi_like.R`, three seeds, 457 samples,
    about 250 carriers of 41 to 48 clones each, 2000 + 2000 sweeps at
    K = 1. Founders drawn from the frequencies: ARI 0.995, 0.989, 0.981.

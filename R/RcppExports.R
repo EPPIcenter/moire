@@ -9,6 +9,10 @@ sweep_state_probe <- function(args, sweeps) {
     .Call(`_moire_sweep_state_probe`, args, sweeps)
 }
 
+clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move) {
+    .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move)
+}
+
 lineage_law <- function(model, par) {
     .Call(`_moire_lineage_law`, model, par)
 }
