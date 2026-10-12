@@ -7,7 +7,9 @@
 // product of these terms with that restriction, unnormalised, so that rho
 // and gamma keep their conjugate updates. Each shared clone has a founder
 // allele per locus, a draw from the population table, and its carriers'
-// transmission terms take their founders (TransmissionProcess).
+// transmission terms take their founders (TransmissionProcess) and the
+// founder mismatch rate eta. A carrier's latent-genotype proposal keeps its
+// founders, dropping each with probability eta (founder_latent_proposal.h).
 //
 // A sample's clones are kept without slot positions. Its slot term is then
 // n! / (n - f)! rho^f (1 - rho)^(n - f): the positioned slots summed over

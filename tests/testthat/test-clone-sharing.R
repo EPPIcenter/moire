@@ -104,14 +104,14 @@ co_carriage_partition <- function(pairs, ids) {
 # Zambezi-like: low COI, 60% of samples carrying a shared clone, about ten
 # clones among 120 samples. `founder_tilt = -1` puts the founders on rare
 # alleles, where counting a clone once per carrier overstates them most.
-recovery_sim <- function(seed, founder_tilt) {
+recovery_sim <- function(seed, founder_tilt, founder_mismatch_rate = 0) {
   set.seed(seed)
   moire::simulate_data(
     coi_rate = 1.5, num_samples = 120,
     locus_freq_alphas = replicate(30, rep(1, 8), simplify = FALSE),
     epsilon_pos = 0.005, epsilon_neg = 0.1,
     clone_sharing_fraction = 0.6, clone_concentration = 8,
-    founder_tilt = founder_tilt
+    founder_tilt = founder_tilt, founder_mismatch_rate = founder_mismatch_rate
   )
 }
 
@@ -149,6 +149,44 @@ test_that("shared clones are recovered, with COI and effective COI as without th
   }
   expect_lt(coi_error(on), coi_error(off) + 0.05)
   expect_lt(ecoi_error(on), ecoi_error(off) + 0.05)
+})
+
+test_that("the founder mismatch rate is recovered from recombinant carriers", {
+  skip_unless_slow()
+  # Carriers lose their founder at 15% of loci, three times the prior
+  # mean, so the data have to move eta.
+  sim <- recovery_sim(23, founder_tilt = 1, founder_mismatch_rate = 0.15)
+  fit <- recovery_fit(sim, clone_sharing = TRUE)
+  eta <- fit$chains[[1]]$founder_mismatch_rate
+  interval <- stats::quantile(eta, c(0.025, 0.975))
+
+  # The losses this simulation happened to draw: the eta that best
+  # explains the carriers' true genotypes (strain counts), with a
+  # founder either taking one of the lineages or absent. Here it is 0.135.
+  carriers <- which(!is.na(sim$sample_clone))
+  terms <- do.call(rbind, lapply(seq_along(sim$loci), function(l) {
+    p <- sim$allele_freqs[[l]]
+    t(vapply(carriers, function(i) {
+      g <- as.vector(sim$true_genotypes[[l]][[i]])
+      f <- sim$clone_founders[l, sim$sample_clone[i]]
+      rest <- g
+      rest[f] <- rest[f] - 1
+      present <- if (g[f] > 0) stats::dmultinom(rest, sum(rest), p) else 0
+      c(present, stats::dmultinom(g, sum(g), p))
+    }, numeric(2)))
+  }))
+  realized <- stats::optimize(function(e) {
+    sum(log((1 - e) * terms[, 1] + e * terms[, 2]))
+  }, c(1e-4, 0.9), maximum = TRUE)$maximum
+  expect_gt(realized, interval[[1]])
+  expect_lt(realized, interval[[2]])
+  expect_lt(abs(stats::median(eta) - 0.15), 0.05)
+
+  pairs <- moire::summarize_shared_clones(fit)$pairs
+  truth <- ifelse(is.na(sim$sample_clone), seq_along(sim$sample_clone) + 1000L,
+                  sim$sample_clone)
+  estimate <- co_carriage_partition(pairs, sim$sample_ids)
+  expect_gte(adjusted_rand(truth, estimate), 0.95)
 })
 
 test_that("allele frequencies count each shared clone once", {

@@ -183,9 +183,9 @@ Inserted before `latent_genotypes`. Exploratory (ADR-0014).
 
 Clone ids are arbitrary and change between steps and chains, like
 population labels: summaries must not depend on them
-(`summarize_shared_clones()`). `acceptance_rates` reports
-`founder_mismatch_accept` and `sampling_variances` `founder_mismatch_var`
-for η's Metropolis step.
+(`summarize_shared_clones()`). `acceptance_rates[[r]]` gains
+`founder_mismatch_accept` and `sampling_variances[[r]]`
+`founder_mismatch_var`, for η's Metropolis step.
 
 ### `allow_relatedness = FALSE`
 
