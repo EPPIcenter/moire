@@ -1877,8 +1877,7 @@ double Chain::label_mh_log_ratio(int i, int k_new)
         }
         z_obs_scratch_[j] = obs_log_likelihood(i, j, latent_genotypes_new[j][i]);
         ++label_schedule_.pass_obs_evals;
-        z_tx_scratch_[0][j] = calc_transmission_process(
-            latent_genotypes_new[j][i], p[k_new][j], sample_law(i));
+        z_tx_scratch_[0][j] = sample_transmission(i, j, p[k_new][j]);
         delta += z_tx_scratch_[0][j] -
                  (genotyping_llik_new[row_idx + j] - z_obs_scratch_[j]);
     }
@@ -1928,8 +1927,7 @@ void Chain::update_z_gibbs()
             ++label_schedule_.pass_obs_evals;
             for (int k = 0; k < num_populations; ++k)
             {
-                z_tx_scratch_[k][j] = calc_transmission_process(
-                    latent_genotypes_new[j][i], p[k][j], sample_law(i));
+                z_tx_scratch_[k][j] = sample_transmission(i, j, p[k][j]);
             }
         }
 
@@ -2229,8 +2227,7 @@ float Chain::transmission_llik(int sample, Tables const &tables)
         {
             continue;
         }
-        res += calc_transmission_process(latent_genotypes_new[l][sample],
-                                         tables[l], sample_law(sample));
+        res += sample_transmission(sample, l, tables[l]);
     }
     return res;
 }
@@ -3320,6 +3317,18 @@ float Chain::calc_transmission_process(
                                         law, founders, founder_mismatch_rate);
 }
 
+float Chain::sample_transmission(int sample, int locus,
+                                 std::vector<float> const &table)
+{
+    const auto &latent = latent_genotypes_new[locus][sample];
+    if (carried_count(sample) > 0)
+    {
+        return calc_transmission_process(latent, table, sample_law(sample),
+                                         founders_at(sample, locus));
+    }
+    return calc_transmission_process(latent, table, sample_law(sample));
+}
+
 // One MH decision. A NaN ratio (a proposal that fell outside the parameter
 // space, or an undefined Jacobian) is a rejection, whatever else it contains.
 bool Chain::mh_reject(double log_ratio)
@@ -3581,15 +3590,8 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
     else
     {
         float res;
-        const auto &latent = latent_genotypes_new[locus_idx][sample_idx];
-        const float transmission_prob =
-            carried_count(sample_idx) > 0
-                ? calc_transmission_process(
-                      latent, frequency_table(sample_idx, locus_idx),
-                      sample_law(sample_idx), founders_at(sample_idx, locus_idx))
-                : calc_transmission_process(
-                      latent, frequency_table(sample_idx, locus_idx),
-                      sample_law(sample_idx));
+        const float transmission_prob = sample_transmission(
+            sample_idx, locus_idx, frequency_table(sample_idx, locus_idx));
         const float obs_prob = obs_log_likelihood(
             sample_idx, locus_idx, latent_genotypes_new[locus_idx][sample_idx]);
         res = transmission_prob + obs_prob;
@@ -3741,6 +3743,8 @@ void Chain::update_p_anc(int iteration)
             {
                 calculate_p_prior(pop, j);
             }
+            // Founders are draws from this table, each counted once.
+            calculate_founder_prior(j);
             const double new_prior = calc_new_prior();
             if (mh_reject(new_prior - prior + logAdj))
             {
@@ -3749,6 +3753,7 @@ void Chain::update_p_anc(int iteration)
                 {
                     restore_p_prior(pop, j);
                 }
+                restore_founder_prior(j);
             }
             else
             {
@@ -3757,6 +3762,7 @@ void Chain::update_p_anc(int iteration)
                 {
                     save_p_prior(pop, j);
                 }
+                save_founder_prior(j);
                 ++p_anc_accept[j][idx];
             }
 

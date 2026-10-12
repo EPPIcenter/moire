@@ -214,7 +214,12 @@ class Chain
         std::vector<int> const &allele_index_vec,
         std::vector<float> const &allele_frequencies, LineageLaw const &law,
         std::vector<int> const &founders);
-
+    /// Sample i's transmission term at a locus, its latent genotype drawn
+    /// from `table` (its population's, or one the label moves try) with
+    /// the founders of the clones it carries, which do not depend on the
+    /// table.
+    float sample_transmission(int sample, int locus,
+                              std::vector<float> const &table);
 
     std::vector<float> calc_obs_genotype_lliks(
         std::vector<int> const &obs_genotype,
@@ -360,7 +365,8 @@ class Chain
     /// founder-free term).
     float founder_transmission(int sample, int locus,
                                std::vector<int> const &founders);
-    /// The table founders are drawn from: the population's at K = 1.
+    /// The table founders are drawn from: the population's at K = 1, the
+    /// ancestral table at K > 1.
     std::vector<float> const &founder_table(int locus) const;
     /// Sample i's transmission term at a locus with each allele added to
     /// the founders it carries apart from clone `except` (or -1), into
