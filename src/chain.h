@@ -432,6 +432,15 @@ class Chain
     /// (Ewens), plus the Beta priors on rho and eta and the Gamma prior on
     /// gamma, from the carrier counts.
     void calculate_clone_hyper_prior();
+    /// Filled slots (carriers summed over clones) and shared clones with a
+    /// carrier, from clone_carriers: the counts the Ewens term and the
+    /// clone concentration update read.
+    struct FilledSlots
+    {
+        int filled{0};
+        int clones{0};
+    };
+    FilledSlots count_filled_slots() const;
     /// Recount clone_carriers from carried_clones.
     void count_clone_carriers();
     /// Set clone_population from the carriers' labels (-1 for a free id).

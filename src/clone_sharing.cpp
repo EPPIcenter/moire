@@ -315,6 +315,20 @@ void Chain::count_clone_carriers()
     }
 }
 
+Chain::FilledSlots Chain::count_filled_slots() const
+{
+    FilledSlots res{};
+    for (const int n_c : clone_carriers)
+    {
+        if (n_c > 0)
+        {
+            res.filled += n_c;
+            ++res.clones;
+        }
+    }
+    return res;
+}
+
 void Chain::calculate_clone_hyper_prior()
 {
     if (!params.clone_sharing)
@@ -324,15 +338,14 @@ void Chain::calculate_clone_hyper_prior()
     }
     const double gamma = clone_concentration;
     const double rho = clone_fill_rate;
-    int filled = 0;
-    int clones = 0;
+    const FilledSlots counts = count_filled_slots();
+    const int filled = counts.filled;
+    const int clones = counts.clones;
     double ewens = 0.0;
     for (const int n_c : clone_carriers)
     {
         if (n_c > 0)
         {
-            filled += n_c;
-            ++clones;
             ewens += std::lgamma(static_cast<double>(n_c));
         }
     }
@@ -590,16 +603,9 @@ void Chain::update_clone_concentration(int iteration)
     {
         return;
     }
-    int filled = 0;
-    int clones = 0;
-    for (const int n_c : clone_carriers)
-    {
-        if (n_c > 0)
-        {
-            filled += n_c;
-            ++clones;
-        }
-    }
+    const FilledSlots counts = count_filled_slots();
+    const int filled = counts.filled;
+    const int clones = counts.clones;
     const float shape = params.clone_concentration_shape;
     float rate = params.clone_concentration_rate;
     float draw_shape = shape;
