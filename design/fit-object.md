@@ -58,6 +58,7 @@ ran with:
 | `learned_drift_prior` | logical | K > 1 and `hierarchical_drift` |
 | `sampled_ancestor` | logical | K > 1 and `sample_ancestral` |
 | `spatial` | logical | `spatial` |
+| `clone_sharing` | logical | `clone_sharing` |
 | `thin` | integer | `thin`, at least 1 |
 | `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`) |
 
@@ -168,6 +169,23 @@ Traps under this model:
 - `acceptance_rates[[r]]$eff_coi_accept` stays 0 (the move is not used).
   There is no acceptance count for ω or ψ.
 
+### `clone_sharing = TRUE` (K = 1)
+
+Inserted before `latent_genotypes`. Exploratory (ADR-0014).
+
+| Field | Shape | Term | Notes |
+|---|---|---|---|
+| `carried_clones` | list over samples of list over steps of integer | **Shared clone** | The ids of the shared clones the sample carries at that step, sorted; `integer(0)` for none. At most `min(coi, max_shared_clones)`. |
+| `clone_founders` | list over steps of integer matrix, loci x clones | **Founder** | 1-based allele indices. Column `c` is the clone with id `c` at that step; every clone has a carrier. |
+| `clone_fill_rate` | numeric over steps | **Clone fill rate** (ρ) | |
+| `clone_concentration` | numeric over steps | **Clone concentration** (γ) | |
+
+Clone ids are arbitrary and change between steps and chains, like
+population labels: summaries must not depend on them
+(`summarize_shared_clones()`). The founder mismatch rate η is held at
+the mean of its prior (`founder_mismatch_alpha`, `founder_mismatch_beta`
+in `sampler_args`) and not recorded.
+
 ### `allow_relatedness = FALSE`
 
 No fields change. `relatedness` is all 0, so effective COI equals `coi`.
@@ -274,7 +292,8 @@ unless `"auto"` with K > 1).
 Ask `fit_model(fit)` (`R/fit_model.R`): `model$within_host`,
 `model$observation`, `model$num_populations` (or `population_count()`),
 `model$population_coi`, `model$learned_drift_prior`,
-`model$sampled_ancestor`, `model$spatial`, `model$thin`. Read option
+`model$sampled_ancestor`, `model$spatial`, `model$clone_sharing`,
+`model$thin`. Read option
 values from `fit$sampler_args`, never from `args`, which holds them
 unresolved; and do not test which fields a chain carries.
 

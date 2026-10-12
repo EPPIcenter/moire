@@ -9,6 +9,21 @@
 
 ## New Features
 
+* `run_mcmc(clone_sharing = TRUE)` lets samples carry shared clones,
+  strains that other samples also carry (ADR-0014). Each sample has up to
+  `max_shared_clones` clone slots (3, and never more than its COI); slots
+  fill with the clone fill rate and seat at shared clones by a Chinese
+  restaurant process, so the number of shared clones is learned. Each
+  shared clone has a founder allele per locus, and allele frequencies count
+  it once however many samples carry it. `summarize_shared_clones()`
+  reports the posterior probability that two samples share a clone. On a
+  simulation with 120 samples, 60% of them carrying one of ten shared
+  clones, the clones came back with an adjusted Rand index of 0.999, and
+  a sweep took about three times as long. Exploratory: for now it needs
+  `num_populations = 1`, cannot be combined with `co_transmission` or
+  `spatial`, and holds the founder mismatch rate at its prior mean. With
+  `clone_sharing = FALSE`, the default, fits are unchanged.
+
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a
   Chinese restaurant process with concentration `clone_concentration`; each
