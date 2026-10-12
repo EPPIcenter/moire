@@ -29,6 +29,9 @@ simulate_data(
   founder_tilt = 1,
   founder_mismatch_rate = 0,
   second_clone_fraction = 0,
+  clone_families = FALSE,
+  family_concentration = 1,
+  family_copying_rate = 0.75,
   mean_coi = NULL
 )
 }
@@ -126,6 +129,24 @@ other clones' carriers. The second clone's founders take a second
 lineage. The default 0 gives every carrier one shared clone and spends
 no random draws on second clones.}
 
+\item{clone_families}{Whether shared clones form clone families. When
+\code{TRUE}, which needs \code{clone_sharing_fraction} above 0, the shared clones
+join families by a Chinese restaurant process with concentration
+\code{family_concentration}, in order of their first carrier. Each family has
+a family founder per locus, drawn as \code{founder_tilt} says clone founders
+are, and a clone's founder copies it with probability
+\code{family_copying_rate} and is otherwise a fresh draw. The default \code{FALSE}
+spends no random draws on families.}
+
+\item{family_concentration}{Family concentration: how readily a shared
+clone starts a family of its own rather than joining one. The default 1
+is the mean of the Gamma(1, 1) prior ADR-0015 sets on it.}
+
+\item{family_copying_rate}{Family copying rate \eqn{\phi}: the
+probability that a clone's founder copies its family founder at a
+locus. The default 0.75 is about what the prototype estimated on real
+data; 0 gives families with no shared alleles.}
+
 \item{mean_coi}{Deprecated name for \code{coi_rate}, which it always was.}
 }
 \value{
@@ -137,7 +158,11 @@ clone each sample carries (\code{NA} for none), \code{sample_second_clone}, the
 second shared clone a sample carries (\code{NA} for none), and
 \code{clone_founders}, an
 integer matrix with one row per locus and one column per shared clone
-holding the index of the clone's founder allele. When \code{within_host_evenness} is set, also
+holding the index of the clone's founder allele, \code{clone_family}, each
+shared clone's clone family (all \code{NA} with \code{clone_families = FALSE}),
+and \code{family_founders}, an integer
+matrix with one row per locus and one column per family holding the
+family founder's allele index. When \code{within_host_evenness} is set, also
 \code{read_counts}, \code{depth}, \code{detection_floor}, \code{sample_evenness}, and
 \code{pipeline}, a table of every called allele's pre-filter fraction.
 }

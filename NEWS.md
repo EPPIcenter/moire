@@ -49,6 +49,16 @@
   least 2 a second shared clone, recorded in `sample_second_clone`. With `clone_sharing_fraction = 0`, the default, the draws for a seed are
   unchanged.
 
+* `simulate_data(clone_families = TRUE)` groups shared clones into clone
+  families (ADR-0015) by a Chinese restaurant process with concentration
+  `family_concentration`. Each family has a family founder per locus, and
+  a clone's founder copies it with the family copying rate
+  `family_copying_rate` and is otherwise a fresh draw. The result records
+  each clone's family in `clone_family` and each family's founders in
+  `family_founders`, and `combine_simulated_data()` renumbers both. With
+  `clone_families = FALSE`, the default, the draws for a seed are
+  unchanged.
+
 * `run_mcmc()` warns when an option is set away from its default in a
   part of the model that is off: a population option with
   `num_populations = 1`, `omega_*` or `psi_*` without `co_transmission`,

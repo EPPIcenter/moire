@@ -388,6 +388,21 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  other clones' carriers. The second clone's founders take a second
 #'  lineage. The default 0 gives every carrier one shared clone and spends
 #'  no random draws on second clones.
+#' @param clone_families Whether shared clones form clone families. When
+#'  `TRUE`, which needs `clone_sharing_fraction` above 0, the shared clones
+#'  join families by a Chinese restaurant process with concentration
+#'  `family_concentration`, in order of their first carrier. Each family has
+#'  a family founder per locus, drawn as `founder_tilt` says clone founders
+#'  are, and a clone's founder copies it with probability
+#'  `family_copying_rate` and is otherwise a fresh draw. The default `FALSE`
+#'  spends no random draws on families.
+#' @param family_concentration Family concentration: how readily a shared
+#'  clone starts a family of its own rather than joining one. The default 1
+#'  is the mean of the Gamma(1, 1) prior ADR-0015 sets on it.
+#' @param family_copying_rate Family copying rate \eqn{\phi}: the
+#'  probability that a clone's founder copies its family founder at a
+#'  locus. The default 0.75 is about what the prototype estimated on real
+#'  data; 0 gives families with no shared alleles.
 #' @param mean_coi Deprecated name for `coi_rate`, which it always was.
 #' @return List structured for [run_mcmc()], with elements `data`,
 #'  `sample_ids`, `loci`, and `is_missing`, along with the simulated truth
@@ -397,7 +412,11 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  second shared clone a sample carries (`NA` for none), and
 #'  `clone_founders`, an
 #'  integer matrix with one row per locus and one column per shared clone
-#'  holding the index of the clone's founder allele. When `within_host_evenness` is set, also
+#'  holding the index of the clone's founder allele, `clone_family`, each
+#'  shared clone's clone family (all `NA` with `clone_families = FALSE`),
+#'  and `family_founders`, an integer
+#'  matrix with one row per locus and one column per family holding the
+#'  family founder's allele index. When `within_host_evenness` is set, also
 #'  `read_counts`, `depth`, `detection_floor`, `sample_evenness`, and
 #'  `pipeline`, a table of every called allele's pre-filter fraction.
 #'
@@ -435,11 +454,16 @@ simulate_data <- function(coi_rate = NULL,
                           founder_tilt = 1,
                           founder_mismatch_rate = 0,
                           second_clone_fraction = 0,
+                          clone_families = FALSE,
+                          family_concentration = 1,
+                          family_copying_rate = 0.75,
                           mean_coi = NULL) {
   coi_rate <- deprecated_coi_rate(coi_rate, mean_coi)
   check_shared_clone_args(clone_sharing_fraction, clone_concentration,
                           founder_tilt, founder_mismatch_rate,
                           second_clone_fraction)
+  check_clone_family_args(clone_families, family_concentration,
+                          family_copying_rate, clone_sharing_fraction)
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
     allele_freq_names <- paste0("L", 1:length(locus_freq_alphas))
@@ -481,7 +505,11 @@ simulate_data <- function(coi_rate = NULL,
   # arguments.
   clones <- simulate_shared_clones(
     num_samples, allele_freqs, clone_sharing_fraction, clone_concentration,
-    founder_tilt
+    founder_tilt,
+    families = if (clone_families) {
+      list(concentration = family_concentration,
+           copying_rate = family_copying_rate)
+    }
   )
   clones$sample_second_clone <- simulate_second_clones(
     clones$sample_clone, sample_cois, second_clone_fraction
@@ -537,6 +565,8 @@ simulate_data <- function(coi_rate = NULL,
     sample_clone = clones$sample_clone,
     sample_second_clone = clones$sample_second_clone,
     clone_founders = clones$founders,
+    clone_family = clones$clone_family,
+    family_founders = clones$family_founders,
     true_genotypes = true_sample_genotypes,
     input = as.list(environment())
   )
@@ -572,6 +602,25 @@ check_shared_clone_args <- function(clone_sharing_fraction,
   if (length(second_clone_fraction) != 1L || is.na(second_clone_fraction) ||
       second_clone_fraction < 0 || second_clone_fraction > 1) {
     stop("`second_clone_fraction` must be a single number in [0, 1]")
+  }
+}
+
+check_clone_family_args <- function(clone_families, family_concentration,
+                                    family_copying_rate,
+                                    clone_sharing_fraction) {
+  if (!isTRUE(clone_families) && !isFALSE(clone_families)) {
+    stop("`clone_families` must be TRUE or FALSE")
+  }
+  if (length(family_concentration) != 1L || is.na(family_concentration) ||
+      family_concentration <= 0) {
+    stop("`family_concentration` must be a single positive number")
+  }
+  if (length(family_copying_rate) != 1L || is.na(family_copying_rate) ||
+      family_copying_rate < 0 || family_copying_rate > 1) {
+    stop("`family_copying_rate` must be a single number in [0, 1]")
+  }
+  if (clone_families && clone_sharing_fraction == 0) {
+    stop("`clone_families` needs clone sharing: set `clone_sharing_fraction`")
   }
 }
 
@@ -616,11 +665,15 @@ carried_founders <- function(founders, founder_mismatch_rate) {
 # clone. Clones are numbered in order of their first carrier.
 simulate_shared_clones <- function(num_samples, allele_freqs,
                                    clone_sharing_fraction,
-                                   clone_concentration, founder_tilt) {
+                                   clone_concentration, founder_tilt,
+                                   families = NULL) {
+  no_founders <- matrix(integer(), nrow = length(allele_freqs), ncol = 0,
+                        dimnames = list(names(allele_freqs), NULL))
   none <- list(
     sample_clone = rep(NA_integer_, num_samples),
-    founders = matrix(integer(), nrow = length(allele_freqs), ncol = 0,
-                      dimnames = list(names(allele_freqs), NULL))
+    founders = no_founders,
+    clone_family = integer(0),
+    family_founders = no_founders
   )
   if (clone_sharing_fraction == 0) {
     return(none)
@@ -629,16 +682,8 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
     stop("clone sharing needs one allele frequency vector per locus")
   }
   in_sharing <- which(runif(num_samples) < clone_sharing_fraction)
-  table <- integer(length(in_sharing))
-  num_tables <- 0L
-  for (j in seq_along(in_sharing)) {
-    sizes <- tabulate(table[seq_len(j - 1L)], num_tables)
-    seat <- sample.int(num_tables + 1L, 1L,
-                       prob = c(sizes, clone_concentration))
-    num_tables <- max(num_tables, seat)
-    table[j] <- seat
-  }
-  shared <- tabulate(table, num_tables) > 1L
+  table <- seat_chinese_restaurant(length(in_sharing), clone_concentration)
+  shared <- tabulate(table, max(c(0L, table))) > 1L
   if (!any(shared)) {
     return(none)
   }
@@ -646,16 +691,54 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
   clone_of_table[!shared] <- NA_integer_
   sample_clone <- none$sample_clone
   sample_clone[in_sharing] <- clone_of_table[table]
+  num_clones <- sum(shared)
 
-  founders <- t(vapply(allele_freqs, function(p) {
-    weight <- ifelse(p > 0, p^founder_tilt, 0)
-    sample.int(length(p), sum(shared), replace = TRUE, prob = weight)
-  }, integer(sum(shared))))
-  if (sum(shared) == 1L) {
-    founders <- t(founders)
+  if (is.null(families)) {
+    return(list(
+      sample_clone = sample_clone,
+      founders = draw_founders(allele_freqs, num_clones, founder_tilt),
+      clone_family = rep(NA_integer_, num_clones),
+      family_founders = no_founders
+    ))
   }
+  clone_family <- seat_chinese_restaurant(num_clones, families$concentration)
+  family_founders <- draw_founders(allele_freqs, max(clone_family),
+                                   founder_tilt)
+  # Each clone's founder copies its family founder with the family copying
+  # rate, and is otherwise a fresh draw.
+  founders <- draw_founders(allele_freqs, num_clones, founder_tilt)
+  copies <- matrix(runif(length(founders)) < families$copying_rate,
+                   nrow = nrow(founders))
+  founders[copies] <- family_founders[, clone_family, drop = FALSE][copies]
+  list(sample_clone = sample_clone, founders = founders,
+       clone_family = clone_family, family_founders = family_founders)
+}
+
+# The table each of `n` customers takes when seated in turn by a Chinese
+# restaurant process with this concentration, tables numbered in order of
+# their first customer.
+seat_chinese_restaurant <- function(n, concentration) {
+  table <- integer(n)
+  num_tables <- 0L
+  for (j in seq_len(n)) {
+    sizes <- tabulate(table[seq_len(j - 1L)], num_tables)
+    seat <- sample.int(num_tables + 1L, 1L, prob = c(sizes, concentration))
+    num_tables <- max(num_tables, seat)
+    table[j] <- seat
+  }
+  table
+}
+
+# `n` founders at each locus, one row per locus: allele a with probability
+# proportional to p_a^tilt, and never an allele of frequency 0.
+draw_founders <- function(allele_freqs, n, founder_tilt) {
+  founders <- vapply(allele_freqs, function(p) {
+    weight <- ifelse(p > 0, p^founder_tilt, 0)
+    sample.int(length(p), n, replace = TRUE, prob = weight)
+  }, integer(n))
+  founders <- t(matrix(founders, nrow = n))
   dimnames(founders) <- list(names(allele_freqs), NULL)
-  list(sample_clone = sample_clone, founders = founders)
+  founders
 }
 
 #' Combine independently simulated sample groups
@@ -669,6 +752,8 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
 #'  kept: `sample_clone`, `sample_second_clone` and the columns of
 #'  `clone_founders` are renumbered
 #'  so that each dataset's clones follow the previous datasets' clones.
+#'  Clone families are kept the same way, renumbering `clone_family` and
+#'  the columns of `family_founders`.
 #'
 #' @export
 #'
@@ -784,6 +869,17 @@ combine_simulated_data <- function(...) {
     res$sample_second_clone <- renumber("sample_second_clone")
     res$clone_founders <- do.call(cbind, lapply(sims, `[[`, "clone_founders"))
     dimnames(res$clone_founders) <- list(loci, NULL)
+  }
+  # Clone families likewise, offset by the families before them.
+  if (all(vapply(sims, function(s) !is.null(s$family_founders), logical(1)))) {
+    family_offsets <- cumsum(c(0L, vapply(sims, function(s) {
+      ncol(s$family_founders)
+    }, integer(1))))
+    res$clone_family <- unlist(lapply(seq_along(sims), function(k) {
+      sims[[k]]$clone_family + family_offsets[k]
+    }), use.names = FALSE)
+    res$family_founders <- do.call(cbind, lapply(sims, `[[`, "family_founders"))
+    dimnames(res$family_founders) <- list(loci, NULL)
   }
   if (all(has_counts)) {
     floors <- lapply(sims, `[[`, "detection_floor")
