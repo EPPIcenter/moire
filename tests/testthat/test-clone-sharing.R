@@ -73,3 +73,127 @@ test_that("a clone-sharing fit records its clones, and its seed reproduces it", 
   again$chains[[1]]$total_runtime <- fit$chains[[1]]$total_runtime
   expect_identical(again$chains, fit$chains)
 })
+
+# Adjusted Rand index of two partitions given as label vectors.
+adjusted_rand <- function(a, b) {
+  tab <- table(a, b)
+  pairs <- function(x) sum(choose(x, 2))
+  expected <- pairs(rowSums(tab)) * pairs(colSums(tab)) / choose(length(a), 2)
+  maximum <- (pairs(rowSums(tab)) + pairs(colSums(tab))) / 2
+  (pairs(tab) - expected) / (maximum - expected)
+}
+
+# Samples joined when their co-carriage is above one half, as a label per
+# sample.
+co_carriage_partition <- function(pairs, ids) {
+  label <- seq_along(ids)
+  root <- function(x) {
+    while (label[x] != x) x <- label[x]
+    x
+  }
+  linked <- pairs[pairs$post_co_carriage > 0.5, ]
+  for (k in seq_len(nrow(linked))) {
+    a <- root(match(linked$sample_1[k], ids))
+    b <- root(match(linked$sample_2[k], ids))
+    label[max(a, b)] <- min(a, b)
+  }
+  vapply(seq_along(ids), root, integer(1))
+}
+
+# Zambezi-like: low COI, 60% of samples carrying a shared clone, about ten
+# clones among 120 samples. `founder_tilt = -1` puts the founders on rare
+# alleles, where counting a clone once per carrier overstates them most.
+recovery_sim <- function(seed, founder_tilt) {
+  set.seed(seed)
+  moire::simulate_data(
+    coi_rate = 1.5, num_samples = 120,
+    locus_freq_alphas = replicate(30, rep(1, 8), simplify = FALSE),
+    epsilon_pos = 0.005, epsilon_neg = 0.1,
+    clone_sharing_fraction = 0.6, clone_concentration = 8,
+    founder_tilt = founder_tilt
+  )
+}
+
+recovery_fit <- function(data, ...) {
+  moire::run_mcmc(data, burnin = 300, samples_per_chain = 300,
+                  verbose = FALSE, seed = 11L, ...)
+}
+
+frequency_error <- function(fit, truth) {
+  est <- moire::calculate_med_allele_freqs(fit)
+  mean(unlist(Map(function(e, t) abs(e / sum(e) - t), est, truth)))
+}
+
+test_that("shared clones are recovered, with COI and effective COI as without them", {
+  skip_unless_slow()
+  sim <- recovery_sim(21, founder_tilt = 1)
+  on <- recovery_fit(sim, clone_sharing = TRUE)
+  off <- recovery_fit(sim)
+
+  pairs <- moire::summarize_shared_clones(on)$pairs
+  truth <- ifelse(is.na(sim$sample_clone), seq_along(sim$sample_clone) + 1000L,
+                  sim$sample_clone)
+  estimate <- co_carriage_partition(pairs, sim$sample_ids)
+  expect_gte(adjusted_rand(truth, estimate), 0.95)
+  same <- truth[match(pairs$sample_1, sim$sample_ids)] ==
+    truth[match(pairs$sample_2, sim$sample_ids)]
+  expect_gt(stats::quantile(pairs$post_co_carriage[same], 0.05), 0.9)
+
+  coi_error <- function(fit) {
+    mean(abs(moire::summarize_coi(fit)$post_coi_mean - sim$sample_cois))
+  }
+  true_e <- 1 + (sim$sample_cois - 1) * (1 - sim$sample_relatedness)
+  ecoi_error <- function(fit) {
+    mean(abs(moire::summarize_effective_coi(fit)$post_effective_coi_mean - true_e))
+  }
+  expect_lt(coi_error(on), coi_error(off) + 0.05)
+  expect_lt(ecoi_error(on), ecoi_error(off) + 0.05)
+})
+
+test_that("allele frequencies count each shared clone once", {
+  skip_unless_slow()
+  sim <- recovery_sim(22, founder_tilt = -1)
+  # One sample per true clone: what removing the clone sharing by hand
+  # would give.
+  keep <- is.na(sim$sample_clone) | !duplicated(sim$sample_clone)
+  deduped <- sim
+  deduped$data <- lapply(sim$data, function(locus) locus[keep])
+  deduped$sample_ids <- sim$sample_ids[keep]
+  deduped$is_missing <- sim$is_missing[, keep, drop = FALSE]
+
+  on <- frequency_error(recovery_fit(sim, clone_sharing = TRUE), sim$allele_freqs)
+  off <- frequency_error(recovery_fit(sim), sim$allele_freqs)
+  one_per_clone <- frequency_error(recovery_fit(deduped), sim$allele_freqs)
+  expect_lt(on, off)
+  expect_lte(on, one_per_clone)
+})
+
+test_that("without data the clone moves sample their prior", {
+  # One slot per sample, so no sample can hold a clone twice and the
+  # restricted prior is the plain one: rho ~ Beta(2, 3) (mean 0.4, a slot
+  # filled with that chance), gamma ~ Gamma(4, rate 2) (mean 2, sd 1).
+  data <- clone_sim(num_samples = 8)
+  missing <- matrix(TRUE, nrow = length(data$loci), ncol = 8)
+  fit <- moire::run_mcmc(
+    data, is_missing = missing, clone_sharing = TRUE, max_shared_clones = 1,
+    clone_fill_alpha = 2, clone_fill_beta = 3,
+    clone_concentration_shape = 4, clone_concentration_rate = 2,
+    burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
+  )
+  chain <- fit$chains[[1]]
+  expect_equal(mean(chain$clone_fill_rate), 0.4, tolerance = 0.05)
+  expect_equal(sd(chain$clone_fill_rate), 0.2, tolerance = 0.05)
+  expect_equal(mean(chain$clone_concentration), 2, tolerance = 0.05)
+  expect_equal(sd(chain$clone_concentration), 1, tolerance = 0.05)
+  carrying <- mean(unlist(lapply(chain$carried_clones, lengths)))
+  expect_equal(carrying, 0.4, tolerance = 0.05)
+  # Given N filled slots and gamma, the Chinese restaurant process seats
+  # them at sum_i gamma / (gamma + i), i = 0..N - 1, clones on average.
+  expected_clones <- vapply(seq_along(chain$clone_founders), function(t) {
+    filled <- sum(vapply(chain$carried_clones, function(s) length(s[[t]]), 0L))
+    gamma <- chain$clone_concentration[t]
+    if (filled == 0) 0 else sum(gamma / (gamma + 0:(filled - 1)))
+  }, numeric(1))
+  clones <- vapply(chain$clone_founders, ncol, integer(1))
+  expect_equal(mean(clones), mean(expected_clones), tolerance = 0.05)
+})
