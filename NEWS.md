@@ -30,7 +30,9 @@
   linked through shared carriers change population together. Exploratory:
   it cannot be combined with `co_transmission` or `spatial`. The founder
   mismatch rate, the chance a carrier's strain lacks its clone's founder
-  allele at a locus, is learned and recorded as `founder_mismatch_rate`.
+  allele at a locus, is learned and recorded as `founder_mismatch_rate`;
+  its default prior, Beta(1, 49) with mean 0.02, makes a shared clone the
+  same strain give or take rare differences.
   The first quarter of burn-in (`clone_formation_fraction`) holds the
   population labels, mixing weights and split-merge still, so shared
   clones form before populations can divide their carriers. With
