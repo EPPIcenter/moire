@@ -7,10 +7,12 @@
 #
 # `lib` is a library holding the moire build to check (default: the
 # installed one). With `families` TRUE (ADR-0015, ticket 04) each
-# population's shared clones form clone families (phi = 0.6), and the fits
-# are with clone families and with clone sharing alone; the report adds
-# how often the group-label move's class cap left a group in place, and the
-# posterior families of two or more clones with their populations.
+# population's shared clones form clone families (phi = 0.6); without, they
+# do not. Either way the fits are with clone families and with clone
+# sharing alone, and without real families also without clone sharing. The
+# report gives each chain's mean log posterior over its draws, how often
+# the group-label move's class cap left a group in place, and the posterior
+# families of two or more clones with their populations.
 
 args <- commandArgs(trailingOnly = TRUE)
 lib <- if (length(args) >= 1 && nzchar(args[1])) args[1] else NULL
@@ -55,12 +57,10 @@ group_cap <- function(fit) {
           capped, attempts, 100 * capped / max(attempts, 1))
 }
 
-runs <- if (families) {
-  list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE),
-       clone_sharing = list(clone_sharing = TRUE))
-} else {
-  list(clone_sharing = list(clone_sharing = TRUE),
-       none = list(clone_sharing = FALSE))
+runs <- list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE),
+             clone_sharing = list(clone_sharing = TRUE))
+if (!families) {
+  runs$none <- list(clone_sharing = FALSE)
 }
 for (name in names(runs)) {
   fit <- do.call(run_mcmc, c(list(
@@ -74,8 +74,9 @@ for (name in names(runs)) {
     c(all = adjusted_rand(sim$group, modal),
       carriers = adjusted_rand(sim$group[carrier], modal[carrier]),
       others = adjusted_rand(sim$group[!carrier], modal[!carrier]),
-      occupied = length(unique(labels[nrow(labels), ])))
-  }, numeric(4)))
+      occupied = length(unique(labels[nrow(labels), ])),
+      posterior = mean(chain$posterior_sample))
+  }, numeric(5)))
   cat(sprintf("\n%s\n", name))
   print(round(res, 3))
   if (isTRUE(runs[[name]]$clone_sharing)) cat(group_cap(fit), "\n")

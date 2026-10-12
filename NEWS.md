@@ -41,12 +41,15 @@
 * `run_mcmc(clone_sharing = TRUE, clone_families = TRUE)` lets shared
   clones form clone families: clones descended from one recent ancestor,
   such as recombinant siblings, which a shared clone does not describe
-  (ADR-0015). Clones join families by a Chinese restaurant process with the
-  family concentration δ (prior Gamma(1, 1), `family_concentration_shape`,
-  `family_concentration_rate`). A family has a family founder at each
-  locus, and a clone's founder copies it with the family copying rate φ
-  (prior Beta(4, 2), `family_copy_alpha`, `family_copy_beta`); a clone
-  alone in its family has the founders it has without families. Each chain
+  (ADR-0015). Shared clones with two or more carriers join families by a
+  Chinese restaurant process with the family concentration δ (prior
+  Gamma(1, 1), `family_concentration_shape`, `family_concentration_rate`);
+  a clone carried by one sample is alone in its family until a second
+  sample carries it. A family has a family founder at each locus, and a
+  clone's founder copies it with the family copying rate φ (prior
+  Beta(4, 2) rescaled onto [0, `family_copy_max`], default 0.95,
+  `family_copy_alpha`, `family_copy_beta`); a clone alone in its family
+  has the founders it has without families. Each chain
   records `clone_family`, `family_copying_rate` and `family_concentration`,
   and `summarize_shared_clones()` adds `post_co_family`, the posterior
   probability that two samples carry clones of one family, the number of
@@ -63,6 +66,12 @@
   population, family groups change population as a whole, and the
   `families` table gains `population` and `post_population`. With
   `clone_families = FALSE`, the default, fits are unchanged.
+
+* `initial_population_labels` defaults to `"auto"`: with
+  `clone_sharing = TRUE` and `num_populations > 1` each chain's labels
+  start from the end of a 200-sweep fit without clone sharing (or burn-in,
+  if shorter), recorded as the chain's `initial_population_labels`;
+  otherwise, and with `NULL`, from uniformly random labels as before.
 
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a

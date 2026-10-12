@@ -63,26 +63,38 @@ feature changes state.
   Reported: co-family, posterior families, families per step, φ in the
   parameter table and `check_fit()`'s low-φ flag. Not yet: calibration of
   φ and δ, φ = 0.85, no real families, Zambezi.
-  K > 1 (ticket 04): family groups change population whole; the state
-  probe, the clone-slot probe at K = 2 and an exact probe of the
-  group-label move (`group_label_probe`) are clean, and chains with
-  families off are bit-identical. The checks in
-  `data-raw/shared_clone_checks/` (2026-10-12, `families` argument) do not
-  yet pass. Two populations: with simulated families, two of three
-  distinct chains find them (ARI 0.967, 0.934) and one puts every sample
-  in one population (ARI 0); on the data without families all four
-  chains do (ARI 0). The collapsed chains hold about 60 clones (truth 13)
-  in large families that stand in for the populations, sit about 300 to
-  450 log units lower, and the group-label move's 512-class cap leaves
-  51% to 72% of their group visits in place (under 1% otherwise; raising
-  it to 4096 did not help). With `clone_formation_fraction = 0` every
-  chain finds the populations (ARI 0.93 to 1). One population at K = 8:
-  without real families all four chains pass (96.7% to 99.7% of steps
-  with one population); with simulated families two pass (98.7%, 97.3%),
-  one keeps a spare population of three non-carriers and one sits at
-  φ = 1 with its clones split into single-carrier clones of one family;
-  `clone_formation_fraction = 0` makes this worse (one of four). Holding
-  the family moves still during clone formation fixed neither.
+  K > 1 (tickets 04, 04b): family groups change population whole; only
+  clones of two or more carriers join families; φ's prior is Beta(4, 2)
+  on [0, `family_copy_max` = 0.95]; with clone sharing at K > 1 labels
+  start from a 200-sweep fit without clone sharing
+  (`initial_population_labels = "auto"`). The state probe, the clone-slot
+  probe (clones entering and leaving the family process, K = 1 and 2) and
+  `group_label_probe` (a family group holding a clone carried once) are
+  clean, and chains with families off are bit-identical; clone sharing
+  alone at K > 1 changes through the new start. Checks in
+  `data-raw/shared_clone_checks/` (2026-10-12, seeds as in the scripts):
+  two populations pass with and without simulated families (clone
+  families ARI 0.967 and 0.967, and 1 and 1; clone sharing alone 0.967
+  and 0.934, and 1 and 1). One population at K = 8 does not: with
+  simulated families two of four chains keep a spare population all run
+  (96.7%, 0%, 100%, 0% of steps with one population; clone sharing alone
+  99.7%, 97%, 98%, 0%), without them one (97.3%, 97.7%, 0%, 99.3%; clone
+  sharing alone 99%, 85.3%, 96.3%, 96.3%). The spare population is the
+  two carriers of a simulated clone with two carriers: the plain fit puts
+  them with a few other samples, the clone layer drains the others, and
+  the two then carry no shared clone, their population's table explaining
+  them. From uniformly random labels (`initial_population_labels = NULL`)
+  the same build's clone-family fits pass both checks in every chain: K =
+  8 at 99.3%, 99%, 98%, 97.3% (simulated families) and 99%, 99.3%, 97.3%,
+  99.7% (none), at higher log-likelihood than the plain start's failing
+  chains, and two populations at ARI 0.967 and 1 (clone sharing alone
+  too; at K = 8 not rerun). There φ sits at 0.91 to 0.95, against its
+  cap, with 13 to 17 shared clones (truth 10) and 2 to 4 families of two or
+  more clones even without simulated families, which ADR-0015's check 4
+  will have to weigh. Formation staged in a temp build (families frozen
+  for the first half of formation, labels held throughout) leaves one of
+  four K = 8 chains failing either way (with families 97.7%, 0%, 98%,
+  99.3%; without 96%, 95%, 5%, 99%).
 
 ## Parked
 

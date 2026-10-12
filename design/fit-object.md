@@ -198,6 +198,10 @@ With `num_populations > 1`, `acceptance_rates[[r]]` also gains
 `clone_group_attempt` and `clone_group_capped`: the clone groups (family
 groups, with clone families) the group-label move visited, and those it
 left in place because a locus had more than 512 joint founder classes.
+With `num_populations > 1` and `initial_population_labels = "auto"` (the
+default), each chain also holds `initial_population_labels`, an integer
+over samples: the 1-based labels it started from, the end of a short fit
+without clone sharing.
 
 ### `clone_families = TRUE`
 
@@ -206,7 +210,7 @@ Exploratory (ADR-0015).
 
 | Field | Shape | Term | Notes |
 |---|---|---|---|
-| `clone_family` | list over steps of integer | **Clone family** | Element `c` is the family of the clone with id `c` at that step (the columns of `clone_founders`); families are numbered 1, 2, ... with no gaps. |
+| `clone_family` | list over steps of integer | **Clone family** | Element `c` is the family of the clone with id `c` at that step (the columns of `clone_founders`); families are numbered 1, 2, ... with no gaps. A clone carried by one sample is alone in a family of its own, numbered after the families of shared clones. |
 | `family_copying_rate` | numeric over steps | **Family copying rate** (φ) | |
 | `family_concentration` | numeric over steps | **Family concentration** (δ) | |
 

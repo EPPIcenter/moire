@@ -7,9 +7,11 @@
 #
 # `lib` is a library holding the moire build to check (default: the
 # installed one). With `families` TRUE (ADR-0015, ticket 04) the shared
-# clones form clone families (phi = 0.6), and the fits are with clone
-# families and with clone sharing alone; the report adds how often the
-# group-label move's class cap left a group in place.
+# clones form clone families (phi = 0.6); without, they do not. Either way
+# the fits are with clone families and with clone sharing alone, and
+# without real families also without clone sharing. The report gives each
+# chain's mean log posterior over its draws and how often the group-label
+# move's class cap left a group in place.
 
 args <- commandArgs(trailingOnly = TRUE)
 lib <- if (length(args) >= 1 && nzchar(args[1])) args[1] else NULL
@@ -41,8 +43,9 @@ occupancy <- function(fit) {
     labels <- moire:::label_matrix(chain)
     occupied <- apply(labels, 1, function(z) length(unique(z)))
     c(last = occupied[length(occupied)], mean = mean(occupied),
-      one = mean(occupied == 1), max = max(occupied))
-  }, numeric(4)))
+      one = mean(occupied == 1), max = max(occupied),
+      posterior = mean(chain$posterior_sample))
+  }, numeric(5)))
 }
 
 # Groups the group-label move visited and those it left in place (cold
@@ -55,12 +58,10 @@ group_cap <- function(fit) {
           capped, attempts, 100 * capped / max(attempts, 1))
 }
 
-runs <- if (families) {
-  list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE),
-       clone_sharing = list(clone_sharing = TRUE))
-} else {
-  list(clone_sharing = list(clone_sharing = TRUE),
-       none = list(clone_sharing = FALSE))
+runs <- list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE),
+             clone_sharing = list(clone_sharing = TRUE))
+if (!families) {
+  runs$none <- list(clone_sharing = FALSE)
 }
 for (name in names(runs)) {
   started <- Sys.time()
