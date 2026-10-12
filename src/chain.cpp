@@ -12,7 +12,8 @@
 //   error rates, evenness update_eps_pos, update_eps_neg, update_kappa*
 //   joint sample move     update_samples
 //   mean COI              update_mean_coi, update_mean_coi_collapsed
-//   likelihood and prior  calc_transmission_process, compute_obs_terms,
+//   likelihood and prior  calc_transmission_process (the per-locus terms are
+//                         in transmission_process.cpp), compute_obs_terms,
 //                         obs_log_likelihood, calc_new_*,
 //                         resync_totals, calculate_*_likelihood
 //   F-model               update_p_anc, update_drift, update_drift_hyper,
@@ -797,7 +798,6 @@ void Chain::eff_coi_commit_mono(int sample)
 
 int Chain::eff_coi_locus_factors(int sample)
 {
-    const int max_coi = params.max_coi;
     const std::size_t num_loci = genotyping_data.num_loci;
     ecoi_f_.resize(num_loci);
     ecoi_f_offset_.assign(num_loci, 0.0);
@@ -806,7 +806,6 @@ int Chain::eff_coi_locus_factors(int sample)
     ecoi_loglik_mono_ = 0.0;
     ecoi_f_offset_sum_ = 0.0;
     int min_m = 2;
-    constexpr float max_pam = 1.f - std::numeric_limits<float>::epsilon();
 
     for (std::size_t l = 0; l < num_loci; ++l)
     {
@@ -817,81 +816,13 @@ int Chain::eff_coi_locus_factors(int sample)
             continue;
         }
         const auto &latent = latent_genotypes_new[l][sample];
-        const auto &freqs = frequency_table(sample, static_cast<int>(l));
         const int num_alleles = static_cast<int>(latent.size());
         min_m = std::max(min_m, num_alleles);
         ecoi_max_latent_ = std::max(ecoi_max_latent_, num_alleles);
         ecoi_min_draws_[l] = num_alleles;
-
-        prVec_.clear();
-        float total = 0.0f;
-        for (const int a : latent)
-        {
-            prVec_.push_back(freqs[a]);
-            total += freqs[a];
-        }
-        for (float &v : prVec_)
-        {
-            v /= total;
-        }
-        probAnyMissing_.vectorized(prVec_, 1, max_coi, pamVec_);
-
-        // f(d) = (1 - pam(d)) total^d for d = num_alleles..max_coi, in
-        // linear space, then scaled by its maximum; the offset is the log
-        // of that maximum. One log per locus instead of a log1p and an exp
-        // per d. Falls back to log space if the maximum is near the double
-        // floor.
-        row.assign(max_coi, 0.0);
-        double pow_total = 1.0;
-        for (int d = 1; d < num_alleles; ++d)
-        {
-            pow_total *= total;
-        }
-        double f_max = 0.0;
-        for (int d = num_alleles; d <= max_coi; ++d)
-        {
-            pow_total *= total;
-            const float pam = std::min(max_pam, std::max(0.f, pamVec_[d - 1]));
-            const double f = (1.0 - static_cast<double>(pam)) * pow_total;
-            row[d - 1] = f;
-            f_max = std::max(f_max, f);
-        }
-        constexpr double min_linear_max = 1e-250;
-        if (f_max >= min_linear_max)
-        {
-            const double offset = std::log(f_max);
-            ecoi_f_offset_[l] = offset;
-            ecoi_loglik_mono_ += num_alleles == 1
-                                     ? std::log(row[0])
-                                     : -std::numeric_limits<double>::infinity();
-            const double scale = 1.0 / f_max;
-            for (int d = num_alleles; d <= max_coi; ++d)
-            {
-                row[d - 1] *= scale;
-            }
-        }
-        else
-        {
-            const double log_total = std::log(static_cast<double>(total));
-            double offset = -std::numeric_limits<double>::infinity();
-            for (int d = num_alleles; d <= max_coi; ++d)
-            {
-                const float pam =
-                    std::min(max_pam, std::max(0.f, pamVec_[d - 1]));
-                const double logf =
-                    std::log1p(-static_cast<double>(pam)) + d * log_total;
-                row[d - 1] = logf;
-                offset = std::max(offset, logf);
-            }
-            ecoi_f_offset_[l] = offset;
-            ecoi_loglik_mono_ += num_alleles == 1
-                                     ? row[0]
-                                     : -std::numeric_limits<double>::infinity();
-            for (int d = num_alleles; d <= max_coi; ++d)
-            {
-                row[d - 1] = std::exp(row[d - 1] - offset);
-            }
-        }
+        ecoi_loglik_mono_ += transmission_.locus_factors(
+            latent, frequency_table(sample, static_cast<int>(l)), row,
+            ecoi_f_offset_[l]);
         ecoi_f_offset_sum_ += ecoi_f_offset_[l];
     }
     return min_m;
@@ -3340,120 +3271,10 @@ float Chain::calc_transmission_process(
     std::vector<int> const &allele_index_vec,
     std::vector<float> const &allele_frequencies, LineageLaw const &law)
 {
+    // Counted for the label schedule's cost model.
     ++tx_evals_;
-    // transmission process - prob that after d draws, all alleles are drawn
-    // at least once conditional on all draws coming from the constrained
-    // set (the positive alleles of the latent genotype), averaged over the
-    // lineage count d under `law`. The only place a within-host model
-    // reaches the likelihood.
-
-    float constrained_set_total_prob = 0;
-    const size_t total_alleles = allele_index_vec.size();
-
-    prVec_.resize(total_alleles);
-    for (size_t j = 0; j < total_alleles; j++)
-    {
-        prVec_[j] = allele_frequencies[allele_index_vec[j]];
-        constrained_set_total_prob += prVec_[j];
-    }
-
-    float log_constrained_set_total_prob = std::log(constrained_set_total_prob);
-
-    // normalize the vector
-    for (float &k : prVec_)
-    {
-        k = k / constrained_set_total_prob;
-    }
-
-    // Inclusion-exclusion in float can slightly overshoot 1 for large latent
-    // genotypes (pam = 1 + 1e-5). Clamp so log1p(-pam) stays finite.
-    auto clamp_pam = [](float x) {
-        constexpr float max_pam = 1.f - std::numeric_limits<float>::epsilon();
-        return std::min(max_pam, std::max(0.f, x));
-    };
-
-    const int top = law.max_lineages();
-    // More latent alleles than lineages that could have carried them: a
-    // joint move that lowered the bound and kept this locus's latents.
-    if (static_cast<int>(total_alleles) > top)
-    {
-        return -std::numeric_limits<float>::infinity();
-    }
-    // A law with no trials is a point mass at d = top, so the sum below
-    // has the one term f(top) and needs neither weights nor a pam vector.
-    // That is the whole of MOIRE without relatedness. The relatedness model
-    // reaches it too, at m = 1, but is held to the general path anyway: the
-    // two agree only to rounding (a scalar rather than a vectorised pam,
-    // and log1p(-pam) + d log(total) rather than one log of the product),
-    // and that path's draws are the reference every test compares against.
-    if (law.trials == 0 and
-        (params.co_transmission or !params.allow_relatedness))
-    {
-        const float pam = clamp_pam(probAnyMissing_(prVec_, top));
-        return std::log1p(-pam) + log_constrained_set_total_prob * top;
-    }
-
-    // pam(d) for every lineage count the sum below reaches.
-    probAnyMissing_.vectorized(prVec_, 1, top, pamVec_);
-
-    // Sum over the lineage count d, in linear space in double:
-    // P(d) * (1 - pam(d)) * total^d, then one log. This is the quantity the
-    // log-space form computes, without a log and an exp per term.
-    const double total = constrained_set_total_prob;
-    pow_total_[0] = 1.0;
-    for (int i = 1; i <= top; ++i)
-    {
-        pow_total_[i] = pow_total_[i - 1] * total;
-    }
-    lineage_weights_.fill(law, tx_w_);
-    // Descending d, the order the weights were summed in before the law was
-    // factored out. Stops at the larger of the law's floor and
-    // total_alleles: below the first the weights are not written, and below
-    // the second there are too few lineages to cover the latent genotype.
-    const int floor_d = std::max(law.base, static_cast<int>(total_alleles));
-    double sum = 0.0;
-    for (int d = top; d >= floor_d; --d)
-    {
-        const double covered = 1.0 - clamp_pam(pamVec_[d - 1]);
-        sum += tx_w_[d - 1] * covered * pow_total_[d];
-    }
-    // Far enough from the double floor that every term kept its precision.
-    constexpr double min_linear_sum = 1e-250;
-    if (sum >= min_linear_sum)
-    {
-        return static_cast<float>(std::log(sum));
-    }
-    return transmission_log_space(law, log_constrained_set_total_prob);
-}
-
-float Chain::transmission_log_space(LineageLaw const &law,
-                                    float log_constrained_set_total_prob)
-{
-    const size_t total_alleles = prVec_.size();
-    auto clamp_pam = [](float x) {
-        constexpr float max_pam = 1.f - std::numeric_limits<float>::epsilon();
-        return std::min(max_pam, std::max(0.f, x));
-    };
-    // The weight of d = top - i is Binom(i | trials, 1 - rate): i of the
-    // trials failed to add a lineage. Under relatedness that reads as i
-    // strains duplicating another, which is the form this had before the
-    // law was factored out.
-    const int top = law.max_lineages();
-    const float log_fail = std::log(static_cast<float>(1.0 - law.rate));
-    const float log_hit = std::log(static_cast<float>(law.rate));
-    const size_t terms =
-        top - std::max(law.base, static_cast<int>(total_alleles));
-    for (size_t i = 0; i <= terms; ++i)
-    {
-        const float pr =
-            sampler.dbinom_from_logs(i, law.trials, log_fail, log_hit);
-        const float pam = clamp_pam(pamVec_[top - i - 1]);
-        const float i_res =
-            std::log1p(-pam) + log_constrained_set_total_prob * (top - i);
-        tx_terms_[i] = pr + i_res;
-    }
-    return UtilFunctions::logSumExp(tx_terms_.begin(),
-                                    tx_terms_.begin() + (terms + 1));
+    return transmission_.log_likelihood(allele_index_vec, allele_frequencies,
+                                        law);
 }
 
 // One MH decision. A NaN ratio (a proposal that fell outside the parameter
@@ -4262,13 +4083,11 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     : genotyping_data(genotyping_data),
       params(params),
       sampler(seed),
-      obs_(make_observation_model(params, GenotypingData::has_reads))
-
+      obs_(make_observation_model(params, GenotypingData::has_reads)),
+      transmission_(params.max_coi,
+                    params.co_transmission or !params.allow_relatedness)
 {
-    tx_terms_.assign(params.max_coi + 1, 0.0f);
-    pow_total_.assign(params.max_coi + 1, 0.0);
     lineage_weights_.resize(params.max_coi);
-    tx_w_.assign(params.max_coi + 1, 0.0);
     observed_count_.assign(
         genotyping_data.num_samples * genotyping_data.num_loci, 0);
     for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)

@@ -12,9 +12,9 @@
 #include "parameters.h"
 #include "population_parameter.h"
 #include "mcmc_utils.h"
-#include "prob_any_missing.h"
 #include "sampler.h"
 #include "spatial_field.h"
+#include "transmission_process.h"
 
 #include <Rcpp.h>
 
@@ -63,27 +63,16 @@ class Chain
     // The observation at one sample and locus, tagged with the locus so
     // that a model can find its block in the sample cache.
     Observation observation_at(int locus, int sample) const;
-    probAnyMissingFunctor probAnyMissing_;
-    // Scratch for calc_transmission_process(), kept to avoid allocating in
-    // the per-locus hot path.
-    std::vector<float> prVec_{};
-    std::vector<float> pamVec_{};
+    // How likely a latent genotype is given a frequency table and a
+    // lineage-count law (src/transmission_process.h).
+    TransmissionProcess transmission_;
     // Scratch for the allele-frequency proposals.
     std::vector<float> p_logit_{};
     std::vector<float> p_prop_{};
     std::vector<float> p_prev_{};
     UtilFunctions::LogitSumScratch logit_sum_scratch_{};
-    std::vector<float> tx_terms_{};
-    // The lineage-count law shared by the transmission process and the
-    // eff-COI sum, with a weight set for each (they are live at the same
-    // time: committing the eff-COI move recomputes likelihoods).
+    // Lineage-count weights for the eff-COI and (J, B) sums.
     LineageWeights lineage_weights_{};
-    std::vector<double> tx_w_{};
-    std::vector<double> pow_total_{};
-    /// The lineage sum of calc_transmission_process in log space (its
-    /// original form); used when the linear-space sum underflows.
-    float transmission_log_space(LineageLaw const &law,
-                                 float log_constrained_set_total_prob);
 
     // Per-locus draw-count factors exp(log f_l(d) - M_l), indexed
     // [locus][d - 1], with the offsets M_l; loci the sample is missing hold
