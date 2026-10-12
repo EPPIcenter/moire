@@ -79,8 +79,8 @@ from \code{co_transmission_fraction}.}
 \item{within_host_evenness}{Simulate per-allele read counts as well as
 presence/absence, with the host\'s strain proportions drawn from a
 Dirichlet at this concentration (one number, or one per sample).
-\code{NULL}, the default, simulates presence/absence only and leaves the
-output exactly as it was.}
+\code{NULL}, the default, simulates presence/absence only and spends no
+random draws on counts.}
 
 \item{read_depth}{Reads per sample and locus when \code{within_host_evenness}
 is given: one number, or a pair bounding a uniform draw.}
@@ -101,7 +101,7 @@ sharing. Each such sample joins a shared clone by a Chinese restaurant
 process with concentration \code{clone_concentration} and carries that
 clone's founders as one of its strains; its other lineages are drawn as
 usual. A sample alone at its clone carries no shared clone. The default
-0 turns clone sharing off and leaves the draws for a seed as they were.}
+0 turns clone sharing off and spends no random draws on it.}
 
 \item{clone_concentration}{Clone concentration: how readily a sample in
 clone sharing starts a new shared clone rather than joining one. Near 0

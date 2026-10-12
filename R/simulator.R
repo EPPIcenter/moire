@@ -345,8 +345,8 @@ simulate_observed_genotype <- function(true_genotypes,
 #' @param within_host_evenness Simulate per-allele read counts as well as
 #'  presence/absence, with the host\'s strain proportions drawn from a
 #'  Dirichlet at this concentration (one number, or one per sample).
-#'  `NULL`, the default, simulates presence/absence only and leaves the
-#'  output exactly as it was.
+#'  `NULL`, the default, simulates presence/absence only and spends no
+#'  random draws on counts.
 #' @param read_depth Reads per sample and locus when `within_host_evenness`
 #'  is given: one number, or a pair bounding a uniform draw.
 #' @param detection_floor Fraction of a locus\'s reads below which an
@@ -362,7 +362,7 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  process with concentration `clone_concentration` and carries that
 #'  clone's founders as one of its strains; its other lineages are drawn as
 #'  usual. A sample alone at its clone carries no shared clone. The default
-#'  0 turns clone sharing off and leaves the draws for a seed as they were.
+#'  0 turns clone sharing off and spends no random draws on it.
 #' @param clone_concentration Clone concentration: how readily a sample in
 #'  clone sharing starts a new shared clone rather than joining one. Near 0
 #'  puts every such sample on one clone; large values make clone sharing
@@ -461,7 +461,8 @@ simulate_data <- function(coi_rate = NULL,
   }
 
   # Drawn after everything above, and only when on, so that with clone
-  # sharing off the draws for a seed are the ones they always were.
+  # sharing off a seed gives the draws it gives without the clone-sharing
+  # arguments.
   clones <- simulate_shared_clones(
     num_samples, allele_freqs, clone_sharing_fraction, clone_concentration,
     founder_tilt
@@ -544,8 +545,8 @@ check_shared_clone_args <- function(clone_sharing_fraction,
 }
 
 # The founders the carriers show at one locus: each is lost (NA) with the
-# founder mismatch rate. Draws nothing at rate 0, so that the draws for a
-# seed stay as they were.
+# founder mismatch rate. Draws nothing at rate 0, so that the rate's default
+# spends no random draws.
 carried_founders <- function(founders, founder_mismatch_rate) {
   if (founder_mismatch_rate == 0) {
     return(founders)
