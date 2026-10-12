@@ -6,6 +6,10 @@
 #'  shared clone there; their co-carriage probability is the share of
 #'  recorded steps at which they do.
 #'
+#'  With clone families, two samples are co-family at a step when a clone
+#'  one carries and a clone the other carries are in one family there, or
+#'  are one clone. Family numbers are as arbitrary as clone ids.
+#'
 #'  A shared clone has two or more carriers. The sampler can seat a clone in
 #'  one sample only; such a clone is not counted here.
 #'
@@ -25,7 +29,7 @@
 #' @export
 #'
 #' @param mcmc_results Result of calling [run_mcmc()] with
-#'  `clone_sharing = TRUE`.
+#'  `clone_sharing = TRUE`, and optionally `clone_families = TRUE`.
 #' @param merge_chains Logical. Pool the chains (default) or summarise each
 #'  one, with a `chain` column. Unpooled, each chain has its own posterior
 #'  clones, numbered within it.
@@ -36,7 +40,9 @@
 #'  \describe{
 #'    \item{`pairs`}{One row per pair of samples: `sample_1`, `sample_2`,
 #'      and `post_co_carriage`, the posterior probability that they share
-#'      a clone.}
+#'      a clone. With `clone_families = TRUE`, also `post_co_family`, the
+#'      posterior probability that they carry clones of one clone family
+#'      (one clone counts), at least `post_co_carriage`.}
 #'    \item{`steps`}{One row per recorded step of each chain: `chain`,
 #'      `step`, `shared_clones` (the number of shared clones) and
 #'      `carriers` (the number of samples carrying one). Always per chain.}
@@ -72,13 +78,18 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
   n <- length(ids)
   upper <- which(upper.tri(diag(n)), arr.ind = TRUE)
   upper <- upper[order(upper[, 1], upper[, 2]), , drop = FALSE]
+  families <- fit_model(mcmc_results)$clone_families
   pairs <- per_chain(mcmc_results, function(chains) {
-    data.frame(
+    out <- data.frame(
       sample_1 = ids[upper[, 1]],
       sample_2 = ids[upper[, 2]],
       post_co_carriage = co_carriage_matrix(chains, n)[upper],
       stringsAsFactors = FALSE
     )
+    if (families) {
+      out$post_co_family <- co_carriage_matrix(chains, n, by_family = TRUE)[upper]
+    }
+    out
   }, merge_chains)
   groups <- if (merge_chains) {
     list(mcmc_results$chains)
@@ -109,12 +120,18 @@ chain_steps <- function(chains) {
   }))
 }
 
-# The share of steps at which each pair of samples carries one clone.
-co_carriage_matrix <- function(chains, n) {
+# The share of steps at which each pair of samples carries one clone, or with
+# `by_family`, clones of one clone family.
+co_carriage_matrix <- function(chains, n, by_family = FALSE) {
   steps <- chain_steps(chains)
   shared <- matrix(0, n, n)
   for (s in seq_len(nrow(steps))) {
-    carried <- lapply(chains[[steps[s, 1]]]$carried_clones, `[[`, steps[s, 2])
+    chain <- chains[[steps[s, 1]]]
+    carried <- lapply(chain$carried_clones, `[[`, steps[s, 2])
+    if (by_family) {
+      family <- chain$clone_family[[steps[s, 2]]]
+      carried <- lapply(carried, function(clones) family[clones])
+    }
     incidence <- matrix(0, n, max(c(0L, unlist(carried))))
     incidence[cbind(rep(seq_len(n), lengths(carried)), unlist(carried))] <- 1
     shared <- shared + (tcrossprod(incidence) > 0)

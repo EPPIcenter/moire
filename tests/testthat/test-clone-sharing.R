@@ -29,6 +29,34 @@ test_that("co-carriage is the share of steps at which two samples carry one clon
   expect_identical(by_chain$chain, rep(1:2, each = 3))
 })
 
+test_that("co-family is the share of steps at which two samples carry clones of one family", {
+  carried <- list(
+    list(1L, 1L, 1L),
+    list(2L, 1L, 2L),
+    list(3L, 2L, 2L),
+    list(integer(0), integer(0), c(1L, 3L))
+  )
+  # At step 1 clones 1 and 2 are one family; at step 2 both clones are; at
+  # step 3 clone 1 is alone and clones 2 and 3 are one family, so sample 4,
+  # carrying clones 1 and 3, shares a family with every other sample.
+  families <- list(c(1L, 1L, 2L), c(1L, 1L), c(2L, 1L, 1L))
+  chain <- clone_chain(carried)
+  chain$clone_family <- families
+  fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE)
+  pairs <- moire::summarize_shared_clones(fit)$pairs
+  expect_identical(pairs$sample_2, c("S2", "S3", "S4", "S3", "S4", "S4"))
+  expect_equal(pairs$post_co_carriage, c(1, 0, 1, 1, 0, 0) / 3)
+  expect_equal(pairs$post_co_family, c(2, 1, 1, 2, 1, 1) / 3)
+
+  # Family numbers are arbitrary.
+  chain$clone_family[[3]] <- c(1L, 2L, 2L)
+  renumbered <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE)
+  expect_identical(moire::summarize_shared_clones(renumbered)$pairs, pairs)
+
+  without <- fake_fit(list(clone_chain(carried)), clone_sharing = TRUE)
+  expect_false("post_co_family" %in% names(moire::summarize_shared_clones(without)$pairs))
+})
+
 test_that("summarize_shared_clones() refuses a fit without clone sharing", {
   fit <- fake_fit(list(clone_chain(list(list(1L), list(1L)))))
   expect_error(moire::summarize_shared_clones(fit), "`clone_sharing = TRUE`")
