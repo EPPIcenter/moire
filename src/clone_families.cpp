@@ -1,7 +1,11 @@
 // Clone families (ADR-0015): shared clones related by a recent ancestor.
 //
-// Shared clones join clone families by a Chinese restaurant process with
-// family concentration delta. A family has a family founder at each locus,
+// Shared clones of two or more carriers join clone families by a Chinese
+// restaurant process with family concentration delta; a clone carried once
+// is in no family (clone_family -1) and has ADR-0014's founder prior, the
+// same as a clone alone in its family. A clone enters the family process
+// when a second sample takes it, in the slot move, which then draws its
+// family, and leaves it when it drops to one carrier. A family has a family founder at each locus,
 // a draw from its population's table p, and a clone's founder copies it with
 // the family copying rate phi and is otherwise a fresh draw from p. The
 // family founders are summed out: at a locus, a family's clone founders
@@ -9,7 +13,8 @@
 //   Q = sum_a p_a prod_c [phi 1(F_c = a) + (1 - phi) p_(F_c)],
 // which for a clone alone is p_(F_c), so a clone alone in its family has
 // exactly ADR-0014's founder prior. The founder prior is then the sum over
-// families of log Q (calculate_founder_prior). A family, its clones and
+// families of log Q, and log p_(F_c) for each clone carried once
+// (calculate_founder_prior). A family, its clones and
 // their carriers share one population, and Q takes that population's table.
 //
 // With the family founder posterior w(a) = p_a prod_c [...] / Q, a further
@@ -17,8 +22,8 @@
 // family founder drawn from w, or is fresh. The moves use it in three
 // places: a clone's family Gibbs step (the predictive of each family at the
 // clone's founders), its founders' Gibbs step (the predictive of its family
-// without it, in place of p), and a new clone in the slot move (summed over
-// its founders for each family it could join).
+// without it, in place of p), and a clone entering the family process in
+// the slot move (the predictive of each family at its founders, over p).
 //
 // At K > 1 the group-label move acts on family groups: clones linked
 // through carriers of several or through a family. Given its family
@@ -49,8 +54,9 @@ void Chain::initialize_families()
         return;
     }
     // Clones start empty, so families do too, and the rates start at their
-    // prior means so that starting the layer spends no draws.
-    family_copying_rate = params.family_copy_alpha /
+    // prior means so that starting the layer spends no draws. phi / phi_max
+    // has the Beta prior.
+    family_copying_rate = params.family_copy_max * params.family_copy_alpha /
                           (params.family_copy_alpha + params.family_copy_beta);
     family_concentration =
         params.family_concentration_shape / params.family_concentration_rate;
@@ -132,7 +138,7 @@ void Chain::collect_family_members()
     }
     for (std::size_t c = 0; c < clone_family.size(); ++c)
     {
-        if (clone_carriers[c] > 0)
+        if (clone_is_shared(static_cast<int>(c)))
         {
             family_members_[clone_family[c]].push_back(static_cast<int>(c));
         }
@@ -179,23 +185,28 @@ void Chain::count_family_clones()
     {
         return;
     }
-    int size = static_cast<int>(family_clones.size());
+    // A clone carried once or not at all is in no family.
     for (std::size_t c = 0; c < clone_family.size(); ++c)
     {
-        if (clone_carriers[c] > 0)
+        if (!clone_is_shared(static_cast<int>(c)))
         {
-            size = std::max(size, clone_family[c] + 1);
+            clone_family[c] = -1;
         }
+    }
+    int size = static_cast<int>(family_clones.size());
+    for (const int f : clone_family)
+    {
+        size = std::max(size, f + 1);
     }
     family_clones.assign(size, 0);
     family_population_.assign(size, -1);
     family_pred_.resize(size);
     family_pred_stale_.assign(size, 1);
-    for (std::size_t c = 0; c < clone_family.size(); ++c)
+    for (const int f : clone_family)
     {
-        if (clone_carriers[c] > 0)
+        if (f >= 0)
         {
-            ++family_clones[clone_family[c]];
+            ++family_clones[f];
         }
     }
     index_family_populations();
@@ -210,7 +221,7 @@ void Chain::index_family_populations()
     family_population_.assign(family_clones.size(), -1);
     for (std::size_t c = 0; c < clone_family.size(); ++c)
     {
-        if (clone_carriers[c] > 0)
+        if (clone_is_shared(static_cast<int>(c)))
         {
             family_population_[clone_family[c]] = clone_population[c];
         }
@@ -225,7 +236,7 @@ void Chain::refresh_family_pred(int family)
     members.clear();
     for (std::size_t c = 0; c < clone_family.size(); ++c)
     {
-        if (clone_carriers[c] > 0 and clone_family[c] == family)
+        if (clone_is_shared(static_cast<int>(c)) and clone_family[c] == family)
         {
             members.push_back(static_cast<int>(c));
         }
@@ -239,27 +250,10 @@ void Chain::refresh_family_pred(int family)
     family_pred_stale_[family] = 0;
 }
 
-void Chain::append_family_options(int population, double log_new_clone)
+double Chain::family_entry_log_weights(int clone)
 {
-    const std::size_t num_loci = genotyping_data.num_loci;
-    // exp(temp * clone_with_ - peak) per locus, shared by every family.
-    family_tilt_.resize(num_loci);
-    double log_peaks = 0.0;
-    double new_lik = 0.0;
-    for (std::size_t l = 0; l < num_loci; ++l)
-    {
-        const auto &with = clone_with_[l];
-        const double peak = temp * *std::max_element(with.begin(), with.end());
-        log_peaks += peak;
-        family_tilt_[l].resize(with.size());
-        double mass = 0.0;
-        for (std::size_t a = 0; a < with.size(); ++a)
-        {
-            family_tilt_[l][a] = std::exp(temp * with[a] - peak);
-            mass += p[population][l][a] * family_tilt_[l][a];
-        }
-        new_lik += std::log(mass);
-    }
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const int k = clone_population[clone];
     int clones = 0;
     for (const int n_g : family_clones)
     {
@@ -267,17 +261,14 @@ void Chain::append_family_options(int population, double log_new_clone)
     }
     const double delta = family_concentration;
     const double log_seat = std::log(clones + delta);
-
-    // A new family: the new clone's founders fresh from the table.
-    family_options_.assign(1, -1);
-    clone_choices_.push_back(new_clone_choice);
-    clone_log_weights_.push_back(static_cast<float>(
-        log_new_clone + std::log(delta) - log_seat + new_lik + log_peaks));
-    // Each family of the sample's population, the new clone's founders
-    // from its predictive.
+    // Each family of the clone's population: its Ewens term, and the
+    // clone's founders under the family's predictive in place of the
+    // table. Then a new family, where the founders keep the table.
+    family_options_.clear();
+    family_entry_weights_.clear();
     for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
     {
-        if (family_clones[g] == 0 or family_population_[g] != population)
+        if (family_clones[g] == 0 or family_population_[g] != k)
         {
             continue;
         }
@@ -285,47 +276,32 @@ void Chain::append_family_options(int population, double log_new_clone)
         {
             refresh_family_pred(g);
         }
-        double lik = 0.0;
-        for (std::size_t l = 0; l < num_loci; ++l)
+        double w = std::log(static_cast<double>(family_clones[g])) - log_seat;
+        for (int l = 0; l < num_loci; ++l)
         {
-            const auto &pred = family_pred_[g][l];
-            double mass = 0.0;
-            for (std::size_t a = 0; a < pred.size(); ++a)
-            {
-                mass += pred[a] * family_tilt_[l][a];
-            }
-            lik += std::log(mass);
+            const int a = clone_founders[clone][l];
+            w += std::log(family_pred_[g][l][a]) -
+                 std::log(static_cast<double>(p[k][l][a]));
         }
-        clone_choices_.push_back(new_clone_choice -
-                                 static_cast<int>(family_options_.size()));
         family_options_.push_back(g);
-        clone_log_weights_.push_back(static_cast<float>(
-            log_new_clone + std::log(static_cast<double>(family_clones[g])) -
-            log_seat + lik + log_peaks));
+        family_entry_weights_.push_back(static_cast<float>(w));
     }
+    family_options_.push_back(-1);
+    family_entry_weights_.push_back(static_cast<float>(std::log(delta) - log_seat));
+    return UtilFunctions::logSumExp(family_entry_weights_.begin(),
+                                    family_entry_weights_.end());
 }
 
-int Chain::new_clone_in_family(int population, int option)
+void Chain::enter_family(int clone)
 {
-    const std::size_t num_loci = genotyping_data.num_loci;
-    const int family = family_options_[option];
-    const int id = claim_clone_id(population);
-    for (std::size_t l = 0; l < num_loci; ++l)
+    family_entry_log_weights(clone);
+    int g = family_options_[sampler.sample_categorical_log(family_entry_weights_,
+                                                           clone_probs_)];
+    if (g < 0)
     {
-        const auto &table = p[population][l];
-        clone_log_weights_.resize(table.size());
-        for (std::size_t a = 0; a < table.size(); ++a)
-        {
-            const double prior = family < 0 ? static_cast<double>(table[a])
-                                            : family_pred_[family][l][a];
-            clone_log_weights_[a] = static_cast<float>(
-                std::log(prior) + temp * clone_with_[l][a]);
-        }
-        clone_founders[id][l] =
-            sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
+        g = free_family_id();
     }
-    join_family(id, family < 0 ? free_family_id() : family);
-    return id;
+    join_family(clone, g);
 }
 
 void Chain::update_clone_families(int iteration)
@@ -340,7 +316,7 @@ void Chain::update_clone_families(int iteration)
     std::vector<int> order;
     for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
     {
-        if (clone_carriers[c] > 0)
+        if (clone_is_shared(c))
         {
             order.push_back(c);
         }
@@ -411,10 +387,13 @@ void Chain::update_family_copying(int iteration)
         return;
     }
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    // A logit random walk on phi / phi_max, which has the Beta prior.
+    const float phi_max = params.family_copy_max;
     const auto prop_adj = sampler.sample_constrained(
-        family_copying_rate, family_copying_var, min_sampled, max_fraction);
+        family_copying_rate / phi_max, family_copying_var, min_sampled,
+        max_fraction);
     const float prev = family_copying_rate;
-    family_copying_rate = std::get<0>(prop_adj);
+    family_copying_rate = phi_max * std::get<0>(prop_adj);
     // phi enters only the founder prior and its own prior.
     for (int l = 0; l < num_loci; ++l)
     {
@@ -449,7 +428,7 @@ void Chain::update_family_copying(int iteration)
 }
 
 // Escobar and West (1995), section 6, as for the clone concentration: given
-// an auxiliary x ~ Beta(delta + 1, C) over the C clones, delta is a
+// an auxiliary x ~ Beta(delta + 1, C) over the C shared clones, delta is a
 // two-component mixture of Gamma draws with rate b - log x, shapes a + F and
 // a + F - 1 for F families, weighted (a + F - 1) : C (b - log x).
 void Chain::update_family_concentration(int iteration)
@@ -535,7 +514,7 @@ Chain::FamilyGroupLayout Chain::family_group_layout(CloneGroup const &group) con
         const int h = part_of[root(q)];
         const int f = clone_family[c];
         int idx = -1;
-        if (family_clones[f] > 1)
+        if (f >= 0 and family_clones[f] > 1)
         {
             if (index[f] < 0)
             {

@@ -154,7 +154,7 @@ class ChainProbe
         std::vector<int> population(c.family_clones.size(), -1);
         for (std::size_t k = 0; k < c.clone_family.size(); ++k)
         {
-            if (c.clone_carriers[k] == 0)
+            if (c.clone_family[k] < 0)
             {
                 continue;
             }
@@ -364,15 +364,16 @@ class ChainProbe
         }
         if (c.params.clone_families)
         {
-            // Every clone with carriers is in a family, and the family
-            // counts are the recount.
+            // Every shared clone is in a family and no other clone is,
+            // and the family counts are the recount.
             bool families_ok = c.clone_family.size() == c.clone_carriers.size();
             for (std::size_t k = 0; families_ok and k < c.clone_family.size(); ++k)
             {
-                families_ok = c.clone_carriers[k] == 0 or
-                              (c.clone_family[k] >= 0 and
-                               c.clone_family[k] <
-                                   static_cast<int>(c.family_clones.size()));
+                families_ok = c.clone_is_shared(static_cast<int>(k))
+                                  ? c.clone_family[k] >= 0 and
+                                        c.clone_family[k] <
+                                            static_cast<int>(c.family_clones.size())
+                                  : c.clone_family[k] == -1;
             }
             e.add_fresh("clone_family", mismatch(families_ok));
             e.add_fresh("family_population",
@@ -686,10 +687,14 @@ class ChainProbe::CloneStateEnumeration
         std::vector<std::string> families;
         if (!s.family.empty())
         {
+            // A clone carried once is in no family (-1).
             std::map<int, std::vector<std::string>> members;
             for (std::size_t b = 0; b < parts.size(); ++b)
             {
-                members[s.family[b]].push_back(parts[b]);
+                if (s.family[b] >= 0)
+                {
+                    members[s.family[b]].push_back(parts[b]);
+                }
             }
             for (auto &kv : members)
             {
@@ -784,7 +789,8 @@ class ChainProbe::CloneStateEnumeration
             c.family_clones.assign(num_families, 0);
             for (int b = 0; b < num_clones; ++b)
             {
-                c.clone_family[id[b]] = family_id[s.family[b]];
+                c.clone_family[id[b]] =
+                    s.family[b] < 0 ? -1 : family_id[s.family[b]];
             }
         }
         for (auto &held : c.carried_clones)
@@ -936,10 +942,31 @@ class ChainProbe::CloneStateEnumeration
                 combos *= c.genotyping_data.num_alleles[l];
             }
         }
+        // Only shared clones, those of two or more carriers, join families;
+        // a clone carried once is in none (-1).
         const bool families = c.params.clone_families;
-        const std::vector<std::vector<int>> family_partitions =
-            families ? set_partitions(num_blocks)
-                     : std::vector<std::vector<int>>(1);
+        std::vector<int> shared;
+        for (int b = 0; b < num_blocks; ++b)
+        {
+            if (s.carriers[b].size() > 1)
+            {
+                shared.push_back(b);
+            }
+        }
+        std::vector<std::vector<int>> family_partitions(1);
+        if (families)
+        {
+            family_partitions.clear();
+            for (auto const &part : set_partitions(static_cast<int>(shared.size())))
+            {
+                std::vector<int> family(num_blocks, -1);
+                for (std::size_t q = 0; q < shared.size(); ++q)
+                {
+                    family[shared[q]] = part[q];
+                }
+                family_partitions.push_back(family);
+            }
+        }
         s.founders.assign(num_blocks, std::vector<int>(num_loci, 0));
         std::vector<int> founders;
         for (int t = 0; t < combos; ++t)
@@ -990,7 +1017,7 @@ class ChainProbe::CloneStateEnumeration
                 {
                     for (int b2 = 0; one_population and b2 < b; ++b2)
                     {
-                        one_population = family[b] != family[b2] or
+                        one_population = family[b] < 0 or family[b] != family[b2] or
                                          c.z[s.carriers[b][0]] ==
                                              c.z[s.carriers[b2][0]];
                     }
@@ -1030,10 +1057,11 @@ class ChainProbe::CloneStateEnumeration
         return out;
     }
 
-    // The families' terms: the Chinese restaurant process over clones with
-    // concentration delta, and at each locus each family's founders with
-    // the family founder G enumerated: sum_G p_G prod_c [phi 1(F_c = G) +
-    // (1 - phi) p_(F_c)].
+    // The families' terms: the Chinese restaurant process over shared
+    // clones with concentration delta, and at each locus each family's
+    // founders with the family founder G enumerated: sum_G p_G prod_c
+    // [phi 1(F_c = G) + (1 - phi) p_(F_c)]. A clone carried once has its
+    // founders from the table.
     double family_log_weight(State const &s) const
     {
         const double phi = c.family_copying_rate;
@@ -1041,8 +1069,23 @@ class ChainProbe::CloneStateEnumeration
         const int n = static_cast<int>(s.family.size());
         const int num_families =
             n == 0 ? 0 : *std::max_element(s.family.begin(), s.family.end()) + 1;
+        const int num_shared = static_cast<int>(
+            std::count_if(s.family.begin(), s.family.end(),
+                          [](int f) { return f >= 0; }));
         double w = num_families * std::log(delta) + std::lgamma(delta) -
-                   std::lgamma(delta + n);
+                   std::lgamma(delta + num_shared);
+        for (int b = 0; b < n; ++b)
+        {
+            if (s.family[b] >= 0)
+            {
+                continue;
+            }
+            const int k = c.z[s.carriers[b][0]];
+            for (std::size_t l = 0; l < c.genotyping_data.num_loci; ++l)
+            {
+                w += std::log(static_cast<double>(c.p[k][l][s.founders[b][l]]));
+            }
+        }
         for (int g = 0; g < num_families; ++g)
         {
             const int size = static_cast<int>(
@@ -1204,7 +1247,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
 /// population and founders, on a tiny chain built from run_mcmc's argument
 /// list with its COI, labels, latent genotypes, the clones each sample
 /// carries (`carried`, [sample] of 0-based clone ids) and, with clone
-/// families, each clone's family (`family`, 0-based) and each
+/// families, each clone's family (`family`, 0-based; a clone carried once
+/// is in none whatever it says) and each
 /// population's tables (`tables`, [population][locus]) set as given, and
 /// everything else fixed (eta and phi as given, the weights as
 /// initialised). The clones must form one group. Every population and

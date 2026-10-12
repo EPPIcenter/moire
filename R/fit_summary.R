@@ -489,7 +489,11 @@ fit_series <- function(mcmc_results) {
   if (isTRUE(model$clone_families)) {
     out <- add("family_copying_rate", NA_integer_, NA_real_,
         lapply(chains, `[[`, "family_copying_rate"),
-        prior = beta_prior(args$family_copy_alpha, args$family_copy_beta))
+        prior = function(p) {
+          # phi / family_copy_max has the Beta prior.
+          args$family_copy_max *
+            stats::qbeta(p, args$family_copy_alpha, args$family_copy_beta)
+        })
   }
   out
 }

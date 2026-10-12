@@ -171,6 +171,11 @@ test_that("clone families are their own part of the model, with their own option
   expect_identical(r$args$family_copy_beta, 2)
   expect_identical(r$args$family_concentration_shape, 1)
   expect_identical(r$args$family_concentration_rate, 1)
+  expect_identical(r$args$family_copy_max, 0.95)
+  expect_error(
+    resolve(data, clone_sharing = TRUE, clone_families = TRUE, family_copy_max = 1.2),
+    "`family_copy_max` must be a single number in \\(0, 1\\]"
+  )
   expect_false(resolve(data, clone_sharing = TRUE)$model$clone_families)
   expect_error(resolve(data, clone_families = NA), "`clone_families` must be TRUE or FALSE")
   expect_error(
@@ -192,6 +197,29 @@ test_that("clone families need clone sharing, and work with several populations"
   r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, num_populations = 2)
   expect_true(r$model$clone_families)
   expect_identical(r$args$num_populations, 2L)
+})
+
+test_that("population labels start from a fit without clone sharing only with clone sharing at K > 1", {
+  data <- options_data()
+  plain_start <- function(...) resolve(data, ...)$args$plain_start
+  expect_true(plain_start(clone_sharing = TRUE, num_populations = 2))
+  expect_false(plain_start(clone_sharing = TRUE))
+  expect_false(plain_start(num_populations = 2))
+  # NULL keeps uniformly random labels, and given labels are used as given.
+  expect_false(plain_start(clone_sharing = TRUE, num_populations = 2,
+                           initial_population_labels = NULL))
+  r <- resolve(data, clone_sharing = TRUE, num_populations = 2,
+               initial_population_labels = rep(1:2, 6))
+  expect_false(r$args$plain_start)
+  expect_identical(r$args$initial_population_labels, rep(1:2, 6))
+  # The sampler never sees "auto".
+  r <- resolve(data, clone_sharing = TRUE, num_populations = 2)
+  expect_true("initial_population_labels" %in% names(r$args))
+  expect_null(r$args$initial_population_labels)
+  expect_error(
+    resolve(data, num_populations = 2, initial_population_labels = "random"),
+    "`initial_population_labels` must be \"auto\", NULL or one integer per sample"
+  )
 })
 
 test_that("clone formation takes a fraction of burn-in, and only with clone sharing", {

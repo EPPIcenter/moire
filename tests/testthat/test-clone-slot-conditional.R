@@ -96,19 +96,30 @@ test_that("the clone moves keep the clone posterior with clone families", {
   }
 })
 
-# With two populations a family's clones share one too: the third sample is
-# in the other population, so a clone it carries may not join the first two
-# samples' families. Goes red on the slot or family move offering a family
-# of the other population.
+# With two populations a family's clones share one too. Four samples: the
+# first two in one population with two slots each, so that two shared
+# clones there can form one family or two, and the last two in the other,
+# whose shared clone forms a family there. A clone entering the family
+# process may not join the other population's family. Goes red on the slot
+# or family move offering a family of the other population.
 test_that("the clone moves keep the clone posterior with clone families in two populations", {
+  set.seed(1)
+  data <- moire::simulate_data(
+    coi_rate = 1, num_samples = 4,
+    locus_freq_alphas = list(rep(1, 2), rep(1, 3)),
+    epsilon_pos = 0.01, epsilon_neg = 0.1
+  )
+  data$is_missing[2, 4] <- TRUE
   for (move in c("slots", "families", "all")) {
-    args <- probe_args(slot_probe_data(),
+    args <- probe_args(data,
       clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
       num_populations = 2L
     )
     res <- moire:::clone_slot_probe(args,
-      coi = c(2L, 1L, 1L), z = c(0L, 0L, 1L),
-      latent = list(list(0L, c(0L, 1L)), list(0L, 1L), list(1L, 2L)),
+      coi = c(2L, 2L, 1L, 1L), z = c(0L, 0L, 1L, 1L),
+      latent = list(
+        list(0L, c(0L, 1L)), list(c(0L, 1L), 1L), list(1L, 2L), list(1L, 2L)
+      ),
       rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = move,
       phi = 0.7, delta = 0.7
     )

@@ -309,6 +309,23 @@ test_that("a clone-sharing fit records its clones, and its seed reproduces it", 
   expect_identical(again$chains, fit$chains)
 })
 
+test_that("with clone sharing at K > 1 each chain's labels start from a fit without it", {
+  data <- clone_sim()
+  run <- function(...) {
+    moire::run_mcmc(data, clone_sharing = TRUE, max_shared_clones = 2,
+                    num_populations = 2, burnin = 20, samples_per_chain = 10,
+                    num_chains = 2, verbose = FALSE, seed = 3L, ...)
+  }
+  fit <- run()
+  for (chain in fit$chains) {
+    start <- chain$initial_population_labels
+    expect_length(start, 30)
+    expect_true(all(start %in% 1:2))
+  }
+  # Random or given labels run no such fit.
+  expect_null(run(initial_population_labels = NULL)$chains[[1]]$initial_population_labels)
+})
+
 test_that("a clone-family fit records each clone's family, phi and delta", {
   data <- clone_sim()
   run <- function() {
@@ -322,7 +339,7 @@ test_that("a clone-family fit records each clone's family, phi and delta", {
   expect_length(chain$clone_family, 10)
   expect_length(chain$family_copying_rate, 10)
   expect_length(chain$family_concentration, 10)
-  expect_true(all(chain$family_copying_rate > 0 & chain$family_copying_rate < 1))
+  expect_true(all(chain$family_copying_rate > 0 & chain$family_copying_rate < 0.95))
   expect_true(all(chain$family_concentration > 0))
   for (t in 1:10) {
     family <- chain$clone_family[[t]]
@@ -636,11 +653,13 @@ test_that("without data the clone moves sample their prior", {
 })
 
 test_that("without data the family moves sample their prior", {
-  # phi ~ Beta(4, 2) (mean 2/3, sd sqrt(8 / 252) = 0.178), delta ~
+  # phi / 0.95 ~ Beta(4, 2) (mean 2/3, sd sqrt(8 / 252) = 0.178), delta ~
   # Gamma(3, rate 2) (mean 1.5, sd 0.866). Summed over the founders, a
   # family's founders weigh the same at every phi, so phi keeps its prior.
-  data <- clone_sim(num_samples = 8)
-  missing <- matrix(TRUE, nrow = length(data$loci), ncol = 8)
+  # Twenty samples, so that a step has more than two shared clones on
+  # average for the families to partition.
+  data <- clone_sim(num_samples = 20)
+  missing <- matrix(TRUE, nrow = length(data$loci), ncol = 20)
   fit <- moire::run_mcmc(
     data, is_missing = missing, clone_sharing = TRUE, max_shared_clones = 1,
     clone_fill_alpha = 4, clone_fill_beta = 1, clone_concentration_shape = 8,
@@ -649,17 +668,24 @@ test_that("without data the family moves sample their prior", {
     burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
   )
   chain <- fit$chains[[1]]
-  expect_equal(mean(chain$family_copying_rate), 2 / 3, tolerance = 0.05)
-  expect_equal(sd(chain$family_copying_rate), sqrt(8 / 252), tolerance = 0.05)
+  expect_lt(max(chain$family_copying_rate), 0.95)
+  expect_equal(mean(chain$family_copying_rate), 0.95 * 2 / 3, tolerance = 0.05)
+  expect_equal(sd(chain$family_copying_rate), 0.95 * sqrt(8 / 252), tolerance = 0.05)
   expect_equal(mean(chain$family_concentration), 1.5, tolerance = 0.05)
   expect_equal(sd(chain$family_concentration), sqrt(3) / 2, tolerance = 0.05)
-  # Given C clones and delta, the Chinese restaurant process seats them in
-  # sum_i delta / (delta + i), i = 0..C - 1, families on average.
-  clones <- lengths(chain$clone_family)
-  expected_families <- mapply(function(n, delta) {
+  # Given C shared clones (two or more carriers) and delta, the Chinese
+  # restaurant process seats them in sum_i delta / (delta + i), i = 0..C -
+  # 1, families on average; a clone carried once is alone in its own.
+  steps <- seq_along(chain$clone_family)
+  carriers <- lapply(steps, function(t) {
+    table(unlist(lapply(chain$carried_clones, `[[`, t)))
+  })
+  shared <- vapply(carriers, function(n) sum(n >= 2), integer(1))
+  once <- vapply(carriers, function(n) sum(n == 1), integer(1))
+  expected_families <- once + mapply(function(n, delta) {
     if (n == 0) 0 else sum(delta / (delta + 0:(n - 1)))
-  }, clones, chain$family_concentration)
+  }, shared, chain$family_concentration)
   families <- vapply(chain$clone_family, function(f) length(unique(f)), integer(1))
-  expect_gt(mean(clones), 2)
+  expect_gt(mean(shared), 2)
   expect_equal(mean(families), mean(expected_families), tolerance = 0.05)
 })

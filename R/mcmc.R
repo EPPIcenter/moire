@@ -96,11 +96,15 @@
 #'  empties surplus populations in simulations at 20 to 50 samples per
 #'  population; 0.1 leaves small transient ones, and 1 tends to keep every
 #'  population occupied.
-#' @param initial_population_labels Optional integer vector, one label in
-#'  `1..num_populations` per sample, used as the starting partition. `NULL`
-#'  starts from uniformly random labels. A starting partition that reflects
-#'  prior knowledge (for example, collection site) helps the sampler find
-#'  structure; the labels are resampled from the first sweep on.
+#' @param initial_population_labels `"auto"` (default), `NULL`, or an
+#'  integer vector with one label in `1..num_populations` per sample, used
+#'  as the starting partition. `NULL` starts from uniformly random labels.
+#'  `"auto"` does too, except with `clone_sharing = TRUE`, where each chain's
+#'  labels start from the end of a short fit without clone sharing (200
+#'  sweeps, or burn-in if shorter, at one temperature; see Clone sharing).
+#'  A starting partition that reflects prior knowledge (for example,
+#'  collection site) helps the sampler find structure; the labels are
+#'  resampled from the first sweep on.
 #' @param drift_alpha,drift_beta Positive numerics. Shape parameters of the
 #'  Beta prior on each population's drift \eqn{F_k} from the ancestral
 #'  allele-frequency table (see Population structure). With
@@ -263,15 +267,21 @@
 #' @param clone_families Logical. Let shared clones form clone families:
 #'  clones descended from one recent ancestor, such as recombinant siblings,
 #'  whose founders copy the family's at most loci. Needs `clone_sharing =
-#'  TRUE`, and cannot be combined with `num_populations > 1` yet.
-#'  Exploratory. Adds `clone_family`, `family_copying_rate` and
+#'  TRUE`. Exploratory. Adds `clone_family`, `family_copying_rate` and
 #'  `family_concentration` to each chain; [summarize_shared_clones()] adds
 #'  the co-family probability of each pair of samples.
 #' @param family_copy_alpha,family_copy_beta Positive numeric. Beta prior on
-#'  the family copying rate \eqn{\phi}, the chance a clone's founder copies
-#'  its family founder at a locus. The default, Beta(4, 2) with mean 2/3,
-#'  says a family whose clones share no alleles is not a family. Only used
-#'  with `clone_families = TRUE`.
+#'  \eqn{\phi / }`family_copy_max`, where the family copying rate
+#'  \eqn{\phi} is the chance a clone's founder copies its family founder at
+#'  a locus. The default, Beta(4, 2) with mean 2/3, says a family whose
+#'  clones share no alleles is not a family. Only used with
+#'  `clone_families = TRUE`.
+#' @param family_copy_max Number in \eqn{(0, 1]}. Largest family copying
+#'  rate: the prior on \eqn{\phi} is rescaled onto \eqn{[0,}
+#'  `family_copy_max`\eqn{]}. Clones that copy their family at nearly every
+#'  locus are one clone, which the founder mismatch rate describes; the
+#'  default 0.95 keeps families from standing in for clones. Only used with
+#'  `clone_families = TRUE`.
 #' @param family_concentration_shape,family_concentration_rate Positive
 #'  numeric. Gamma prior (shape, rate) on the family concentration
 #'  \eqn{\delta}, how readily a shared clone starts a family of its own
@@ -411,7 +421,18 @@
 #' linked through samples carrying more than one, with their carriers,
 #' change population together, and the population labels are held still
 #' for the first `clone_formation_fraction` of burn-in, so that shared
-#' clones form before populations can divide their carriers. Such a group
+#' clones form before populations can divide their carriers. Started from
+#' random labels, shared clones and clone families can stand in for
+#' populations in a state the sampler does not leave, so with
+#' `initial_population_labels = "auto"` each chain's labels start from the
+#' end of a short fit without clone sharing (200 sweeps, or burn-in if
+#' shorter, at one temperature, from the chain's seed), which finds the
+#' populations. That fit also gives clones populations of their own, and
+#' the clone layer does not always return a clone of two or three carriers
+#' to its carriers' population: on one-population data at
+#' `num_populations = 8` some chains keep such a spare population, which
+#' `initial_population_labels = NULL` avoids. Each such chain records the
+#' labels as `initial_population_labels`. Such a group
 #' with more than 512 joint founder classes at a locus stays where it is
 #' that sweep; `acceptance_rates` reports `clone_group_attempt` and
 #' `clone_group_capped`, the groups visited and those left in place.
@@ -420,13 +441,16 @@
 #' Shared clones can be relatives rather than one strain: recombinant
 #' siblings that differ at several loci, which a shared clone, the same
 #' strain give or take rare differences, does not describe. With
-#' `clone_families = TRUE` shared clones join clone families by a Chinese
-#' restaurant process with the family concentration \eqn{\delta}. A family
-#' has a family founder at each locus, drawn from the allele frequencies,
-#' and a clone's founder copies it with the family copying rate \eqn{\phi}
-#' and is otherwise a fresh draw. A clone alone in its family has the
-#' founders it has without families. The family founders are summed out,
-#' not sampled. [summarize_shared_clones()] adds the posterior probability
+#' `clone_families = TRUE` shared clones with two or more carriers join
+#' clone families by a Chinese restaurant process with the family
+#' concentration \eqn{\delta}. A family has a family founder at each locus,
+#' drawn from the allele frequencies, and a clone's founder copies it with
+#' the family copying rate \eqn{\phi}, at most `family_copy_max`, and is
+#' otherwise a fresh draw. A clone alone in its family has the founders it
+#' has without families, and so does a clone carried by one sample, which
+#' is alone in its family until a second sample carries it: a family of
+#' such clones would be one clone by another name. The family founders are
+#' summed out, not sampled. [summarize_shared_clones()] adds the posterior probability
 #' that two samples carry clones of one family.
 #'
 #' A family, its clones and their carriers share one population. With
@@ -556,7 +580,7 @@ run_mcmc <-
            seed = NULL,
            num_populations = 1,
            population_concentration = 0.01,
-           initial_population_labels = NULL,
+           initial_population_labels = "auto",
            drift_alpha = 1,
            drift_beta = 9,
            hierarchical_drift = TRUE,
@@ -598,6 +622,7 @@ run_mcmc <-
            clone_families = FALSE,
            family_copy_alpha = 4,
            family_copy_beta = 2,
+           family_copy_max = 0.95,
            family_concentration_shape = 1,
            family_concentration_rate = 1) {
     start_time <- Sys.time()
@@ -650,7 +675,17 @@ run_mcmc <-
       chain
     }
     run_chain <- function(i) {
-      handle_chain_result(run_mcmc_rcpp(chain_args(resolved, i)))
+      args <- chain_args(resolved, i)
+      start <- NULL
+      if (isTRUE(args$plain_start)) {
+        start <- plain_start_labels(args)
+        args$initial_population_labels <- start
+      }
+      chain <- handle_chain_result(run_mcmc_rcpp(args))
+      if (!is.null(start)) {
+        chain$initial_population_labels <- start
+      }
+      chain
     }
     chains <- if (num_chains > 1) {
       parallel::mclapply(seq_len(num_chains), run_chain, mc.cores = num_cores)

@@ -2315,8 +2315,9 @@ float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
         std::vector<int> families;
         for (const int c : units.clones[unit])
         {
-            if (std::find(families.begin(), families.end(), clone_family[c]) ==
-                families.end())
+            if (clone_family[c] >= 0 and
+                std::find(families.begin(), families.end(), clone_family[c]) ==
+                    families.end())
             {
                 families.push_back(clone_family[c]);
             }
@@ -2338,10 +2339,15 @@ float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
                     tables[l], members, -1, static_cast<int>(l), nullptr));
             }
         }
-        return res;
     }
+    // Clones in no family: without families every clone, with them those
+    // carried once.
     for (const int c : units.clones[unit])
     {
+        if (params.clone_families and clone_family[c] >= 0)
+        {
+            continue;
+        }
         for (std::size_t l = 0; l < tables.size(); ++l)
         {
             res += std::log(tables[l][clone_founders[c][l]]);

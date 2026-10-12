@@ -378,6 +378,8 @@ class Chain
     // empty or zero unless params.clone_sharing, and nothing draws from the
     // sampler then.
     void initialize_clones();
+    /// Whether a clone has two or more carriers: only those join families.
+    bool clone_is_shared(int clone) const { return clone_carriers[clone] > 1; }
     /// Number of shared clones sample i carries; 0 without clone sharing.
     int carried_count(int sample) const
     {
@@ -575,7 +577,8 @@ class Chain
     /// Clone c leaves its family, or joins family g.
     void leave_family(int clone);
     void join_family(int clone, int family);
-    /// Recount family_clones from clone_family over clones with carriers.
+    /// Recount family_clones from clone_family over shared clones, putting
+    /// clones carried once or not at all in no family (-1).
     void count_family_clones();
     /// The predictive of each family at each locus for the slot move,
     /// family_pred_[family][locus][allele]. Reads the family's founders,
@@ -584,26 +587,25 @@ class Chain
     std::vector<std::vector<std::vector<double>>> family_pred_{};
     std::vector<char> family_pred_stale_{};
     void refresh_family_pred(int family);
-    /// The slot move's new-clone options with families: a new family, then
-    /// each family, appended to clone_choices_ (new_clone_choice - option)
-    /// and clone_log_weights_ (log_new_clone, the slot and clone terms of a
-    /// new clone, plus the family's Ewens term and the new clone's founders
-    /// summed against its predictive and clone_with_), the family ids
-    /// (-1 for new) in family_options_.
-    void append_family_options(int population, double log_new_clone);
-    std::vector<std::vector<double>> family_tilt_{};
+    /// A clone carried once entering the family process, as a second
+    /// carrier takes it in the slot move: the log weight of each family of
+    /// its population it could join (its Ewens term, and the family's
+    /// predictive over the table at the clone's founders), then of a new
+    /// family, into family_entry_weights_, the family ids (-1 for new) into
+    /// family_options_. Returns their log sum, the factor by which taking
+    /// the clone changes the joint through its family.
+    double family_entry_log_weights(int clone);
+    /// Draw the family of a clone entering the family process from those
+    /// weights, and join it.
+    void enter_family(int clone);
+    std::vector<float> family_entry_weights_{};
     std::vector<int> family_options_{};
-    /// A new clone id in `population` and family_options_[option], its
-    /// founders drawn at each locus from the family's predictive (the
-    /// table for a new family) times exp(temp * clone_with_).
-    int new_clone_in_family(int population, int option);
     /// A free clone id in `population`, appending one if none is free.
     int claim_clone_id(int population);
     /// Robbins-Monro adaptation in burn-in of a logit random walk's step,
     /// shared by the founder mismatch rate and the family copying rate.
     void adapt_logit_step(float &var, int accepted, int iteration) const;
-    /// The slot move's choice code for a new clone (in a new family, with
-    /// families); a new clone in family option j is new_clone_choice - j.
+    /// The slot move's choice code for a new clone (-1 is an empty slot).
     static constexpr int new_clone_choice = -2;
 
     // Scratch for the slot move.
@@ -757,8 +759,8 @@ class Chain
     void update_founder_mismatch(int iteration);
 
     // Clone families (ADR-0015); empty unless params.clone_families. The
-    // family of each clone id (-1 for a free id) and the number of clones
-    // with carriers in each family id. A family's founders are summed out,
+    // family of each clone id (-1 for a free id or a clone carried once)
+    // and the number of shared clones in each family id. A family's founders are summed out,
     // so they are not state: founder_prior_new holds, per locus, the sum
     // over families of family_locus_log_mass.
     std::vector<int> clone_family{};
@@ -769,7 +771,7 @@ class Chain
     float family_concentration{0.0f};
     float family_copying_var{1.0f};
     int family_copying_accept{0};
-    /// Gibbs step on each clone's family, over every family of its
+    /// Gibbs step on each shared clone's family, over every family of its
     /// population and a new one, the family founders summed out.
     void update_clone_families(int iteration);
     /// Metropolis step on phi, a logit random walk; it changes only the

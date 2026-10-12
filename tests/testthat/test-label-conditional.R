@@ -110,13 +110,13 @@ test_that("label moves score the joint density with clone families", {
 
 # The group-label move against the exact conditional of one group's
 # population and founders (src/chain_probe.cpp, group_label_probe), on three
-# samples and two loci with weak data, so that both populations keep weight.
-# Every population and founder state is enumerated from the joint; the
-# move's draws should be multinomial with those probabilities.
-group_probe_data <- function() {
+# or four samples and two loci with weak data, so that both populations keep
+# weight. Every population and founder state is enumerated from the joint;
+# the move's draws should be multinomial with those probabilities.
+group_probe_data <- function(num_samples) {
   set.seed(1)
   sim <- moire::simulate_data(
-    coi_rate = 1, num_samples = 3,
+    coi_rate = 1, num_samples = num_samples,
     locus_freq_alphas = list(rep(1, 2), rep(1, 3)),
     epsilon_pos = 0.01, epsilon_neg = 0.1
   )
@@ -136,26 +136,32 @@ group_probe_p_value <- function(res) {
 group_scenarios <- list(
   # One clone group: the first sample carries both clones.
   clone_group = list(
-    families = FALSE, carried = list(c(0L, 1L), 1L, 0L), family = c(0L, 1L)
+    families = FALSE, coi = c(2L, 1L, 1L),
+    latent = list(list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L)),
+    carried = list(c(0L, 1L), 1L, 0L), family = c(0L, 1L)
   ),
-  # One family group of four clones: the first sample carries clones 0 and
-  # 1, the others carry 2 and 3, and families {0, 2} and {1, 3} link them.
+  # One family group of three clones: shared clones 0 (the first two
+  # samples) and 1 (the last two) form a family, and clone 2, carried once
+  # by the first sample, is in no family (-1) but in the group through its
+  # carrier.
   family_group = list(
-    families = TRUE, carried = list(c(0L, 1L), 2L, 3L),
-    family = c(0L, 1L, 0L, 1L)
+    families = TRUE, coi = c(2L, 1L, 1L, 1L),
+    latent = list(
+      list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L), list(1L, 1L)
+    ),
+    carried = list(c(0L, 2L), 0L, 1L, 1L), family = c(0L, 0L, -1L)
   )
 )
 
 for (name in names(group_scenarios)) {
   test_that(paste("the group-label move draws from its exact conditional:", name), {
     sc <- group_scenarios[[name]]
-    args <- probe_args(group_probe_data(),
+    args <- probe_args(group_probe_data(length(sc$coi)),
       clone_sharing = TRUE, clone_families = sc$families,
       max_shared_clones = 2L, num_populations = 2L
     )
     res <- moire:::group_label_probe(args,
-      coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
-      latent = list(list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L)),
+      coi = sc$coi, z = rep(0L, length(sc$coi)), latent = sc$latent,
       carried = sc$carried, family = sc$family,
       tables = list(
         list(c(0.8, 0.2), c(0.6, 0.3, 0.1)), list(c(0.5, 0.5), c(0.2, 0.2, 0.6))
