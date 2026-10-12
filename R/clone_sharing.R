@@ -26,6 +26,16 @@
 #'  the clone is present. Posterior clones are numbered by their number of
 #'  carriers, largest first.
 #'
+#'  Posterior families group the posterior clones. Two posterior clones are
+#'  linked when, in more than `threshold` of the steps, both are present
+#'  and are clones of one family (or one clone). A posterior family is a set
+#'  of posterior clones linked to one another directly or through others,
+#'  so every posterior clone is in exactly one; a clone linked to no other
+#'  is a family of its own. Posterior families are numbered by their number
+#'  of carriers, largest first. Check [check_fit()] before reading them:
+#'  when the family copying rate is low, families appear that the data do
+#'  not support.
+#'
 #' @export
 #'
 #' @param mcmc_results Result of calling [run_mcmc()] with
@@ -45,10 +55,13 @@
 #'      (one clone counts), at least `post_co_carriage`.}
 #'    \item{`steps`}{One row per recorded step of each chain: `chain`,
 #'      `step`, `shared_clones` (the number of shared clones) and
-#'      `carriers` (the number of samples carrying one). Always per chain.}
+#'      `carriers` (the number of samples carrying one). With
+#'      `clone_families = TRUE`, also `families`, the number of clone
+#'      families holding two or more shared clones. Always per chain.}
 #'    \item{`clones`}{One row per posterior clone: `clone`, `carriers` (the
 #'      number of carriers) and `post_present`, the share of steps at which
-#'      the clone is present.}
+#'      the clone is present. With `clone_families = TRUE`, also `family`,
+#'      its posterior family.}
 #'    \item{`carriers`}{One row per posterior clone and carrier: `clone`,
 #'      `sample_id` and `post_carriage`, the posterior probability that the
 #'      sample carries the clone.}
@@ -56,6 +69,12 @@
 #'      `locus`, `founder` (the allele index) and `post_founder`, the share
 #'      of the steps at which the clone is present that give it this
 #'      founder.}
+#'    \item{`families`}{With `clone_families = TRUE` only. One row per
+#'      posterior family: `family`, `clones` (the number of posterior
+#'      clones in it), `carriers` (the number of samples carrying one of
+#'      them) and `post_co_family`, the smallest share of steps at which two
+#'      of its clones are in one family (`NA` for a family of one clone).
+#'      A family's carriers are its clones' rows of `carriers`.}
 #'  }
 #'  With `merge_chains = FALSE`, every table but `steps` gains a `chain`
 #'  column.
@@ -68,6 +87,15 @@
 #' clones$pairs[clones$pairs$post_co_carriage > 0.5, ]
 #' clones$carriers
 #' quantile(clones$steps$shared_clones, c(0.025, 0.5, 0.975))
+#'
+#' # Clone families: each family's clones and their carriers.
+#' res <- run_mcmc(sim, clone_sharing = TRUE, clone_families = TRUE,
+#'                 burnin = 500, samples_per_chain = 500)
+#' check_fit(res)
+#' clones <- summarize_shared_clones(res)
+#' clones$families[clones$families$clones >= 2, ]
+#' merge(clones$carriers, clones$clones[c("clone", "family")])
+#' table(clones$steps$families)
 #' }
 summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
                                     threshold = 0.5) {
@@ -97,7 +125,8 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     lapply(seq_along(mcmc_results$chains), function(r) mcmc_results$chains[r])
   }
   posterior <- lapply(seq_along(groups), function(g) {
-    out <- posterior_clones(groups[[g]], ids, mcmc_results$args$data$loci, threshold)
+    out <- posterior_clones(groups[[g]], ids, mcmc_results$args$data$loci,
+                            threshold, families)
     if (!merge_chains) {
       out <- lapply(out, function(df) {
         df$chain <- rep(g, nrow(df))
@@ -107,9 +136,13 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     out
   })
   bind <- function(name) do.call(rbind, lapply(posterior, `[[`, name))
-  list(pairs = pairs, steps = clone_steps_table(mcmc_results$chains),
-       clones = bind("clones"), carriers = bind("carriers"),
-       founders = bind("founders"))
+  out <- list(pairs = pairs, steps = clone_steps_table(mcmc_results$chains, families),
+              clones = bind("clones"), carriers = bind("carriers"),
+              founders = bind("founders"))
+  if (families) {
+    out$families <- bind("families")
+  }
+  out
 }
 
 # Steps of all `chains` in order, as (chain, step) pairs.
@@ -147,7 +180,8 @@ co_carriage_matrix <- function(chains, n, by_family = FALSE) {
 # half of its samples carry (so at most one clone matches); cores matched to
 # the same clone in more than `threshold` of the steps are one clone. A sample carries a posterior clone at the share of steps at
 # which it carries the clone matched to it.
-posterior_clones <- function(chains, ids, locus_names, threshold) {
+posterior_clones <- function(chains, ids, locus_names, threshold,
+                             families = FALSE) {
   linked <- co_carriage_matrix(chains, length(ids)) > threshold
   diag(linked) <- FALSE
   steps <- chain_steps(chains)
@@ -215,10 +249,61 @@ posterior_clones <- function(chains, ids, locus_names, threshold) {
       stringsAsFactors = FALSE
     )
   })
-  list(
+  out <- list(
     clones = clones,
     carriers = do.call(rbind, c(list(empty_carriers()), carrier_rows)),
     founders = do.call(rbind, c(list(empty_founders()), founder_rows))
+  )
+  if (families) {
+    family <- posterior_families(
+      chains, steps, matched[, keep, drop = FALSE],
+      lapply(keep, function(k) which(carrying[, k])), threshold
+    )
+    out$clones$family <- family$family
+    out$families <- family$families
+  }
+  out
+}
+
+# Posterior families from the posterior clones, given `matched`, the clone
+# id each posterior clone is at each step (NA when absent), and each one's
+# carriers. Two posterior clones are linked when they are clones of one
+# family (or one clone) in more than `threshold` of the steps, and a
+# posterior family is a set of posterior clones linked directly or through
+# others. Families are numbered by their number of carriers, largest first,
+# then by their first clone.
+posterior_families <- function(chains, steps, matched, carriers, threshold) {
+  k <- ncol(matched)
+  co_family <- matrix(0, k, k)
+  for (s in seq_len(nrow(steps))) {
+    family <- chains[[steps[s, 1]]]$clone_family[[steps[s, 2]]][matched[s, ]]
+    co_family <- co_family + (outer(family, family, "==") %in% TRUE)
+  }
+  co_family <- co_family / nrow(steps)
+  linked <- co_family > threshold
+  diag(linked) <- TRUE
+  group <- seq_len(k)
+  repeat {
+    joined <- vapply(seq_len(k), function(i) min(group[linked[i, ]]), integer(1))
+    if (identical(joined, group)) break
+    group <- joined
+  }
+  members <- unname(split(seq_len(k), factor(group, unique(group))))
+  sizes <- vapply(members, function(m) length(unique(unlist(carriers[m]))), integer(1))
+  order_by <- order(-sizes, vapply(members, min, integer(1)))
+  members <- members[order_by]
+  family <- integer(k)
+  for (f in seq_along(members)) family[members[[f]]] <- f
+  list(
+    family = family,
+    families = data.frame(
+      family = seq_along(members),
+      clones = lengths(members),
+      carriers = sizes[order_by],
+      post_co_family = vapply(members, function(m) {
+        if (length(m) < 2L) NA_real_ else min(co_family[m, m])
+      }, numeric(1))
+    )
   )
 }
 
@@ -267,16 +352,30 @@ shared_at_step <- function(chain, t) {
   carriers[lengths(carriers) >= 2L]
 }
 
-clone_steps_table <- function(chains) {
+# The number of families at step `t` of `chain` holding two or more shared
+# clones.
+families_at_step <- function(chain, t) {
+  carriers <- lapply(step_carriers(chain, t), unique)
+  family <- chain$clone_family[[t]][lengths(carriers) >= 2L]
+  sum(tabulate(family) >= 2L)
+}
+
+clone_steps_table <- function(chains, families = FALSE) {
   do.call(rbind, lapply(seq_along(chains), function(r) {
     chain <- chains[[r]]
     n_steps <- length(chain$carried_clones[[1]])
     shared <- lapply(seq_len(n_steps), function(t) shared_at_step(chain, t))
-    data.frame(
+    out <- data.frame(
       chain = rep(r, n_steps),
       step = seq_len(n_steps),
       shared_clones = lengths(shared),
       carriers = vapply(shared, function(s) length(unique(unlist(s))), integer(1))
     )
+    if (families) {
+      out$families <- vapply(seq_len(n_steps), function(t) {
+        families_at_step(chain, t)
+      }, integer(1))
+    }
+    out
   }))
 }

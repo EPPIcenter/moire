@@ -27,10 +27,13 @@ posterior probability that they carry clones of one clone family
 (one clone counts), at least \code{post_co_carriage}.}
 \item{\code{steps}}{One row per recorded step of each chain: \code{chain},
 \code{step}, \code{shared_clones} (the number of shared clones) and
-\code{carriers} (the number of samples carrying one). Always per chain.}
+\code{carriers} (the number of samples carrying one). With
+\code{clone_families = TRUE}, also \code{families}, the number of clone
+families holding two or more shared clones. Always per chain.}
 \item{\code{clones}}{One row per posterior clone: \code{clone}, \code{carriers} (the
 number of carriers) and \code{post_present}, the share of steps at which
-the clone is present.}
+the clone is present. With \code{clone_families = TRUE}, also \code{family},
+its posterior family.}
 \item{\code{carriers}}{One row per posterior clone and carrier: \code{clone},
 \code{sample_id} and \code{post_carriage}, the posterior probability that the
 sample carries the clone.}
@@ -38,6 +41,12 @@ sample carries the clone.}
 \code{locus}, \code{founder} (the allele index) and \code{post_founder}, the share
 of the steps at which the clone is present that give it this
 founder.}
+\item{\code{families}}{With \code{clone_families = TRUE} only. One row per
+posterior family: \code{family}, \code{clones} (the number of posterior
+clones in it), \code{carriers} (the number of samples carrying one of
+them) and \code{post_co_family}, the smallest share of steps at which two
+of its clones are in one family (\code{NA} for a family of one clone).
+A family's carriers are its clones' rows of \code{carriers}.}
 }
 With \code{merge_chains = FALSE}, every table but \code{steps} gains a \code{chain}
 column.
@@ -71,6 +80,16 @@ that shared clone in more than \code{threshold} of the steps. The clone's
 founder at a locus is the most frequent founder over the steps at which
 the clone is present. Posterior clones are numbered by their number of
 carriers, largest first.
+
+Posterior families group the posterior clones. Two posterior clones are
+linked when, in more than \code{threshold} of the steps, both are present
+and are clones of one family (or one clone). A posterior family is a set
+of posterior clones linked to one another directly or through others,
+so every posterior clone is in exactly one; a clone linked to no other
+is a family of its own. Posterior families are numbered by their number
+of carriers, largest first. Check \code{\link[=check_fit]{check_fit()}} before reading them:
+when the family copying rate is low, families appear that the data do
+not support.
 }
 \examples{
 \dontrun{
@@ -80,5 +99,14 @@ clones <- summarize_shared_clones(res)
 clones$pairs[clones$pairs$post_co_carriage > 0.5, ]
 clones$carriers
 quantile(clones$steps$shared_clones, c(0.025, 0.5, 0.975))
+
+# Clone families: each family's clones and their carriers.
+res <- run_mcmc(sim, clone_sharing = TRUE, clone_families = TRUE,
+                burnin = 500, samples_per_chain = 500)
+check_fit(res)
+clones <- summarize_shared_clones(res)
+clones$families[clones$families$clones >= 2, ]
+merge(clones$carriers, clones$clones[c("clone", "family")])
+table(clones$steps$families)
 }
 }
