@@ -698,40 +698,18 @@ float Chain::sample_latent_proposal(int sample, int locus, int bound,
                                     SampleErrorState const &state,
                                     std::vector<int> &latent)
 {
-    const Observation observed = observation_at(locus, sample);
-    if (carried_count(sample) == 0)
-    {
-        return obs_.model().sample_latent_genotype(sampler, observed, bound,
-                                                   state, latent);
-    }
-    std::vector<int> founders;
-    for (const int c : carried_clones[sample])
-    {
-        founders.push_back(clone_founders[c][locus]);
-    }
-    return sample_founder_latent_genotype(obs_.model(), sampler, observed,
-                                          bound, state, founders,
-                                          founder_mismatch_rate, latent);
+    return sample_founder_latent_genotype(
+        obs_.model(), sampler, observation_at(locus, sample), bound, state,
+        founders_at(sample, locus), founder_mismatch_rate, latent);
 }
 
 float Chain::latent_proposal_log_density(int sample, int locus, int bound,
                                          SampleErrorState const &state,
-                                         std::vector<int> const &latent) const
+                                         std::vector<int> const &latent)
 {
-    const Observation observed = observation_at(locus, sample);
-    if (carried_count(sample) == 0)
-    {
-        return obs_.model().latent_genotype_log_density(observed, bound, state,
-                                                        latent);
-    }
-    std::vector<int> founders;
-    for (const int c : carried_clones[sample])
-    {
-        founders.push_back(clone_founders[c][locus]);
-    }
-    return founder_latent_genotype_log_density(obs_.model(), observed, bound,
-                                               state, founders,
-                                               founder_mismatch_rate, latent);
+    return founder_latent_genotype_log_density(
+        obs_.model(), observation_at(locus, sample), bound, state,
+        founders_at(sample, locus), founder_mismatch_rate, latent);
 }
 
 namespace

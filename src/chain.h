@@ -390,7 +390,10 @@ class Chain
     /// factorial counts the slots the carried clones could sit in, since
     /// the clones a sample carries are kept without slot positions.
     double clone_slot_log_prior(int coi, int carried) const;
-    /// The founder alleles sample i carries at a locus, in founder_scratch_.
+    /// The founder alleles sample i carries at a locus, in founder_scratch_;
+    /// none for a sample carrying no shared clones, and so none without
+    /// clone sharing, where the founder-aware calls are exactly the plain
+    /// ones.
     std::vector<int> const &founders_at(int sample, int locus);
     std::vector<int> founder_scratch_{};
     /// Transmission log likelihood of sample i at a locus, its latent
@@ -834,16 +837,17 @@ class Chain
     /// current lineage bound and error rates: the reverse-proposal term of
     /// the joint moves on (COI, latents). Evaluated at move time because
     /// other moves change the bound and the rates with the latents fixed.
-    float latent_reverse_log_density(int sample, int lo_bound) const;
+    float latent_reverse_log_density(int sample, int lo_bound);
     /// The latent-genotype proposal at a sample and locus, and its density:
-    /// the observation model's, or for a carrier of shared clones the
-    /// founder-aware one (founder_latent_proposal.h). In clone_sharing.cpp.
+    /// the founder-aware one (founder_latent_proposal.h), which is the
+    /// observation model's for a sample carrying no shared clones. In
+    /// clone_sharing.cpp.
     float sample_latent_proposal(int sample, int locus, int bound,
                                  SampleErrorState const &state,
                                  std::vector<int> &latent);
     float latent_proposal_log_density(int sample, int locus, int bound,
                                       SampleErrorState const &state,
-                                      std::vector<int> const &latent) const;
+                                      std::vector<int> const &latent);
     // Observed allele count at [sample * num_loci + locus]; the joint moves
     // decide which loci to redraw from it.
     std::vector<int> observed_count_{};

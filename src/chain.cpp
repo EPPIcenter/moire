@@ -398,7 +398,7 @@ void Chain::initialize_parameters()
     initialize_likelihood();
 }
 
-float Chain::latent_reverse_log_density(int sample, int lo_bound) const
+float Chain::latent_reverse_log_density(int sample, int lo_bound)
 {
     const int bound = sample_law(sample).max_lineages();
     float total = 0.0f;
@@ -831,15 +831,10 @@ int Chain::eff_coi_locus_factors(int sample)
         min_m = std::max(min_m, num_alleles);
         ecoi_max_latent_ = std::max(ecoi_max_latent_, num_alleles);
         ecoi_min_draws_[l] = num_alleles;
-        ecoi_loglik_mono_ +=
-            carried_count(sample) > 0
-                ? transmission_.locus_factors(
-                      latent, frequency_table(sample, static_cast<int>(l)),
-                      founders_at(sample, static_cast<int>(l)),
-                      founder_mismatch_rate, row, ecoi_f_offset_[l])
-                : transmission_.locus_factors(
-                      latent, frequency_table(sample, static_cast<int>(l)), row,
-                      ecoi_f_offset_[l]);
+        ecoi_loglik_mono_ += transmission_.locus_factors(
+            latent, frequency_table(sample, static_cast<int>(l)),
+            founders_at(sample, static_cast<int>(l)), founder_mismatch_rate,
+            row, ecoi_f_offset_[l]);
         ecoi_f_offset_sum_ += ecoi_f_offset_[l];
     }
     // A filled clone slot is one of the m strains.
@@ -3457,13 +3452,9 @@ float Chain::calc_transmission_process(
 float Chain::sample_transmission(int sample, int locus,
                                  std::vector<float> const &table)
 {
-    const auto &latent = latent_genotypes_new[locus][sample];
-    if (carried_count(sample) > 0)
-    {
-        return calc_transmission_process(latent, table, sample_law(sample),
-                                         founders_at(sample, locus));
-    }
-    return calc_transmission_process(latent, table, sample_law(sample));
+    return calc_transmission_process(latent_genotypes_new[locus][sample],
+                                     table, sample_law(sample),
+                                     founders_at(sample, locus));
 }
 
 // One MH decision. A NaN ratio (a proposal that fell outside the parameter
