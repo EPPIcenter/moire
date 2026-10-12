@@ -95,3 +95,27 @@ test_that("the clone moves keep the clone posterior with clone families", {
     expect_gt(slot_probe_p_value(res), 1e-4)
   }
 })
+
+# With two populations a family's clones share one too: the third sample is
+# in the other population, so a clone it carries may not join the first two
+# samples' families. Goes red on the slot or family move offering a family
+# of the other population.
+test_that("the clone moves keep the clone posterior with clone families in two populations", {
+  for (move in c("slots", "families", "all")) {
+    args <- probe_args(slot_probe_data(),
+      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
+      num_populations = 2L
+    )
+    res <- moire:::clone_slot_probe(args,
+      coi = c(2L, 1L, 1L), z = c(0L, 0L, 1L),
+      latent = list(list(0L, c(0L, 1L)), list(0L, 1L), list(1L, 2L)),
+      rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = move,
+      phi = 0.7, delta = 0.7
+    )
+    expect_gt(length(res$key), length(unique(sub("\\|.*", "", res$key))))
+    expect_lt(res$joint_spread, 1e-3)
+    expect_lt(res$drift, 1e-3)
+    expect_identical(res$outside, 0L)
+    expect_gt(slot_probe_p_value(res), 1e-4)
+  }
+})

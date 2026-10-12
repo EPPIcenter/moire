@@ -66,6 +66,12 @@ configurations <- list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
     clone_families = TRUE, max_coi = 8
   ),
+  clone_families_populations = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, num_populations = 3,
+    population_concentration = 1, population_coi = TRUE,
+    sample_ancestral = TRUE, hierarchical_drift = TRUE
+  ),
   # Drift piled against its bound, so the spare populations' tables are
   # drawn from Dirichlet concentrations near 0.003.
   drift_near_bound = list(

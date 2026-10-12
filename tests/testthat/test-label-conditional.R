@@ -5,14 +5,16 @@
 
 # Weak data, so that labels move: two loci, or ten with every observation
 # missing.
-probe_sim <- function(loci, all_missing, clone_sharing_fraction = 0) {
+probe_sim <- function(loci, all_missing, clone_sharing_fraction = 0,
+                      clone_families = FALSE) {
   set.seed(1)
   sim <- moire::simulate_data(
     coi_rate = 3, num_samples = 30,
     locus_freq_alphas = replicate(loci, rep(1, 6), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     co_transmission_fraction = 0.4, co_transmission_duplication = 1 / 3,
-    clone_sharing_fraction = clone_sharing_fraction, clone_concentration = 2
+    clone_sharing_fraction = clone_sharing_fraction, clone_concentration = 2,
+    clone_families = clone_families, family_copying_rate = 0.7
   )
   if (all_missing) {
     sim$is_missing[] <- TRUE
@@ -80,3 +82,92 @@ test_that("label moves score the joint density with shared clones", {
   expect_gt(carried, 0)
   expect_gt(groups, 0)
 })
+
+test_that("label moves score the joint density with clone families", {
+  # A family's clones share a population too, so carriers move with their
+  # family group, whose Gibbs conditional sums out the founders and the
+  # family founders under each table.
+  moved <- 0
+  groups <- 0
+  for (data in list(probe_sim(4, FALSE, 0.8, TRUE), probe_sim(10, TRUE, 0.8, TRUE))) {
+    args <- probe_args(data, num_populations = 3, population_concentration = 1,
+                       clone_sharing = TRUE, clone_families = TRUE, max_coi = 8)
+    res <- moire:::label_kernel_probe(args, sweeps = 30, split_merge_attempts = 200)
+    expect_lt(res$start_drift, 1e-3)
+    expect_lt(res$mh_ratio, 1e-3)
+    expect_lt(res$gibbs_membership, 1e-4)
+    expect_lt(res$group_membership, 1e-4)
+    expect_lt(res$after_groups, 1e-3)
+    expect_lt(res$after_split_merge, 1e-3)
+    expect_true(res$carriers_share_labels)
+    moved <- moved + res$mh_accepts + res$split_accepts + res$merge_accepts +
+      res$group_moves
+    groups <- groups + res$groups_checked
+  }
+  expect_gt(moved, 0)
+  expect_gt(groups, 0)
+})
+
+# The group-label move against the exact conditional of one group's
+# population and founders (src/chain_probe.cpp, group_label_probe), on three
+# samples and two loci with weak data, so that both populations keep weight.
+# Every population and founder state is enumerated from the joint; the
+# move's draws should be multinomial with those probabilities.
+group_probe_data <- function() {
+  set.seed(1)
+  sim <- moire::simulate_data(
+    coi_rate = 1, num_samples = 3,
+    locus_freq_alphas = list(rep(1, 2), rep(1, 3)),
+    epsilon_pos = 0.01, epsilon_neg = 0.1
+  )
+  # A missing locus tells the founders nothing.
+  sim$is_missing[2, 3] <- TRUE
+  sim
+}
+
+group_probe_p_value <- function(res) {
+  expected <- res$prob * sum(res$count)
+  big <- expected >= 5
+  obs <- c(res$count[big], sum(res$count[!big]))
+  ex <- c(expected[big], sum(expected[!big]))
+  stats::pchisq(sum((obs - ex)^2 / ex), length(obs) - 1, lower.tail = FALSE)
+}
+
+group_scenarios <- list(
+  # One clone group: the first sample carries both clones.
+  clone_group = list(
+    families = FALSE, carried = list(c(0L, 1L), 1L, 0L), family = c(0L, 1L)
+  ),
+  # One family group of four clones: the first sample carries clones 0 and
+  # 1, the others carry 2 and 3, and families {0, 2} and {1, 3} link them.
+  family_group = list(
+    families = TRUE, carried = list(c(0L, 1L), 2L, 3L),
+    family = c(0L, 1L, 0L, 1L)
+  )
+)
+
+for (name in names(group_scenarios)) {
+  test_that(paste("the group-label move draws from its exact conditional:", name), {
+    sc <- group_scenarios[[name]]
+    args <- probe_args(group_probe_data(),
+      clone_sharing = TRUE, clone_families = sc$families,
+      max_shared_clones = 2L, num_populations = 2L
+    )
+    res <- moire:::group_label_probe(args,
+      coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
+      latent = list(list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L)),
+      carried = sc$carried, family = sc$family,
+      tables = list(
+        list(c(0.8, 0.2), c(0.6, 0.3, 0.1)), list(c(0.5, 0.5), c(0.2, 0.2, 0.6))
+      ),
+      eta = 0.1, phi = 0.7, draws = 40000L
+    )
+    # Both populations carry weight, or the check would be trivial.
+    by_population <- tapply(res$prob, sub(":.*", "", res$key), sum)
+    expect_gt(min(by_population), 0.2)
+    expect_identical(res$capped, 0L)
+    expect_identical(res$outside, 0L)
+    expect_lt(res$drift, 1e-3)
+    expect_gt(group_probe_p_value(res), 1e-4)
+  })
+}

@@ -148,6 +148,26 @@ class ChainProbe
         return true;
     }
 
+    /// Whether every clone family's clones share one population.
+    bool families_share_population() const
+    {
+        std::vector<int> population(c.family_clones.size(), -1);
+        for (std::size_t k = 0; k < c.clone_family.size(); ++k)
+        {
+            if (c.clone_carriers[k] == 0)
+            {
+                continue;
+            }
+            int &pop = population[c.clone_family[k]];
+            if (pop >= 0 and pop != c.clone_population[k])
+            {
+                return false;
+            }
+            pop = c.clone_population[k];
+        }
+        return true;
+    }
+
     /// log of the joint with clone group g in population k, its founders
     /// summed out by enumerating every allele at each locus. The joint
     /// factorises over loci given the labels, so one locus at a time.
@@ -355,6 +375,8 @@ class ChainProbe
                                    static_cast<int>(c.family_clones.size()));
             }
             e.add_fresh("clone_family", mismatch(families_ok));
+            e.add_fresh("family_population",
+                        mismatch(families_ok and families_share_population()));
             e.add_fresh("family_clones",
                         mismatch(families_ok and c.family_clones == r.family_clones));
         }
@@ -431,6 +453,11 @@ class ChainProbe
     }
 
     float sample_unif() { return c.sampler.sample_unif(); }
+
+    /// The group-label move's draws against the enumerated conditional of
+    /// one group; see group_label_probe.
+    Rcpp::List group_label_draws(Rcpp::List carried, Rcpp::IntegerVector family,
+                                 int draws);
 
     Chain &c;
 
@@ -957,6 +984,21 @@ class ChainProbe::CloneStateEnumeration
             }
             for (auto const &family : family_partitions)
             {
+                // A family's clones share a population.
+                bool one_population = true;
+                for (int b = 0; families and one_population and b < num_blocks; ++b)
+                {
+                    for (int b2 = 0; one_population and b2 < b; ++b2)
+                    {
+                        one_population = family[b] != family[b2] or
+                                         c.z[s.carriers[b][0]] ==
+                                             c.z[s.carriers[b2][0]];
+                    }
+                }
+                if (!one_population)
+                {
+                    continue;
+                }
                 s.family = family;
                 const double wf = families ? w + family_log_weight(s) : w;
                 const std::string key = key_of(s);
@@ -1156,4 +1198,165 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
         Rcpp::Named("count") = counts, Rcpp::Named("outside") = outside,
         Rcpp::Named("positioned_states") = exact.positioned_states,
         Rcpp::Named("joint_spread") = hi - lo, Rcpp::Named("drift") = drift);
+}
+
+/// The group-label move against the exact conditional of one group's
+/// population and founders, on a tiny chain built from run_mcmc's argument
+/// list with its COI, labels, latent genotypes, the clones each sample
+/// carries (`carried`, [sample] of 0-based clone ids) and, with clone
+/// families, each clone's family (`family`, 0-based) and each
+/// population's tables (`tables`, [population][locus]) set as given, and
+/// everything else fixed (eta and phi as given, the weights as
+/// initialised). The clones must form one group. Every population and
+/// every founder of every clone at every locus is enumerated with the
+/// joint rescored from scratch; the move's conditional does not depend on
+/// the group's current population or founders, so each of `draws` runs of
+/// it is an exact draw, and the counts of the states it leaves are
+/// multinomial with the enumerated probabilities.
+// [[Rcpp::export]]
+Rcpp::List group_label_probe(Rcpp::List args, Rcpp::IntegerVector coi,
+                             Rcpp::IntegerVector z, Rcpp::List latent,
+                             Rcpp::List carried, Rcpp::IntegerVector family,
+                             Rcpp::List tables, double eta, double phi,
+                             int draws)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (!params.clone_sharing or params.num_populations < 2)
+    {
+        Rcpp::stop("the probe needs clone_sharing = TRUE and num_populations > 1");
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    Chain &c = mcmc.chains[0];
+    ChainProbe probe(c);
+    probe.set_clone_scenario(coi, z, latent, c.clone_fill_rate,
+                             c.clone_concentration, eta, phi,
+                             c.family_concentration);
+    for (int k = 0; k < params.num_populations; ++k)
+    {
+        Rcpp::List by_locus = tables[k];
+        for (int l = 0; l < static_cast<int>(by_locus.size()); ++l)
+        {
+            Rcpp::NumericVector table = by_locus[l];
+            c.p[k][l].assign(table.begin(), table.end());
+        }
+    }
+    return probe.group_label_draws(carried, family, draws);
+}
+
+Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
+                                         Rcpp::IntegerVector family, int draws)
+{
+    const Parameters &params = c.params;
+    const int num_clones = family.size();
+    const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+    c.carried_clones.assign(c.z.size(), {});
+    for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
+    {
+        Rcpp::IntegerVector held = carried[i];
+        c.carried_clones[i].assign(held.begin(), held.end());
+    }
+    c.clone_founders.assign(num_clones, std::vector<int>(num_loci, 0));
+    if (params.clone_families)
+    {
+        c.clone_family.assign(family.begin(), family.end());
+        c.family_clones.assign(*std::max_element(family.begin(), family.end()) + 1, 0);
+    }
+    c.initialize_likelihood();
+    const auto groups = c.find_clone_groups();
+    if (groups.size() != 1 or static_cast<int>(groups[0].clones.size()) != num_clones)
+    {
+        Rcpp::stop("the clones must form one group");
+    }
+    const auto group = groups[0];
+
+    // Every population and joint founder state, its key and fresh joint.
+    int founder_states = 1;
+    for (int l = 0; l < num_loci; ++l)
+    {
+        for (int q = 0; q < num_clones; ++q)
+        {
+            founder_states *= c.genotyping_data.num_alleles[l];
+        }
+    }
+    const auto key_of = [&](Chain const &chain) {
+        std::string res = std::to_string(chain.z[group.samples[0]]);
+        for (int q = 0; q < num_clones; ++q)
+        {
+            res += ":";
+            for (int l = 0; l < num_loci; ++l)
+            {
+                res += std::to_string(chain.clone_founders[q][l]);
+            }
+        }
+        return res;
+    };
+    std::vector<std::string> keys;
+    std::vector<double> log_weight;
+    Chain copy = c;
+    for (int k = 0; k < params.num_populations; ++k)
+    {
+        for (const int i : group.samples)
+        {
+            copy.z[i] = k;
+        }
+        for (int t = 0; t < founder_states; ++t)
+        {
+            int rem = t;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                for (int q = 0; q < num_clones; ++q)
+                {
+                    copy.clone_founders[q][l] = rem % c.genotyping_data.num_alleles[l];
+                    rem /= c.genotyping_data.num_alleles[l];
+                }
+            }
+            keys.push_back(key_of(copy));
+            log_weight.push_back(ChainProbe::fresh(copy));
+        }
+    }
+    const double mx = *std::max_element(log_weight.begin(), log_weight.end());
+    double total = 0.0;
+    for (const double v : log_weight)
+    {
+        total += std::exp(v - mx);
+    }
+    std::vector<double> prob(keys.size());
+    std::map<std::string, int> index;
+    for (std::size_t q = 0; q < keys.size(); ++q)
+    {
+        prob[q] = std::exp(log_weight[q] - mx) / total;
+        index[keys[q]] = static_cast<int>(q);
+    }
+
+    std::vector<int> counts(keys.size(), 0);
+    int outside = 0;
+    double drift = 0.0;
+    const int capped_before = c.clone_group_capped;
+    for (int d = 0; d < draws; ++d)
+    {
+        c.update_clone_groups(d);
+        if (d % 500 == 0)
+        {
+            drift = std::max(drift, drift_from_fresh());
+        }
+        const auto at = index.find(key_of(c));
+        if (at == index.end() or !carriers_share_labels())
+        {
+            ++outside;
+        }
+        else
+        {
+            ++counts[at->second];
+        }
+    }
+    return Rcpp::List::create(
+        Rcpp::Named("key") = keys, Rcpp::Named("prob") = prob,
+        Rcpp::Named("count") = counts, Rcpp::Named("outside") = outside,
+        Rcpp::Named("capped") = c.clone_group_capped - capped_before,
+        Rcpp::Named("drift") = drift);
 }

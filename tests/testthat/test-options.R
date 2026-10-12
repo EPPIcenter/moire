@@ -183,16 +183,15 @@ test_that("clone families are their own part of the model, with their own option
   )
 })
 
-test_that("clone families need clone sharing, and one population for now", {
+test_that("clone families need clone sharing, and work with several populations", {
   data <- options_data()
   expect_error(
     resolve(data, clone_families = TRUE),
     "`clone_families = TRUE` needs `clone_sharing = TRUE`"
   )
-  expect_error(
-    resolve(data, clone_sharing = TRUE, clone_families = TRUE, num_populations = 2),
-    "`clone_families = TRUE` cannot be combined with `num_populations > 1` yet"
-  )
+  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, num_populations = 2)
+  expect_true(r$model$clone_families)
+  expect_identical(r$args$num_populations, 2L)
 })
 
 test_that("clone formation takes a fraction of burn-in, and only with clone sharing", {

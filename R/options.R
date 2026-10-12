@@ -463,16 +463,8 @@ check_option_rules <- function(args, changed) {
       }
     }
   }
-  if (args$clone_families) {
-    if (!args$clone_sharing) {
-      stop("`clone_families = TRUE` needs `clone_sharing = TRUE`", call. = FALSE)
-    }
-    if (args$num_populations > 1L) {
-      stop(
-        "`clone_families = TRUE` cannot be combined with `num_populations > 1` yet",
-        call. = FALSE
-      )
-    }
+  if (args$clone_families && !args$clone_sharing) {
+    stop("`clone_families = TRUE` needs `clone_sharing = TRUE`", call. = FALSE)
   }
   model <- resolved_fit_model(args)
   notes <- character(0)

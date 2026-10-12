@@ -310,11 +310,12 @@ class Chain
                                         std::vector<int> const &members,
                                         int skip_a, int skip_b);
     /// A unit's samples' transmission terms under `tables`, and its
-    /// clones' founders as draws from them.
+    /// clones' founders as draws from them (with families, each family's
+    /// founders with its family founders summed out).
     float unit_transmission_llik(AllocationUnits const &units, int unit,
                                  Tables const &tables);
     float unit_founder_log_prior(AllocationUnits const &units, int unit,
-                                 Tables const &tables) const;
+                                 Tables const &tables);
     /// Sequential allocation of the units `others` between k and k2,
     /// seeded with one anchor unit each. With `sample` the labels are drawn
     /// and written to `labels`; otherwise `labels` is read and the
@@ -449,13 +450,24 @@ class Chain
     /// Set clone_population from the carriers' labels (-1 for a free id).
     void index_clone_populations();
     /// Clone groups: shared clones linked through samples carrying more
-    /// than one, with their carriers. Ordered by their first carrier.
+    /// than one, with their carriers. Ordered by their first carrier. With
+    /// clone families, family groups: clones linked through such samples
+    /// or through a family, which is what changes population as a whole.
     struct CloneGroup
     {
         std::vector<int> samples;
         std::vector<int> clones;
     };
     std::vector<CloneGroup> find_clone_groups() const;
+    /// Joint founder classes at one locus beyond which the group-label
+    /// move leaves a group where it is: of one clone group's clones, or,
+    /// in a family group, of its families' family founders. The classes
+    /// depend only on the carriers' latent genotypes and the families,
+    /// which the move does not change, so skipping is itself a valid
+    /// (identity) step. A single clone has at most its carriers' alleles
+    /// plus one; the bound bites only on groups of several clones carried
+    /// by samples with many alleles.
+    static constexpr int max_group_founder_classes = 512;
     /// A clone group's founders at one locus, by class: each clone's
     /// alleles in some carrier's latent genotype, then, if any remain, one
     /// class for the rest, which every carrier sees as absent.
@@ -478,15 +490,81 @@ class Chain
     // unless params.clone_families, and nothing draws from the sampler then.
     void initialize_families();
     /// Family founders summed out of the founders of `clones` but `except`
-    /// (or -1) at a locus, under population k's table: returns log Q, where
+    /// (or -1) at a locus, under `table`: returns log Q, where
     /// Q = sum_a p_a prod_c [phi 1(F_c = a) + (1 - phi) p_(F_c)], and if
     /// `predictive` is given fills it with the founder distribution of one
     /// more clone of the family, (1 - phi) p_a + phi P(family founder a |
     /// the founders). For no clones, log Q = 0 and the predictive is p; for
     /// one clone, log Q = log p_(F_c), its founder prior without families.
-    double family_locus_log_mass(int k, std::vector<int> const &clones,
-                                 int except, int locus,
-                                 std::vector<double> *predictive);
+    double family_locus_log_mass(std::vector<float> const &table,
+                                 std::vector<int> const &clones, int except,
+                                 int locus, std::vector<double> *predictive);
+    /// The population of each family id, from its clones' (-1 for a free
+    /// id); join_family sets it for the family a clone joins.
+    void index_family_populations();
+    std::vector<int> family_population_{};
+    /// A family group's structure for the group-label move: its clone
+    /// groups (parts), and for each part's clones the index of their
+    /// family in `families` if it has two or more clones, else -1. A
+    /// family of one clone gives its founder its table prior, so only the
+    /// others' family founders need summing.
+    struct FamilyGroupLayout
+    {
+        std::vector<CloneGroup> parts;
+        std::vector<std::vector<int>> family_index;  // [part][clone in part]
+        std::vector<std::vector<int>> families;      // clone ids
+    };
+    FamilyGroupLayout family_group_layout(CloneGroup const &group) const;
+    /// A family group's classes at one locus: each part's clone classes,
+    /// and each family's family founder classes, the alleles some clone of
+    /// it sees then one class for the rest, which every clone of it sees
+    /// as absent. `configurations` is the joint family founder classes
+    /// (saturating past the cap); `fits` whether the move can sum them.
+    struct FamilyGroupClasses
+    {
+        std::vector<GroupLocusClasses> parts;
+        std::vector<std::vector<int>> alleles;  // [family]
+        std::vector<std::vector<int>> rest;     // [family]
+        std::vector<int> radix;
+        int configurations{1};
+        bool fits{true};
+    };
+    void family_group_classes(FamilyGroupLayout const &layout, int locus,
+                              FamilyGroupClasses &out) const;
+    /// A family group's founders at one locus under population k, the
+    /// family founders summed out: each part's tempered transmission terms
+    /// per joint clone class (`tx`), each clone's class masses
+    /// (`log_mass`), and the log weight of each joint family founder class
+    /// (`by_family_class`), whose log sum is returned.
+    struct FamilyGroupScore
+    {
+        std::vector<std::vector<double>> tx;                     // [part][t]
+        std::vector<std::vector<std::vector<double>>> log_mass;  // [part][clone][class]
+        std::vector<std::vector<double>> family_log_mass;        // [family][class]
+        std::vector<double> by_family_class;
+        double total{0.0};
+    };
+    void score_family_group(FamilyGroupLayout const &layout, int locus, int k,
+                            FamilyGroupClasses const &classes,
+                            FamilyGroupScore &out);
+    /// log of the clone's factor at class d given its family's family
+    /// founder class b: its class mass, mixed with phi when the family
+    /// founder falls in that class.
+    double family_clone_log_factor(FamilyGroupClasses const &classes,
+                                   FamilyGroupScore const &score, int part,
+                                   int r, int family, int d, int b) const;
+    /// The log weights of part h's joint clone classes given each family's
+    /// family founder class (`family_class`), into `out`.
+    void family_part_log_weights(FamilyGroupLayout const &layout,
+                                 FamilyGroupClasses const &classes,
+                                 FamilyGroupScore const &score, int part,
+                                 std::vector<int> const &family_class,
+                                 std::vector<double> &out) const;
+    /// Gibbs step on a family group's population with its founders summed
+    /// out, then its founders drawn under the population chosen, which is
+    /// returned (-1, and nothing drawn, when a locus has too many classes).
+    /// Its conditional over populations goes into `probs`.
+    int move_family_group(CloneGroup const &group, std::vector<float> &probs);
     std::vector<int> family_allele_counts_{};
     std::vector<double> family_log_weights_{};
     /// The clones of each family id, from clone_family, into family_members_.
@@ -662,6 +740,14 @@ class Chain
     std::vector<CloneGroup> clone_groups_seen_{};
     std::vector<std::vector<double>> clone_group_probs_{};
     int clone_group_moves{0};
+    // Groups the move has visited, and those it left in place because a
+    // locus had more than max_group_founder_classes classes.
+    int clone_group_attempts{0};
+    int clone_group_capped{0};
+    /// The clone-group move's draw for one group without families:
+    /// returns the population chosen, or -1 when a locus has too many
+    /// classes; its conditional over populations goes into `probs`.
+    int move_clone_group(CloneGroup const &group, std::vector<float> &probs);
     /// Exact draw of rho from its Beta conditional.
     void update_clone_fill(int iteration);
     /// Escobar and West's auxiliary-variable draw of gamma.
@@ -683,8 +769,8 @@ class Chain
     float family_concentration{0.0f};
     float family_copying_var{1.0f};
     int family_copying_accept{0};
-    /// Gibbs step on each clone's family, over every family and a new one,
-    /// the family founders summed out.
+    /// Gibbs step on each clone's family, over every family of its
+    /// population and a new one, the family founders summed out.
     void update_clone_families(int iteration);
     /// Metropolis step on phi, a logit random walk; it changes only the
     /// founder prior.

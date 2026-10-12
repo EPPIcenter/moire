@@ -2305,9 +2305,41 @@ float Chain::unit_transmission_llik(AllocationUnits const &units, int unit,
 }
 
 float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
-                                    Tables const &tables) const
+                                    Tables const &tables)
 {
     float res = 0.0f;
+    if (params.clone_families)
+    {
+        // A unit holds its families whole: each family's founders with
+        // the family founders summed out.
+        std::vector<int> families;
+        for (const int c : units.clones[unit])
+        {
+            if (std::find(families.begin(), families.end(), clone_family[c]) ==
+                families.end())
+            {
+                families.push_back(clone_family[c]);
+            }
+        }
+        std::vector<int> members;
+        for (const int f : families)
+        {
+            members.clear();
+            for (const int c : units.clones[unit])
+            {
+                if (clone_family[c] == f)
+                {
+                    members.push_back(c);
+                }
+            }
+            for (std::size_t l = 0; l < tables.size(); ++l)
+            {
+                res += static_cast<float>(family_locus_log_mass(
+                    tables[l], members, -1, static_cast<int>(l), nullptr));
+            }
+        }
+        return res;
+    }
     for (const int c : units.clones[unit])
     {
         for (std::size_t l = 0; l < tables.size(); ++l)
@@ -4193,8 +4225,9 @@ void Chain::initialize_likelihood()
     if (params.clone_sharing)
     {
         count_clone_carriers();
-        count_family_clones();
+        // Families take their clones' populations.
         index_clone_populations();
+        count_family_clones();
         for (int ii = 0; ii < num_samples; ++ii)
         {
             calculate_clone_slot_prior(ii);

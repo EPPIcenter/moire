@@ -13,6 +13,10 @@ clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move,
     .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, phi, delta)
 }
 
+group_label_probe <- function(args, coi, z, latent, carried, family, tables, eta, phi, draws) {
+    .Call(`_moire_group_label_probe`, args, coi, z, latent, carried, family, tables, eta, phi, draws)
+}
+
 lineage_law <- function(model, par) {
     .Call(`_moire_lineage_law`, model, par)
 }
