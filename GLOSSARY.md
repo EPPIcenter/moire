@@ -220,8 +220,8 @@ posterior clones do not depend on them.
 _Avoid_: consensus clone (too near **Founder**'s _consensus allele_), cluster
 
 **Clone family**:
-Shared clones descended from one recent ancestor, whose founders copy the
-family's at most loci.
+Shared clones (two or more carriers each) descended from one recent
+ancestor, whose founders copy the family's at most loci.
 _Avoid_: lineage, clade, cluster
 
 **Posterior family**:

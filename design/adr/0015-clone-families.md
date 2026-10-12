@@ -43,7 +43,7 @@ review on 2026-10-12:
   process with **family concentration** δ ~ Gamma(1, 1), so a clone stands
   alone unless the data link it. A family has a **family founder** at each
   locus, drawn from its population's frequencies; a clone's founder copies
-  it with the **family copying rate** φ ~ Beta(4, 2) and otherwise is a
+  it with the **family copying rate** φ ~ Beta(4, 2) on [0, 0.95] (see the amendment below) and otherwise is a
   fresh draw. A clone alone in its family has exactly ADR-0014's founder.
   A family, its clones and their carriers share one population.
 - **What a clone is.** η's default prior becomes Beta(1, 49) (mean 0.02,
@@ -67,6 +67,32 @@ review on 2026-10-12:
   the family summaries when φ's interval reaches below about 0.3.
 - **Options.** `clone_families`, `family_copy_alpha`/`_beta`,
   `family_concentration_shape`/`_rate`, in their own option-layer entry.
+
+## Amended after ticket 04 (2026-10-12)
+
+At K > 1 the first build fell into states the sampler could not leave: on
+two-population data some chains packed about 60 small clones into a few
+large families that stood in for the populations (300 to 450 log units
+below the chains that found them), and at K = 8 one chain sat at φ ≈ 1
+with a family of clones carried once each, which is a clone by another
+name. Each layer could stand in for its neighbour. Settled in review:
+
+- **Only shared clones join families.** The family process seats clones
+  with two or more carriers; a clone carried by one sample is alone in its
+  family and has ADR-0014's founder, leaving its family if it drops to one
+  carrier. On Zambezi this costs nothing: none of the 68 Dcifer pairs
+  families add, and 1 of all 254 pairs they add, link through a clone
+  with one carrier.
+- **φ stays below the clone layer.** φ's prior is Beta(4, 2) rescaled onto
+  [0, `family_copy_max`], default 0.95: copying above that is a clone's
+  (η's prior sits at the other side of the same line).
+- **Populations start from a plain fit.** With clone sharing and K > 1,
+  population labels start from a short run without clone sharing, unless
+  `initial_population_labels` is given; that run found the two simulated
+  populations exactly, and any clone it carves into a population the clone
+  layer then drains.
+- **Clone formation stays one stage**, to be staged (clones, then families,
+  then populations) only if the checks still fail.
 
 ## Before it leaves "exploratory"
 
