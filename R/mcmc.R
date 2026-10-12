@@ -383,10 +383,11 @@
 #' \eqn{\gamma} and \eqn{\eta} to its parameter table, and [check_fit()]
 #' checks them.
 #'
-#' Clone sharing is exploratory. With `num_populations > 1` the spare
-#' populations can still take clones in the first sweeps, before the clone
-#' slots fill, and a carrier whose strains are all shared clones is not
-#' placed in its population.
+#' Clone sharing is exploratory. With `num_populations > 1` the population
+#' labels are held still for the first `clone_formation_fraction` of
+#' burn-in, so that shared clones form before populations can divide their
+#' carriers. The spare populations can still take clones, and a carrier
+#' whose strains are all shared clones is not placed in its population.
 #'
 #' @section Initialization failure:
 #' If every initialization retry yields a non-finite genotyping log-likelihood,
