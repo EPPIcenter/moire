@@ -194,11 +194,15 @@ shared rows that `check_fit()` checks for mixing and against their
 priors. `check_fit()` also reads `carried_clones` for the split-R-hat of
 the carriage indicator of the pairs with co-carriage nearest one half. `acceptance_rates[[r]]` gains `founder_mismatch_accept` and
 `sampling_variances[[r]]` `founder_mismatch_var`, for η's Metropolis step.
+With `num_populations > 1`, `acceptance_rates[[r]]` also gains
+`clone_group_attempt` and `clone_group_capped`: the clone groups (family
+groups, with clone families) the group-label move visited, and those it
+left in place because a locus had more than 512 joint founder classes.
 
 ### `clone_families = TRUE`
 
-Inserted after `founder_mismatch_rate`. Needs `clone_sharing = TRUE` and,
-for now, one population. Exploratory (ADR-0015).
+Inserted after `founder_mismatch_rate`. Needs `clone_sharing = TRUE`.
+Exploratory (ADR-0015).
 
 | Field | Shape | Term | Notes |
 |---|---|---|---|
@@ -212,7 +216,9 @@ reads `clone_family` with `carried_clones` into `post_co_family`, the
 co-family probability of each pair of samples, the number of families of
 two or more shared clones per step, and posterior families over the
 posterior clones (a `family` column on `clones` and a `families` table),
-all label-free. `fit_series()` reads
+all label-free; with `num_populations > 1` the `families` table takes a
+`population` from its carriers' rows of `population_membership`, after
+relabelling. `fit_series()` reads
 `family_copying_rate` into the parameter table as a shared
 `family_copying_rate` row, which `check_fit()` checks for mixing and
 against its prior, and on which it flags the family summaries when φ's
@@ -305,6 +311,7 @@ burn-in included, not rates. None of them is read by R code.
 | `drift_hyper_accept` | integer, `c(mean, concentration)` |
 | `split_accept`, `split_attempt`, `split_blocked`, `merge_accept`, `merge_attempt` | integer (**split-merge move**) |
 | `label_accept`, `label_attempt` | integer (**Metropolized label move**) |
+| `clone_group_attempt`, `clone_group_capped` | integer; clone sharing with K > 1 only |
 | `spatial_accept` | integer, `c(w_accept, w_attempt, ell_accept, ell_attempt)`; spatial only |
 | `coi_spatial_accept` | integer, accept/attempt pairs for weights, length, scale, intercept; spatial only |
 

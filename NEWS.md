@@ -58,9 +58,11 @@
   simulation of 120 samples carrying 15 shared clones in 5 families at
   φ = 0.6, the families came back with an adjusted Rand index of 1, φ's
   90% interval was 0.53 to 0.62, the clones were found as well as without
-  families, and a sweep took no longer. Exploratory, and one population
-  only for now. With `clone_families = FALSE`, the default, fits are
-  unchanged.
+  families, and a sweep took no longer. Exploratory. With several
+  populations a family, its clones and their carriers share one
+  population, family groups change population as a whole, and the
+  `families` table gains `population` and `post_population`. With
+  `clone_families = FALSE`, the default, fits are unchanged.
 
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a

@@ -55,14 +55,34 @@ feature changes state.
   chains agree (one population each). Clone sharing costs 3.5x to 5.9x
   per sweep. Scripts in `data-raw/shared_clone_checks/`.
 - Clone families, `clone_families = TRUE` (ADR-0015), over shared
-  clones, at one population only. Leaves "exploratory" when ADR-0015's
+  clones. Leaves "exploratory" when ADR-0015's
   five checks pass. So far: bit-identical chains with families off
   (clone sharing on and off), the exact clone-slot test extended to
   families, and one simulation at φ = 0.6 (family ARI 1, φ inside its 90%
   interval, clone recovery as without families; `test-clone-sharing.R`).
   Reported: co-family, posterior families, families per step, φ in the
   parameter table and `check_fit()`'s low-φ flag. Not yet: calibration of
-  φ and δ, φ = 0.85, no real families, Zambezi, and K > 1.
+  φ and δ, φ = 0.85, no real families, Zambezi.
+  K > 1 (ticket 04): family groups change population whole; the state
+  probe, the clone-slot probe at K = 2 and an exact probe of the
+  group-label move (`group_label_probe`) are clean, and chains with
+  families off are bit-identical. The checks in
+  `data-raw/shared_clone_checks/` (2026-10-12, `families` argument) do not
+  yet pass. Two populations: with simulated families, two of three
+  distinct chains find them (ARI 0.967, 0.934) and one puts every sample
+  in one population (ARI 0); on the data without families all four
+  chains do (ARI 0). The collapsed chains hold about 60 clones (truth 13)
+  in large families that stand in for the populations, sit about 300 to
+  450 log units lower, and the group-label move's 512-class cap leaves
+  51% to 72% of their group visits in place (under 1% otherwise; raising
+  it to 4096 did not help). With `clone_formation_fraction = 0` every
+  chain finds the populations (ARI 0.93 to 1). One population at K = 8:
+  without real families all four chains pass (96.7% to 99.7% of steps
+  with one population); with simulated families two pass (98.7%, 97.3%),
+  one keeps a spare population of three non-carriers and one sits at
+  φ = 1 with its clones split into single-carrier clones of one family;
+  `clone_formation_fraction = 0` makes this worse (one of four). Holding
+  the family moves still during clone formation fixed neither.
 
 ## Parked
 
