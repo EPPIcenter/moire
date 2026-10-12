@@ -49,7 +49,12 @@
   alone in its family has the founders it has without families. Each chain
   records `clone_family`, `family_copying_rate` and `family_concentration`,
   and `summarize_shared_clones()` adds `post_co_family`, the posterior
-  probability that two samples carry clones of one family. On a
+  probability that two samples carry clones of one family, the number of
+  families of two or more shared clones per step, and posterior families
+  (a `family` column on `clones` and a `families` table). φ joins the
+  parameter table, and `check_fit()` flags the family summaries when φ's
+  interval reaches below `family_copying_min` (0.3), where families appear
+  that the data do not support. On a
   simulation of 120 samples carrying 15 shared clones in 5 families at
   φ = 0.6, the families came back with an adjusted Rand index of 1, φ's
   90% interval was 0.53 to 0.62, the clones were found as well as without

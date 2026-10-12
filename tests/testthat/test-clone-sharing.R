@@ -63,9 +63,12 @@ test_that("summarize_shared_clones() refuses a fit without clone sharing", {
 })
 
 # A chain from steps given as lists of clones, each `list(carriers, founders)`
-# (sample indices and one founder allele per locus). Each step's clones get
-# ids in the order `ids[[t]]` gives, so a test can permute them.
-chain_of_clones <- function(steps, n, ids = lapply(steps, seq_along)) {
+# (sample indices and one founder allele per locus) and, for clone families,
+# a `family`. Each step's clones get ids in the order `ids[[t]]` gives, and
+# family `f` at step `t` is numbered `family_ids[[t]][f]`, so a test can
+# permute them.
+chain_of_clones <- function(steps, n, ids = lapply(steps, seq_along),
+                            family_ids = NULL) {
   carried <- lapply(seq_len(n), function(i) {
     lapply(seq_along(steps), function(t) {
       held <- vapply(steps[[t]], function(clone) i %in% clone$carriers, logical(1))
@@ -79,11 +82,23 @@ chain_of_clones <- function(steps, n, ids = lapply(steps, seq_along)) {
     }
     out
   })
-  list(coi = lapply(seq_len(n), function(i) rep(3L, length(steps))),
-       carried_clones = carried, clone_founders = founders)
+  chain <- list(coi = lapply(seq_len(n), function(i) rep(3L, length(steps))),
+                carried_clones = carried, clone_founders = founders)
+  if (!is.null(steps[[1]][[1]]$family)) {
+    chain$clone_family <- lapply(seq_along(steps), function(t) {
+      family <- vapply(steps[[t]], `[[`, integer(1), "family")
+      if (!is.null(family_ids)) family <- as.integer(family_ids[[t]][family])
+      out <- integer(length(family))
+      out[ids[[t]]] <- family
+      out
+    })
+  }
+  chain
 }
 
-clone <- function(carriers, founders) list(carriers = carriers, founders = founders)
+clone <- function(carriers, founders, family = NULL) {
+  list(carriers = carriers, founders = founders, family = family)
+}
 
 # Clone A in samples 1-3, clone B in samples 3 and 4 (sample 3 carries
 # both), and a clone only sample 5 carries, which is not shared. At steps 4
@@ -101,6 +116,64 @@ test_that("shared clones and their carriers are counted per step", {
   expect_identical(steps$step, 1:5)
   expect_identical(steps$shared_clones, c(2L, 2L, 2L, 1L, 1L))
   expect_identical(steps$carriers, c(4L, 4L, 4L, 3L, 3L))
+})
+
+# Shared clones A (samples 1-3), B (samples 3 and 4) and C (samples 5 and
+# 6), and D, which only sample 7 carries. A and B are one family at steps
+# 1-3 and apart at steps 4 and 5; C and D are always one family, which holds
+# one shared clone.
+family_steps <- c(
+  rep(list(list(clone(1:3, c(1, 2), 1L), clone(3:4, c(3, 1), 1L),
+                clone(5:6, c(2, 2), 2L), clone(7, c(1, 1), 2L))), 3),
+  rep(list(list(clone(1:3, c(1, 2), 1L), clone(3:4, c(3, 1), 2L),
+                clone(5:6, c(2, 2), 3L), clone(7, c(1, 1), 3L))), 2)
+)
+family_ids <- list(c(1, 2), c(2, 1), c(1, 2), c(3, 1, 2), c(2, 3, 1))
+permuted_clone_ids <- list(1:4, c(4, 3, 2, 1), c(2, 4, 1, 3), c(3, 1, 4, 2), c(1, 3, 2, 4))
+
+family_fit <- function(...) {
+  fake_fit(list(chain_of_clones(family_steps, 7, ...)),
+           clone_sharing = TRUE, clone_families = TRUE)
+}
+
+test_that("families of two or more shared clones are counted per step", {
+  steps <- moire::summarize_shared_clones(family_fit())$steps
+  expect_identical(steps$shared_clones, rep(3L, 5))
+  expect_identical(steps$families, c(1L, 1L, 1L, 0L, 0L))
+
+  permuted <- family_fit(ids = permuted_clone_ids, family_ids = family_ids)
+  expect_identical(moire::summarize_shared_clones(permuted)$steps, steps)
+
+  without <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
+  expect_false("families" %in% names(moire::summarize_shared_clones(without)$steps))
+})
+
+test_that("posterior families group the posterior clones that share a family", {
+  out <- moire::summarize_shared_clones(family_fit())
+  # Posterior clones A (S1-S3), B (S3, S4) and C (S5, S6). A and B share a
+  # family at 3 of 5 steps; D has one carrier, so is no posterior clone.
+  expect_identical(out$clones$clone, 1:3)
+  expect_identical(out$clones$family, c(1L, 1L, 2L))
+  expect_identical(out$families$family, 1:2)
+  expect_identical(out$families$clones, c(2L, 1L))
+  expect_identical(out$families$carriers, c(4L, 2L))
+  expect_equal(out$families$post_co_family, c(0.6, NA))
+
+  permuted <- family_fit(ids = permuted_clone_ids, family_ids = family_ids)
+  expect_identical(moire::summarize_shared_clones(permuted), out)
+
+  # Below the threshold, A and B are families of their own.
+  apart <- moire::summarize_shared_clones(family_fit(), threshold = 0.7)
+  expect_identical(apart$clones$family, 1:3)
+  expect_identical(apart$families$clones, rep(1L, 3))
+
+  by_chain <- moire::summarize_shared_clones(family_fit(), merge_chains = FALSE)
+  expect_identical(by_chain$families$chain, c(1L, 1L))
+
+  without <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
+  plain <- moire::summarize_shared_clones(without)
+  expect_null(plain$families)
+  expect_false("family" %in% names(plain$clones))
 })
 
 test_that("posterior clones keep a sample that carries two clones in both", {
@@ -459,12 +532,22 @@ test_that("clone families are recovered, with phi, and the clones as well as wit
   true_clone <- ifelse(is.na(sim$sample_clone), alone, sim$sample_clone)
   true_family <- ifelse(is.na(sim$sample_clone), alone,
                         sim$clone_family[sim$sample_clone])
-  pairs_on <- moire::summarize_shared_clones(on)$pairs
+  summary_on <- moire::summarize_shared_clones(on)
+  pairs_on <- summary_on$pairs
   pairs_off <- moire::summarize_shared_clones(off)$pairs
   co_family <- co_carriage_partition(
     transform(pairs_on, post_co_carriage = post_co_family), sim$sample_ids
   )
   expect_gte(adjusted_rand(true_family, co_family), 0.9)
+
+  # The posterior families, read through their clones' carriers, are the
+  # true families, and four families hold two or more clones.
+  carried <- merge(summary_on$carriers, summary_on$clones[c("clone", "family")])
+  posterior_family <- alone
+  posterior_family[match(carried$sample_id, sim$sample_ids)] <- carried$family
+  expect_gte(adjusted_rand(true_family, posterior_family), 0.9)
+  expect_identical(sum(summary_on$families$clones >= 2L), 4L)
+  expect_identical(stats::median(summary_on$steps$families), 4)
 
   phi <- on$chains[[1]]$family_copying_rate
   interval <- stats::quantile(phi, c(0.05, 0.95))

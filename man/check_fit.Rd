@@ -13,7 +13,8 @@ check_fit(
   min_occupancy = 0.5,
   lower_quantile = 0.025,
   upper_quantile = 0.975,
-  uncertain_pairs = 10
+  uncertain_pairs = 10,
+  family_copying_min = 0.3
 )
 
 \method{print}{moire_fit}(x, ...)
@@ -41,6 +42,10 @@ interval in the prior check. Match \code{\link[=summarize_fit]{summarize_fit()}}
 those with co-carriage nearest one half, to check for mixing. Pairs the
 chains place firmly together or apart carry little information on
 mixing, and checking every pair would flag some by chance alone.}
+
+\item{family_copying_min}{With clone families, flag the family summaries
+when the lower end of the family copying rate's posterior interval is
+below this.}
 
 \item{x}{A \code{moire_fit}, as returned by \code{\link[=run_mcmc]{run_mcmc()}}.}
 
@@ -70,8 +75,9 @@ false-positive rate that stays on its prior is the prior doing the job
 it was given.
 
 The prior check applies to the duplication probability, to each
-population's co-transmission fraction, and to the clone fill rate,
-clone concentration and founder mismatch rate, using the priors stored
+population's co-transmission fraction, to the clone fill rate,
+clone concentration and founder mismatch rate, and to the family
+copying rate, using the priors stored
 on the fit. Drift, that fraction, extra lineages per inoculation, and a
 per-population mean COI are skipped when the population was occupied in
 fewer than \code{min_occupancy} of the retained steps. Mixing weights are
@@ -86,6 +92,13 @@ the split-R-hat of its carriage indicator (1 at a step where the two
 carry one shared clone) exceeds \code{rhat_max} across chains. Such a pair's
 co-carriage is an average of chains that disagree. The flag's
 \code{sample_id} is the pair's first sample and \code{reason} names the second.
+
+With clone families, the family summaries (co-family and the posterior
+families of \code{\link[=summarize_shared_clones]{summarize_shared_clones()}}) are flagged, on the
+\code{family_copying_rate} row, when the family copying rate's posterior
+interval reaches below \code{family_copying_min}. Where clones share few
+alleles with their family, grouping them costs little, and families
+appear that the data do not support (ADR-0015).
 }
 \examples{
 \dontrun{

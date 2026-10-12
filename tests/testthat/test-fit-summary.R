@@ -168,6 +168,49 @@ test_that("only the pairs with co-carriage nearest one half are checked", {
   expect_error(quiet_check(fit, uncertain_pairs = -1), "`uncertain_pairs`")
 })
 
+# One chain of a clone-family fit with no shared clones, whose family
+# copying rate alternates around `phi`.
+family_fit <- function(phi, n = 200) {
+  fake_fit(list(chain_of(
+    n,
+    coi = list(steps(n, 2)),
+    carried_clones = list(rep(list(integer(0)), n)),
+    clone_founders = rep(list(matrix(0L, 2, 0)), n),
+    clone_fill_rate = rep(c(0.29, 0.31), n / 2),
+    clone_concentration = rep(c(1.9, 2.1), n / 2),
+    founder_mismatch_rate = rep(c(0.019, 0.021), n / 2),
+    clone_family = rep(list(integer(0)), n),
+    family_copying_rate = rep(phi + c(-0.01, 0.01), n / 2),
+    family_concentration = rep(c(0.9, 1.1), n / 2)
+  )), clone_sharing = TRUE, clone_families = TRUE)
+}
+
+test_that("the family copying rate joins the parameter table", {
+  params <- summarize_fit(family_fit(0.75))$parameters
+  expect_identical(params$parameter, c(
+    "mean_coi", "clone_fill_rate", "clone_concentration",
+    "founder_mismatch_rate", "family_copying_rate"
+  ))
+  phi <- params[params$parameter == "family_copying_rate", ]
+  expect_equal(phi$post_mean, 0.75)
+  expect_true(is.na(phi$population))
+})
+
+test_that("the check flags the family summaries when phi reaches below 0.3", {
+  low <- quiet_check(family_fit(0.05))
+  flagged <- low[low$parameter == "family_copying_rate", ]
+  expect_true(any(grepl("below 0.3: families are not supported", flagged$reason)))
+
+  high <- quiet_check(family_fit(0.75))
+  expect_false(any(grepl("families are not supported", high$reason)))
+  expect_false(any(high$parameter == "family_copying_rate"))
+
+  # The cut-off is an argument.
+  stricter <- quiet_check(family_fit(0.75), family_copying_min = 0.8)
+  expect_true(any(grepl("below 0.8: families are not supported", stricter$reason)))
+  expect_error(quiet_check(family_fit(0.75), family_copying_min = NA), "`family_copying_min`")
+})
+
 test_that("a clone concentration that stays on its Gamma prior is flagged", {
   n <- 400
   # Spread over the Gamma(1, rate 0.01) prior's central half, [28.8, 139].

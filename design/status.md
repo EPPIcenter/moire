@@ -60,9 +60,9 @@ feature changes state.
   (clone sharing on and off), the exact clone-slot test extended to
   families, and one simulation at φ = 0.6 (family ARI 1, φ inside its 90%
   interval, clone recovery as without families; `test-clone-sharing.R`).
-  Not yet: calibration of φ and δ, φ = 0.85, no real families, Zambezi,
-  K > 1, and the family reports (posterior families, φ in the parameter
-  table, `check_fit()`'s low-φ flag).
+  Reported: co-family, posterior families, families per step, φ in the
+  parameter table and `check_fit()`'s low-φ flag. Not yet: calibration of
+  φ and δ, φ = 0.85, no real families, Zambezi, and K > 1.
 
 ## Parked
 

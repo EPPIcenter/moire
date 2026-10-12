@@ -209,7 +209,14 @@ for now, one population. Exploratory (ADR-0015).
 Family numbers are as arbitrary as clone ids. Family founders are summed
 out by the sampler, so they are not recorded. `summarize_shared_clones()`
 reads `clone_family` with `carried_clones` into `post_co_family`, the
-co-family probability of each pair of samples. `acceptance_rates[[r]]`
+co-family probability of each pair of samples, the number of families of
+two or more shared clones per step, and posterior families over the
+posterior clones (a `family` column on `clones` and a `families` table),
+all label-free. `fit_series()` reads
+`family_copying_rate` into the parameter table as a shared
+`family_copying_rate` row, which `check_fit()` checks for mixing and
+against its prior, and on which it flags the family summaries when φ's
+interval reaches below `family_copying_min` (0.3). `acceptance_rates[[r]]`
 gains `family_copying_accept` and `sampling_variances[[r]]`
 `family_copying_var`, for φ's Metropolis step.
 

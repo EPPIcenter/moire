@@ -224,6 +224,12 @@ Shared clones descended from one recent ancestor, whose founders copy the
 family's at most loci.
 _Avoid_: lineage, clade, cluster
 
+**Posterior family**:
+A clone family as `summarize_shared_clones()` reports it: posterior clones
+that are clones of one family at most recorded steps. Family numbers switch
+between steps; posterior families do not depend on them.
+_Avoid_: consensus family, cluster
+
 **Family founder**:
 A clone family's allele at one locus, which each of its clones' founders
 copies or not.
