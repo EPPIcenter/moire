@@ -37,6 +37,58 @@ for (counts in c(FALSE, TRUE)) {
   }
 }
 
+# A carrier's proposal keeps each founder it carries with probability
+# 1 - eta, adding it to the observation model's draw, so a kept founder can
+# take the genotype past the bound; the probe then enumerates every
+# genotype. Founders are 1-based and may repeat (two clones, one allele).
+founder_cases <- list(
+  observed = list(founders = 1L),
+  unobserved = list(founders = 3L),
+  two = list(founders = c(2L, 3L)),
+  repeated = list(founders = c(5L, 5L))
+)
+
+for (counts in c(FALSE, TRUE)) {
+  for (name in names(founder_cases)) {
+    for (bound in c(1L, 2L)) {
+      test_that(sprintf("the founder-aware latent proposal is the draws' distribution: %s, %s founders, bound %d",
+                        if (counts) "counts" else "presence/absence", name, bound), {
+        obs <- observations$mixed
+        n <- 20000
+        res <- moire:::observation_model_probe(
+          counts, obs$calls, obs$reads, max_lineages = bound,
+          eps_neg = 0.1, eps_pos = 0.05, kappa = 0.6, max_latent = 5,
+          draws = n, seed = 3L,
+          founders = founder_cases[[name]]$founders, mismatch_rate = 0.2
+        )
+        expect_equal(log_sum_exp(res$log_density), 0, tolerance = 1e-5)
+        expect_true(all(res$draw > 0))
+        expect_equal(res$draw_log_density, res$log_density[res$draw], tolerance = 1e-5)
+        p <- exp(res$log_density)
+        freq <- tabulate(res$draw, length(p)) / n
+        expect_true(all(abs(freq - p) < 5 * sqrt(p * (1 - p) / n) + 1e-3))
+        # Each distinct founder is kept unless every copy of it is dropped.
+        for (a in unique(founder_cases[[name]]$founders)) {
+          copies <- sum(founder_cases[[name]]$founders == a)
+          has <- vapply(res$genotypes, function(g) a %in% g, logical(1))
+          expect_gte(sum(p[has]), 1 - 0.2^copies - 1e-6)
+        }
+      })
+    }
+  }
+}
+
+test_that("without founders the founder-aware proposal is the plain one", {
+  obs <- observations$mixed
+  probe <- function(...) {
+    moire:::observation_model_probe(
+      FALSE, obs$calls, obs$reads, max_lineages = 2, eps_neg = 0.1,
+      eps_pos = 0.05, kappa = 0.6, max_latent = 5, draws = 200, seed = 3L, ...
+    )
+  }
+  expect_identical(probe(founders = integer(0), mismatch_rate = 0.3), probe())
+})
+
 test_that("the presence/absence likelihood sums to one over the calls", {
   n_alleles <- 4
   calls <- as.matrix(expand.grid(rep(list(0:1), n_alleles)))

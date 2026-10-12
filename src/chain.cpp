@@ -408,8 +408,8 @@ float Chain::latent_reverse_log_density(int sample, int lo_bound) const
         {
             continue;
         }
-        total += obs_.model().latent_genotype_log_density(
-            observation_at(jj, sample), bound, error_state(sample),
+        total += latent_proposal_log_density(
+            sample, static_cast<int>(jj), bound, error_state(sample),
             latent_genotypes_new[jj][sample]);
     }
     return total;
@@ -428,14 +428,13 @@ void Chain::update_latent_genotypes(int iteration)
             {
                 continue;
             }
-            const Observation observed = observation_at(l, i);
             auto &latent = latent_genotypes_new[l][i];
             const int idx = i * num_loci + l;
             const float curr_llik = genotyping_llik_new[idx];
-            const float log_q_curr = obs_.model().latent_genotype_log_density(
-                observed, bound, state, latent);
-            const float log_q_prop = obs_.model().sample_latent_genotype(
-                sampler, observed, bound, state, latent_prop_);
+            const float log_q_curr =
+                latent_proposal_log_density(i, l, bound, state, latent);
+            const float log_q_prop =
+                sample_latent_proposal(i, l, bound, state, latent_prop_);
             std::swap(latent, latent_prop_);
             calculate_genotype_likelihood(i, l);
             const double log_ratio =
@@ -510,10 +509,9 @@ void Chain::update_m(int iteration)
                 }
                 if (redraw_locus(ii, jj, lo_bound))
                 {
-                    adj_ratio -= obs_.model().sample_latent_genotype(
-                        sampler, observation_at(jj, ii),
-                        sample_law(ii).max_lineages(), error_state(ii),
-                        latent_genotypes_new[jj][ii]);
+                    adj_ratio -= sample_latent_proposal(
+                        ii, static_cast<int>(jj), sample_law(ii).max_lineages(),
+                        error_state(ii), latent_genotypes_new[jj][ii]);
                 }
                 calculate_genotype_likelihood(ii, jj);
             }
@@ -3019,10 +3017,9 @@ void Chain::update_samples(int iteration)
                 }
                 if (redraw_locus(ii, jj, lo_bound))
                 {
-                    adj_ratio -= obs_.model().sample_latent_genotype(
-                        sampler, observation_at(jj, ii),
-                        sample_law(ii).max_lineages(), error_state(ii),
-                        latent_genotypes_new[jj][ii]);
+                    adj_ratio -= sample_latent_proposal(
+                        ii, static_cast<int>(jj), sample_law(ii).max_lineages(),
+                        error_state(ii), latent_genotypes_new[jj][ii]);
                 }
                 calculate_genotype_likelihood(ii, jj);
             }

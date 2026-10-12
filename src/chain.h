@@ -752,6 +752,15 @@ class Chain
     /// the joint moves on (COI, latents). Evaluated at move time because
     /// other moves change the bound and the rates with the latents fixed.
     float latent_reverse_log_density(int sample, int lo_bound) const;
+    /// The latent-genotype proposal at a sample and locus, and its density:
+    /// the observation model's, or for a carrier of shared clones the
+    /// founder-aware one (founder_latent_proposal.h). In clone_sharing.cpp.
+    float sample_latent_proposal(int sample, int locus, int bound,
+                                 SampleErrorState const &state,
+                                 std::vector<int> &latent);
+    float latent_proposal_log_density(int sample, int locus, int bound,
+                                      SampleErrorState const &state,
+                                      std::vector<int> const &latent) const;
     // Observed allele count at [sample * num_loci + locus]; the joint moves
     // decide which loci to redraw from it.
     std::vector<int> observed_count_{};

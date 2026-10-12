@@ -16,6 +16,7 @@
 // runs a Gibbs step on each positioned slot, and forgets the positions.
 
 #include "chain.h"
+#include "founder_latent_proposal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -650,4 +651,44 @@ void Chain::update_founder_mismatch(int iteration)
             std::pow(iteration + 1, .5f);
         founder_mismatch_var = std::max(founder_mismatch_var, .01f);
     }
+}
+
+float Chain::sample_latent_proposal(int sample, int locus, int bound,
+                                    SampleErrorState const &state,
+                                    std::vector<int> &latent)
+{
+    const Observation observed = observation_at(locus, sample);
+    if (carried_count(sample) == 0)
+    {
+        return obs_.model().sample_latent_genotype(sampler, observed, bound,
+                                                   state, latent);
+    }
+    std::vector<int> founders;
+    for (const int c : carried_clones[sample])
+    {
+        founders.push_back(clone_founders[c][locus]);
+    }
+    return sample_founder_latent_genotype(obs_.model(), sampler, observed,
+                                          bound, state, founders,
+                                          founder_mismatch_rate, latent);
+}
+
+float Chain::latent_proposal_log_density(int sample, int locus, int bound,
+                                         SampleErrorState const &state,
+                                         std::vector<int> const &latent) const
+{
+    const Observation observed = observation_at(locus, sample);
+    if (carried_count(sample) == 0)
+    {
+        return obs_.model().latent_genotype_log_density(observed, bound, state,
+                                                        latent);
+    }
+    std::vector<int> founders;
+    for (const int c : carried_clones[sample])
+    {
+        founders.push_back(clone_founders[c][locus]);
+    }
+    return founder_latent_genotype_log_density(obs_.model(), observed, bound,
+                                               state, founders,
+                                               founder_mismatch_rate, latent);
 }

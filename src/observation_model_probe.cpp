@@ -1,5 +1,6 @@
 #include "binary_observation_model.h"
 #include "count_observation_model.h"
+#include "founder_latent_proposal.h"
 #include "sampler.h"
 
 #include <Rcpp.h>
@@ -35,7 +36,10 @@ Rcpp::NumericVector count_reporting_floor(Rcpp::NumericVector depth,
 // for every latent genotype the lineage bound admits (each a 1-based
 // allele vector), its log likelihood and its log density under the latent
 // genotype proposal; then `draws` draws from the proposal, as indices into
-// those genotypes, with the log density each draw reported.
+// those genotypes, with the log density each draw reported. With
+// `founders` (1-based, repeats allowed) the proposal is a carrier's, which
+// keeps each founder with probability 1 - `mismatch_rate`; a kept founder
+// can pass the bound, so every genotype is enumerated.
 // [[Rcpp::export]]
 Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
                                    Rcpp::NumericVector reads, int max_lineages,
@@ -45,7 +49,10 @@ Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
                                    double max_eps_pos = 2.0,
                                    double floor_fraction = 0.01,
                                    double floor_reads = 0.0,
-                                   double detection_reads = 20.0)
+                                   double detection_reads = 20.0,
+                                   Rcpp::IntegerVector founders =
+                                       Rcpp::IntegerVector::create(),
+                                   double mismatch_rate = 0.0)
 {
     std::unique_ptr<ObservationModel> model;
     if (counts)
@@ -77,6 +84,12 @@ Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
     state.kappa = static_cast<float>(kappa);
     state.max_latent = max_latent;
 
+    std::vector<int> founder_alleles(founders.size());
+    for (R_xlen_t i = 0; i < founders.size(); ++i)
+    {
+        founder_alleles[i] = founders[i] - 1;
+    }
+
     const int n = static_cast<int>(call_vec.size());
     if (n > 16)
     {
@@ -97,7 +110,8 @@ Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
                 latent.push_back(j);
             }
         }
-        if (static_cast<int>(latent.size()) > max_lineages)
+        if (founder_alleles.empty() and
+            static_cast<int>(latent.size()) > max_lineages)
         {
             continue;
         }
@@ -105,8 +119,9 @@ Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
         Rcpp::IntegerVector one_based(latent.begin(), latent.end());
         genotype_list.push_back(one_based + 1);
         log_lik.push_back(model->log_likelihood(latent, obs, state));
-        log_density.push_back(
-            model->latent_genotype_log_density(obs, max_lineages, state, latent));
+        log_density.push_back(founder_latent_genotype_log_density(
+            *model, obs, max_lineages, state, founder_alleles, mismatch_rate,
+            latent));
         genotypes.push_back(std::move(latent));
     }
 
@@ -116,8 +131,9 @@ Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
     std::vector<int> latent;
     for (int t = 0; t < draws; ++t)
     {
-        draw_log_density[t] =
-            model->sample_latent_genotype(sampler, obs, max_lineages, state, latent);
+        draw_log_density[t] = sample_founder_latent_genotype(
+            *model, sampler, obs, max_lineages, state, founder_alleles,
+            mismatch_rate, latent);
         int mask = 0;
         for (const int a : latent)
         {

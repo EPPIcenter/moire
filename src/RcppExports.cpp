@@ -83,8 +83,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // observation_model_probe
-Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls, Rcpp::NumericVector reads, int max_lineages, double eps_neg, double eps_pos, double kappa, int max_latent, int draws, int seed, double max_eps_neg, double max_eps_pos, double floor_fraction, double floor_reads, double detection_reads);
-RcppExport SEXP _moire_observation_model_probe(SEXP countsSEXP, SEXP callsSEXP, SEXP readsSEXP, SEXP max_lineagesSEXP, SEXP eps_negSEXP, SEXP eps_posSEXP, SEXP kappaSEXP, SEXP max_latentSEXP, SEXP drawsSEXP, SEXP seedSEXP, SEXP max_eps_negSEXP, SEXP max_eps_posSEXP, SEXP floor_fractionSEXP, SEXP floor_readsSEXP, SEXP detection_readsSEXP) {
+Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls, Rcpp::NumericVector reads, int max_lineages, double eps_neg, double eps_pos, double kappa, int max_latent, int draws, int seed, double max_eps_neg, double max_eps_pos, double floor_fraction, double floor_reads, double detection_reads, Rcpp::IntegerVector founders, double mismatch_rate);
+RcppExport SEXP _moire_observation_model_probe(SEXP countsSEXP, SEXP callsSEXP, SEXP readsSEXP, SEXP max_lineagesSEXP, SEXP eps_negSEXP, SEXP eps_posSEXP, SEXP kappaSEXP, SEXP max_latentSEXP, SEXP drawsSEXP, SEXP seedSEXP, SEXP max_eps_negSEXP, SEXP max_eps_posSEXP, SEXP floor_fractionSEXP, SEXP floor_readsSEXP, SEXP detection_readsSEXP, SEXP foundersSEXP, SEXP mismatch_rateSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -103,7 +103,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type floor_fraction(floor_fractionSEXP);
     Rcpp::traits::input_parameter< double >::type floor_reads(floor_readsSEXP);
     Rcpp::traits::input_parameter< double >::type detection_reads(detection_readsSEXP);
-    rcpp_result_gen = Rcpp::wrap(observation_model_probe(counts, calls, reads, max_lineages, eps_neg, eps_pos, kappa, max_latent, draws, seed, max_eps_neg, max_eps_pos, floor_fraction, floor_reads, detection_reads));
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type founders(foundersSEXP);
+    Rcpp::traits::input_parameter< double >::type mismatch_rate(mismatch_rateSEXP);
+    rcpp_result_gen = Rcpp::wrap(observation_model_probe(counts, calls, reads, max_lineages, eps_neg, eps_pos, kappa, max_latent, draws, seed, max_eps_neg, max_eps_pos, floor_fraction, floor_reads, detection_reads, founders, mismatch_rate));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -200,7 +202,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},
     {"_moire_count_reporting_floor", (DL_FUNC) &_moire_count_reporting_floor, 4},
-    {"_moire_observation_model_probe", (DL_FUNC) &_moire_observation_model_probe, 15},
+    {"_moire_observation_model_probe", (DL_FUNC) &_moire_observation_model_probe, 17},
     {"_moire_count_dropout_probability", (DL_FUNC) &_moire_count_dropout_probability, 7},
     {"_moire_start_profiler", (DL_FUNC) &_moire_start_profiler, 1},
     {"_moire_stop_profiler", (DL_FUNC) &_moire_stop_profiler, 0},
