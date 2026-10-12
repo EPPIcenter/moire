@@ -9,6 +9,16 @@
 
 ## New Features
 
+* `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
+  the share of samples in clone sharing, which join shared clones by a
+  Chinese restaurant process with concentration `clone_concentration`; each
+  shared clone has a founder allele per locus, drawn from the allele
+  frequencies or, with `founder_tilt` below 1, tilted towards rare alleles.
+  A carrier carries its clone's founders as one of its strains. The result
+  records each sample's clone in `sample_clone` and each clone's founders in
+  `clone_founders`. With `clone_sharing_fraction = 0`, the default, the
+  draws for a seed are unchanged.
+
 * `run_mcmc()` warns when an option is set away from its default in a
   part of the model that is off: a population option with
   `num_populations = 1`, `omega_*` or `psi_*` without `co_transmission`,

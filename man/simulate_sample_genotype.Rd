@@ -9,7 +9,8 @@ simulate_sample_genotype(
   locus_allele_dist,
   internal_relatedness,
   co_transmitting = NULL,
-  duplication = NULL
+  duplication = NULL,
+  founder_alleles = NULL
 )
 }
 \arguments{
@@ -30,6 +31,11 @@ relatedness instead. When given, \code{sample_cois} is the inoculation count
 \item{duplication}{Probability \eqn{\psi} that a co-transmitting
 inoculation shows a second lineage at a locus. Only used with
 \code{co_transmitting}.}
+
+\item{founder_alleles}{Per-sample index of the founder allele the sample
+carries at this locus, \code{NA} for a sample that carries no shared clone, or
+\code{NULL} (default) when no sample does. A carrier's founder takes one of
+its lineages and the rest are drawn from \code{locus_allele_dist}.}
 }
 \value{
 List with one element per sample, each a 1-row integer matrix

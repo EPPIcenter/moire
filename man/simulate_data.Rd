@@ -24,6 +24,9 @@ simulate_data(
   detection_floor = 0.01,
   detection_reads = 20,
   sample_ids = NULL,
+  clone_sharing_fraction = 0,
+  clone_concentration = 1,
+  founder_tilt = 1,
   mean_coi = NULL
 )
 }
@@ -92,13 +95,34 @@ with \code{detection_floor}. \code{0} leaves only the fraction filter.}
 \item{sample_ids}{Sample names. \code{NULL}, the default, uses \code{S1}, \code{S2},
 \ldots. Must be unique and of length \code{num_samples}.}
 
+\item{clone_sharing_fraction}{Share of samples that take part in clone
+sharing. Each such sample joins a shared clone by a Chinese restaurant
+process with concentration \code{clone_concentration} and carries that
+clone's founders as one of its strains; its other lineages are drawn as
+usual. A sample alone at its clone carries no shared clone. The default
+0 turns clone sharing off and leaves the draws for a seed as they were.}
+
+\item{clone_concentration}{Clone concentration: how readily a sample in
+clone sharing starts a new shared clone rather than joining one. Near 0
+puts every such sample on one clone; large values make clone sharing
+rare.}
+
+\item{founder_tilt}{How founders are drawn: allele \eqn{a} with
+probability proportional to \eqn{p_a^t}, where \eqn{p} is the locus's
+allele frequencies. The default 1 draws founders from the frequencies, 0
+uniformly over the alleles, and a negative value favours rare alleles.
+Alleles of frequency 0 are never founders.}
+
 \item{mean_coi}{Deprecated name for \code{coi_rate}, which it always was.}
 }
 \value{
 List structured for \code{\link[=run_mcmc]{run_mcmc()}}, with elements \code{data},
 \code{sample_ids}, \code{loci}, and \code{is_missing}, along with the simulated truth
 (\code{allele_freqs}, \code{sample_cois}, \code{sample_relatedness}, \code{true_genotypes})
-and the \code{input} arguments. When \code{within_host_evenness} is set, also
+and the \code{input} arguments. The truth includes \code{sample_clone}, the shared
+clone each sample carries (\code{NA} for none), and \code{clone_founders}, an
+integer matrix with one row per locus and one column per shared clone
+holding the index of the clone's founder allele. When \code{within_host_evenness} is set, also
 \code{read_counts}, \code{depth}, \code{detection_floor}, \code{sample_evenness}, and
 \code{pipeline}, a table of every called allele's pre-filter fraction.
 }
