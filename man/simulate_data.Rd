@@ -28,6 +28,7 @@ simulate_data(
   clone_concentration = 1,
   founder_tilt = 1,
   founder_mismatch_rate = 0,
+  second_clone_fraction = 0,
   mean_coi = NULL
 )
 }
@@ -119,6 +120,12 @@ carrier's strain lacks its clone's founder allele at a locus, drawing a
 fresh lineage there instead. The default 0 gives every carrier its
 founders at every locus.}
 
+\item{second_clone_fraction}{Share of carriers with a COI of at least 2
+that also carry a second shared clone, joined in proportion to the
+other clones' carriers. The second clone's founders take a second
+lineage. The default 0 gives every carrier one shared clone and spends
+no random draws on second clones.}
+
 \item{mean_coi}{Deprecated name for \code{coi_rate}, which it always was.}
 }
 \value{
@@ -126,7 +133,9 @@ List structured for \code{\link[=run_mcmc]{run_mcmc()}}, with elements \code{dat
 \code{sample_ids}, \code{loci}, and \code{is_missing}, along with the simulated truth
 (\code{allele_freqs}, \code{sample_cois}, \code{sample_relatedness}, \code{true_genotypes})
 and the \code{input} arguments. The truth includes \code{sample_clone}, the shared
-clone each sample carries (\code{NA} for none), and \code{clone_founders}, an
+clone each sample carries (\code{NA} for none), \code{sample_second_clone}, the
+second shared clone a sample carries (\code{NA} for none), and
+\code{clone_founders}, an
 integer matrix with one row per locus and one column per shared clone
 holding the index of the clone's founder allele. When \code{within_host_evenness} is set, also
 \code{read_counts}, \code{depth}, \code{detection_floor}, \code{sample_evenness}, and

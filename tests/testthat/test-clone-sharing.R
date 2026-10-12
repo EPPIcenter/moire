@@ -269,35 +269,56 @@ frequency_error <- function(fit, truth) {
 
 test_that("shared clones are recovered, with COI and effective COI as without them", {
   skip_unless_slow()
-  sim <- recovery_sim(21, founder_tilt = 1)
+  # Three carriers also carry a second clone, which links the two clones'
+  # carriers into one partition below.
+  sim <- recovery_sim(21, founder_tilt = 1, second_clone_fraction = 0.2)
   on <- recovery_fit(sim, clone_sharing = TRUE)
   off <- recovery_fit(sim)
 
   pairs <- moire::summarize_shared_clones(on)$pairs
-  truth <- ifelse(is.na(sim$sample_clone), seq_along(sim$sample_clone) + 1000L,
-                  sim$sample_clone)
+  clones_of <- function(i) {
+    held <- c(sim$sample_clone[i], sim$sample_second_clone[i])
+    held[!is.na(held)]
+  }
+  same <- mapply(function(a, b) any(clones_of(a) %in% clones_of(b)),
+                 match(pairs$sample_1, sim$sample_ids),
+                 match(pairs$sample_2, sim$sample_ids))
+  truth <- co_carriage_partition(
+    transform(pairs, post_co_carriage = as.numeric(same)), sim$sample_ids
+  )
   estimate <- co_carriage_partition(pairs, sim$sample_ids)
   expect_gte(adjusted_rand(truth, estimate), 0.95)
-  same <- truth[match(pairs$sample_1, sim$sample_ids)] ==
-    truth[match(pairs$sample_2, sim$sample_ids)]
   expect_gt(stats::quantile(pairs$post_co_carriage[same], 0.05), 0.9)
 
   # Posterior clones: the true clones, carriers and founders. One clone of
   # two carriers is never found by the fit (co-carriage 0), so 9 of 10.
   clones <- moire::summarize_shared_clones(on)
   carriers <- split(clones$carriers$sample_id, clones$carriers$clone)
-  carried <- !is.na(sim$sample_clone)
-  true_carriers <- split(sim$sample_ids[carried], sim$sample_clone[carried])
+  true_carriers <- lapply(seq_len(ncol(sim$clone_founders)), function(k) {
+    sim$sample_ids[sim$sample_clone %in% k | sim$sample_second_clone %in% k]
+  })
   found <- vapply(true_carriers, function(truth) {
     hit <- which(vapply(carriers, setequal, logical(1), truth))
-    if (length(hit)) hit else NA_integer_
+    if (length(hit)) hit[[1]] else NA_integer_
   }, integer(1))
   expect_gte(mean(!is.na(found)), 0.9)
-  for (k in which(!is.na(found))) {
+  # Founders over every found clone and locus: the two carriers of a small
+  # clone can share their other strain's allele at a locus by chance, which
+  # leaves the founder there unidentified.
+  founder_hits <- unlist(lapply(which(!is.na(found)), function(k) {
     founders <- clones$founders[clones$founders$clone == found[[k]], ]
-    true_founders <- sim$clone_founders[, as.integer(names(true_carriers)[k])]
-    expect_gte(mean(founders$founder == true_founders), 0.95)
-  }
+    founders$founder == sim$clone_founders[, k]
+  }))
+  expect_gte(mean(founder_hits), 0.95)
+  # A carrier of two clones is found with both.
+  two <- which(!is.na(sim$sample_second_clone))
+  found_with_both <- vapply(two, function(i) {
+    k <- found[c(sim$sample_clone[i], sim$sample_second_clone[i])]
+    all(!is.na(k)) && all(vapply(carriers[k], function(c) {
+      sim$sample_ids[i] %in% c
+    }, logical(1)))
+  }, logical(1))
+  expect_true(length(two) > 0 && all(found_with_both))
 
   coi_error <- function(fit) {
     mean(abs(moire::summarize_coi(fit)$post_coi_mean - sim$sample_cois))

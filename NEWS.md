@@ -45,7 +45,8 @@
   records each sample's clone in `sample_clone` and each clone's founders in
   `clone_founders`. `founder_mismatch_rate` makes a carrier lack its
   founder at a locus with that chance, drawing a fresh lineage instead.
-  With `clone_sharing_fraction = 0`, the default, the draws for a seed are
+  `second_clone_fraction` gives that share of carriers with a COI of at
+  least 2 a second shared clone, recorded in `sample_second_clone`. With `clone_sharing_fraction = 0`, the default, the draws for a seed are
   unchanged.
 
 * `run_mcmc()` warns when an option is set away from its default in a
