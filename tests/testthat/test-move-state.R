@@ -46,6 +46,9 @@ configurations <- list(
   clone_sharing = list(.clones = 0.6, clone_sharing = TRUE, max_coi = 8),
   clone_sharing_independent = list(
     .clones = 0.6, clone_sharing = TRUE, allow_relatedness = FALSE, max_coi = 8
+  ),
+  clone_sharing_counts = list(
+    .evenness = 2, .clones = 0.6, clone_sharing = TRUE, max_coi = 8
   )
 )
 

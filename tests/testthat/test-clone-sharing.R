@@ -75,6 +75,36 @@ test_that("a clone-sharing fit records its clones, and its seed reproduces it", 
   expect_identical(again$chains, fit$chains)
 })
 
+test_that("clone sharing runs with read counts, and the count summaries still work", {
+  set.seed(4)
+  data <- moire::simulate_data(
+    coi_rate = 1.5, num_samples = 30,
+    locus_freq_alphas = replicate(8, rep(1, 5), simplify = FALSE),
+    epsilon_pos = 0.01, epsilon_neg = 0.05, within_host_evenness = 2,
+    clone_sharing_fraction = 0.6, clone_concentration = 2
+  )
+  expect_false(is.null(data$read_counts))
+  fit <- moire::run_mcmc(data, clone_sharing = TRUE, max_shared_clones = 2,
+                         burnin = 20, samples_per_chain = 10, verbose = FALSE,
+                         seed = 3L)
+  expect_true(fit$model$clone_sharing)
+  expect_identical(fit$model$observation, "counts")
+  chain <- fit$chains[[1]]
+  # Evenness stays a property of each sample, drawn next to its clones.
+  expect_length(chain$within_host_evenness, 30)
+  expect_length(chain$carried_clones, 30)
+  expect_length(chain$clone_founders, 10)
+
+  rec <- moire::summarize_recovered_mass(fit)
+  expect_identical(rec$sample_id, data$sample_ids)
+  expect_true(all(rec$post_recovered_mass_lower >= 0 &
+                    rec$post_recovered_mass_upper <= 1))
+  expect_true(all(rec$post_detected_richness_lower >= 1))
+  expect_identical(nrow(moire::summarize_shared_clones(fit)$pairs),
+                   as.integer(choose(30, 2)))
+  expect_no_error(moire::summarize_fit(fit))
+})
+
 # Adjusted Rand index of two partitions given as label vectors.
 adjusted_rand <- function(a, b) {
   tab <- table(a, b)
@@ -104,14 +134,14 @@ co_carriage_partition <- function(pairs, ids) {
 # Zambezi-like: low COI, 60% of samples carrying a shared clone, about ten
 # clones among 120 samples. `founder_tilt = -1` puts the founders on rare
 # alleles, where counting a clone once per carrier overstates them most.
-recovery_sim <- function(seed, founder_tilt, founder_mismatch_rate = 0) {
+recovery_sim <- function(seed, founder_tilt, ...) {
   set.seed(seed)
   moire::simulate_data(
     coi_rate = 1.5, num_samples = 120,
     locus_freq_alphas = replicate(30, rep(1, 8), simplify = FALSE),
     epsilon_pos = 0.005, epsilon_neg = 0.1,
     clone_sharing_fraction = 0.6, clone_concentration = 8,
-    founder_tilt = founder_tilt, founder_mismatch_rate = founder_mismatch_rate
+    founder_tilt = founder_tilt, ...
   )
 }
 
@@ -187,6 +217,23 @@ test_that("the founder mismatch rate is recovered from recombinant carriers", {
                   sim$sample_clone)
   estimate <- co_carriage_partition(pairs, sim$sample_ids)
   expect_gte(adjusted_rand(truth, estimate), 0.95)
+})
+
+test_that("shared clones are recovered from read counts", {
+  skip_unless_slow()
+  sim <- recovery_sim(23, founder_tilt = 1, within_host_evenness = 2)
+  fit <- recovery_fit(sim, clone_sharing = TRUE)
+  expect_identical(fit$model$observation, "counts")
+
+  pairs <- moire::summarize_shared_clones(fit)$pairs
+  truth <- ifelse(is.na(sim$sample_clone), seq_along(sim$sample_clone) + 1000L,
+                  sim$sample_clone)
+  estimate <- co_carriage_partition(pairs, sim$sample_ids)
+  expect_gte(adjusted_rand(truth, estimate), 0.95)
+  same <- truth[match(pairs$sample_1, sim$sample_ids)] ==
+    truth[match(pairs$sample_2, sim$sample_ids)]
+  expect_gt(stats::quantile(pairs$post_co_carriage[same], 0.05), 0.9)
+  expect_lt(stats::quantile(pairs$post_co_carriage[!same], 0.95), 0.1)
 })
 
 test_that("allele frequencies count each shared clone once", {
