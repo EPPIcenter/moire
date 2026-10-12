@@ -437,7 +437,8 @@ class ChainProbe
         c.founder_mismatch_rate = static_cast<float>(eta);
     }
 
-    void run_clone_moves(bool slots, bool families, bool founders, int iteration)
+    void run_clone_moves(bool slots, bool families, bool split_merge,
+                         bool founders, int iteration)
     {
         if (slots)
         {
@@ -446,6 +447,10 @@ class ChainProbe
         if (families)
         {
             c.update_clone_families(iteration);
+        }
+        if (split_merge)
+        {
+            c.update_clone_split_merge(iteration);
         }
         if (founders)
         {
@@ -1142,8 +1147,9 @@ class ChainProbe::CloneStateEnumeration
 /// Chinese restaurant process over clones with delta, the family founders
 /// enumerated per family and locus, phi and delta as given), and the
 /// founders' table term is the families'. `draws` times, an exact draw goes
-/// into the chain, `move` ("slots", "founders", "families", "both" for the
-/// first two, or "all", in the sweep's order) runs once, and the state it
+/// into the chain, `move` ("slots", "founders", "families", "split_merge"
+/// for the clone split-merge, "both" for the first two, or "all", in the
+/// sweep's order) runs once, and the state it
 /// leaves is counted: a kernel that keeps the
 /// posterior leaves exact draws, so the counts are multinomial with the
 /// enumerated probabilities. `latent` is [sample][locus] of 0-based
@@ -1164,15 +1170,16 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     const bool slots = move == "slots" or move == "both" or move == "all";
     const bool founders = move == "founders" or move == "both" or move == "all";
     const bool families = move == "families" or move == "all";
-    if (!slots and !founders and !families)
+    const bool split_merge = move == "split_merge" or move == "all";
+    if (!slots and !founders and !families and !split_merge)
     {
         Rcpp::stop(
-            "move must be \"slots\", \"founders\", \"families\", \"both\" or "
-            "\"all\"");
+            "move must be \"slots\", \"founders\", \"families\", "
+            "\"split_merge\", \"both\" or \"all\"");
     }
-    if (families and !params.clone_families)
+    if ((families or split_merge) and !params.clone_families)
     {
-        Rcpp::stop("the family move needs clone_families = TRUE");
+        Rcpp::stop("the family moves need clone_families = TRUE");
     }
     MCMC mcmc(genotyping_data, params);
     if (mcmc.initialization_failed)
@@ -1211,6 +1218,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     }
     std::vector<int> counts(num_keys, 0);
     int outside = 0;
+    // Draws the moves changed, so that a move that never fires cannot pass.
+    int moved = 0;
     double drift = 0.0;
     for (int d = 0; d < draws; ++d)
     {
@@ -1220,12 +1229,14 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                              cumulative.begin()),
             num_keys - 1);
         exact.set_chain_state(exact.states[q]);
-        probe.run_clone_moves(slots, families, founders, d);
+        probe.run_clone_moves(slots, families, split_merge, founders, d);
         if (d % 500 == 0)
         {
             drift = std::max(drift, probe.drift_from_fresh());
         }
-        const auto at = index.find(Enumeration::key_of(exact.chain_state()));
+        const std::string left = Enumeration::key_of(exact.chain_state());
+        moved += left != exact.keys[q];
+        const auto at = index.find(left);
         if (at == index.end())
         {
             ++outside;
@@ -1239,6 +1250,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     return Rcpp::List::create(
         Rcpp::Named("key") = exact.keys, Rcpp::Named("prob") = exact.prob,
         Rcpp::Named("count") = counts, Rcpp::Named("outside") = outside,
+        Rcpp::Named("moved") = moved,
         Rcpp::Named("positioned_states") = exact.positioned_states,
         Rcpp::Named("joint_spread") = hi - lo, Rcpp::Named("drift") = drift);
 }

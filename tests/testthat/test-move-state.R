@@ -28,8 +28,8 @@ expect_clean_state <- function(args) {
     if (isTRUE(args$num_populations > 1)) expect_true("clone_groups" %in% res$move)
   }
   if (isTRUE(args$clone_families)) {
-    expect_true(all(c("clone_families", "family_copying", "family_concentration")
-                    %in% res$move))
+    expect_true(all(c("clone_families", "clone_split_merge", "family_copying",
+                      "family_concentration") %in% res$move))
   }
   bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
   expect(

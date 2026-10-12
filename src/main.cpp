@@ -170,6 +170,10 @@ Rcpp::List run_mcmc(Rcpp::List args)
         if (params.clone_families)
         {
             rates.add("family_copying_accept", chain.family_copying_accept);
+            rates.add("clone_split_accept", chain.clone_split_accept);
+            rates.add("clone_split_attempt", chain.clone_split_attempt);
+            rates.add("clone_merge_accept", chain.clone_merge_accept);
+            rates.add("clone_merge_attempt", chain.clone_merge_attempt);
         }
         acceptance_rates.push_back(rates.list());
 

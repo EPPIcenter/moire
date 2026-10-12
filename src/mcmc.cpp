@@ -296,6 +296,8 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         {
             chain.update_clone_families(step);
             done("clone_families");
+            chain.update_clone_split_merge(step);
+            done("clone_split_merge");
         }
         chain.update_founders(step);
         done("founders");
