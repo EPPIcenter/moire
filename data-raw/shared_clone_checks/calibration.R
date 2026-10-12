@@ -6,7 +6,11 @@
 # thinned posterior draws; calibrated, the ranks are uniform. Run from the
 # package root:
 #
-#   Rscript data-raw/shared_clone_checks/calibration.R <lib> [replicates] [cores] [out.rds]
+#   Rscript data-raw/shared_clone_checks/calibration.R <lib> [replicates] [cores] [out.rds] [earlier.rds ...]
+#
+# [replicates] is a count (default 300) or a range such as 1001:2000;
+# replicate i always uses the same seeds, so ranges extend a run. Ranks
+# saved by earlier runs ([earlier.rds ...]) are pooled into the report.
 #
 # The prior is the model's, including its restriction: a sample cannot hold
 # one clone in two slots, so the target is the product of the slot, Chinese
@@ -32,9 +36,16 @@
 
 args <- commandArgs(trailingOnly = TRUE)
 lib <- args[1]
-replicates <- if (length(args) >= 2) as.integer(args[2]) else 300L
+replicates <- if (length(args) >= 2) args[2] else "300"
+replicates <- if (grepl(":", replicates)) {
+  bounds <- as.integer(strsplit(replicates, ":")[[1]])
+  seq(bounds[1], bounds[2])
+} else {
+  seq_len(as.integer(replicates))
+}
 cores <- if (length(args) >= 3) as.integer(args[3]) else 8L
 out <- if (length(args) >= 4) args[4] else NA
+earlier <- if (length(args) >= 5) args[-(1:4)] else character(0)
 suppressMessages(library(moire, lib.loc = lib))
 
 num_samples <- 30
@@ -179,7 +190,7 @@ replicate_ranks <- function(rep) {
 }
 
 started <- Sys.time()
-ranks <- parallel::mclapply(seq_len(replicates), function(rep) {
+ranks <- parallel::mclapply(replicates, function(rep) {
   tryCatch(replicate_ranks(rep), error = function(e) {
     message(sprintf("replicate %d: %s", rep, conditionMessage(e)))
     NULL
@@ -188,6 +199,7 @@ ranks <- parallel::mclapply(seq_len(replicates), function(rep) {
 failed <- vapply(ranks, is.null, logical(1))
 ranks <- do.call(rbind, ranks[!failed])
 if (!is.na(out)) saveRDS(ranks, out)
+ranks <- do.call(rbind, c(lapply(earlier, readRDS), list(ranks)))
 
 cat(sprintf("%d replicates (%d failed), %d samples x %d loci of %d alleles, %d draws each, %.1f minutes\n",
             nrow(ranks), sum(failed), num_samples, num_loci, num_alleles,
