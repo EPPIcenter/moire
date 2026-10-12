@@ -36,3 +36,5 @@ cpp/
 
 # testthat writes failing-test snippets here
 tests/testthat/_problems/
+
+.scratch/
