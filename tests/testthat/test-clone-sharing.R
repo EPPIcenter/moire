@@ -309,23 +309,6 @@ test_that("a clone-sharing fit records its clones, and its seed reproduces it", 
   expect_identical(again$chains, fit$chains)
 })
 
-test_that("with clone sharing at K > 1 each chain's labels start from a fit without it", {
-  data <- clone_sim()
-  run <- function(...) {
-    moire::run_mcmc(data, clone_sharing = TRUE, max_shared_clones = 2,
-                    num_populations = 2, burnin = 20, samples_per_chain = 10,
-                    num_chains = 2, verbose = FALSE, seed = 3L, ...)
-  }
-  fit <- run()
-  for (chain in fit$chains) {
-    start <- chain$initial_population_labels
-    expect_length(start, 30)
-    expect_true(all(start %in% 1:2))
-  }
-  # Random or given labels run no such fit.
-  expect_null(run(initial_population_labels = NULL)$chains[[1]]$initial_population_labels)
-})
-
 test_that("a clone-family fit records each clone's family, phi and delta", {
   data <- clone_sim()
   run <- function() {

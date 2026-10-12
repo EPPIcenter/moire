@@ -70,48 +70,6 @@ chain_args <- function(resolved, i) {
   args
 }
 
-# Sweeps of the short fit without clone sharing that starts a chain's
-# population labels (plain_start_labels()).
-plain_start_sweeps <- 200L
-
-# A chain's starting population labels with clone sharing at K > 1
-# (ADR-0015, "Amended after ticket 04"): the labels at the end of a short
-# fit of the same data and options without clone sharing, at one
-# temperature, from the chain's seed. Started from random labels, shared
-# clones and families can stand in for populations, and a fit without
-# clone sharing finds the populations. It also gives
-# clones populations of their own, and the clone layer does not always
-# return a clone of two carriers to its carriers' population
-# (design/status.md). 200 sweeps: on the
-# two-population check data 50 already find the populations, and at K = 8
-# the fit is still merging its clone populations at 200, at about a tenth
-# of a check's run time.
-plain_start_labels <- function(args, sweeps = plain_start_sweeps) {
-  plain <- args
-  plain$clone_sharing <- FALSE
-  plain$clone_families <- FALSE
-  plain$burnin <- as.integer(min(sweeps, args$burnin))
-  plain$samples <- 1L
-  plain$thin <- 1L
-  plain$pt_chains <- 1
-  plain$record_latent_genotypes <- FALSE
-  plain$verbose <- FALSE
-  plain$simple_verbose <- FALSE
-  if (isTRUE(args$verbose)) {
-    message(sprintf(
-      "Chain %d: population labels from %d sweeps without clone sharing",
-      args$chain_number, plain$burnin
-    ))
-  }
-  chain <- run_mcmc_rcpp(plain)
-  if (isTRUE(chain$initialization_failed)) {
-    stop_initialization_failure(chain$diagnostics,
-      sample_ids = args$sample_ids, loci = args$loci
-    )
-  }
-  vapply(chain$population_labels, function(x) as.integer(x[length(x)]), 1L)
-}
-
 # The options that decide which parts of the model run, resolved before the
 # rules between options are checked.
 resolve_model_shape <- function(args, data) {
@@ -196,21 +154,13 @@ option_layers <- list(
         )
       }
       args$population_concentration <- as.numeric(concentration)
-      # "auto": with clone sharing and several populations, each chain's
-      # labels start from a short fit without clone sharing (plain_start,
-      # run by run_mcmc()); otherwise from uniformly random labels, as NULL.
-      labels <- args$initial_population_labels
-      auto <- identical(labels, "auto")
-      args$plain_start <- auto && args$clone_sharing && k > 1L
-      if (auto || is.null(labels)) {
-        args["initial_population_labels"] <- list(NULL)
-      } else {
-        labels <- suppressWarnings(as.integer(labels))
+      if (!is.null(args$initial_population_labels)) {
+        labels <- as.integer(args$initial_population_labels)
         if (length(labels) != length(args$sample_ids) || anyNA(labels) ||
           any(labels < 1L) || any(labels > k)) {
           stop(
-            "`initial_population_labels` must be \"auto\", NULL or one ",
-            "integer per sample in 1..`num_populations`"
+            "`initial_population_labels` must be one integer per sample in ",
+            "1..`num_populations`"
           )
         }
         args$initial_population_labels <- labels

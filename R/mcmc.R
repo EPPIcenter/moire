@@ -96,15 +96,11 @@
 #'  empties surplus populations in simulations at 20 to 50 samples per
 #'  population; 0.1 leaves small transient ones, and 1 tends to keep every
 #'  population occupied.
-#' @param initial_population_labels `"auto"` (default), `NULL`, or an
-#'  integer vector with one label in `1..num_populations` per sample, used
-#'  as the starting partition. `NULL` starts from uniformly random labels.
-#'  `"auto"` does too, except with `clone_sharing = TRUE`, where each chain's
-#'  labels start from the end of a short fit without clone sharing (200
-#'  sweeps, or burn-in if shorter, at one temperature; see Clone sharing).
-#'  A starting partition that reflects prior knowledge (for example,
-#'  collection site) helps the sampler find structure; the labels are
-#'  resampled from the first sweep on.
+#' @param initial_population_labels Optional integer vector, one label in
+#'  `1..num_populations` per sample, used as the starting partition. `NULL`
+#'  starts from uniformly random labels. A starting partition that reflects
+#'  prior knowledge (for example, collection site) helps the sampler find
+#'  structure; the labels are resampled from the first sweep on.
 #' @param drift_alpha,drift_beta Positive numerics. Shape parameters of the
 #'  Beta prior on each population's drift \eqn{F_k} from the ancestral
 #'  allele-frequency table (see Population structure). With
@@ -421,18 +417,7 @@
 #' linked through samples carrying more than one, with their carriers,
 #' change population together, and the population labels are held still
 #' for the first `clone_formation_fraction` of burn-in, so that shared
-#' clones form before populations can divide their carriers. Started from
-#' random labels, shared clones and clone families can stand in for
-#' populations in a state the sampler does not leave, so with
-#' `initial_population_labels = "auto"` each chain's labels start from the
-#' end of a short fit without clone sharing (200 sweeps, or burn-in if
-#' shorter, at one temperature, from the chain's seed), which finds the
-#' populations. That fit also gives clones populations of their own, and
-#' the clone layer does not always return a clone of two or three carriers
-#' to its carriers' population: on one-population data at
-#' `num_populations = 8` some chains keep such a spare population, which
-#' `initial_population_labels = NULL` avoids. Each such chain records the
-#' labels as `initial_population_labels`. Such a group
+#' clones form before populations can divide their carriers. Such a group
 #' with more than 512 joint founder classes at a locus stays where it is
 #' that sweep; `acceptance_rates` reports `clone_group_attempt` and
 #' `clone_group_capped`, the groups visited and those left in place.
@@ -580,7 +565,7 @@ run_mcmc <-
            seed = NULL,
            num_populations = 1,
            population_concentration = 0.01,
-           initial_population_labels = "auto",
+           initial_population_labels = NULL,
            drift_alpha = 1,
            drift_beta = 9,
            hierarchical_drift = TRUE,
@@ -675,17 +660,7 @@ run_mcmc <-
       chain
     }
     run_chain <- function(i) {
-      args <- chain_args(resolved, i)
-      start <- NULL
-      if (isTRUE(args$plain_start)) {
-        start <- plain_start_labels(args)
-        args$initial_population_labels <- start
-      }
-      chain <- handle_chain_result(run_mcmc_rcpp(args))
-      if (!is.null(start)) {
-        chain$initial_population_labels <- start
-      }
-      chain
+      handle_chain_result(run_mcmc_rcpp(chain_args(resolved, i)))
     }
     chains <- if (num_chains > 1) {
       parallel::mclapply(seq_len(num_chains), run_chain, mc.cores = num_cores)

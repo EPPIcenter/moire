@@ -67,12 +67,6 @@
   `families` table gains `population` and `post_population`. With
   `clone_families = FALSE`, the default, fits are unchanged.
 
-* `initial_population_labels` defaults to `"auto"`: with
-  `clone_sharing = TRUE` and `num_populations > 1` each chain's labels
-  start from the end of a 200-sweep fit without clone sharing (or burn-in,
-  if shorter), recorded as the chain's `initial_population_labels`;
-  otherwise, and with `NULL`, from uniformly random labels as before.
-
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a
   Chinese restaurant process with concentration `clone_concentration`; each

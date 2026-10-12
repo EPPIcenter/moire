@@ -199,29 +199,6 @@ test_that("clone families need clone sharing, and work with several populations"
   expect_identical(r$args$num_populations, 2L)
 })
 
-test_that("population labels start from a fit without clone sharing only with clone sharing at K > 1", {
-  data <- options_data()
-  plain_start <- function(...) resolve(data, ...)$args$plain_start
-  expect_true(plain_start(clone_sharing = TRUE, num_populations = 2))
-  expect_false(plain_start(clone_sharing = TRUE))
-  expect_false(plain_start(num_populations = 2))
-  # NULL keeps uniformly random labels, and given labels are used as given.
-  expect_false(plain_start(clone_sharing = TRUE, num_populations = 2,
-                           initial_population_labels = NULL))
-  r <- resolve(data, clone_sharing = TRUE, num_populations = 2,
-               initial_population_labels = rep(1:2, 6))
-  expect_false(r$args$plain_start)
-  expect_identical(r$args$initial_population_labels, rep(1:2, 6))
-  # The sampler never sees "auto".
-  r <- resolve(data, clone_sharing = TRUE, num_populations = 2)
-  expect_true("initial_population_labels" %in% names(r$args))
-  expect_null(r$args$initial_population_labels)
-  expect_error(
-    resolve(data, num_populations = 2, initial_population_labels = "random"),
-    "`initial_population_labels` must be \"auto\", NULL or one integer per sample"
-  )
-})
-
 test_that("clone formation takes a fraction of burn-in, and only with clone sharing", {
   data <- options_data()
   expect_identical(resolve(data, clone_sharing = TRUE)$args$clone_formation_fraction, 0.25)

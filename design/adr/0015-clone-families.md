@@ -86,13 +86,23 @@ name. Each layer could stand in for its neighbour. Settled in review:
 - **φ stays below the clone layer.** φ's prior is Beta(4, 2) rescaled onto
   [0, `family_copy_max`], default 0.95: copying above that is a clone's
   (η's prior sits at the other side of the same line).
-- **Populations start from a plain fit.** With clone sharing and K > 1,
-  population labels start from a short run without clone sharing, unless
-  `initial_population_labels` is given; that run found the two simulated
-  populations exactly, and any clone it carves into a population the clone
-  layer then drains.
+- **Populations start from random labels, as before.** Review proposed
+  starting labels from a short run without clone sharing, which finds the
+  two simulated populations exactly, on the expectation that the clone
+  layer would drain any population that run carved out for a clone.
+  Ticket 04b found it does not: on one-population data at K = 8 the plain
+  start puts the two carriers of a two-carrier clone with a few other
+  samples, the clone layer drains the others, and the two keep a spare
+  population whose table explains them without a shared clone (two of
+  four chains with simulated families, one of four without). From
+  uniformly random labels, with the two amendments above, both checks
+  pass in every chain, at higher log-likelihood than the plain start's
+  failing chains. So `initial_population_labels` stays `NULL`, random
+  labels, by default (decided 2026-10-12; evidence in `design/status.md`).
 - **Clone formation stays one stage**, to be staged (clones, then families,
-  then populations) only if the checks still fail.
+  then populations) only if the checks still fail. They pass from random
+  labels; staging, tried in a temporary build from the plain start, left
+  one K = 8 chain of four failing.
 
 ## Before it leaves "exploratory"
 

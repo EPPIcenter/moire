@@ -65,35 +65,34 @@ feature changes state.
   φ and δ, φ = 0.85, no real families, Zambezi.
   K > 1 (tickets 04, 04b): family groups change population whole; only
   clones of two or more carriers join families; φ's prior is Beta(4, 2)
-  on [0, `family_copy_max` = 0.95]; with clone sharing at K > 1 labels
-  start from a 200-sweep fit without clone sharing
-  (`initial_population_labels = "auto"`). The state probe, the clone-slot
-  probe (clones entering and leaving the family process, K = 1 and 2) and
-  `group_label_probe` (a family group holding a clone carried once) are
-  clean, and chains with families off are bit-identical; clone sharing
-  alone at K > 1 changes through the new start. Checks in
-  `data-raw/shared_clone_checks/` (2026-10-12, seeds as in the scripts):
-  two populations pass with and without simulated families (clone
-  families ARI 0.967 and 0.967, and 1 and 1; clone sharing alone 0.967
-  and 0.934, and 1 and 1). One population at K = 8 does not: with
-  simulated families two of four chains keep a spare population all run
+  on [0, `family_copy_max` = 0.95]; labels start uniformly random. The
+  state probe, the clone-slot probe (clones entering and leaving the
+  family process, K = 1 and 2) and `group_label_probe` (a family group
+  holding a clone carried once) are clean, and chains with families off
+  are bit-identical. Checks in `data-raw/shared_clone_checks/`
+  (2026-10-12, seeds as in the scripts): from random labels the clone-family
+  fits pass both checks in every chain: one population at K = 8 in 99.3%,
+  99%, 98%, 97.3% of steps (simulated families) and 99%, 99.3%, 97.3%,
+  99.7% (none), and two populations at ARI 0.967 and 1 (clone sharing
+  alone too; at K = 8 not rerun). There φ sits at 0.91 to 0.95, against
+  its cap, with 13 to 17 shared clones (truth 10) and 2 to 4 families of
+  two or more clones even without simulated families, which ADR-0015's
+  check 4 will have to weigh. Tried and dropped (ADR-0015, "Amended after
+  ticket 04"): starting labels from the end of a 200-sweep fit without
+  clone sharing. Two populations passed (clone families ARI 0.967 and
+  0.967 with simulated families, 1 and 1 without), but at K = 8 two of
+  four chains kept a spare population all run with simulated families
   (96.7%, 0%, 100%, 0% of steps with one population; clone sharing alone
-  99.7%, 97%, 98%, 0%), without them one (97.3%, 97.7%, 0%, 99.3%; clone
-  sharing alone 99%, 85.3%, 96.3%, 96.3%). The spare population is the
-  two carriers of a simulated clone with two carriers: the plain fit puts
-  them with a few other samples, the clone layer drains the others, and
-  the two then carry no shared clone, their population's table explaining
-  them. From uniformly random labels (`initial_population_labels = NULL`)
-  the same build's clone-family fits pass both checks in every chain: K =
-  8 at 99.3%, 99%, 98%, 97.3% (simulated families) and 99%, 99.3%, 97.3%,
-  99.7% (none), at higher log-likelihood than the plain start's failing
-  chains, and two populations at ARI 0.967 and 1 (clone sharing alone
-  too; at K = 8 not rerun). There φ sits at 0.91 to 0.95, against its
-  cap, with 13 to 17 shared clones (truth 10) and 2 to 4 families of two or
-  more clones even without simulated families, which ADR-0015's check 4
-  will have to weigh. Formation staged in a temp build (families frozen
-  for the first half of formation, labels held throughout) leaves one of
-  four K = 8 chains failing either way (with families 97.7%, 0%, 98%,
+  99.7%, 97%, 98%, 0%) and one without (97.3%, 97.7%, 0%, 99.3%; clone
+  sharing alone 99%, 85.3%, 96.3%, 96.3%), the failing chains at lower
+  log-likelihood than the random-label chains. The spare population is
+  the two carriers of a
+  simulated clone with two carriers: the plain fit puts them with a few
+  other samples, the clone layer drains the others, and the two then
+  carry no shared clone, their population's table explaining them.
+  Formation staged in a temp build (families frozen for the first half
+  of formation, labels held throughout), from the plain start, left one
+  of four K = 8 chains failing either way (with families 97.7%, 0%, 98%,
   99.3%; without 96%, 95%, 5%, 99%).
 
 ## Parked

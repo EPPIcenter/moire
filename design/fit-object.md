@@ -198,10 +198,6 @@ With `num_populations > 1`, `acceptance_rates[[r]]` also gains
 `clone_group_attempt` and `clone_group_capped`: the clone groups (family
 groups, with clone families) the group-label move visited, and those it
 left in place because a locus had more than 512 joint founder classes.
-With `num_populations > 1` and `initial_population_labels = "auto"` (the
-default), each chain also holds `initial_population_labels`, an integer
-over samples: the 1-based labels it started from, the end of a short fit
-without clone sharing.
 
 ### `clone_families = TRUE`
 
