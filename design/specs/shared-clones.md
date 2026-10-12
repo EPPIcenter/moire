@@ -224,8 +224,7 @@ Settled in the ADR-0014 review (2026-10-12):
   recovery tests in the slow tier): on a Zambezi-like simulation, clones
   recovered with adjusted Rand index ≥ 0.95; allele-frequency error with
   rare-allele founders no worse than deduplicating by the true clones; on
-  one-population clonal data at K = 8, every chain ends with one occupied
-  population; with real structure plus clones, the populations still found.
+  one-population clonal data at K = 8, in every chain at least 95% of recorded steps have one occupied population; with real structure plus clones, the populations still found.
   Prior art: the slow recovery tests in the count-observation and
   co-transmission test files.
 - **`transmission_probe()`** extended with founders and η, against

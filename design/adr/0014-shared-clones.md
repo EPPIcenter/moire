@@ -121,8 +121,11 @@ reports clones as populations.
 3. On the Zambezi-like simulation, clones recovered with ARI >= 0.95, and
    allele-frequency error no worse than deduplicating by the true clones
    when founders carry rare alleles.
-4. On one-population clonal data at K = 8, every chain converges to one
-   occupied population. This is the reason for the layer.
+4. On one-population clonal data at K = 8, in every chain at least 95% of
+   recorded steps have one occupied population. This is the reason for the
+   layer. (A spare population briefly holding a few samples is ordinary
+   behaviour of an overfitted mixture, so the check is on the share of
+   steps, not on the last one.)
 5. On Zambezi, >= 90% of Dcifer's near-clonal pairs found, and K = 8 chains
    agreeing on the partition.
 
