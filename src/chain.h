@@ -76,7 +76,11 @@ class Chain
 
     // Per-locus draw-count factors exp(log f_l(d) - M_l), indexed
     // [locus][d - 1], with the offsets M_l; loci the sample is missing hold
-    // an empty row.
+    // an empty row. Read from the sample's latent genotypes, its population
+    // table and, for a carrier of shared clones, its carried clones'
+    // founders and the founder mismatch rate; this and the fields below
+    // through ecoi_f_offset_sum_ are one sample's, current until any of
+    // those moves.
     std::vector<std::vector<double>> ecoi_f_{};
     std::vector<double> ecoi_f_offset_{};
     std::vector<int> ecoi_min_draws_{};
@@ -106,13 +110,20 @@ class Chain
     };
     // ecoi_state_[i] describes sample i at its current e after
     // update_eff_coi (unused while m_i = 1); update_mean_coi reads it, so
-    // the two run back to back. ecoi_prop_ is the proposal's.
+    // the two run back to back. Built from ecoi_f_, it reads the latent
+    // genotypes, population table, carried clones' founders and founder
+    // mismatch rate as well as e, so no move that changes one of them, the
+    // clone moves included, runs between the two.
+    // ecoi_prop_ is the proposal's.
     std::vector<EffCoiTerms> ecoi_state_{};
     EffCoiTerms ecoi_prop_{};
 
     /// A sample's (J, B) grid, everything but the ZTPois prior on J, left
     /// behind by update_jb so that the collapsed mean-COI move can reuse
-    /// it exactly as it reuses EffCoiTerms.
+    /// it exactly as it reuses EffCoiTerms. Built from ecoi_f_, so it reads
+    /// the latent genotypes, population table, carried clones' founders and
+    /// founder mismatch rate, and psi; co-transmission excludes clone
+    /// sharing, so the clone terms are absent whenever it is used.
     struct JbTerms
     {
         // Tempered log likelihood of the latents at [J - 1][B]; rows are
@@ -398,7 +409,9 @@ class Chain
                      std::vector<double> &row, double &base);
     std::vector<int> founder_plus_{};
     /// founder_row at every locus into clone_with_[locus] and
-    /// clone_base_[locus]. Current only within one slot's Gibbs step.
+    /// clone_base_[locus]. They read the sample's latent genotypes, its
+    /// other carried clones' founders and the founder mismatch rate, and are
+    /// current only within one slot's Gibbs step.
     void founder_tables(int sample, int except);
     std::vector<std::vector<double>> clone_with_{};
     std::vector<double> clone_base_{};
@@ -681,7 +694,9 @@ class Chain
     // Per-sample copy of the scaled per-locus factors f_l(d) the (J, B)
     // grid was built from (flattened locus-major, max_coi wide), so that
     // the psi update can evaluate its likelihood without recomputing them.
-    // Current from update_jb until the latents or tables next move.
+    // Current from update_jb until the latents or tables next move (or the
+    // carried clones' founders or the founder mismatch rate, which ecoi_f_
+    // also reads; co-transmission excludes clone sharing).
     std::vector<std::vector<float>> psi_factors_{};
     /// Sum over samples and loci of log sum_d P(d | J_i, B_i, psi) f_il(d)
     /// from the cached factors, up to a psi-independent constant.
