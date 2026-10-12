@@ -40,7 +40,7 @@ An opt-in layer of **clone families** over shared clones
 review on 2026-10-12:
 
 - **Families.** Shared clones join clone families by a Chinese restaurant
-  process with **family concentration** δ ~ Gamma(1, 1), so a clone stands
+  process with **family concentration** δ ~ Gamma(20, 1) (corrected from Gamma(1, 1); see the second amendment), so a clone stands
   alone unless the data link it. A family has a **family founder** at each
   locus, drawn from its population's frequencies; a clone's founder copies
   it with the **family copying rate** φ ~ Beta(4, 2) on [0, 0.95] (see the amendment below) and otherwise is a
@@ -103,6 +103,43 @@ name. Each layer could stand in for its neighbour. Settled in review:
   then populations) only if the checks still fail. They pass from random
   labels; staging, tried in a temporary build from the plain start, left
   one K = 8 chain of four failing.
+
+## Amended after the split diagnosis (2026-10-12)
+
+On data with no families, clone-family fits split true clones: at K = 8
+from random labels only 10% of true clone-mates were co-carried, with the
+pieces kept in one family at φ at its cap, since a duplicate clone's
+founder costs about 1.5 nats there against about 60 for a fresh one; the
+split outlasted 2,500 burn-in sweeps. Clone sharing alone does not split;
+η's prior and a lower cap did not help (φ sits at whatever cap it is
+given). Separately, at K = 1 (φ ≈ 0.27) families grouped unrelated clones,
+427 sample pairs sharing a family but no clone: the family concentration
+prior was backwards. Under Gamma(1, 1) two clones share a family with
+prior probability about 0.5; a clone stands alone only when δ is large.
+Settled in review:
+
+- **δ ~ Gamma(20, 1)** (mean 20; two clones share a family with prior
+  probability about 1/21). In the diagnosis it took the K = 1 family-only
+  pairs from 427 to 49 and 0.
+- **A clone split-merge move**, every sweep, with as many attempts as there
+  are shared clones (at most 20). It picks two clones, preferring pairs of
+  one family or one population; a merge sends both clones' carriers to one
+  clone, its founders drawn from their conditional and summed out in the
+  acceptance ratio, and is impossible when a sample carries both; a split
+  divides a clone's carriers by sequential allocation, as the population
+  split-merge does. It lets split pieces drain and gives the clone layer
+  the move it lacked.
+- **Population labels start random**, as before; the plain-fit start of the
+  first amendment is dropped (its spare populations of two-carrier clones
+  were not drained).
+
+Checks for these changes: on data with no families, family-only pairs near
+0 at K = 1 and, at K = 8 from random labels, ≥ 95% of true clone-mates
+co-carried in every chain with φ off its cap; simulated families at φ = 0.6
+and 0.85 still recovered (family ARI ≥ 0.9); on Zambezi ≥ 95% of Dcifer's
+r ≥ 0.9 pairs same-clone or same-family; the exact probe covers the clone
+split-merge and goes red on a planted error; the population checks keep
+passing from random labels.
 
 ## Before it leaves "exploratory"
 
