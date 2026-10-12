@@ -1,0 +1,132 @@
+---
+status: proposed
+date: 2026-10-12
+---
+
+# Samples can carry shared clones; populations stop absorbing them
+
+MOIRE models relatedness within a sample (ADR-0007, ADR-0009) but treats
+samples as independent draws from their population. In low-transmission
+settings they are not: a clone spreads to many hosts, and each of them is
+sampled. The overfitted mixture (ADR-0004) then spends its spare
+populations on those clones, and allele frequencies count a clone once per
+sample that carries it.
+
+## Evidence
+
+Scripts in `data-raw/between_host_relatedness/`, `data-raw/population_mixing/`
+and `data-raw/pt_necessity/`; the prototype and its verdict on the branch
+`prototype/clonal-clusters` (`3004a82`).
+
+- **Zambezi** (457 samples). Dcifer (Gerlovina et al. 2022), given MOIRE's
+  COI and frequencies, finds a near-clonal partner (r ≥ 0.9) for 62% of
+  samples; Kavango, at higher transmission, 31%. A K = 8 fit puts 322
+  samples in one population and 13 to 26 in each of seven others, whose
+  members are near-clonal (mean r 0.33 to 0.94, against 0.05 in the large
+  one). Chains disagree on the partition (ARI 0.45 to 0.77) and every split
+  is blocked: no population is ever empty.
+- **The model prefers it.** On simulated data with one population and
+  Zambezi-like clone sharing, chains that carved clones into populations
+  sit 1,700 log units of posterior above chains held in one population
+  (-26,855 to -27,095 against -28,255 to -28,809). The absorption is the
+  model, not the sampler, and neither tempering nor better label moves
+  remove it.
+- **Allele frequencies.** Counting each clone once fixes a bias whose size
+  depends on the clones' alleles: error 0.0067 to 0.0065 when founders are
+  drawn from the frequencies, 0.0170 to 0.0086 when they carry rare alleles
+  (as good as deduplicating by the true clones, without discarding
+  samples). On Zambezi, deduplicating one allele moves its frequency by
+  0.65.
+- COI and effective COI are unaffected (error 0.19 to 0.20 either way).
+
+## Decision
+
+An opt-in layer of **shared clones** (`clone_sharing = TRUE`), settled in a
+design review on 2026-10-12:
+
+- **Slots.** A sample has min(m, `max_shared_clones`) slots, default 3.
+  A slot is empty or holds a shared clone, so a sample can carry several,
+  and a filled slot is one of its m strains: m is at least the number of
+  clones it carries. Slots fill with the **clone fill rate** ρ ~ Beta(1, 1)
+  and filled slots seat at shared clones by a Chinese restaurant process
+  with **clone concentration** γ ~ Gamma(1, 0.01), so the number of shared
+  clones is learned. Slots start empty.
+- **Founders.** A shared clone has one founder allele per locus, drawn from
+  the shared table: the ancestral frequencies when K > 1, the population's
+  own when K = 1. A clone's carriers may sit in any population, so the label
+  moves are unchanged, and population frequencies see only their samples'
+  fresh lineages: a clone gives no population a reason to form around it.
+  Founders are state, Gibbs-sampled given the clone's carriers, and count
+  once as draws from the shared table when it is updated.
+- **At a locus**, each founder a sample carries is in its latent genotype
+  with probability 1 - η and then takes one of its d lineages; the rest are
+  fresh draws, as now. η, the **founder mismatch rate** ~ Beta(1, 19), is
+  one value per run and stands for a carrier whose strain differs at the
+  locus (recombination); a missed call stays with the observation model. A
+  sample with no clones has exactly today's likelihood.
+- **The sampler.** The transmission process takes the sample's founders at
+  the locus as input (`TransmissionProcess`, `src/transmission_process.h`),
+  so the transmission term, the eff-COI factors and the label conditional
+  are founder-aware. Slots move by a Gibbs step over existing clone, new
+  clone (its founders drawn from their conditional) or empty, every slot
+  every sweep; no clone split-merge. The latent-genotype proposal keeps a
+  sample's founder alleles, dropping each with probability η. The state
+  probe (ADR-0013) covers the clone state and terms.
+- **Options.** `clone_sharing`, `max_shared_clones`, `clone_fill_alpha`/
+  `_beta`, `clone_concentration_shape`/`_rate`, `founder_mismatch_alpha`/
+  `_beta`, one `option_layers` entry. With `co_transmission = TRUE` or
+  `spatial = TRUE` it is an error for now. It works unchanged with read
+  counts: evenness stays a property of the sample.
+- **The fit** records each sample's slots and each clone's founders at
+  every recorded step, and traces of ρ, γ and η. Clone ids switch like
+  population labels, so R computes the summaries that do not depend on
+  them: the posterior probability that two samples share a clone, the
+  number of shared clones and their carriers, and consensus clones with
+  their founders (`summarize_shared_clones()`).
+
+The amendments: ADR-0009's seam stays the only place a within-host model
+enters, and becomes the place clone sharing enters too, as founders next
+to the lineage-count law. ADR-0004's overfitted mixture holds only once
+clones have their own layer; on clone-sharing data without it, K > 1
+reports clones as populations.
+
+## Before it leaves "exploratory"
+
+1. With `clone_sharing = FALSE`, chains bit-identical to the build before.
+2. Simulation-based calibration of ρ, γ, η and the founders on small data,
+   and a clean state probe with the clone moves.
+3. On the Zambezi-like simulation, clones recovered with ARI >= 0.95, and
+   allele-frequency error no worse than deduplicating by the true clones
+   when founders carry rare alleles.
+4. On one-population clonal data at K = 8, every chain converges to one
+   occupied population. This is the reason for the layer.
+5. On Zambezi, >= 90% of Dcifer's near-clonal pairs found, and K = 8 chains
+   agreeing on the partition.
+
+## Considered options
+
+- **Dcifer after the fit.** Measures clone sharing without a model change,
+  but leaves K > 1 and the frequencies wrong.
+- **Clusters of samples**, one clone per sample. The first prototype: it
+  recovers simulated clusters (ARI 0.98) but on Zambezi keeps only 52% of
+  Dcifer's near-clonal pairs, because a sample carrying two shared clones
+  cannot sit in two clusters. Slots per strain keep 91%, and the pairs they
+  add are ones Dcifer calls related (median r 0.80).
+- **Deduplicating before fitting.** Needs the clones known and discards the
+  carriers' other strains.
+- **Parallel tempering** to move between partitions. Its cost grows with
+  the data while these modes are in the partition; see the tempering
+  checks.
+
+## Future work
+
+- Clone sharing under the co-transmission model, where a shared clone
+  would be one of the J inoculations and a co-transmitted sibling and a
+  shared clone both add a lineage.
+- Clone sharing on the spatial surface, founders drawn from its baseline.
+- A clone split-merge move, if the checks show clones stuck on real data.
+- Seeding slots from near-identical observed allele sets, if burn-in finds
+  clones slowly.
+- A clone's own population (founders from its carriers' table, carriers
+  sharing a label), if a population on real data turns out to be dominated
+  by one clone.

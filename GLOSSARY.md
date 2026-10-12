@@ -45,7 +45,7 @@ _Avoid_: average COI (the average of sampled COIs is a different number)
 
 **Relatedness** (\(r\)):
 The probability that a strain after the first adds no new lineage at a locus.
-Within a sample, never between samples.
+Within a sample, never between samples (see **Clone sharing**).
 _Avoid_: IBD, kinship
 
 **Lineage count** (\(d\)):
@@ -162,6 +162,35 @@ _Avoid_: coverage (that is sequencing depth), completeness
 **Detected richness**:
 The expected number of a sample's lineages that clear the reporting floor.
 _Avoid_: observed COI, naive COI
+
+### Clone sharing
+
+**Shared clone**:
+A strain carried by two or more samples, spread by recent transmission.
+_Avoid_: cluster, clonal cluster, haplotype
+
+**Founder**:
+A shared clone's allele at one locus, which every sample carrying the clone
+shows unless it is missed.
+_Avoid_: consensus allele, centroid
+
+**Clone sharing**:
+Two samples carrying the same shared clone; the between-sample counterpart
+of relatedness.
+_Avoid_: between-host relatedness, IBD (that is Dcifer's pairwise quantity)
+
+**Clone fill rate** (\(\rho\)):
+The probability that one of a sample's clone slots holds a shared clone.
+_Avoid_: sharing rate, clonality
+
+**Clone concentration** (\(\gamma\)):
+How readily a filled slot starts a new shared clone rather than joining one.
+_Avoid_: alpha, CRP parameter
+
+**Founder mismatch rate** (\(\eta\)):
+The probability that a carrier's strain does not have its clone's founder
+allele at a locus.
+_Avoid_: dropout (that is the observation model's), recombination rate
 
 ### Populations
 

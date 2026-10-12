@@ -2,7 +2,8 @@
 status: accepted for the seam and the sampler; omega_k exploratory pending a
   within-host model that reproduces the observed across-locus dispersion
   (postscript 2). Implemented 2026-09-17. Error-rate precondition and the
-  read-count case continue in ADR-0010.
+  read-count case continue in ADR-0010. Amended by ADR-0014 (proposed):
+  clone sharing enters at the same seam, as founders next to the law.
 date: 2026-09-17
 ---
 

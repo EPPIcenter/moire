@@ -44,6 +44,13 @@ feature changes state.
   needs multiallelic markers, `num_populations > 1` on structured data, and
   error-rate priors from the assay.
 
+## Proposed
+
+- Shared clones, `clone_sharing = TRUE` (not built). ADR-0014. Prototype
+  on the branch `prototype/clonal-clusters`; checks in
+  `data-raw/between_host_relatedness/`. Until it exists, K > 1 on
+  low-transmission data reports shared clones as populations.
+
 ## Parked
 
 - COI-law sensitivity sweep on stored e draws (ADR-0002, ADR-0007).

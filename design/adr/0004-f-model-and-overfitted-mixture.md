@@ -1,5 +1,5 @@
 ---
-status: partly superseded by ADR-0006 (F-model formulation); the overfitted-mixture decision stands; frequencies-only assignment narrowed by ADR-0008 and ADR-0009
+status: partly superseded by ADR-0006 (F-model formulation); the overfitted-mixture decision stands; frequencies-only assignment narrowed by ADR-0008 and ADR-0009; amended by ADR-0014 (proposed): on clone-sharing data the mixture holds only with shared clones modelled
 date: 2026-09-15
 ---
 
