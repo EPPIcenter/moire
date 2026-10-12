@@ -176,6 +176,27 @@ test_that("posterior families group the posterior clones that share a family", {
   expect_false("family" %in% names(plain$clones))
 })
 
+test_that("with several populations, posterior families take their carriers' population", {
+  # Samples 1-4 (family 1's carriers) lean to population 1, samples 5-7 to
+  # population 2.
+  chain <- chain_of_clones(family_steps, 7)
+  lean <- function(i) if (i <= 4) c(0.9, 0.1) else c(0.2, 0.8)
+  chain$population_labels <- lapply(1:7, function(i) rep(if (i <= 4) 1L else 2L, 5))
+  chain$population_membership <- lapply(1:7, function(i) rep(list(lean(i)), 5))
+  chain$posterior_sample <- rep(0, 5)
+  fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
+                  num_populations = 2L)
+  out <- moire::summarize_shared_clones(fit)
+  expect_identical(out$families$population, c(1L, 2L))
+  expect_equal(out$families$post_population, c(0.9, 0.8))
+
+  by_chain <- moire::summarize_shared_clones(fit, merge_chains = FALSE)
+  expect_identical(by_chain$families$population, c(1L, 2L))
+
+  # One population: no population column.
+  expect_false("population" %in% names(moire::summarize_shared_clones(family_fit())$families))
+})
+
 test_that("posterior clones keep a sample that carries two clones in both", {
   fit <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
   out <- moire::summarize_shared_clones(fit)

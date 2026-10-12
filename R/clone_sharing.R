@@ -74,7 +74,11 @@
 #'      clones in it), `carriers` (the number of samples carrying one of
 #'      them) and `post_co_family`, the smallest share of steps at which two
 #'      of its clones are in one family (`NA` for a family of one clone).
-#'      A family's carriers are its clones' rows of `carriers`.}
+#'      A family's carriers are its clones' rows of `carriers`. With
+#'      `num_populations > 1`, also `population`, the population its
+#'      carriers' membership probabilities (as
+#'      [summarize_population_membership()] gives them), averaged over the
+#'      carriers, favour, and `post_population`, that average.}
 #'  }
 #'  With `merge_chains = FALSE`, every table but `steps` gains a `chain`
 #'  column.
@@ -141,8 +145,34 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
               founders = bind("founders"))
   if (families) {
     out$families <- bind("families")
+    if (population_count(mcmc_results) > 1) {
+      out$families <- family_populations(
+        out, summarize_population_membership(mcmc_results, merge_chains)
+      )
+    }
   }
   out
+}
+
+# Each posterior family's population: the one its carriers' membership
+# probabilities, averaged over the carriers, favour (`population`), and
+# that average (`post_population`). A family's carriers share one
+# population at every step, so the average is the posterior probability
+# that the family is in it, up to the carriers' disagreement.
+family_populations <- function(summary, membership) {
+  families <- summary$families
+  chain_of <- function(df, r) if (is.null(df$chain)) TRUE else df$chain == families$chain[r]
+  probs <- lapply(seq_len(nrow(families)), function(r) {
+    clones <- summary$clones
+    in_family <- clones$clone[chain_of(clones, r) & clones$family == families$family[r]]
+    carriers <- summary$carriers
+    who <- unique(carriers$sample_id[chain_of(carriers, r) & carriers$clone %in% in_family])
+    held <- membership[chain_of(membership, r) & membership$sample_id %in% who, ]
+    tapply(held$post_prob, held$population, mean)
+  })
+  families$population <- vapply(probs, function(p) as.integer(names(which.max(p))), integer(1))
+  families$post_population <- vapply(probs, max, numeric(1))
+  families
 }
 
 # Steps of all `chains` in order, as (chain, step) pairs.

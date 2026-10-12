@@ -46,7 +46,11 @@ posterior family: \code{family}, \code{clones} (the number of posterior
 clones in it), \code{carriers} (the number of samples carrying one of
 them) and \code{post_co_family}, the smallest share of steps at which two
 of its clones are in one family (\code{NA} for a family of one clone).
-A family's carriers are its clones' rows of \code{carriers}.}
+A family's carriers are its clones' rows of \code{carriers}. With
+\code{num_populations > 1}, also \code{population}, the population its
+carriers' membership probabilities (as
+\code{\link[=summarize_population_membership]{summarize_population_membership()}} gives them), averaged over the
+carriers, favour, and \code{post_population}, that average.}
 }
 With \code{merge_chains = FALSE}, every table but \code{steps} gains a \code{chain}
 column.
