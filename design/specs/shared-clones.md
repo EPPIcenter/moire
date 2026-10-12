@@ -45,8 +45,8 @@ gives a population a reason to form around it, and allele frequencies
 count each clone once.
 
 The researcher gets, from the same fit: the posterior probability that any
-two samples share a clone, a consensus set of shared clones with their
-carriers and founders, the clone fill rate, clone concentration and founder
+two samples share a clone, the posterior clones with their carriers and
+founders, the clone fill rate, clone concentration and founder
 mismatch rate, and population structure and frequencies that are no longer
 distorted by clone sharing. Without `clone_sharing`, nothing changes.
 
@@ -70,7 +70,7 @@ distorted by clone sharing. Without `clone_sharing`, nothing changes.
 6. As a researcher, I want the posterior probability that each pair of
    samples shares a clone, so that I can describe transmission networks
    with uncertainty.
-7. As a researcher, I want a consensus set of shared clones, each with its
+7. As a researcher, I want a set of posterior clones (shared clones as the fit settles on them), each with its
    carriers and founder alleles, so that I can name and follow particular
    clones.
 8. As a researcher, I want a sample that carries two different shared
@@ -208,7 +208,7 @@ Settled in the ADR-0014 review (2026-10-12):
   arbitrary and switch between steps.
 - **Summaries.** `summarize_shared_clones()` returns label-free summaries:
   the posterior co-carriage probability for every pair of samples, the
-  number of shared clones and of carriers per step, and consensus clones
+  number of shared clones and of carriers per step, and posterior clones
   (from the co-carriage matrix) with their carriers and modal founders.
   The parameter table gains ρ, γ, η; `check_fit()` covers them and the
   co-carriage of the most uncertain pairs.
@@ -223,10 +223,15 @@ Settled in the ADR-0014 review (2026-10-12):
 - **`run_mcmc()` with clone sharing and its summaries** (highest seam;
   recovery tests in the slow tier): on a Zambezi-like simulation, clones
   recovered with adjusted Rand index ≥ 0.95; allele-frequency error with
-  rare-allele founders no worse than deduplicating by the true clones; on
-  one-population clonal data at K = 8, in every chain at least 95% of recorded steps have one occupied population; with real structure plus clones, the populations still found.
+  rare-allele founders no worse than deduplicating by the true clones.
   Prior art: the slow recovery tests in the count-observation and
   co-transmission test files.
+- **Population checks, as scripts** (`data-raw/shared_clone_checks/`, run
+  and recorded by the readiness checks, not slow tests, since each needs
+  several long multi-chain fits): on one-population clonal data at K = 8,
+  in every chain at least 95% of recorded steps have one occupied
+  population (`one_population_k8.R`); with real structure plus clones, the
+  populations still found (`two_populations.R`).
 - **`transmission_probe()`** extended with founders and η, against
   enumerated draws for each within-host law, against the founder-free
   results when there are no founders, and with the factors summed under a

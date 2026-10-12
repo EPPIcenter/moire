@@ -17,11 +17,12 @@
   shared clone has a founder allele per locus, and allele frequencies count
   it once however many samples carry it. `summarize_shared_clones()`
   reports the posterior probability that two samples share a clone, the
-  number of shared clones and of carriers at each step, and consensus
+  number of shared clones and of carriers at each step, and posterior
   clones with their carriers and founders; clone ids, which switch between
   steps, are never reported. `summarize_fit()` reports the clone fill rate,
   clone concentration and founder mismatch rate, and `check_fit()` checks
-  them. On a simulation with 120 samples, 60% of them carrying one of ten
+  them and flags the uncertain pairs whose co-carriage the chains disagree
+  on. On a simulation with 120 samples, 60% of them carrying one of ten
   shared clones, the clones came back with an adjusted Rand index of
   0.999, and a sweep took about three times as long. With `num_populations > 1` each
   shared clone belongs to a population: its founders are drawn from that
@@ -44,7 +45,8 @@
   records each sample's clone in `sample_clone` and each clone's founders in
   `clone_founders`. `founder_mismatch_rate` makes a carrier lack its
   founder at a locus with that chance, drawing a fresh lineage instead.
-  With `clone_sharing_fraction = 0`, the default, the draws for a seed are
+  `second_clone_fraction` gives that share of carriers with a COI of at
+  least 2 a second shared clone, recorded in `sample_second_clone`. With `clone_sharing_fraction = 0`, the default, the draws for a seed are
   unchanged.
 
 * `run_mcmc()` warns when an option is set away from its default in a

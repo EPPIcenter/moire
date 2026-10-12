@@ -76,7 +76,11 @@ class Chain
 
     // Per-locus draw-count factors exp(log f_l(d) - M_l), indexed
     // [locus][d - 1], with the offsets M_l; loci the sample is missing hold
-    // an empty row.
+    // an empty row. Read from the sample's latent genotypes, its population
+    // table and, for a carrier of shared clones, its carried clones'
+    // founders and the founder mismatch rate; this and the fields below
+    // through ecoi_f_offset_sum_ are one sample's, current until any of
+    // those moves.
     std::vector<std::vector<double>> ecoi_f_{};
     std::vector<double> ecoi_f_offset_{};
     std::vector<int> ecoi_min_draws_{};
@@ -106,13 +110,20 @@ class Chain
     };
     // ecoi_state_[i] describes sample i at its current e after
     // update_eff_coi (unused while m_i = 1); update_mean_coi reads it, so
-    // the two run back to back. ecoi_prop_ is the proposal's.
+    // the two run back to back. Built from ecoi_f_, it reads the latent
+    // genotypes, population table, carried clones' founders and founder
+    // mismatch rate as well as e, so no move that changes one of them, the
+    // clone moves included, runs between the two.
+    // ecoi_prop_ is the proposal's.
     std::vector<EffCoiTerms> ecoi_state_{};
     EffCoiTerms ecoi_prop_{};
 
     /// A sample's (J, B) grid, everything but the ZTPois prior on J, left
     /// behind by update_jb so that the collapsed mean-COI move can reuse
-    /// it exactly as it reuses EffCoiTerms.
+    /// it exactly as it reuses EffCoiTerms. Built from ecoi_f_, so it reads
+    /// the latent genotypes, population table, carried clones' founders and
+    /// founder mismatch rate, and psi; co-transmission excludes clone
+    /// sharing, so the clone terms are absent whenever it is used.
     struct JbTerms
     {
         // Tempered log likelihood of the latents at [J - 1][B]; rows are
@@ -379,7 +390,10 @@ class Chain
     /// factorial counts the slots the carried clones could sit in, since
     /// the clones a sample carries are kept without slot positions.
     double clone_slot_log_prior(int coi, int carried) const;
-    /// The founder alleles sample i carries at a locus, in founder_scratch_.
+    /// The founder alleles sample i carries at a locus, in founder_scratch_;
+    /// none for a sample carrying no shared clones, and so none without
+    /// clone sharing, where the founder-aware calls are exactly the plain
+    /// ones.
     std::vector<int> const &founders_at(int sample, int locus);
     std::vector<int> founder_scratch_{};
     /// Transmission log likelihood of sample i at a locus, its latent
@@ -387,9 +401,6 @@ class Chain
     /// founder-free term).
     float founder_transmission(int sample, int locus,
                                std::vector<int> const &founders);
-    /// The table a clone of `population` draws its founders from: that
-    /// population's.
-    std::vector<float> const &founder_table(int population, int locus) const;
     /// Sample i's transmission term at a locus with each allele added to
     /// the founders it carries apart from clone `except` (or -1), into
     /// `row` [allele], and without an added one into `base`. Zeros at a
@@ -398,7 +409,9 @@ class Chain
                      std::vector<double> &row, double &base);
     std::vector<int> founder_plus_{};
     /// founder_row at every locus into clone_with_[locus] and
-    /// clone_base_[locus]. Current only within one slot's Gibbs step.
+    /// clone_base_[locus]. They read the sample's latent genotypes, its
+    /// other carried clones' founders and the founder mismatch rate, and are
+    /// current only within one slot's Gibbs step.
     void founder_tables(int sample, int except);
     std::vector<std::vector<double>> clone_with_{};
     std::vector<double> clone_base_{};
@@ -419,6 +432,15 @@ class Chain
     /// (Ewens), plus the Beta priors on rho and eta and the Gamma prior on
     /// gamma, from the carrier counts.
     void calculate_clone_hyper_prior();
+    /// Filled slots (carriers summed over clones) and shared clones with a
+    /// carrier, from clone_carriers: the counts the Ewens term and the
+    /// clone concentration update read.
+    struct FilledSlots
+    {
+        int filled{0};
+        int clones{0};
+    };
+    FilledSlots count_filled_slots() const;
     /// Recount clone_carriers from carried_clones.
     void count_clone_carriers();
     /// Set clone_population from the carriers' labels (-1 for a free id).
@@ -681,7 +703,9 @@ class Chain
     // Per-sample copy of the scaled per-locus factors f_l(d) the (J, B)
     // grid was built from (flattened locus-major, max_coi wide), so that
     // the psi update can evaluate its likelihood without recomputing them.
-    // Current from update_jb until the latents or tables next move.
+    // Current from update_jb until the latents or tables next move (or the
+    // carried clones' founders or the founder mismatch rate, which ecoi_f_
+    // also reads; co-transmission excludes clone sharing).
     std::vector<std::vector<float>> psi_factors_{};
     /// Sum over samples and loci of log sum_d P(d | J_i, B_i, psi) f_il(d)
     /// from the cached factors, up to a psi-independent constant.
@@ -819,16 +843,17 @@ class Chain
     /// current lineage bound and error rates: the reverse-proposal term of
     /// the joint moves on (COI, latents). Evaluated at move time because
     /// other moves change the bound and the rates with the latents fixed.
-    float latent_reverse_log_density(int sample, int lo_bound) const;
+    float latent_reverse_log_density(int sample, int lo_bound);
     /// The latent-genotype proposal at a sample and locus, and its density:
-    /// the observation model's, or for a carrier of shared clones the
-    /// founder-aware one (founder_latent_proposal.h). In clone_sharing.cpp.
+    /// the founder-aware one (founder_latent_proposal.h), which is the
+    /// observation model's for a sample carrying no shared clones. In
+    /// clone_sharing.cpp.
     float sample_latent_proposal(int sample, int locus, int bound,
                                  SampleErrorState const &state,
                                  std::vector<int> &latent);
     float latent_proposal_log_density(int sample, int locus, int bound,
                                       SampleErrorState const &state,
-                                      std::vector<int> const &latent) const;
+                                      std::vector<int> const &latent);
     // Observed allele count at [sample * num_loci + locus]; the joint moves
     // decide which loci to redraw from it.
     std::vector<int> observed_count_{};

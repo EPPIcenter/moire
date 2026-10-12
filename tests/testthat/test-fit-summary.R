@@ -128,6 +128,46 @@ test_that("the parameter table and the check cover the clone-sharing parameters"
   expect_false(any(gamma & grepl("covers the central", flags$reason)))
 })
 
+# Two chains over four samples. S1 and S2 carry one clone at every step of
+# the first chain and at the first `together` steps of the second; S3 and
+# S4 carry one at every other step of both, so they mix.
+co_carriage_fit <- function(together, n = 200) {
+  one <- function(first_pair) {
+    alternate <- rep(c(TRUE, FALSE), n / 2)
+    carried <- c(
+      rep(list(lapply(first_pair, function(x) if (x) 1L else integer(0))), 2),
+      rep(list(lapply(alternate, function(x) if (x) 2L else integer(0))), 2)
+    )
+    chain_of(
+      n,
+      coi = rep(list(steps(n, 2)), 4),
+      carried_clones = carried,
+      clone_founders = rep(list(matrix(1L, 2, 2)), n),
+      clone_fill_rate = rep(c(0.29, 0.31), n / 2),
+      clone_concentration = rep(c(1.9, 2.1), n / 2),
+      founder_mismatch_rate = rep(c(0.04, 0.06), n / 2)
+    )
+  }
+  fake_fit(list(one(rep(TRUE, n)), one(seq_len(n) <= together)),
+           clone_sharing = TRUE)
+}
+
+test_that("the check flags an uncertain pair's co-carriage that has not mixed", {
+  flags <- quiet_check(co_carriage_fit(together = 20))
+  pairs <- flags[flags$parameter == "co_carriage", ]
+  expect_identical(pairs$sample_id, "S1")
+  expect_match(pairs$reason, "with S2 \\(0\\.55\\): split-R-hat [0-9.]+ exceeds rhat_max")
+  expect_true(is.na(pairs$population))
+})
+
+test_that("only the pairs with co-carriage nearest one half are checked", {
+  # S3 and S4 sit at exactly 0.5, S1 and S2 at 0.55.
+  fit <- co_carriage_fit(together = 20)
+  flags <- quiet_check(fit, uncertain_pairs = 1)
+  expect_false(any(flags$parameter == "co_carriage"))
+  expect_error(quiet_check(fit, uncertain_pairs = -1), "`uncertain_pairs`")
+})
+
 test_that("a clone concentration that stays on its Gamma prior is flagged", {
   n <- 400
   # Spread over the Gamma(1, rate 0.01) prior's central half, [28.8, 139].

@@ -9,17 +9,17 @@
 #'  A shared clone has two or more carriers. The sampler can seat a clone in
 #'  one sample only; such a clone is not counted here.
 #'
-#'  Consensus clones come from the co-carriage matrix. Two samples are
+#'  Posterior clones come from the co-carriage matrix. Two samples are
 #'  linked when their co-carriage exceeds `threshold`, and each largest set
-#'  of samples all linked to one another is the core of a consensus clone.
+#'  of samples all linked to one another is the core of a posterior clone.
 #'  A sample that carries two shared clones is linked to both sets and is in
-#'  both cores. At each step, a consensus clone is the shared clone that
+#'  both cores. At each step, a posterior clone is the shared clone that
 #'  more than half of its core carry, or is absent. Two cores that are the
 #'  same shared clone in more than `threshold` of the steps are one
-#'  consensus clone. A sample carries a consensus clone when it carries
+#'  posterior clone. A sample carries a posterior clone when it carries
 #'  that shared clone in more than `threshold` of the steps. The clone's
 #'  founder at a locus is the most frequent founder over the steps at which
-#'  the clone is present. Consensus clones are numbered by their number of
+#'  the clone is present. Posterior clones are numbered by their number of
 #'  carriers, largest first.
 #'
 #' @export
@@ -27,10 +27,10 @@
 #' @param mcmc_results Result of calling [run_mcmc()] with
 #'  `clone_sharing = TRUE`.
 #' @param merge_chains Logical. Pool the chains (default) or summarise each
-#'  one, with a `chain` column. Unpooled, each chain has its own consensus
+#'  one, with a `chain` column. Unpooled, each chain has its own posterior
 #'  clones, numbered within it.
 #' @param threshold Posterior probability above which two samples are
-#'  linked, and above which a sample carries a consensus clone.
+#'  linked, and above which a sample carries a posterior clone.
 #'
 #' @return A list of data frames:
 #'  \describe{
@@ -40,13 +40,13 @@
 #'    \item{`steps`}{One row per recorded step of each chain: `chain`,
 #'      `step`, `shared_clones` (the number of shared clones) and
 #'      `carriers` (the number of samples carrying one). Always per chain.}
-#'    \item{`clones`}{One row per consensus clone: `clone`, `carriers` (the
+#'    \item{`clones`}{One row per posterior clone: `clone`, `carriers` (the
 #'      number of carriers) and `post_present`, the share of steps at which
 #'      the clone is present.}
-#'    \item{`carriers`}{One row per consensus clone and carrier: `clone`,
+#'    \item{`carriers`}{One row per posterior clone and carrier: `clone`,
 #'      `sample_id` and `post_carriage`, the posterior probability that the
 #'      sample carries the clone.}
-#'    \item{`founders`}{One row per consensus clone and locus: `clone`,
+#'    \item{`founders`}{One row per posterior clone and locus: `clone`,
 #'      `locus`, `founder` (the allele index) and `post_founder`, the share
 #'      of the steps at which the clone is present that give it this
 #'      founder.}
@@ -85,8 +85,8 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
   } else {
     lapply(seq_along(mcmc_results$chains), function(r) mcmc_results$chains[r])
   }
-  consensus <- lapply(seq_along(groups), function(g) {
-    out <- consensus_clones(groups[[g]], ids, mcmc_results$args$data$loci, threshold)
+  posterior <- lapply(seq_along(groups), function(g) {
+    out <- posterior_clones(groups[[g]], ids, mcmc_results$args$data$loci, threshold)
     if (!merge_chains) {
       out <- lapply(out, function(df) {
         df$chain <- rep(g, nrow(df))
@@ -95,7 +95,7 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     }
     out
   })
-  bind <- function(name) do.call(rbind, lapply(consensus, `[[`, name))
+  bind <- function(name) do.call(rbind, lapply(posterior, `[[`, name))
   list(pairs = pairs, steps = clone_steps_table(mcmc_results$chains),
        clones = bind("clones"), carriers = bind("carriers"),
        founders = bind("founders"))
@@ -123,14 +123,14 @@ co_carriage_matrix <- function(chains, n) {
   shared
 }
 
-# Consensus clones from the co-carriage matrix. Samples whose co-carriage
+# Posterior clones from the co-carriage matrix. Samples whose co-carriage
 # exceeds `threshold` are linked, and each maximal group of samples linked to
 # one another is the core of a clone, so a sample that carries two clones is
 # in two cores. At each step a core is matched to the clone that more than
 # half of its samples carry (so at most one clone matches); cores matched to
-# the same clone in more than `threshold` of the steps are one clone. A sample carries a consensus clone at the share of steps at
+# the same clone in more than `threshold` of the steps are one clone. A sample carries a posterior clone at the share of steps at
 # which it carries the clone matched to it.
-consensus_clones <- function(chains, ids, locus_names, threshold) {
+posterior_clones <- function(chains, ids, locus_names, threshold) {
   linked <- co_carriage_matrix(chains, length(ids)) > threshold
   diag(linked) <- FALSE
   steps <- chain_steps(chains)

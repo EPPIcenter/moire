@@ -24,7 +24,8 @@ Use this to give populations different evenness, COI, or frequency
 tables, then fit them together. \code{group} records which argument each
 sample came from, as an integer in argument order, and is also
 attached to \code{pipeline} when counts were simulated. Shared clones are
-kept: \code{sample_clone} and the columns of \code{clone_founders} are renumbered
+kept: \code{sample_clone}, \code{sample_second_clone} and the columns of
+\code{clone_founders} are renumbered
 so that each dataset's clones follow the previous datasets' clones.
 }
 \examples{

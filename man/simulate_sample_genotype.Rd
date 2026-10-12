@@ -32,10 +32,13 @@ relatedness instead. When given, \code{sample_cois} is the inoculation count
 inoculation shows a second lineage at a locus. Only used with
 \code{co_transmitting}.}
 
-\item{founder_alleles}{Per-sample index of the founder allele the sample
-carries at this locus, \code{NA} for a sample that carries no shared clone, or
-\code{NULL} (default) when no sample does. A carrier's founder takes one of
-its lineages and the rest are drawn from \code{locus_allele_dist}.}
+\item{founder_alleles}{The founder alleles each sample carries at this
+locus: a vector with one allele index per sample, or a list with one
+vector per sample for samples carrying two shared clones. \code{NA} marks no
+founder, and \code{NULL} (default) means no sample carries one. Each founder
+takes one of the sample's lineages, raising the lineage count to the
+number of founders if it is below it, and the rest are drawn from
+\code{locus_allele_dist}.}
 }
 \value{
 List with one element per sample, each a 1-row integer matrix

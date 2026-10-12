@@ -35,6 +35,20 @@ namespace
 {
 constexpr double neg_inf = -std::numeric_limits<double>::infinity();
 
+// Burn-in adaptation of the founder mismatch rate's random-walk step
+// (Robbins-Monro), with the values the sampler's other random walks use.
+// Iterations before adapting starts, so that the acceptance rate is not read
+// from a handful of proposals.
+constexpr int adaptation_start = 15;
+// The acceptance rate the step size is steered towards (Roberts, Gelman and
+// Gilks 1997).
+constexpr float target_acceptance = .23f;
+// Exponent of the step's decay, (iteration + 1)^-0.5: the steps shrink
+// slowly enough to reach the target and fast enough to settle.
+constexpr float adaptation_decay = .5f;
+// Smallest step, so that a run of rejections cannot freeze the walk.
+constexpr float min_founder_mismatch_var = .01f;
+
 // log sum_a exp(x[a]) of a row of log weights.
 double log_sum_exp(std::vector<double> const &x)
 {
@@ -89,11 +103,6 @@ void Chain::initialize_clones()
         (params.founder_mismatch_alpha + params.founder_mismatch_beta);
     founder_mismatch_var = 1.0f;
     founder_mismatch_accept = 0;
-}
-
-std::vector<float> const &Chain::founder_table(int population, int locus) const
-{
-    return p[population][locus];
 }
 
 double Chain::clone_slot_log_prior(int coi, int carried) const
@@ -193,7 +202,7 @@ int Chain::new_clone_from_tables(int population)
     clone_population[id] = population;
     for (std::size_t l = 0; l < num_loci; ++l)
     {
-        const auto &table = founder_table(population, static_cast<int>(l));
+        const auto &table = p[population][l];
         clone_log_weights_.resize(table.size());
         for (std::size_t a = 0; a < table.size(); ++a)
         {
@@ -258,7 +267,7 @@ void Chain::calculate_founder_prior(int locus)
     {
         if (clone_carriers[c] > 0)
         {
-            const auto &table = founder_table(clone_population[c], locus);
+            const auto &table = p[clone_population[c]][locus];
             res += std::log(static_cast<double>(table[clone_founders[c][locus]]));
         }
     }
@@ -306,6 +315,20 @@ void Chain::count_clone_carriers()
     }
 }
 
+Chain::FilledSlots Chain::count_filled_slots() const
+{
+    FilledSlots res{};
+    for (const int n_c : clone_carriers)
+    {
+        if (n_c > 0)
+        {
+            res.filled += n_c;
+            ++res.clones;
+        }
+    }
+    return res;
+}
+
 void Chain::calculate_clone_hyper_prior()
 {
     if (!params.clone_sharing)
@@ -315,15 +338,14 @@ void Chain::calculate_clone_hyper_prior()
     }
     const double gamma = clone_concentration;
     const double rho = clone_fill_rate;
-    int filled = 0;
-    int clones = 0;
+    const FilledSlots counts = count_filled_slots();
+    const int filled = counts.filled;
+    const int clones = counts.clones;
     double ewens = 0.0;
     for (const int n_c : clone_carriers)
     {
         if (n_c > 0)
         {
-            filled += n_c;
-            ++clones;
             ewens += std::lgamma(static_cast<double>(n_c));
         }
     }
@@ -425,7 +447,7 @@ void Chain::update_clone_slots(int iteration)
             double new_lik = 0.0;
             for (std::size_t l = 0; l < num_loci; ++l)
             {
-                const auto &table = founder_table(pop, static_cast<int>(l));
+                const auto &table = p[pop][l];
                 row.resize(table.size());
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
@@ -507,7 +529,7 @@ void Chain::update_founders(int iteration)
         }
         for (int l = 0; l < num_loci; ++l)
         {
-            const auto &table = founder_table(clone_population[c], l);
+            const auto &table = p[clone_population[c]][l];
             weights.resize(table.size());
             for (std::size_t a = 0; a < table.size(); ++a)
             {
@@ -581,16 +603,9 @@ void Chain::update_clone_concentration(int iteration)
     {
         return;
     }
-    int filled = 0;
-    int clones = 0;
-    for (const int n_c : clone_carriers)
-    {
-        if (n_c > 0)
-        {
-            filled += n_c;
-            ++clones;
-        }
-    }
+    const FilledSlots counts = count_filled_slots();
+    const int filled = counts.filled;
+    const int clones = counts.clones;
     const float shape = params.clone_concentration_shape;
     float rate = params.clone_concentration_rate;
     float draw_shape = shape;
@@ -670,13 +685,13 @@ void Chain::update_founder_mismatch(int iteration)
         }
     }
 
-    // Robbins-Monro towards the usual 0.23, as for the other random walks.
-    if (iteration < params.burnin and iteration > 15)
+    if (iteration < params.burnin and iteration > adaptation_start)
     {
         founder_mismatch_var +=
-            (founder_mismatch_accept / float(iteration) - .23f) /
-            std::pow(iteration + 1, .5f);
-        founder_mismatch_var = std::max(founder_mismatch_var, .01f);
+            (founder_mismatch_accept / float(iteration) - target_acceptance) /
+            std::pow(iteration + 1, adaptation_decay);
+        founder_mismatch_var =
+            std::max(founder_mismatch_var, min_founder_mismatch_var);
     }
 }
 
@@ -684,40 +699,18 @@ float Chain::sample_latent_proposal(int sample, int locus, int bound,
                                     SampleErrorState const &state,
                                     std::vector<int> &latent)
 {
-    const Observation observed = observation_at(locus, sample);
-    if (carried_count(sample) == 0)
-    {
-        return obs_.model().sample_latent_genotype(sampler, observed, bound,
-                                                   state, latent);
-    }
-    std::vector<int> founders;
-    for (const int c : carried_clones[sample])
-    {
-        founders.push_back(clone_founders[c][locus]);
-    }
-    return sample_founder_latent_genotype(obs_.model(), sampler, observed,
-                                          bound, state, founders,
-                                          founder_mismatch_rate, latent);
+    return sample_founder_latent_genotype(
+        obs_.model(), sampler, observation_at(locus, sample), bound, state,
+        founders_at(sample, locus), founder_mismatch_rate, latent);
 }
 
 float Chain::latent_proposal_log_density(int sample, int locus, int bound,
                                          SampleErrorState const &state,
-                                         std::vector<int> const &latent) const
+                                         std::vector<int> const &latent)
 {
-    const Observation observed = observation_at(locus, sample);
-    if (carried_count(sample) == 0)
-    {
-        return obs_.model().latent_genotype_log_density(observed, bound, state,
-                                                        latent);
-    }
-    std::vector<int> founders;
-    for (const int c : carried_clones[sample])
-    {
-        founders.push_back(clone_founders[c][locus]);
-    }
-    return founder_latent_genotype_log_density(obs_.model(), observed, bound,
-                                               state, founders,
-                                               founder_mismatch_rate, latent);
+    return founder_latent_genotype_log_density(
+        obs_.model(), observation_at(locus, sample), bound, state,
+        founders_at(sample, locus), founder_mismatch_rate, latent);
 }
 
 namespace

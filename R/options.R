@@ -112,9 +112,8 @@ require_positive <- function(value, name) {
 
 # The parts of the model, with the run_mcmc() options each one owns. A part
 # with `used` acts only when the resolved model has it: setting one of its
-# `options` away from the default while it is off warns. `conflicts`, when
-# the part is on, stops on the other parts it cannot run with. `resolve`
-# checks the part's options and turns them into sampler arguments.
+# `options` away from the default while it is off warns. `resolve` checks
+# the part's options and turns them into sampler arguments.
 option_layers <- list(
   run = list(
     resolve = function(args, data) {
@@ -302,16 +301,6 @@ option_layers <- list(
       "founder_mismatch_alpha", "founder_mismatch_beta",
       "clone_formation_fraction"
     ),
-    conflicts = function(args) {
-      for (part in c("co_transmission", "spatial")) {
-        if (args[[part]]) {
-          stop(sprintf(
-            "`clone_sharing = TRUE` cannot be combined with `%s = TRUE` yet",
-            part
-          ), call. = FALSE)
-        }
-      }
-    },
     resolve = function(args, data) {
       max_shared_clones <- suppressWarnings(as.integer(args$max_shared_clones))
       if (length(max_shared_clones) != 1L || is.na(max_shared_clones) ||
@@ -445,12 +434,17 @@ check_option_rules <- function(args, changed) {
       call. = FALSE
     )
   }
-  model <- resolved_fit_model(args)
-  for (layer in option_layers) {
-    if (!is.null(layer$conflicts) && layer$used(model)) {
-      layer$conflicts(args)
+  if (args$clone_sharing) {
+    for (part in c("co_transmission", "spatial")) {
+      if (args[[part]]) {
+        stop(sprintf(
+          "`clone_sharing = TRUE` cannot be combined with `%s = TRUE` yet",
+          part
+        ), call. = FALSE)
+      }
     }
   }
+  model <- resolved_fit_model(args)
   notes <- character(0)
   for (layer in option_layers) {
     unused <- intersect(changed, layer$options)

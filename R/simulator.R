@@ -178,10 +178,13 @@ deprecated_coi_rate <- function(coi_rate, mean_coi) {
 #'  `co_transmitting`.
 #' @param internal_relatedness numeric 0-1 indicating the probability for a
 #'   strain's allele to come from an existing lineage within host
-#' @param founder_alleles Per-sample index of the founder allele the sample
-#'  carries at this locus, `NA` for a sample that carries no shared clone, or
-#'  `NULL` (default) when no sample does. A carrier's founder takes one of
-#'  its lineages and the rest are drawn from `locus_allele_dist`.
+#' @param founder_alleles The founder alleles each sample carries at this
+#'  locus: a vector with one allele index per sample, or a list with one
+#'  vector per sample for samples carrying two shared clones. `NA` marks no
+#'  founder, and `NULL` (default) means no sample carries one. Each founder
+#'  takes one of the sample's lineages, raising the lineage count to the
+#'  number of founders if it is below it, and the rest are drawn from
+#'  `locus_allele_dist`.
 #'
 #' @return List with one element per sample, each a 1-row integer matrix
 #'  counting the number of distinct strains carrying each allele.
@@ -218,12 +221,16 @@ simulate_sample_genotype <- function(sample_cois, locus_allele_dist,
     } else {
       lineages <- sample_cois[[i]] + rbinom(1, co_transmitting[[i]], duplication)
     }
-    founder <- if (is.null(founder_alleles)) NA else founder_alleles[[i]]
-    if (is.na(founder)) {
+    founders <- if (is.null(founder_alleles)) integer(0) else founder_alleles[[i]]
+    founders <- founders[!is.na(founders)]
+    if (!length(founders)) {
       return(t(rmultinom(1, lineages, dist_for(i))))
     }
-    counts <- t(rmultinom(1, lineages - 1, dist_for(i)))
-    counts[1, founder] <- counts[1, founder] + 1L
+    lineages <- max(lineages, length(founders))
+    counts <- t(rmultinom(1, lineages - length(founders), dist_for(i)))
+    for (founder in founders) {
+      counts[1, founder] <- counts[1, founder] + 1L
+    }
     counts
   })
 }
@@ -345,8 +352,8 @@ simulate_observed_genotype <- function(true_genotypes,
 #' @param within_host_evenness Simulate per-allele read counts as well as
 #'  presence/absence, with the host\'s strain proportions drawn from a
 #'  Dirichlet at this concentration (one number, or one per sample).
-#'  `NULL`, the default, simulates presence/absence only and leaves the
-#'  output exactly as it was.
+#'  `NULL`, the default, simulates presence/absence only and spends no
+#'  random draws on counts.
 #' @param read_depth Reads per sample and locus when `within_host_evenness`
 #'  is given: one number, or a pair bounding a uniform draw.
 #' @param detection_floor Fraction of a locus\'s reads below which an
@@ -362,7 +369,7 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  process with concentration `clone_concentration` and carries that
 #'  clone's founders as one of its strains; its other lineages are drawn as
 #'  usual. A sample alone at its clone carries no shared clone. The default
-#'  0 turns clone sharing off and leaves the draws for a seed as they were.
+#'  0 turns clone sharing off and spends no random draws on it.
 #' @param clone_concentration Clone concentration: how readily a sample in
 #'  clone sharing starts a new shared clone rather than joining one. Near 0
 #'  puts every such sample on one clone; large values make clone sharing
@@ -376,12 +383,19 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  carrier's strain lacks its clone's founder allele at a locus, drawing a
 #'  fresh lineage there instead. The default 0 gives every carrier its
 #'  founders at every locus.
+#' @param second_clone_fraction Share of carriers with a COI of at least 2
+#'  that also carry a second shared clone, joined in proportion to the
+#'  other clones' carriers. The second clone's founders take a second
+#'  lineage. The default 0 gives every carrier one shared clone and spends
+#'  no random draws on second clones.
 #' @param mean_coi Deprecated name for `coi_rate`, which it always was.
 #' @return List structured for [run_mcmc()], with elements `data`,
 #'  `sample_ids`, `loci`, and `is_missing`, along with the simulated truth
 #'  (`allele_freqs`, `sample_cois`, `sample_relatedness`, `true_genotypes`)
 #'  and the `input` arguments. The truth includes `sample_clone`, the shared
-#'  clone each sample carries (`NA` for none), and `clone_founders`, an
+#'  clone each sample carries (`NA` for none), `sample_second_clone`, the
+#'  second shared clone a sample carries (`NA` for none), and
+#'  `clone_founders`, an
 #'  integer matrix with one row per locus and one column per shared clone
 #'  holding the index of the clone's founder allele. When `within_host_evenness` is set, also
 #'  `read_counts`, `depth`, `detection_floor`, `sample_evenness`, and
@@ -420,10 +434,12 @@ simulate_data <- function(coi_rate = NULL,
                           clone_concentration = 1,
                           founder_tilt = 1,
                           founder_mismatch_rate = 0,
+                          second_clone_fraction = 0,
                           mean_coi = NULL) {
   coi_rate <- deprecated_coi_rate(coi_rate, mean_coi)
   check_shared_clone_args(clone_sharing_fraction, clone_concentration,
-                          founder_tilt, founder_mismatch_rate)
+                          founder_tilt, founder_mismatch_rate,
+                          second_clone_fraction)
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
     allele_freq_names <- paste0("L", 1:length(locus_freq_alphas))
@@ -461,16 +477,26 @@ simulate_data <- function(coi_rate = NULL,
   }
 
   # Drawn after everything above, and only when on, so that with clone
-  # sharing off the draws for a seed are the ones they always were.
+  # sharing off a seed gives the draws it gives without the clone-sharing
+  # arguments.
   clones <- simulate_shared_clones(
     num_samples, allele_freqs, clone_sharing_fraction, clone_concentration,
     founder_tilt
   )
+  clones$sample_second_clone <- simulate_second_clones(
+    clones$sample_clone, sample_cois, second_clone_fraction
+  )
+  two_clones <- any(!is.na(clones$sample_second_clone))
 
   true_sample_genotypes <- lapply(seq_along(allele_freqs), function(l) {
     founder_alleles <- if (ncol(clones$founders) > 0L) {
       carried_founders(clones$founders[l, clones$sample_clone],
                        founder_mismatch_rate)
+    }
+    if (two_clones) {
+      second <- carried_founders(clones$founders[l, clones$sample_second_clone],
+                                 founder_mismatch_rate)
+      founder_alleles <- Map(c, founder_alleles, second)
     }
     simulate_sample_genotype(sample_cois, allele_freqs[[l]],
                              internal_relatedness, co_transmitting,
@@ -509,6 +535,7 @@ simulate_data <- function(coi_rate = NULL,
     sample_relatedness = internal_relatedness,
     sample_co_transmitting = co_transmitting,
     sample_clone = clones$sample_clone,
+    sample_second_clone = clones$sample_second_clone,
     clone_founders = clones$founders,
     true_genotypes = true_sample_genotypes,
     input = as.list(environment())
@@ -525,7 +552,8 @@ simulate_data <- function(coi_rate = NULL,
 
 check_shared_clone_args <- function(clone_sharing_fraction,
                                     clone_concentration, founder_tilt,
-                                    founder_mismatch_rate) {
+                                    founder_mismatch_rate,
+                                    second_clone_fraction) {
   if (length(clone_sharing_fraction) != 1L || is.na(clone_sharing_fraction) ||
       clone_sharing_fraction < 0 || clone_sharing_fraction > 1) {
     stop("`clone_sharing_fraction` must be a single number in [0, 1]")
@@ -541,11 +569,37 @@ check_shared_clone_args <- function(clone_sharing_fraction,
       founder_mismatch_rate < 0 || founder_mismatch_rate > 1) {
     stop("`founder_mismatch_rate` must be a single number in [0, 1]")
   }
+  if (length(second_clone_fraction) != 1L || is.na(second_clone_fraction) ||
+      second_clone_fraction < 0 || second_clone_fraction > 1) {
+    stop("`second_clone_fraction` must be a single number in [0, 1]")
+  }
+}
+
+# The second shared clone each carrier carries (NA for none): a carrier with
+# a COI of at least 2 joins one with probability `second_clone_fraction`,
+# choosing among the other clones in proportion to their carriers, as the
+# Chinese restaurant process joins an existing clone. Draws nothing at 0.
+simulate_second_clones <- function(sample_clone, sample_cois,
+                                   second_clone_fraction) {
+  second <- rep(NA_integer_, length(sample_clone))
+  num_clones <- max(c(0L, sample_clone), na.rm = TRUE)
+  if (second_clone_fraction == 0 || num_clones < 2L) {
+    return(second)
+  }
+  sizes <- tabulate(sample_clone, num_clones)
+  eligible <- which(!is.na(sample_clone) & sample_cois >= 2)
+  joins <- eligible[stats::runif(length(eligible)) < second_clone_fraction]
+  for (i in joins) {
+    weight <- sizes
+    weight[sample_clone[i]] <- 0
+    second[i] <- sample.int(num_clones, 1L, prob = weight)
+  }
+  second
 }
 
 # The founders the carriers show at one locus: each is lost (NA) with the
-# founder mismatch rate. Draws nothing at rate 0, so that the draws for a
-# seed stay as they were.
+# founder mismatch rate. Draws nothing at rate 0, so that the rate's default
+# spends no random draws.
 carried_founders <- function(founders, founder_mismatch_rate) {
   if (founder_mismatch_rate == 0) {
     return(founders)
@@ -612,7 +666,8 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
 #'  tables, then fit them together. `group` records which argument each
 #'  sample came from, as an integer in argument order, and is also
 #'  attached to `pipeline` when counts were simulated. Shared clones are
-#'  kept: `sample_clone` and the columns of `clone_founders` are renumbered
+#'  kept: `sample_clone`, `sample_second_clone` and the columns of
+#'  `clone_founders` are renumbered
 #'  so that each dataset's clones follow the previous datasets' clones.
 #'
 #' @export
@@ -720,9 +775,13 @@ combine_simulated_data <- function(...) {
   if (all(vapply(sims, function(s) !is.null(s$clone_founders), logical(1)))) {
     offsets <- cumsum(c(0L, vapply(sims, function(s) ncol(s$clone_founders),
                                    integer(1))))
-    res$sample_clone <- unlist(lapply(seq_along(sims), function(k) {
-      sims[[k]]$sample_clone + offsets[k]
-    }), use.names = FALSE)
+    renumber <- function(field) {
+      unlist(lapply(seq_along(sims), function(k) {
+        sims[[k]][[field]] + offsets[k]
+      }), use.names = FALSE)
+    }
+    res$sample_clone <- renumber("sample_clone")
+    res$sample_second_clone <- renumber("sample_second_clone")
     res$clone_founders <- do.call(cbind, lapply(sims, `[[`, "clone_founders"))
     dimnames(res$clone_founders) <- list(loci, NULL)
   }

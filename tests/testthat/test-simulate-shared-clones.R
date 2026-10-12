@@ -186,6 +186,57 @@ test_that("a founder mismatch rate of 0 leaves the draws for a seed as they were
   expect_identical(draw(founder_mismatch_rate = 0), draw())
 })
 
+test_that("a carrier that joins a second clone carries both clones' founders", {
+  set.seed(8)
+  sim <- moire::simulate_data(
+    coi_rate = 3, num_samples = 80, epsilon_pos = 0.01, epsilon_neg = 0.1,
+    allele_freqs = shared_clone_freqs(),
+    clone_sharing_fraction = 0.8, clone_concentration = 2,
+    second_clone_fraction = 0.5
+  )
+  two <- which(!is.na(sim$sample_second_clone))
+  expect_gt(length(two), 0L)
+  # Only carriers join a second clone, a different one, and only with room
+  # for two strains.
+  expect_true(all(!is.na(sim$sample_clone[two])))
+  expect_true(all(sim$sample_second_clone[two] != sim$sample_clone[two]))
+  expect_true(all(sim$sample_cois[two] >= 2))
+  expect_lte(max(sim$sample_second_clone, na.rm = TRUE), ncol(sim$clone_founders))
+  for (l in seq_along(sim$loci)) {
+    for (i in two) {
+      first <- sim$clone_founders[l, sim$sample_clone[i]]
+      second <- sim$clone_founders[l, sim$sample_second_clone[i]]
+      g <- sim$true_genotypes[[l]][[i]]
+      expect_gte(g[first], 1)
+      expect_gte(g[second], 1 + (first == second))
+    }
+  }
+})
+
+test_that("second_clone_fraction is the share of eligible carriers with a second clone", {
+  set.seed(9)
+  sim <- moire::simulate_data(
+    coi_rate = 3, num_samples = 3000, epsilon_pos = 0.01, epsilon_neg = 0.1,
+    allele_freqs = shared_clone_freqs()[1],
+    clone_sharing_fraction = 1, clone_concentration = 20,
+    second_clone_fraction = 0.25
+  )
+  eligible <- !is.na(sim$sample_clone) & sim$sample_cois >= 2
+  expect_equal(mean(!is.na(sim$sample_second_clone[eligible])), 0.25,
+               tolerance = 0.1)
+  expect_true(all(is.na(sim$sample_second_clone[!eligible])))
+})
+
+test_that("by default no sample carries a second clone", {
+  set.seed(3)
+  sim <- moire::simulate_data(
+    coi_rate = 3, num_samples = 30, epsilon_pos = 0.01, epsilon_neg = 0.1,
+    allele_freqs = shared_clone_freqs(),
+    clone_sharing_fraction = 0.7, clone_concentration = 3
+  )
+  expect_identical(sim$sample_second_clone, rep(NA_integer_, 30))
+})
+
 test_that("clone sharing rejects a spatial frequency surface and bad arguments", {
   freqs <- lapply(shared_clone_freqs(), function(p) {
     matrix(p, nrow = 4, ncol = length(p), byrow = TRUE)
@@ -219,6 +270,14 @@ test_that("clone sharing rejects a spatial frequency surface and bad arguments",
     ),
     "founder_mismatch_rate"
   )
+  expect_error(
+    moire::simulate_data(
+      coi_rate = 1, num_samples = 4, epsilon_pos = 0.01, epsilon_neg = 0.1,
+      allele_freqs = shared_clone_freqs(), clone_sharing_fraction = 0.5,
+      second_clone_fraction = -0.1
+    ),
+    "second_clone_fraction"
+  )
 })
 
 test_that("combine_simulated_data keeps the shared clones, numbered across datasets", {
@@ -227,7 +286,8 @@ test_that("combine_simulated_data keeps the shared clones, numbered across datas
     moire::simulate_data(
       coi_rate = 2, num_samples = n, epsilon_pos = 0.01, epsilon_neg = 0.1,
       allele_freqs = shared_clone_freqs(), sample_ids = paste0(prefix, seq_len(n)),
-      clone_sharing_fraction = fraction, clone_concentration = 2
+      clone_sharing_fraction = fraction, clone_concentration = 2,
+      second_clone_fraction = 0.5
     )
   }
   a <- sim(20, "A", 0.8)
@@ -241,6 +301,11 @@ test_that("combine_simulated_data keeps the shared clones, numbered across datas
   expect_identical(
     ab$sample_clone,
     c(a$sample_clone, none$sample_clone, b$sample_clone + clones_a)
+  )
+  expect_identical(
+    ab$sample_second_clone,
+    c(a$sample_second_clone, none$sample_second_clone,
+      b$sample_second_clone + clones_a)
   )
   expect_identical(
     unname(ab$clone_founders),
