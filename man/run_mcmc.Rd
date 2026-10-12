@@ -67,7 +67,15 @@ run_mcmc(
   kappa_mu_mean = -0.7,
   kappa_mu_sd = 1,
   kappa_sigma_shape = 2,
-  kappa_sigma_scale = 0.5
+  kappa_sigma_scale = 0.5,
+  clone_sharing = FALSE,
+  max_shared_clones = 3L,
+  clone_fill_alpha = 1,
+  clone_fill_beta = 1,
+  clone_concentration_shape = 1,
+  clone_concentration_rate = 0.01,
+  founder_mismatch_alpha = 1,
+  founder_mismatch_beta = 19
 )
 }
 \arguments{
@@ -349,6 +357,35 @@ uneven host whose second strain is a minority, with a unit log sd.}
 
 \item{kappa_sigma_shape, kappa_sigma_scale}{Inverse-gamma prior on the
 variance of log \eqn{\kappa} across samples.}
+
+\item{clone_sharing}{Logical. Let samples carry shared clones: strains
+that other samples also carry, spread by recent transmission. Each
+sample has \code{min(coi, max_shared_clones)} clone slots, each empty or
+holding a shared clone, and each shared clone has a founder allele at
+every locus, drawn once from the allele frequencies. Allele frequencies
+then count each shared clone once, however many samples carry it.
+Exploratory. Needs \code{num_populations = 1}, and cannot be combined with
+\code{co_transmission} or \code{spatial} yet. Adds \code{carried_clones},
+\code{clone_founders}, \code{clone_fill_rate} and \code{clone_concentration} to each
+chain; \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} reads them.}
+
+\item{max_shared_clones}{Positive integer. Most shared clones one sample
+can carry. Only used with \code{clone_sharing = TRUE}.}
+
+\item{clone_fill_alpha, clone_fill_beta}{Positive numeric. Beta prior on
+the clone fill rate \eqn{\rho}, the chance a clone slot holds a shared
+clone. Only used with \code{clone_sharing = TRUE}.}
+
+\item{clone_concentration_shape, clone_concentration_rate}{Positive
+numeric. Gamma prior (shape, rate) on the clone concentration
+\eqn{\gamma}, how readily a filled slot starts a new shared clone rather
+than joining one. Only used with \code{clone_sharing = TRUE}.}
+
+\item{founder_mismatch_alpha, founder_mismatch_beta}{Positive numeric.
+Beta prior on the founder mismatch rate \eqn{\eta}, the chance a
+carrier's strain lacks its clone's founder allele at a locus. For now
+\eqn{\eta} is held at the prior mean. Only used with
+\code{clone_sharing = TRUE}.}
 }
 \value{
 List with elements:
