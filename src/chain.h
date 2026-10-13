@@ -602,6 +602,74 @@ class Chain
     std::vector<int> family_options_{};
     /// A free clone id in `population`, appending one if none is free.
     int claim_clone_id(int population);
+
+    // Clone split-merge helpers, in clone_split_merge.cpp. Per-carrier
+    // tables are [locus][allele] of the carrier's tempered transmission
+    // term with the founder the moving clone would give it.
+    using CarrierRows = std::vector<std::vector<double>>;
+    /// The clone moves' state, kept whole so a rejected proposal restores it.
+    struct CloneState
+    {
+        std::vector<std::vector<int>> carried_clones;
+        std::vector<std::vector<int>> clone_founders;
+        std::vector<int> clone_carriers;
+        std::vector<int> clone_population;
+        std::vector<int> clone_family;
+        std::vector<int> family_clones;
+        std::vector<int> family_population;
+    };
+    CloneState save_clone_state() const;
+    void restore_clone_state(CloneState state);
+    /// The samples carrying clone c, in sample order.
+    std::vector<int> clone_carrier_samples(int clone) const;
+    /// Sample i's tempered transmission terms with each founder for clone
+    /// `except`, its other clones' founders held.
+    CarrierRows carrier_rows(int sample, int except);
+    /// One attempt: two anchors (a carrier and its clone, then another
+    /// carrier of that population), then a split if they share a clone and
+    /// a merge otherwise.
+    void clone_split_merge_attempt();
+    /// The second anchor's category relative to the first anchor's clone:
+    /// the same clone, another clone of its family, or another clone of its
+    /// population.
+    int clone_anchor_category(int first, int second) const;
+    /// log probability of choosing the anchors (i, clone ci), (j, cj) in
+    /// the current state.
+    double clone_anchor_log_prob(int i, int ci, int j, int cj) const;
+    void propose_clone_split(int i, int j, int clone, double log_anchor);
+    void propose_clone_merge(int i, int ci, int j, int cj, double log_anchor);
+    /// Sequential allocation of a clone's carriers `others` to two pieces
+    /// started by the anchors: each carrier goes to a piece in proportion
+    /// to its size and to the joint founder mass of both pieces with it
+    /// there (pieces_locus_log_mass). Draws `labels` (0 for the first
+    /// anchor's piece) when `draw`, and returns their log probability.
+    double allocate_clone_carriers(int k, std::vector<CarrierRows> const &rows,
+                                   int anchor_a, int anchor_b,
+                                   std::vector<int> const &others,
+                                   std::vector<int> &labels, bool draw);
+    /// log of the founder mass at a locus of two clones whose carriers'
+    /// summed rows are `rows_a` and `rows_b`, taken as one family of
+    /// population k at the current phi, the family founder summed out.
+    /// Without the family the pieces' founders would score apart, and a
+    /// piece of one carrier, whose founder its several alleles leave
+    /// uncertain, would lose every carrier to the other, so a clone
+    /// would almost never be split into near-identical pieces and pieces
+    /// would almost never merge.
+    double pieces_locus_log_mass(int k, int locus, std::vector<double> const &rows_a,
+                                 std::vector<double> const &rows_b) const;
+    /// The family and founders of a clone outside the family process
+    /// (clone_family -1), from their joint conditional given every other
+    /// clone and `tx`, its carriers' summed tempered transmission terms
+    /// ([locus][allele]): a shared clone over the families of population k
+    /// and a new one, a clone carried once in none. Draws them and joins
+    /// the family when `draw`, else scores `family` and the clone's
+    /// founders. Returns their log probability.
+    double place_clone(int clone, int k, CarrierRows const &tx, int family,
+                       bool draw);
+    /// Rescore what a proposal changed for `carriers`, and accept or
+    /// restore `saved`.
+    bool accept_clone_proposal(std::vector<int> const &carriers,
+                               CloneState saved, double log_q_ratio);
     /// Robbins-Monro adaptation in burn-in of a logit random walk's step,
     /// shared by the founder mismatch rate and the family copying rate.
     void adapt_logit_step(float &var, int accepted, int iteration) const;
@@ -779,6 +847,15 @@ class Chain
     void update_family_copying(int iteration);
     /// Escobar and West's auxiliary-variable draw of delta.
     void update_family_concentration(int iteration);
+    /// Clone split-merge, in clone_split_merge.cpp: Metropolis-Hastings
+    /// steps that merge two clones of one population into one or split a
+    /// clone's carriers in two, the clones' families and founders drawn
+    /// with them. Runs with clone families only.
+    void update_clone_split_merge(int iteration);
+    int clone_split_attempt{0};
+    int clone_split_accept{0};
+    int clone_merge_attempt{0};
+    int clone_merge_accept{0};
 
     // Latent Genotypes
     std::vector<std::vector<std::vector<int>>> latent_genotypes_old{};

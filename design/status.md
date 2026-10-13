@@ -94,6 +94,37 @@ feature changes state.
   of formation, labels held throughout), from the plain start, left one
   of four K = 8 chains failing either way (with families 97.7%, 0%, 98%,
   99.3%; without 96%, 95%, 5%, 99%).
+  After the split diagnosis (ticket 04c): δ ~ Gamma(20, 1), and a clone
+  split-merge (`src/clone_split_merge.cpp`), up to 20 attempts a sweep,
+  held through clone formation when K > 1 (run during it, merges among
+  random labels glued the two simulated populations into one, ARI 0).
+  Its sequential allocation scores the two pieces' founders as one
+  family; scored apart, a one-carrier piece lost every carrier and
+  duplicate pieces of one clone could not merge (reverse split e^-35).
+  The exact probe covers it (two scenarios added, red on three planted
+  errors), the state probe is clean, and clone sharing's chains are
+  bit-identical. Checks (2026-10-12, 4 chains unless noted, seeds as in
+  the scripts): with no real families, K = 1 has no family-only pairs in
+  any chain (diagnosis: 427) and co-carries 100%, 100%, 99.5%, 99.7% of
+  true clone-mates; K = 8 from random labels 99.7%, 99.7%, 99.7%, 99.5%
+  (diagnosis: 10%), φ's 90% upper bound 0.80 to 0.86. Simulated families:
+  at φ = 0.85 family ARI 0.967, 0.967, 1, 0.999; at φ = 0.6 0.950, 0.943,
+  0.943, 0.889 with 300 burn-in sweeps and 0.950, 0.967, 0.943, 0.957
+  with 1000; φ inside its interval in every chain. One population at
+  K = 8 holds at the end of every chain, in 85% to 99.7% of steps (04b:
+  97% to 99.7%), two populations ARI 1 and 0.934
+  (simulated families) and 1 and 1 (none). The move costs 78% more run
+  time at K = 1 and 20% at K = 8 on 120 samples; it accepts about 0.1% of
+  attempts, more where pieces of one clone come and go.
+  Zambezi at K = 8 (4 chains, 2,500 burn-in and 2,500 sampled sweeps,
+  47 minutes): 99.9% of Dcifer's 701 near-clonal pairs same-clone or
+  same-family (chains 99.7% to 99.9%), 80.6% co-carried (ADR-0014 under
+  Beta(1, 19): 83.5%); φ 0.62 to 0.70 by chain, 90% intervals 0.59 to
+  0.67 and 0.65 to 0.76 at the extremes, so φ mixes slowly between
+  chains; 19 families of two or more clones per step, adding 315 pairs
+  (Dcifer r median 0.60; prototype 254 at 0.74); one occupied population,
+  chains' labels ARI 1. At K = 1 with no real families one chain of four
+  ends at φ 0.91, near its cap, with its clone-mates still co-carried.
 
 ## Parked
 

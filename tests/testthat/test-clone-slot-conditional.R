@@ -75,9 +75,10 @@ for (name in names(slot_scenarios)) {
 # or four clones and on families of several clones, without which a family
 # move missing its Ewens term, or a predictive 10% off, still passed. The
 # probe goes red on each of these, on the slot move offering a new clone a
-# new family only, and on the founder move ignoring the family.
+# new family only, and on the founder move ignoring the family. The clone
+# split-merge runs alone, from exact draws, and within "all".
 test_that("the clone moves keep the clone posterior with clone families", {
-  for (move in c("slots", "founders", "families", "all")) {
+  for (move in c("slots", "founders", "families", "split_merge", "all")) {
     args <- probe_args(slot_probe_data(),
       clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
     )
@@ -101,7 +102,8 @@ test_that("the clone moves keep the clone posterior with clone families", {
 # clones there can form one family or two, and the last two in the other,
 # whose shared clone forms a family there. A clone entering the family
 # process may not join the other population's family. Goes red on the slot
-# or family move offering a family of the other population.
+# or family move offering a family of the other population. "all" includes
+# the clone split-merge, which may merge only clones of one population.
 test_that("the clone moves keep the clone posterior with clone families in two populations", {
   set.seed(1)
   data <- moire::simulate_data(
@@ -124,6 +126,49 @@ test_that("the clone moves keep the clone posterior with clone families in two p
       phi = 0.7, delta = 0.7
     )
     expect_gt(length(res$key), length(unique(sub("\\|.*", "", res$key))))
+    expect_lt(res$joint_spread, 1e-3)
+    expect_lt(res$drift, 1e-3)
+    expect_identical(res$outside, 0L)
+    expect_gt(slot_probe_p_value(res), 1e-4)
+  }
+})
+
+# The clone split-merge where its proposals matter: samples of one strain
+# each, so that clones of three or more carriers, whose splits allocate
+# carriers, hold much of the mass (five alike samples, one apart), and two
+# alike pairs one locus apart, so that two clones of two carriers in one
+# family, whose merge's reverse places one piece given the other, do. The
+# probe goes red on the split leaving out its allocation's probability, on
+# the merge leaving out the anchors' probability after it, and on the
+# merge's reverse placing the second piece without the first in its family.
+test_that("the clone split-merge keeps the clone posterior", {
+  scenarios <- list(
+    alike = list(
+      draws = 40000L,
+      latent = c(rep(list(list(0L, 1L)), 4), list(list(1L, 1L)))
+    ),
+    pairs = list(
+      draws = 200000L,
+      latent = list(list(0L, 1L), list(0L, 1L), list(0L, 2L), list(0L, 2L))
+    )
+  )
+  for (sc in scenarios) {
+    n <- length(sc$latent)
+    set.seed(1)
+    data <- moire::simulate_data(
+      coi_rate = 1, num_samples = n,
+      locus_freq_alphas = list(rep(1, 2), rep(1, 3)),
+      epsilon_pos = 0.01, epsilon_neg = 0.1
+    )
+    args <- probe_args(data,
+      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+    )
+    res <- moire:::clone_slot_probe(args,
+      coi = rep(1L, n), z = rep(0L, n), latent = sc$latent,
+      rho = 0.9, gamma = 3, eta = 0.1, draws = sc$draws, move = "split_merge",
+      phi = 0.7, delta = 0.7
+    )
+    expect_gt(res$moved, sc$draws / 4)
     expect_lt(res$joint_spread, 1e-3)
     expect_lt(res$drift, 1e-3)
     expect_identical(res$outside, 0L)

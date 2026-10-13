@@ -256,10 +256,10 @@
 #'  strain give or take rare differences. Only used with
 #'  `clone_sharing = TRUE`.
 #' @param clone_formation_fraction Number in \eqn{[0, 1)}. Share of burn-in,
-#'  from its start, during which the population labels, the mixing weights
-#'  and split-merge are held still, so that shared clones form before
-#'  populations can divide their carriers. `0` holds nothing. Only used with
-#'  `clone_sharing = TRUE`.
+#'  from its start, during which the population labels, the mixing weights,
+#'  split-merge and, with clone families and `num_populations > 1`, the
+#'  clone split-merge are held still, so that shared clones form before
+#'  populations can divide their carriers. `0` holds nothing. Only used with `clone_sharing = TRUE`.
 #' @param clone_families Logical. Let shared clones form clone families:
 #'  clones descended from one recent ancestor, such as recombinant siblings,
 #'  whose founders copy the family's at most loci. Needs `clone_sharing =
@@ -281,8 +281,10 @@
 #' @param family_concentration_shape,family_concentration_rate Positive
 #'  numeric. Gamma prior (shape, rate) on the family concentration
 #'  \eqn{\delta}, how readily a shared clone starts a family of its own
-#'  rather than joining one. The default Gamma(1, 1) keeps a clone alone
-#'  unless the data link it. Only used with `clone_families = TRUE`.
+#'  rather than joining one. The default, Gamma(20, 1) with mean 20, gives
+#'  two clones a prior chance of about 1 in 21 of sharing a family, so a
+#'  clone stands alone unless the data link it. Only used with
+#'  `clone_families = TRUE`.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and
@@ -437,6 +439,13 @@
 #' such clones would be one clone by another name. The family founders are
 #' summed out, not sampled. [summarize_shared_clones()] adds the posterior probability
 #' that two samples carry clones of one family.
+#'
+#' Besides moving one carrier at a time, the sampler proposes merging two
+#' clones of one population into one, or splitting a clone's carriers in
+#' two, with their families and founders, up to 20 times a sweep (with
+#' `num_populations > 1`, once clone formation is over). This lets a clone that formed in pieces, each
+#' piece with its own founders, come together. `acceptance_rates` reports `clone_split_accept`,
+#' `clone_split_attempt`, `clone_merge_accept` and `clone_merge_attempt`.
 #'
 #' A family, its clones and their carriers share one population. With
 #' `num_populations > 1` a family group (clones linked through carriers of
@@ -608,7 +617,7 @@ run_mcmc <-
            family_copy_alpha = 4,
            family_copy_beta = 2,
            family_copy_max = 0.95,
-           family_concentration_shape = 1,
+           family_concentration_shape = 20,
            family_concentration_rate = 1) {
     start_time <- Sys.time()
     call <- sys.call()

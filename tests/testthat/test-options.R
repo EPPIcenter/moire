@@ -169,7 +169,7 @@ test_that("clone families are their own part of the model, with their own option
   expect_true(r$model$clone_families)
   expect_identical(r$args$family_copy_alpha, 4)
   expect_identical(r$args$family_copy_beta, 2)
-  expect_identical(r$args$family_concentration_shape, 1)
+  expect_identical(r$args$family_concentration_shape, 20)
   expect_identical(r$args$family_concentration_rate, 1)
   expect_identical(r$args$family_copy_max, 0.95)
   expect_error(
