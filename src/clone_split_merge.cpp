@@ -90,7 +90,7 @@ void Chain::restore_clone_state(CloneState state)
     family_clones = std::move(state.family_clones);
     family_population_ = std::move(state.family_population);
     // Family ids a rejected proposal appended.
-    family_pred_.resize(family_clones.size());
+    family_log_lift_.resize(family_clones.size());
     family_pred_stale_.assign(family_clones.size(), 1);
 }
 

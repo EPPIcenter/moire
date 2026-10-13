@@ -114,4 +114,6 @@ class TransmissionProcess
     std::vector<char> covered_{};
     std::vector<double> coverage_{};
     std::vector<double> coverage_next_{};
+    // log P(d) f_F(d) per d, for the founder-aware likelihood's sum.
+    std::vector<double> lineage_terms_{};
 };

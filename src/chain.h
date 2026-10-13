@@ -488,6 +488,22 @@ class Chain
     double group_locus_log_weights(CloneGroup const &group, int locus, int k,
                                    GroupLocusClasses const &classes,
                                    std::vector<double> &out);
+    /// Each carrier's transmission term at a locus under `table`, for every
+    /// class of the clones it holds (`held`, positions in the classes):
+    /// carrier_tx_[s][key], key the mixed-radix number of those clones'
+    /// classes in the order held, empty where the locus is missing. A
+    /// carrier's term reads only its own clones' founders, so the joint
+    /// classes of a group look these up instead of scoring each carrier
+    /// once per joint class.
+    void carrier_class_terms(std::vector<int> const &samples,
+                             std::vector<std::vector<int>> const &held,
+                             GroupLocusClasses const &classes, int locus,
+                             std::vector<float> const &table);
+    /// carrier_tx_'s key for carrier s under the joint class `digit`.
+    static int carrier_class_key(std::vector<int> const &held,
+                                 GroupLocusClasses const &classes,
+                                 std::vector<int> const &digit);
+    std::vector<std::vector<float>> carrier_tx_{};
     // Clone families (ADR-0015), in clone_families.cpp. Empty or zero
     // unless params.clone_families, and nothing draws from the sampler then.
     void initialize_families();
@@ -580,11 +596,12 @@ class Chain
     /// Recount family_clones from clone_family over shared clones, putting
     /// clones carried once or not at all in no family (-1).
     void count_family_clones();
-    /// The predictive of each family at each locus for the slot move,
-    /// family_pred_[family][locus][allele]. Reads the family's founders,
+    /// The log of each family's predictive over the table, at each locus
+    /// for the slot move: family_log_lift_[family][locus][allele] =
+    /// log pred(allele) - log p(allele). Reads the family's founders,
     /// the tables and phi, none of which the slot move changes; recomputed
     /// when a family's membership changes (family_pred_stale_).
-    std::vector<std::vector<std::vector<double>>> family_pred_{};
+    std::vector<std::vector<std::vector<double>>> family_log_lift_{};
     std::vector<char> family_pred_stale_{};
     void refresh_family_pred(int family);
     /// A clone carried once entering the family process, as a second
@@ -676,8 +693,10 @@ class Chain
     /// The slot move's choice code for a new clone (-1 is an empty slot).
     static constexpr int new_clone_choice = -2;
 
-    // Scratch for the slot move.
+    // Scratch for the slot move, and the log of each population's table,
+    // which the move does not change, slot_log_tables_[k][locus][allele].
     std::vector<int> slot_scratch_{};
+    std::vector<std::vector<std::vector<double>>> slot_log_tables_{};
     std::vector<float> clone_log_weights_{};
     std::vector<float> clone_probs_{};
     std::vector<int> clone_choices_{};

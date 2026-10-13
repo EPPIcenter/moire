@@ -376,12 +376,15 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     }
     founder_log_factors(latent, frequencies, founders, mismatch_rate, top);
     lineage_weights_.fill(law, weights_);
+    // log P(d) f_F(d) per d, -inf where the law puts no weight.
+    lineage_terms_.assign(top, -std::numeric_limits<double>::infinity());
     double peak = -std::numeric_limits<double>::infinity();
     for (int d = law.base; d <= top; ++d)
     {
         if (weights_[d - 1] > 0.0)
         {
-            peak = std::max(peak, std::log(weights_[d - 1]) + founder_log_f_[d - 1]);
+            lineage_terms_[d - 1] = std::log(weights_[d - 1]) + founder_log_f_[d - 1];
+            peak = std::max(peak, lineage_terms_[d - 1]);
         }
     }
     if (peak == -std::numeric_limits<double>::infinity())
@@ -393,7 +396,7 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     {
         if (weights_[d - 1] > 0.0)
         {
-            sum += std::exp(std::log(weights_[d - 1]) + founder_log_f_[d - 1] - peak);
+            sum += std::exp(lineage_terms_[d - 1] - peak);
         }
     }
     return static_cast<float>(peak + std::log(sum));

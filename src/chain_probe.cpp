@@ -6,6 +6,7 @@
 #include <Rcpp.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -632,6 +633,58 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
         Rcpp::Named("fresh_field") = fresh_field,
         Rcpp::Named("saved_field") = saved_field,
         Rcpp::Named("stringsAsFactors") = false);
+}
+
+/// Runs `sweeps` sweeps of a single chain built from run_mcmc's argument
+/// list (counted as run_mcmc counts them, burn-in first) and times each
+/// move after the first `warmup` sweeps: the wall time from the previous
+/// move's end to its own, so the first move carries the sweep's resync. One
+/// row per move, with its total seconds and how many timed sweeps ran it.
+// [[Rcpp::export]]
+Rcpp::DataFrame sweep_timing_probe(Rcpp::List args, int warmup, int sweeps)
+{
+    using clock = std::chrono::steady_clock;
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    Chain &chain = mcmc.chains[0];
+    std::vector<std::string> moves;
+    std::vector<double> seconds;
+    std::vector<int> runs;
+    auto last = clock::now();
+    const MCMC::MoveHook time = [&](const char *move) {
+        const auto now = clock::now();
+        const double t = std::chrono::duration<double>(now - last).count();
+        auto at = std::find(moves.begin(), moves.end(), move);
+        if (at == moves.end())
+        {
+            moves.emplace_back(move);
+            seconds.push_back(t);
+            runs.push_back(1);
+        }
+        else
+        {
+            seconds[at - moves.begin()] += t;
+            runs[at - moves.begin()] += 1;
+        }
+        last = clock::now();
+    };
+    for (int s = 0; s < warmup; ++s)
+    {
+        mcmc.sweep(chain, s, mcmc.split_merge_due(s));
+    }
+    for (int s = warmup; s < warmup + sweeps; ++s)
+    {
+        last = clock::now();
+        mcmc.sweep(chain, s, mcmc.split_merge_due(s), time);
+    }
+    return Rcpp::DataFrame::create(
+        Rcpp::Named("move") = moves, Rcpp::Named("seconds") = seconds,
+        Rcpp::Named("runs") = runs, Rcpp::Named("stringsAsFactors") = false);
 }
 
 /// The exact posterior over the clone state of a tiny chain, everything

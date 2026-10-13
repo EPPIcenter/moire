@@ -457,6 +457,21 @@ void Chain::update_clone_slots(int iteration)
     // and the labels.
     std::fill(family_pred_stale_.begin(), family_pred_stale_.end(), 1);
     index_family_populations();
+    slot_log_tables_.resize(p.size());
+    for (std::size_t k = 0; k < p.size(); ++k)
+    {
+        slot_log_tables_[k].resize(num_loci);
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            auto const &table = p[k][l];
+            auto &logs = slot_log_tables_[k][l];
+            logs.resize(table.size());
+            for (std::size_t a = 0; a < table.size(); ++a)
+            {
+                logs[a] = std::log(static_cast<double>(table[a]));
+            }
+        }
+    }
 
     for (const int i : indices)
     {
@@ -530,12 +545,11 @@ void Chain::update_clone_slots(int iteration)
             double new_lik = 0.0;
             for (std::size_t l = 0; l < num_loci; ++l)
             {
-                const auto &table = p[pop][l];
-                row.resize(table.size());
-                for (std::size_t a = 0; a < table.size(); ++a)
+                const auto &logs = slot_log_tables_[pop][l];
+                row.resize(logs.size());
+                for (std::size_t a = 0; a < logs.size(); ++a)
                 {
-                    row[a] = std::log(static_cast<double>(table[a])) +
-                             temp * clone_with_[l][a];
+                    row[a] = logs[a] + temp * clone_with_[l][a];
                 }
                 new_lik += log_sum_exp(row);
             }
@@ -927,21 +941,73 @@ void Chain::group_locus_classes(CloneGroup const &group, int locus,
     }
 }
 
+void Chain::carrier_class_terms(std::vector<int> const &samples,
+                                std::vector<std::vector<int>> const &held,
+                                GroupLocusClasses const &classes, int locus,
+                                std::vector<float> const &table)
+{
+    carrier_tx_.resize(samples.size());
+    std::vector<int> founders;
+    for (std::size_t s = 0; s < samples.size(); ++s)
+    {
+        const int i = samples[s];
+        auto &terms = carrier_tx_[s];
+        terms.clear();
+        if (genotyping_data.is_missing(locus, i))
+        {
+            continue;
+        }
+        int size = 1;
+        for (const int q : held[s])
+        {
+            size *= classes.radix[q];
+        }
+        terms.resize(size);
+        for (int key = 0; key < size; ++key)
+        {
+            int rem = key;
+            founders.clear();
+            for (const int q : held[s])
+            {
+                const int d = rem % classes.radix[q];
+                rem /= classes.radix[q];
+                founders.push_back(d < static_cast<int>(classes.alleles[q].size())
+                                       ? classes.alleles[q][d]
+                                       : classes.rest[q][0]);
+            }
+            terms[key] = calc_transmission_process(latent_genotypes_new[locus][i],
+                                                   table, sample_law(i), founders);
+        }
+    }
+}
+
+int Chain::carrier_class_key(std::vector<int> const &held,
+                             GroupLocusClasses const &classes,
+                             std::vector<int> const &digit)
+{
+    int key = 0;
+    int stride = 1;
+    for (const int q : held)
+    {
+        key += digit[q] * stride;
+        stride *= classes.radix[q];
+    }
+    return key;
+}
+
 double Chain::group_locus_log_weights(CloneGroup const &group, int locus, int k,
                                       GroupLocusClasses const &classes,
                                       std::vector<double> &out)
 {
     const int num_clones = static_cast<int>(group.clones.size());
     const auto &table = p[k][locus];
-    // Each class's representative allele and log table mass; the rest
-    // class is represented by any of its alleles, absent in every carrier.
-    std::vector<std::vector<int>> rep(num_clones);
+    // Each class's log table mass; the rest class is represented by any
+    // of its alleles, absent in every carrier.
     std::vector<std::vector<double>> log_mass(num_clones);
     for (int q = 0; q < num_clones; ++q)
     {
         for (const int a : classes.alleles[q])
         {
-            rep[q].push_back(a);
             log_mass[q].push_back(std::log(static_cast<double>(table[a])));
         }
         if (!classes.rest[q].empty())
@@ -951,7 +1017,6 @@ double Chain::group_locus_log_weights(CloneGroup const &group, int locus, int k,
             {
                 mass += table[a];
             }
-            rep[q].push_back(classes.rest[q][0]);
             log_mass[q].push_back(std::log(mass));
         }
     }
@@ -966,9 +1031,9 @@ double Chain::group_locus_log_weights(CloneGroup const &group, int locus, int k,
                 group.clones.begin()));
         }
     }
+    carrier_class_terms(group.samples, held, classes, locus, table);
     out.assign(classes.configurations, 0.0);
     std::vector<int> digit(num_clones, 0);
-    std::vector<int> founders;
     for (int t = 0; t < classes.configurations; ++t)
     {
         int rem = t;
@@ -982,18 +1047,10 @@ double Chain::group_locus_log_weights(CloneGroup const &group, int locus, int k,
         double tx = 0.0;
         for (std::size_t s = 0; s < group.samples.size(); ++s)
         {
-            const int i = group.samples[s];
-            if (genotyping_data.is_missing(locus, i))
+            if (!carrier_tx_[s].empty())
             {
-                continue;
+                tx += carrier_tx_[s][carrier_class_key(held[s], classes, digit)];
             }
-            founders.clear();
-            for (const int q : held[s])
-            {
-                founders.push_back(rep[q][digit[q]]);
-            }
-            tx += calc_transmission_process(latent_genotypes_new[locus][i],
-                                            table, sample_law(i), founders);
         }
         out[t] = w + temp * tx;
     }
