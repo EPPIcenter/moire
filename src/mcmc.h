@@ -120,15 +120,16 @@ class MCMC
     using MoveHook = std::function<void(const char *move)>;
     // One sweep of every move, in order, on one chain. Burn-in and sampling
     // both run it; split-merge runs only when `split_merge`, and the label,
-    // mixing-weight, split-merge and clone split-merge moves not while
-    // forming_clones(step).
+    // mixing-weight and split-merge moves, and with several populations
+    // the clone split-merge, not while forming_clones(step).
     void sweep(Chain &chain, int step, bool split_merge,
                const MoveHook &after_move = nullptr);
     void within_host_moves(Chain &chain, int step,
                            const MoveHook &after_move = nullptr);
     bool split_merge_due(int step) const;
     // Whether `step` is in clone formation (Parameters), when the label,
-    // mixing-weight, split-merge and clone split-merge moves are held still.
+    // mixing-weight and split-merge moves, and with several populations the
+    // clone split-merge, are held still.
     bool forming_clones(int step) const;
     // void add_chain(float temp);
     void swap_chains(int step, bool burnin = false);

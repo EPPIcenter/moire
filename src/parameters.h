@@ -105,9 +105,9 @@ class Parameters
     float founder_mismatch_beta;
     // Clone formation: the first clone_formation_steps sweeps of burn-in,
     // clone_formation_fraction of it rounded down, hold the population
-    // labels, the mixing weights, split-merge and the clone split-merge
-    // still, so shared clones form before populations can divide their
-    // carriers.
+    // labels, the mixing weights, split-merge and, with several
+    // populations, the clone split-merge still, so shared clones form
+    // before populations can divide their carriers.
     int clone_formation_steps;
     // Clone families (ADR-0015). Shared clones of two or more carriers join
     // families by a Chinese restaurant process with family concentration

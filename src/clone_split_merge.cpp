@@ -20,8 +20,9 @@
 // clone, the founders summed out of that conditional's normaliser: a clone
 // carried by two or more samples over the families of its population and a
 // new one, a clone carried once in none. A split places the first anchor's
-// piece, then the second given it. Clones never change population; clone
-// formation holds the move all the same (MCMC::sweep).
+// piece, then the second given it. Clones never change population; with
+// several populations clone formation holds the move all the same
+// (MCMC::sweep).
 //
 // The anchors are auxiliary: the same anchors reverse a move, so the
 // acceptance ratio takes their probability in both states with the target,
