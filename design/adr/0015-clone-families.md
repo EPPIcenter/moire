@@ -158,6 +158,76 @@ passing from random labels.
 ADR-0014's checks are rerun under the new η default, with 4,000 more
 calibration replicates for the lean it recorded.
 
+## Results (ticket 06, 2026-10-13)
+
+On `clone-families` at `75c4d23`: clone families run 4.5x faster per sweep
+than at ticket 04c (726 to 160 ms on Zambezi at K = 8), with the clone
+split-merge kept at 20 attempts (5 fail ticket 04c's checks). Three pass,
+two fail, so the layer stays exploratory.
+
+1. **Pass.** `families_off_identity.R`: with families off, chains are
+   bit-identical to `clone-sharing` carrying the same speed-ups, at K = 1
+   and K = 3 (fixed and automatic label schedules), once the group-label
+   move's cap counters, which this branch added as reports (`bb9da65`),
+   are left out of the comparison.
+2. **Fails.** `family_calibration.R` (K = 1, 30 samples, 10 loci of 5
+   alleles, δ ~ Gamma(2, 2), φ / 0.95 ~ Beta(2, 2) so that families
+   form; the prior simulator matches the sampler run without data to 1%
+   on every summary). 2000 replicates, rank means (0.5 uniform): shared
+   clones 0.465 (KS p 2e-5), clones in families of two or more 0.465,
+   families of two or more 0.474, ρ 0.475, founders at allele 1 0.471,
+   φ 0.482 (χ² 1e-4); δ 0.493, η 0.509, COI rate 0.498 calibrate. The
+   posterior holds more shared clones than the truth. With the clone
+   split-merge off nothing changes; with φ and δ pinned by tight priors
+   the clone counts mostly calibrate (shared clones 0.482, p 0.22) but
+   founders at allele 1 (index 0) stays at 0.468 (p 0.005). Without
+   families the same simulator calibrates (ADR-0014). Under
+   investigation.
+3. **Pass.** `family_recovery.R`, 1000 + 300 sweeps: family ARI 0.943 to
+   0.957 at φ = 0.6 and 0.967 to 0.999 at 0.85, φ inside its 90%
+   interval in every chain, clone ARI 0.973 to 0.995.
+4. **Fails.** `no_families.R` on ten data sets with no families at K = 1
+   and three at K = 8. True clone-mates are co-carried (93.5% to 100%
+   per chain), but on three of thirteen a family of two or more clones
+   holds in the posterior majority, and on two of those (data seed 22,
+   at K = 1 and K = 8) `check_fit()` stays silent, since φ's interval
+   (about 0.36 to 0.73) does not reach below 0.3. The families join
+   unrelated clones whose founders agree by chance at 13 or 14 of 30
+   loci, where the frequencies predict about 7: about a 1% event for one
+   pair, met about once in two data sets among 55 to 66 pairs, and what
+   half-siblings look like (identity by state r about 0.28). φ also
+   sticks near its cap in some chains (9 of 40 at K = 1; split-R-hat
+   1.02 to 2.6).
+5. **Pass.** `zambezi.R` with families, 5000 + 5000 sweeps, 49.5
+   minutes: 699 of 701 near-clonal pairs (99.7%) same-clone or
+   same-family, every chain 99.7% to 99.9%; φ 0.62 to 0.67 by chain
+   with overlapping intervals (the slow mixing ticket 04c saw at 2500
+   sweeps is gone); 20 families of two or more per step, adding 353
+   pairs at Dcifer r median 0.57.
+
+### Family concentration and chance relatives
+
+Under the Chinese restaurant process two clones share a family with prior
+probability 1/(1 + δ) whatever their number, so the prior expects C(n,
+2)/(1 + δ) linked pairs among n shared clones, and chance look-alikes grow
+with n². With δ pinned (tight Gamma priors) on the same data:
+
+| δ | no-family data sets with a family | true families at φ = 0.6 (ARI; found of 4) | at φ = 0.85 | Zambezi: near-clonal covered; families per step; φ |
+|---|---|---|---|---|
+| 20 | 3 of 10 | 0.950 to 0.992; 3 to 4 | 0.967 to 1.0 | 99.7%; 20; 0.62 to 0.67 |
+| 100 | 1 of 10 | 0.895 to 0.901; 3 | 0.967 to 0.999 | 99.9%; 12; 0.76 to 0.78 |
+| 500 | 0 of 10 | 0.899 to 0.938; 2 | 0.965 to 1.0 | not run |
+| 1000 | not run | not run | not run | 99.9%; 8; 0.79 to 0.81 |
+
+(Zambezi at δ 100 and 1000: 2500 + 2500 sweeps.) A larger δ removes
+chance families and keeps every near-clonal pair on Zambezi, where the
+surviving families are the more strongly related (φ rises, the pairs
+families add go from Dcifer r median 0.57 to 0.62). Its cost falls on
+two-clone families at φ about 0.6, which at 30 loci match about as often
+as chance look-alikes do (about 15 loci against 14), so no δ separates
+them; a δ that grows with the number of shared clones (about n²) would
+hold the chance-family rate per data set fixed. Not decided.
+
 ## Considered options
 
 - **Looser η instead of families.** A clone wide enough to hold relatives

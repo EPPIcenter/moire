@@ -209,6 +209,44 @@ then on): Zambezi K = 1, 0.059 and 0.207 (3.5x); Zambezi K = 8, 0.062
 and 0.366 (5.9x); Kavango, all 2128 samples, K = 1, 0.223 and 0.917
 (4.1x).
 
+### Rerun under η ~ Beta(1, 49) (ticket 06 of the families work, 2026-10-13)
+
+ADR-0015 made η's default prior Beta(1, 49). The checks were rerun on
+`clone-families` at `75c4d23`, after the speed-ups (clone sharing about
+1.4x to 1.9x faster per sweep; see `design/status.md`). Two pass, two
+fail, and calibration passes.
+
+1. **Pass.** `bit_identity.R` against `1d0016b`: 8 of 8 identical.
+2. **Pass.** `calibration.R`, 6000 replicates (η's prior there is set
+   explicitly, Beta(2, 8), so the default does not enter). Rank means:
+   ρ 0.492 (KS p 0.22, χ² 0.03), γ 0.499, η 0.498, COI rate 0.498,
+   founders at allele 1 0.496, founder frequency 0.500, shared clones
+   0.494 (0.18), carriers 0.497. The lean above is dismissed: replicates
+   1 to 2000 use the same seeds as before and reproduce it (0.481, KS p
+   0.002); 2001 to 4000 give 0.496 and 4001 to 6000 0.504.
+3. **Pass.** `zambezi_like.R`: clone ARI 0.994, 0.992, 0.961 (founders
+   from the frequencies) and 0.983, 0.985, 0.964 (rare-allele founders),
+   the 0.917 above gone. Rare-allele frequency error with clone sharing
+   0.0097, 0.0093, 0.0101, against 0.0124, 0.0119, 0.0137 for one sample
+   per true clone and 0.0285 to 0.0296 without clone sharing.
+4. **Fails.** `one_population_k8.R`: one chain of four holds two
+   populations at every step (log posterior -3785 against -2034 to
+   -3272 for the others). The same data and seeds with η ~ Beta(1, 19)
+   pass in all four chains (one population at 97.7% to 99.3% of steps).
+   The tighter η makes a carrier whose strain differs from its clone at a
+   locus costlier, and a spare population table explains the pair
+   instead: ticket 04b's trap, here in clone sharing alone.
+   `two_populations.R`: ARI 1.0, both chains.
+5. **Fails, as before.** `zambezi.R`, 5000 + 5000 sweeps, 29.7 minutes:
+   586 of Dcifer's 701 near-clonal pairs (83.6%) at co-carriage >= 0.5
+   (chains 83.5% to 84.3%); chains' modal labels agree, one population.
+   ADR-0015's families cover the rest (99.7% same-clone or same-family).
+
+The one-population failure bears on the default: ADR-0015 tightened η so
+that relatives go to families. Without families, Beta(1, 19) passes this
+check and Beta(1, 49) does not, so the default may belong with the mode
+(Beta(1, 49) with families, Beta(1, 19) without). Not decided.
+
 ## Considered options
 
 - **Dcifer after the fit.** Measures clone sharing without a model change,

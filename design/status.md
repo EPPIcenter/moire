@@ -46,17 +46,28 @@ feature changes state.
 - Shared clones, `clone_sharing = TRUE` (ADR-0014), with the founder
   mismatch rate learned. Not yet with co-transmission or the spatial
   surface. Leaves "exploratory" when ADR-0014's five checks pass; its
-  "Results" section has them as of 2026-10-12. Checks 1 (bit identity),
-  3 (recovery, rare-allele frequencies) and 4 (one occupied population at
-  K = 8 on 97.7% to 99.3% of steps) pass. Check 2 is marginal: ρ, γ, η
-  and the founders calibrate, the number of shared clones leans high
-  (rank mean 0.481, KS p = 0.007, 2000 replicates). Check 5 fails: 83.5%
-  of Dcifer's near-clonal pairs on Zambezi, against 90%, though the K = 8
-  chains agree (one population each). Clone sharing costs 3.5x to 5.9x
-  per sweep. Scripts in `data-raw/shared_clone_checks/`.
+  "Results" section has them, rerun under η ~ Beta(1, 49) on 2026-10-13.
+  Checks 1 (bit identity), 2 (calibration, 6000 replicates; the earlier
+  lean in shared clones was the first 2000 seeds) and 3 (recovery,
+  rare-allele frequencies) pass. Check 4 fails under the new η default:
+  one K = 8 chain of four holds two populations on one-population data,
+  where Beta(1, 19) passes; the default may belong with the mode. Check 5
+  fails: 83.6% of Dcifer's near-clonal pairs on Zambezi, against 90%,
+  chains agreeing. Clone sharing costs about 2.5x to 3.5x a plain sweep
+  on Zambezi after the 2026-10-13 speed-ups. Scripts in
+  `data-raw/shared_clone_checks/`, timing in `data-raw/profiling/`.
 - Clone families, `clone_families = TRUE` (ADR-0015), over shared
   clones. Leaves "exploratory" when ADR-0015's
-  five checks pass. So far: bit-identical chains with families off
+  five checks pass. Ticket 06 (2026-10-13; ADR-0015's "Results"): checks
+  1 (bit identity with families off), 3 (family recovery) and 5 (Zambezi,
+  99.7% of near-clonal pairs same-clone or same-family) pass; check 2
+  (calibration) fails, the posterior holding more shared clones and more
+  founders at allele 1 than the truth, under investigation; check 4 (no
+  real families) fails on three of thirteen data sets, chance look-alike
+  clones joined at δ's default, which a larger δ (or one growing with the
+  number of shared clones) removes at a cost to weak two-clone families.
+  About 160 ms a sweep on Zambezi at K = 8, 5.5x a plain sweep. Earlier
+  notes: So far: bit-identical chains with families off
   (clone sharing on and off), the exact clone-slot test extended to
   families, and one simulation at φ = 0.6 (family ARI 1, φ inside its 90%
   interval, clone recovery as without families; `test-clone-sharing.R`).
