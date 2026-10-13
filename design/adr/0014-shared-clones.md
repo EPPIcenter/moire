@@ -245,7 +245,8 @@ fail, and calibration passes.
 The one-population failure bears on the default: ADR-0015 tightened η so
 that relatives go to families. Without families, Beta(1, 19) passes this
 check and Beta(1, 49) does not, so the default may belong with the mode
-(Beta(1, 49) with families, Beta(1, 19) without). Not decided.
+(Beta(1, 49) with families, Beta(1, 19) without). Decided 2026-10-13
+(ADR-0015, third amendment): Beta(1, 19) for clone sharing alone.
 
 ## Considered options
 

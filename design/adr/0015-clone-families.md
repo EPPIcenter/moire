@@ -47,7 +47,8 @@ review on 2026-10-12:
   fresh draw. A clone alone in its family has exactly ADR-0014's founder.
   A family, its clones and their carriers share one population.
 - **What a clone is.** η's default prior becomes Beta(1, 49) (mean 0.02,
-  about half a locus in 26) for all clone sharing, families or not: a
+  about half a locus in 26) for all clone sharing, families or not
+  (with families only, since the third amendment): a
   shared clone is near-identical strains, and recombinant relatives belong
   to families. η and φ leave different marks (a clone's carriers mismatch
   independently; a family's clones each carry their own founder), so they
@@ -140,6 +141,32 @@ and 0.85 still recovered (family ARI ≥ 0.9); on Zambezi ≥ 95% of Dcifer's
 r ≥ 0.9 pairs same-clone or same-family; the exact probe covers the clone
 split-merge and goes red on a planted error; the population checks keep
 passing from random labels.
+
+## Amended after the readiness checks (2026-10-13)
+
+Ticket 06's checks and ticket 07's diagnosis (see "Results") found that
+fresh fits leave true clones as pieces of one family, cheap there, which
+the clone merge cannot join when they share a carrier; that a tight η
+costs clone sharing alone its one-population check; and that chance
+look-alike clones form families at δ's default. Settled in review:
+
+- **Families wait for clones.** Through clone formation the family layer
+  is held: no family moves run, and a clone that becomes shared joins no
+  family. Clones form under clone sharing alone, where a duplicate piece
+  costs its founders' full prior and is merged away; families start when
+  formation ends. A merge that takes clones with a common carrier is the
+  fallback if pieces remain after this.
+- **η's default depends on the mode.** Beta(1, 49) with clone families,
+  where relatives belong to families; Beta(1, 19) with clone sharing
+  alone, where a clone must hold close relatives and the tighter prior
+  brought back the spare-population trap. An explicit value wins.
+- **δ and φ wait.** δ's default stays Gamma(20, 1) and φ's prior Beta(4,
+  2) on [0, 0.95] until the checks are rerun with the two changes above:
+  chance families may be split clones in part, and φ at its cap goes with
+  split pieces. If chance families remain, δ's default scales with the
+  number of samples (a mean of about c N², set from the no-families,
+  family-recovery and Zambezi checks), not with the number of shared
+  clones, which the slot move changes.
 
 ## Before it leaves "exploratory"
 
