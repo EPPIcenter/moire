@@ -181,8 +181,24 @@ two fail, so the layer stays exploratory.
    split-merge off nothing changes; with φ and δ pinned by tight priors
    the clone counts mostly calibrate (shared clones 0.482, p 0.22) but
    founders at allele 1 (index 0) stays at 0.468 (p 0.005). Without
-   families the same simulator calibrates (ADR-0014). Under
-   investigation.
+   families the same simulator calibrates (ADR-0014).
+   Diagnosis (ticket 07): the sampler targets the right joint (a Geweke
+   test, 8 chains of 200,000 sweeps, matches the prior on every summary,
+   |z| < 1.3), and chains continued from exact draws calibrate (shared
+   clones 0.511); fresh fits of the same data (480 data sets) hold more
+   shared clones (+0.090), families (+0.038) and near-duplicate pairs of
+   one family (founders differing at one locus or none; +0.138), the
+   excess shrinking by half to three quarters over 4x longer chains. A
+   fresh fit builds a true clone as pieces of one family, cheap there,
+   and about half the pieces share a carrier, which the clone merge
+   refuses, so they drain only by slot moves. The founder lean is the
+   clone count's: founders are raised at every allele index. Ruled out:
+   the sparse family mass, the founder likelihood, the family bookkeeping
+   (φ near 0 matches no families), the generator. Found on the way: the
+   founder move scanned clones in id order, which does not keep the
+   posterior since new clones take the lowest free id; it now visits them
+   in random order, and the exact probe gained fixed-id draws that fail
+   without that (p 3e-31). The calibration did not change with it.
 3. **Pass.** `family_recovery.R`, 1000 + 300 sweeps: family ARI 0.943 to
    0.957 at φ = 0.6 and 0.967 to 0.999 at 0.85, φ inside its 90%
    interval in every chain, clone ARI 0.973 to 0.995.
