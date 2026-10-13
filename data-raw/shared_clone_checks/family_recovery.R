@@ -5,7 +5,7 @@
 # shared clones in 5 families, 120 samples, 30 loci), with phi as given.
 # Run from the package root:
 #
-#   Rscript data-raw/shared_clone_checks/family_recovery.R [lib] [phi] [chains] [burnin] [samples]
+#   Rscript data-raw/shared_clone_checks/family_recovery.R [lib] [phi] [chains] [burnin] [samples] ["<extra run_mcmc args>"]
 #
 # `lib` is a library holding the moire build to check (default: the
 # installed one). The report gives, per chain, the family and clone ARI of
@@ -19,6 +19,7 @@ phi <- if (length(args) >= 2) as.numeric(args[2]) else 0.6
 num_chains <- if (length(args) >= 3) as.integer(args[3]) else 4L
 burnin <- if (length(args) >= 4) as.integer(args[4]) else 300L
 samples <- if (length(args) >= 5) as.integer(args[5]) else 300L
+extra <- eval(parse(text = paste0("list(", if (length(args) >= 6) args[6] else "", ")")))
 library(moire, lib.loc = lib)
 
 set.seed(24)
@@ -62,11 +63,11 @@ partition <- function(prob) {
 }
 
 started <- Sys.time()
-fit <- run_mcmc(
+fit <- do.call(run_mcmc, c(list(
   sim, clone_sharing = TRUE, clone_families = TRUE,
   num_chains = num_chains, num_cores = min(num_chains, 2L),
   burnin = burnin, samples_per_chain = samples, verbose = FALSE, seed = 11L
-)
+), extra))
 cat(sprintf("%.1f min\n", as.numeric(difftime(Sys.time(), started, units = "mins"))))
 res <- t(vapply(seq_along(fit$chains), function(k) {
   chain <- fit$chains[k]

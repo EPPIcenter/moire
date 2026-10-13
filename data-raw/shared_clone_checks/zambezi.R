@@ -4,7 +4,7 @@
 # chains should agree on the partition into populations. Run from the
 # package root:
 #
-#   Rscript data-raw/shared_clone_checks/zambezi.R <lib> <dcifer.rds> <fit.rds> [chains] [sweeps] [families]
+#   Rscript data-raw/shared_clone_checks/zambezi.R <lib> <dcifer.rds> <fit.rds> [chains] [sweeps] [families] ["<extra run_mcmc args>"]
 #
 # <lib> holds the moire build to check; <dcifer.rds> is the output of
 # data-raw/between_host_relatedness/dcifer.R for Zambezi (all samples).
@@ -23,6 +23,7 @@ fit_path <- args[3]
 num_chains <- if (length(args) >= 4) as.integer(args[4]) else 4L
 sweeps <- if (length(args) >= 5) as.integer(args[5]) else 5000L
 families <- length(args) >= 6 && as.logical(args[6])
+extra <- eval(parse(text = paste0("list(", if (length(args) >= 7) args[7] else "", ")")))
 suppressMessages(library(moire, lib.loc = lib))
 
 long <- as.data.frame(moire::namibia_data)
@@ -32,12 +33,12 @@ data <- load_long_form_data(long)
 if (file.exists(fit_path)) {
   fit <- readRDS(fit_path)
 } else {
-  fit <- run_mcmc(
+  fit <- do.call(run_mcmc, c(list(
     data, num_populations = 8, clone_sharing = TRUE, clone_families = families,
     num_chains = num_chains, num_cores = num_chains,
     burnin = sweeps, samples_per_chain = sweeps, thin = 5,
     seed = 2026L, verbose = TRUE
-  )
+  ), extra))
   saveRDS(fit, fit_path)
 }
 cat(sprintf("\nZambezi K = 8 with clone sharing%s: %d samples, %d chains, %.1f minutes\n",

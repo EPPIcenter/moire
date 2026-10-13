@@ -3,12 +3,16 @@
 # fit should co-carry at least 95% of true clone-mates in every chain, with
 # family-only pairs near 0 and phi off its cap. Prints per chain the shared
 # clones, families of two or more clones, true clones split, phi, eta, the
-# pairs and the clone split-merge's acceptances. Run from the package root:
+# pairs and the clone split-merge's acceptances; then ADR-0015's check 4:
+# the posterior families of two or more clones (summarize_shared_clones,
+# none should hold in the posterior majority) and check_fit()'s family
+# flags. Run from the package root:
 #
 #   Rscript data-raw/shared_clone_checks/no_families.R <lib> <label> "<extra run_mcmc args>" [chains] [burnin] [samples] [out.rds]
 #
 # e.g. extra "num_populations = 8, initial_population_labels = 'none'" for
-# K = 8 from random labels.
+# K = 8 from random labels. An extra `sim_seed = n` simulates other data of
+# the same design (default 21) instead of reaching run_mcmc.
 a <- commandArgs(TRUE)
 library(moire, lib.loc = a[1])
 a <- a[-1]
@@ -17,7 +21,9 @@ extra <- eval(parse(text = paste0("list(", if (length(a) >= 2) a[2] else "", ")"
 nch <- if (length(a) >= 3) as.integer(a[3]) else 2L
 burnin <- if (length(a) >= 4) as.integer(a[4]) else 500L
 samples <- if (length(a) >= 5) as.integer(a[5]) else 300L
-set.seed(21)
+sim_seed <- if (is.null(extra$sim_seed)) 21L else as.integer(extra$sim_seed)
+extra$sim_seed <- NULL
+set.seed(sim_seed)
 sim <- simulate_data(coi_rate = 1.5, num_samples = 120,
   locus_freq_alphas = replicate(30, rep(1, 8), simplify = FALSE),
   epsilon_pos = 0.005, epsilon_neg = 0.1, clone_sharing_fraction = 0.6,
@@ -28,7 +34,7 @@ args <- c(list(sim, num_populations = 1, num_chains = nch, num_cores = min(nch, 
   clone_sharing = TRUE, clone_families = TRUE)); args <- modifyList(args, extra); if (identical(args$initial_population_labels, "none")) args["initial_population_labels"] <- list(NULL)
 t0 <- Sys.time()
 fit <- do.call(run_mcmc, args)
-cat(sprintf("== %s (%s) %.1f min; true shared clones %d\n", label, a[2],
+cat(sprintf("== %s (%s; data seed %d) %.1f min; true shared clones %d\n", label, a[2], sim_seed,
   as.numeric(difftime(Sys.time(), t0, units = "mins")),
   sum(table(truth) >= 2)))
 fam_on <- isTRUE(args$clone_families)
@@ -80,4 +86,15 @@ for (k in seq_along(fit$chains)) {
     cat(sprintf("chain %d clone split %d/%d, merge %d/%d accepted\n", k,
       r$clone_split_accept, r$clone_split_attempt, r$clone_merge_accept, r$clone_merge_attempt))
   }
+}
+if (fam_on) {
+  summary <- summarize_shared_clones(fit)
+  held <- summary$families[summary$families$clones >= 2 &
+                             summary$families$post_co_family > 0.5, ]
+  cat(sprintf("posterior families of two or more clones: %d (co-family > 0.5: %d)\n",
+              sum(summary$families$clones >= 2), nrow(held)))
+  invisible(capture.output(flags <- check_fit(fit)))
+  family_rows <- flags[flags$parameter %in% "family_copying_rate", ]
+  cat(sprintf("check_fit family flags: %d\n", nrow(family_rows)))
+  if (nrow(family_rows) > 0) print(family_rows)
 }
