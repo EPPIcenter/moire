@@ -9,6 +9,10 @@ sweep_state_probe <- function(args, sweeps) {
     .Call(`_moire_sweep_state_probe`, args, sweeps)
 }
 
+sweep_timing_probe <- function(args, warmup, sweeps) {
+    .Call(`_moire_sweep_timing_probe`, args, warmup, sweeps)
+}
+
 clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move, phi = 0.5, delta = 1.0) {
     .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, phi, delta)
 }

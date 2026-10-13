@@ -562,13 +562,15 @@ test_that("clone families are recovered, with phi, and the clones as well as wit
   expect_gte(adjusted_rand(true_family, co_family), 0.9)
 
   # The posterior families, read through their clones' carriers, are the
-  # true families, and four families hold two or more clones.
+  # true families, and four families hold two or more clones. Step by step
+  # the two-clone family is held about half the time under delta's
+  # Gamma(20, 1) prior (ticket 04c), so steps hold three or four.
   carried <- merge(summary_on$carriers, summary_on$clones[c("clone", "family")])
   posterior_family <- alone
   posterior_family[match(carried$sample_id, sim$sample_ids)] <- carried$family
   expect_gte(adjusted_rand(true_family, posterior_family), 0.9)
   expect_identical(sum(summary_on$families$clones >= 2L), 4L)
-  expect_identical(stats::median(summary_on$steps$families), 4)
+  expect_gte(mean(summary_on$steps$families %in% 3:4), 0.85)
 
   phi <- on$chains[[1]]$family_copying_rate
   interval <- stats::quantile(phi, c(0.05, 0.95))

@@ -20,7 +20,14 @@ learns something the next one would otherwise relearn.
 - Tests build their own fixtures. Regenerating `mcmc_results` silently
   dropped the legacy shape a test relied on. Slice 9.
 - Counting cost instead of timing it keeps the label-kernel choice
-  reproducible under a seed. §5, label kernel.
+  reproducible under a seed. §5, label kernel. It also means a speed-up
+  that makes fewer transmission evaluations can change chains under the
+  automatic schedule; check bit identity with `label_gibbs_interval = 1`
+  too (`data-raw/profiling/bit_identity.R`).
+- Time builds installed with `R CMD INSTALL --preclean`. Without it,
+  INSTALL reuses the objects `devtools::load_all()` (and so `make test`)
+  left in `src/`, which are unoptimised, and a sweep runs about 8 times
+  slower. `data-raw/profiling/sweep_moves.R` times each move.
 
 ## Numerics
 
