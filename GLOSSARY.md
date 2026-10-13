@@ -208,8 +208,9 @@ _Avoid_: component, cluster
 
 **Clone formation**:
 The first `clone_formation_fraction` of burn-in, during which the population
-labels, mixing weights and split-merge are held still, so that shared
-clones form before populations can divide their carriers.
+labels, mixing weights, split-merge and the clone split-merge are held
+still, so that shared clones form before populations can divide their
+carriers.
 _Avoid_: warm-up, clone burn-in
 
 **Posterior clone**:
@@ -223,6 +224,13 @@ _Avoid_: consensus clone (too near **Founder**'s _consensus allele_), cluster
 Shared clones (two or more carriers each) descended from one recent
 ancestor, whose founders copy the family's at most loci.
 _Avoid_: lineage, clade, cluster
+
+**Clone split-merge**:
+One Metropolis-Hastings step that combines two shared clones of one
+population into one, or divides a shared clone's carriers between two,
+with the clones' families and founders. The population-level move is the
+**Split-merge move**.
+_Avoid_: clone merge (one direction only)
 
 **Posterior family**:
 A clone family as `summarize_shared_clones()` reports it: posterior clones

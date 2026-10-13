@@ -256,10 +256,10 @@
 #'  strain give or take rare differences. Only used with
 #'  `clone_sharing = TRUE`.
 #' @param clone_formation_fraction Number in \eqn{[0, 1)}. Share of burn-in,
-#'  from its start, during which the population labels, the mixing weights
-#'  and split-merge are held still, so that shared clones form before
-#'  populations can divide their carriers. `0` holds nothing. Only used with
-#'  `clone_sharing = TRUE`.
+#'  from its start, during which the population labels, the mixing weights,
+#'  split-merge and, with clone families, the clone split-merge are held
+#'  still, so that shared clones form before populations can divide their
+#'  carriers. `0` holds nothing. Only used with `clone_sharing = TRUE`.
 #' @param clone_families Logical. Let shared clones form clone families:
 #'  clones descended from one recent ancestor, such as recombinant siblings,
 #'  whose founders copy the family's at most loci. Needs `clone_sharing =
@@ -442,9 +442,9 @@
 #'
 #' Besides moving one carrier at a time, the sampler proposes merging two
 #' clones of one population into one, or splitting a clone's carriers in
-#' two, with their families and founders, up to 20 times a sweep. This lets
-#' a clone that formed in pieces, each piece with its own founders, come
-#' together. `acceptance_rates` reports `clone_split_accept`,
+#' two, with their families and founders, up to 20 times a sweep once
+#' clone formation is over. This lets a clone that formed in pieces, each
+#' piece with its own founders, come together. `acceptance_rates` reports `clone_split_accept`,
 #' `clone_split_attempt`, `clone_merge_accept` and `clone_merge_attempt`.
 #'
 #' A family, its clones and their carriers share one population. With

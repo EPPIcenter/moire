@@ -296,8 +296,14 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         {
             chain.update_clone_families(step);
             done("clone_families");
-            chain.update_clone_split_merge(step);
-            done("clone_split_merge");
+            // Held through clone formation: merges among the random
+            // starting labels' members build clones and families across
+            // the true populations, which then move population as one.
+            if (!forming_clones(step))
+            {
+                chain.update_clone_split_merge(step);
+                done("clone_split_merge");
+            }
         }
         chain.update_founders(step);
         done("founders");
