@@ -74,6 +74,20 @@ class TransmissionProcess
                          double &offset);
 
   private:
+    /// f_F(d) for d = 1..top into founder_f_[d - 1], summed in linear
+    /// space. Returns false, and the caller takes founder_log_factors,
+    /// when a value it needs may have lost its precision near the double
+    /// floor: the largest below min_linear, or f_F(1) there when it is
+    /// possible (a one-allele latent genotype).
+    bool founder_linear_factors(std::vector<int> const &latent,
+                                std::vector<float> const &frequencies,
+                                std::vector<int> const &founders,
+                                double mismatch_rate, int top);
+    /// The latent genotype's renormalised frequencies, its log mass and
+    /// each founder's position in it, for both of the above.
+    double prepare_founders(std::vector<int> const &latent,
+                            std::vector<float> const &frequencies,
+                            std::vector<int> const &founders);
     /// log f_F(d) for d = 1..top into founder_log_f_[d - 1].
     void founder_log_factors(std::vector<int> const &latent,
                              std::vector<float> const &frequencies,
@@ -114,6 +128,9 @@ class TransmissionProcess
     std::vector<char> covered_{};
     std::vector<double> coverage_{};
     std::vector<double> coverage_next_{};
+    // f_F(d) in linear space, and the latent mass's powers.
+    std::vector<double> founder_f_{};
+    std::vector<double> pow_mass_{};
     // log P(d) f_F(d) per d, for the founder-aware likelihood's sum.
     std::vector<double> lineage_terms_{};
 };

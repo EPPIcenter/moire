@@ -584,6 +584,7 @@ class Chain
     /// Its conditional over populations goes into `probs`.
     int move_family_group(CloneGroup const &group, std::vector<float> &probs);
     std::vector<int> family_allele_counts_{};
+    std::vector<int> family_held_{};
     std::vector<double> family_log_weights_{};
     /// The clones of each family id, from clone_family, into family_members_.
     void collect_family_members();
@@ -604,6 +605,16 @@ class Chain
     std::vector<std::vector<std::vector<double>>> family_log_lift_{};
     std::vector<char> family_pred_stale_{};
     void refresh_family_pred(int family);
+    /// Each clone's founders summed under each family's log lift,
+    /// family_entry_sum_[clone][family], valid while
+    /// family_entry_stamp_[clone][family] equals family_lift_stamp_[family]:
+    /// a refresh takes a fresh stamp, and the slot move clears a clone's
+    /// sums when it starts and when the clone takes new founders.
+    std::vector<std::vector<double>> family_entry_sum_{};
+    std::vector<std::vector<long long>> family_entry_stamp_{};
+    std::vector<long long> family_lift_stamp_{};
+    long long family_lift_refreshes_ = 0;
+    void clear_family_entry_sums(int clone);
     /// A clone carried once entering the family process, as a second
     /// carrier takes it in the slot move: the log weight of each family of
     /// its population it could join (its Ewens term, and the family's

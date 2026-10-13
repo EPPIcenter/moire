@@ -89,41 +89,66 @@ double Chain::family_locus_log_mass(std::vector<float> const &table,
     }
     // Each clone contributes (1 - phi) p_(F_c) at every family founder and
     // a further phi at its own: factor out the first, and the second is a
-    // factor 1 + phi / ((1 - phi) p_a) per clone with founder a.
+    // factor 1 + phi / ((1 - phi) p_a) per clone with founder a. So
+    // Q / prod_c (1 - phi) p_(F_c) = Z = sum_a p_a (1 + r_a)^(n_a), and an
+    // allele no clone holds adds only its table mass.
     const double phi = family_copying_rate;
     const double log_fresh = std::log1p(-phi);
     family_allele_counts_.assign(num_alleles, 0);
+    family_held_.clear();
     double res = 0.0;
     for (const int c : clones)
     {
         if (c != except)
         {
             const int a = clone_founders[c][locus];
-            ++family_allele_counts_[a];
+            if (family_allele_counts_[a]++ == 0)
+            {
+                family_held_.push_back(a);
+            }
             res += log_fresh + std::log(static_cast<double>(table[a]));
         }
     }
-    family_log_weights_.resize(num_alleles);
+    double rest = 0.0;
     for (std::size_t a = 0; a < num_alleles; ++a)
     {
-        const double pa = table[a];
-        family_log_weights_[a] = std::log(pa);
-        if (family_allele_counts_[a] > 0)
+        if (family_allele_counts_[a] == 0)
         {
-            family_log_weights_[a] +=
-                family_allele_counts_[a] * std::log1p(phi / ((1.0 - phi) * pa));
+            rest += table[a];
         }
+    }
+    family_log_weights_.clear();
+    if (rest > 0.0)
+    {
+        family_log_weights_.push_back(std::log(rest));
+    }
+    for (const int a : family_held_)
+    {
+        const double pa = table[a];
+        family_log_weights_.push_back(
+            std::log(pa) +
+            family_allele_counts_[a] * std::log1p(phi / ((1.0 - phi) * pa)));
     }
     const double total =
         UtilFunctions::logSumExp(family_log_weights_.begin(), family_log_weights_.end());
     if (predictive != nullptr)
     {
+        // A held allele's share of Z is exp(its weight - total); any other
+        // allele's is its table mass over Z.
+        const double fresh_share = std::exp(-total);
         predictive->resize(num_alleles);
         for (std::size_t a = 0; a < num_alleles; ++a)
         {
             (*predictive)[a] =
+                (1.0 - phi) * table[a] + phi * table[a] * fresh_share;
+        }
+        const std::size_t first = rest > 0.0 ? 1 : 0;
+        for (std::size_t h = 0; h < family_held_.size(); ++h)
+        {
+            const int a = family_held_[h];
+            (*predictive)[a] =
                 (1.0 - phi) * table[a] +
-                phi * std::exp(family_log_weights_[a] - total);
+                phi * std::exp(family_log_weights_[first + h] - total);
         }
     }
     return res + total;
@@ -253,6 +278,15 @@ void Chain::refresh_family_pred(int family)
         }
     }
     family_pred_stale_[family] = 0;
+    family_lift_stamp_.resize(family_clones.size(), 0);
+    family_lift_stamp_[family] = ++family_lift_refreshes_;
+}
+
+void Chain::clear_family_entry_sums(int clone)
+{
+    family_entry_sum_.resize(clone_founders.size());
+    family_entry_stamp_.resize(clone_founders.size());
+    family_entry_stamp_[clone].clear();
 }
 
 double Chain::family_entry_log_weights(int clone)
@@ -281,12 +315,25 @@ double Chain::family_entry_log_weights(int clone)
         {
             refresh_family_pred(g);
         }
-        double w = std::log(static_cast<double>(family_clones[g])) - log_seat;
-        for (int l = 0; l < num_loci; ++l)
+        auto &stamps = family_entry_stamp_[clone];
+        auto &sums = family_entry_sum_[clone];
+        if (stamps.size() < family_clones.size())
         {
-            const int a = clone_founders[clone][l];
-            w += family_log_lift_[g][l][a];
+            stamps.resize(family_clones.size(), 0);
+            sums.resize(family_clones.size());
         }
+        if (stamps[g] != family_lift_stamp_[g])
+        {
+            double sum = 0.0;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                sum += family_log_lift_[g][l][clone_founders[clone][l]];
+            }
+            sums[g] = sum;
+            stamps[g] = family_lift_stamp_[g];
+        }
+        const double w =
+            std::log(static_cast<double>(family_clones[g])) - log_seat + sums[g];
         family_options_.push_back(g);
         family_entry_weights_.push_back(static_cast<float>(w));
     }

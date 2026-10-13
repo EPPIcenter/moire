@@ -457,6 +457,10 @@ void Chain::update_clone_slots(int iteration)
     // and the labels.
     std::fill(family_pred_stale_.begin(), family_pred_stale_.end(), 1);
     index_family_populations();
+    for (std::size_t c = 0; c < clone_founders.size(); ++c)
+    {
+        clear_family_entry_sums(static_cast<int>(c));
+    }
     slot_log_tables_.resize(p.size());
     for (std::size_t k = 0; k < p.size(); ++k)
     {
@@ -564,6 +568,7 @@ void Chain::update_clone_slots(int iteration)
                 // It may take the id `held` has just freed, with new
                 // founders, so it is a change even then.
                 chosen = new_clone_from_tables(pop);
+                clear_family_entry_sums(chosen);
                 clones_changed = true;
                 changed = true;
             }

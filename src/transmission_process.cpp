@@ -269,14 +269,12 @@ void TransmissionProcess::fill_coverage(unsigned present, int max_n)
     }
 }
 
-void TransmissionProcess::founder_log_factors(
-    std::vector<int> const &latent, std::vector<float> const &frequencies,
-    std::vector<int> const &founders, double mismatch_rate, int top)
+double TransmissionProcess::prepare_founders(std::vector<int> const &latent,
+                                             std::vector<float> const &frequencies,
+                                             std::vector<int> const &founders)
 {
-    constexpr double neg_inf = -std::numeric_limits<double>::infinity();
     const int num_alleles = static_cast<int>(latent.size());
     const int num_founders = static_cast<int>(founders.size());
-
     double latent_mass = 0.0;
     latent_share_.resize(num_alleles);
     for (int j = 0; j < num_alleles; ++j)
@@ -288,8 +286,6 @@ void TransmissionProcess::founder_log_factors(
     {
         q /= latent_mass;
     }
-    const double log_latent_mass = std::log(latent_mass);
-
     founder_position_.assign(num_founders, -1);
     for (int f = 0; f < num_founders; ++f)
     {
@@ -301,6 +297,69 @@ void TransmissionProcess::founder_log_factors(
             }
         }
     }
+    return latent_mass;
+}
+
+bool TransmissionProcess::founder_linear_factors(
+    std::vector<int> const &latent, std::vector<float> const &frequencies,
+    std::vector<int> const &founders, double mismatch_rate, int top)
+{
+    const int num_founders = static_cast<int>(founders.size());
+    const double latent_mass = prepare_founders(latent, frequencies, founders);
+    pow_mass_.resize(top + 1);
+    pow_mass_[0] = 1.0;
+    for (int n = 1; n <= top; ++n)
+    {
+        pow_mass_[n] = pow_mass_[n - 1] * latent_mass;
+    }
+    // Every term is positive, so the linear sum keeps its precision until
+    // it nears the floor.
+    founder_f_.assign(top, 0.0);
+    for (unsigned present = 0; present < (1u << num_founders); ++present)
+    {
+        int num_present = 0;
+        bool possible = true;
+        double weight = 1.0;
+        for (int f = 0; f < num_founders; ++f)
+        {
+            if (present & (1u << f))
+            {
+                ++num_present;
+                possible = possible and founder_position_[f] >= 0;
+                weight *= 1.0 - mismatch_rate;
+            }
+            else
+            {
+                weight *= mismatch_rate;
+            }
+        }
+        if (not possible or weight == 0.0 or num_present > top)
+        {
+            continue;
+        }
+        fill_coverage(present, top - num_present);
+        for (int d = std::max(num_present, 1); d <= top; ++d)
+        {
+            const int fresh = d - num_present;
+            founder_f_[d - 1] += weight * coverage_[fresh] * pow_mass_[fresh];
+        }
+    }
+    const double f_max = *std::max_element(founder_f_.begin(), founder_f_.end());
+    if (f_max < min_linear)
+    {
+        return false;
+    }
+    return latent.size() != 1 or founder_f_[0] >= min_linear;
+}
+
+void TransmissionProcess::founder_log_factors(
+    std::vector<int> const &latent, std::vector<float> const &frequencies,
+    std::vector<int> const &founders, double mismatch_rate, int top)
+{
+    constexpr double neg_inf = -std::numeric_limits<double>::infinity();
+    const int num_founders = static_cast<int>(founders.size());
+    const double log_latent_mass =
+        std::log(prepare_founders(latent, frequencies, founders));
 
     // One log f_F(d) per d, summed over the present founders T in log
     // space: a present founder takes a lineage, the d - |T| fresh draws
@@ -374,8 +433,20 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     {
         return -std::numeric_limits<float>::infinity();
     }
-    founder_log_factors(latent, frequencies, founders, mismatch_rate, top);
     lineage_weights_.fill(law, weights_);
+    if (founder_linear_factors(latent, frequencies, founders, mismatch_rate, top))
+    {
+        double sum = 0.0;
+        for (int d = law.base; d <= top; ++d)
+        {
+            sum += weights_[d - 1] * founder_f_[d - 1];
+        }
+        if (sum >= min_linear)
+        {
+            return static_cast<float>(std::log(sum));
+        }
+    }
+    founder_log_factors(latent, frequencies, founders, mismatch_rate, top);
     // log P(d) f_F(d) per d, -inf where the law puts no weight.
     lineage_terms_.assign(top, -std::numeric_limits<double>::infinity());
     double peak = -std::numeric_limits<double>::infinity();
@@ -412,6 +483,21 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
     if (founders.empty())
     {
         return locus_factors(latent, frequencies, row, offset);
+    }
+    if (founder_linear_factors(latent, frequencies, founders, mismatch_rate,
+                               max_coi_))
+    {
+        const double f_max =
+            *std::max_element(founder_f_.begin(), founder_f_.end());
+        offset = std::log(f_max);
+        row.resize(max_coi_);
+        const double scale = 1.0 / f_max;
+        for (int d = 1; d <= max_coi_; ++d)
+        {
+            row[d - 1] = founder_f_[d - 1] * scale;
+        }
+        return founder_f_[0] > 0.0 ? std::log(founder_f_[0])
+                                   : -std::numeric_limits<double>::infinity();
     }
     founder_log_factors(latent, frequencies, founders, mismatch_rate, max_coi_);
     offset = *std::max_element(founder_log_f_.begin(), founder_log_f_.end());

@@ -190,3 +190,28 @@ test_that("founders that are never present leave today's results", {
     }
   }
 })
+
+test_that("with founders, an underflowing sum is taken in log space", {
+  # Latent alleles of frequency 1e-9 each, t = 2e-9 their mass, the first a
+  # founder. Present, it takes a lineage and d - 1 fresh draws cover the
+  # second: t^(d-1) (1 - (1/2)^(d-1)); absent, d draws cover both:
+  # t^d (1 - 2 (1/2)^d).
+  rare <- c(1e-9, 1e-9, 1 - 2e-9)
+  t <- 2e-9
+  log_f <- function(d) {
+    present <- log(1 - eta) + (d - 1) * log(t) + log1p(-0.5^(d - 1))
+    absent <- log(eta) + d * log(t) + log1p(-2 * 0.5^d)
+    top <- pmax(present, absent)
+    ifelse(is.finite(top), top + log1p(exp(-abs(present - absent))), -Inf)
+  }
+  for (law in list(list(base = 35, trials = 0, rate = 0),
+                   list(base = 1, trials = 39, rate = 0.9))) {
+    d <- law$base:(law$base + law$trials)
+    log_terms <- dbinom(d - law$base, law$trials, law$rate, log = TRUE) + log_f(d)
+    expected <- max(log_terms) + log(sum(exp(log_terms - max(log_terms))))
+    res <- probe(c(1L, 2L), rare, law, max_coi = 40, founders = 1L, mismatch = eta)
+    expect_equal(res$log_likelihood, expected, tolerance = 1e-5)
+    kept <- d[res$factors[d] > 0]
+    expect_equal(res$offset + log(res$factors[kept]), log_f(kept), tolerance = 1e-5)
+  }
+})
