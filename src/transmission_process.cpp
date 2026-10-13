@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 namespace
@@ -216,11 +217,6 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
 
 void TransmissionProcess::fill_coverage(unsigned present, int max_n)
 {
-    // n! [x^n] e^{r x} prod_{i uncovered} (e^{q_i x} - 1), q the renormalised
-    // latent frequencies and r the share of the alleles the present
-    // founders cover: n draws stay in the latent genotype (mass 1) and hit
-    // every uncovered allele. Every term is positive, so unlike
-    // inclusion-exclusion it keeps its precision for large genotypes.
     const int num_alleles = static_cast<int>(latent_share_.size());
     covered_.assign(num_alleles, 0);
     for (size_t f = 0; f < founder_position_.size(); ++f)
@@ -230,6 +226,73 @@ void TransmissionProcess::fill_coverage(unsigned present, int max_n)
             covered_[founder_position_[f]] = 1;
         }
     }
+    // The series depends only on the renormalised frequencies and which
+    // positions are covered, and each term only on lower ones, so a longer
+    // series computed before serves this call exactly.
+    const bool cacheable = num_alleles <= 64;
+    std::uint64_t mask = 0;
+    if (cacheable)
+    {
+        for (int j = 0; j < num_alleles; ++j)
+        {
+            if (covered_[j])
+            {
+                mask |= std::uint64_t{1} << j;
+            }
+        }
+        if (coverage_key_ != latent_share_)
+        {
+            coverage_key_.assign(latent_share_.begin(), latent_share_.end());
+            coverage_used_ = 0;
+        }
+        for (std::size_t e = 0; e < coverage_used_; ++e)
+        {
+            auto const &entry = coverage_cache_[e];
+            if (entry.covered == mask and entry.max_n >= max_n)
+            {
+                coverage_.assign(entry.series.begin(),
+                                 entry.series.begin() + max_n + 1);
+                return;
+            }
+        }
+    }
+    compute_coverage(max_n);
+    if (cacheable)
+    {
+        // Entries past coverage_used_ keep their storage for reuse.
+        std::size_t e = 0;
+        while (e < coverage_used_ and coverage_cache_[e].covered != mask)
+        {
+            ++e;
+        }
+        if (e == coverage_used_)
+        {
+            if (coverage_used_ == max_coverage_entries)
+            {
+                coverage_used_ = 0;
+                e = 0;
+            }
+            ++coverage_used_;
+            if (coverage_cache_.size() < coverage_used_)
+            {
+                coverage_cache_.emplace_back();
+            }
+        }
+        auto &entry = coverage_cache_[e];
+        entry.covered = mask;
+        entry.max_n = max_n;
+        entry.series.assign(coverage_.begin(), coverage_.end());
+    }
+}
+
+void TransmissionProcess::compute_coverage(int max_n)
+{
+    // n! [x^n] e^{r x} prod_{i uncovered} (e^{q_i x} - 1), q the renormalised
+    // latent frequencies and r the share of the alleles the present
+    // founders cover (covered_): n draws stay in the latent genotype (mass
+    // 1) and hit every uncovered allele. Every term is positive, so unlike
+    // inclusion-exclusion it keeps its precision for large genotypes.
+    const int num_alleles = static_cast<int>(latent_share_.size());
     double covered_share = 0.0;
     for (int j = 0; j < num_alleles; ++j)
     {

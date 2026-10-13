@@ -4,6 +4,7 @@
 #include "prob_any_missing.h"
 
 #include <array>
+#include <cstdint>
 #include <vector>
 
 /// The transmission process at one locus: how likely a latent genotype is,
@@ -97,6 +98,8 @@ class TransmissionProcess
     /// latent alleles, renormalised, cover those not in `covered` (a mask
     /// over the latent genotype's positions).
     void fill_coverage(unsigned covered, int max_n);
+    /// The series itself, for the positions covered_ marks.
+    void compute_coverage(int max_n);
 
     /// The lineage sum of log_likelihood in log space, for when the linear
     /// sum underflows.
@@ -128,6 +131,20 @@ class TransmissionProcess
     std::vector<char> covered_{};
     std::vector<double> coverage_{};
     std::vector<double> coverage_next_{};
+    // Coverage series already computed for the renormalised frequencies in
+    // coverage_key_, by covered positions (a mask), each as far as max_n.
+    // Cleared when the frequencies change: within a group or slot move a
+    // carrier's genotype is scored under one table for many founder sets.
+    struct CoverageEntry
+    {
+        std::uint64_t covered;
+        int max_n;
+        std::vector<double> series;
+    };
+    static constexpr std::size_t max_coverage_entries = 64;
+    std::vector<double> coverage_key_{};
+    std::vector<CoverageEntry> coverage_cache_{};
+    std::size_t coverage_used_ = 0;
     // f_F(d) in linear space, and the latent mass's powers.
     std::vector<double> founder_f_{};
     std::vector<double> pow_mass_{};
