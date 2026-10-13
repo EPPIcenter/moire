@@ -11,7 +11,8 @@
 #
 # [replicates] is a count (default 300) or a range such as 1001:2000;
 # replicate i always uses the same seeds, so ranges extend a run. Ranks
-# saved by earlier runs ([earlier.rds ...]) are pooled into the report.
+# saved by earlier runs ([earlier.rds ...]) are pooled into the report; with
+# [replicates] 0 nothing is run and the pooled ranks are saved to [out.rds].
 # `--prior N` in place of [replicates] skips the calibration and compares
 # N draws of this script's prior with [cores] chains of N steps of the
 # sampler with every observation missing (no data), so that the simulator
@@ -240,10 +241,28 @@ fit_args <- function(data, seed, ...) {
          verbose = FALSE, seed = seed, ...), prior)
 }
 
+# The share of loci at which two shared clones' founders agree, over pairs
+# of one family and pairs of different families: how phi couples the
+# founders of a family. NA without such a pair.
+founder_agreement <- function(carried, founders, family) {
+  ids <- sort(unique(unlist(carried)))
+  carriers <- tabulate(unlist(carried), max(c(0L, ids)))
+  shared <- ids[carriers[ids] >= 2]
+  if (length(shared) < 2) return(c(same_family_agreement = NA, other_family_agreement = NA))
+  pairs <- utils::combn(shared, 2)
+  same <- family[pairs[1, ]] == family[pairs[2, ]]
+  agree <- colMeans(founders[, pairs[1, ], drop = FALSE] ==
+                      founders[, pairs[2, ], drop = FALSE])
+  c(same_family_agreement = if (any(same)) mean(agree[same]) else NA,
+    other_family_agreement = if (any(!same)) mean(agree[!same]) else NA)
+}
+
 if (prior_check) {
   # The simulator's prior against the sampler's with no data. The clone
   # state does not depend on the data's alleles, so any data of the right
-  # shape serve; every observation is marked missing.
+  # shape serve; every observation is marked missing. Without data the
+  # sampler's tables are draws from their flat prior, as the simulator's
+  # are, so the founders' summaries compare too.
   set.seed(1L)
   started <- Sys.time()
   draws <- t(vapply(seq_len(prior_draws), function(i) {
@@ -251,8 +270,9 @@ if (prior_check) {
     c(rho = truth$rho, gamma = truth$gamma, eta = truth$eta,
       phi_scaled = truth$phi / prior$family_copy_max, delta = truth$delta,
       filled = sum(lengths(truth$carried)), clones = ncol(truth$founders),
-      clone_statistics(truth$carried, truth$founders, truth$freqs, truth$family))
-  }, numeric(7 + length(statistic_names))))
+      clone_statistics(truth$carried, truth$founders, truth$freqs, truth$family),
+      founder_agreement(truth$carried, truth$founders, truth$family))
+  }, numeric(9 + length(statistic_names))))
   data <- simulate_observations(draw_truth())
   data$is_missing[] <- TRUE
   fits <- parallel::mclapply(seq_len(cores), function(r) {
@@ -267,17 +287,19 @@ if (prior_check) {
           delta = chain$family_concentration,
           filled = Reduce(`+`, lapply(chain$carried_clones, lengths)),
           clones = vapply(chain$clone_founders, ncol, integer(1)),
-          chain_statistics(chain))
+          chain_statistics(chain),
+          t(vapply(seq_along(chain$clone_family), function(t) {
+            founder_agreement(lapply(chain$carried_clones, `[[`, t),
+                              chain$clone_founders[[t]], chain$clone_family[[t]])
+          }, numeric(2))))
   }))
-  # With no data the founders are draws from the sampled tables, whatever
-  # they are, so their summaries carry no information here.
-  keep <- setdiff(colnames(draws), c("founders_at_allele_1", "founder_frequency"))
+  keep <- colnames(draws)
   report <- data.frame(
     quantity = keep,
-    simulator = colMeans(draws[, keep]),
-    sampler = colMeans(sampler[, keep]),
-    simulator_sd = apply(draws[, keep], 2, sd),
-    sampler_sd = apply(sampler[, keep], 2, sd)
+    simulator = colMeans(draws[, keep], na.rm = TRUE),
+    sampler = colMeans(sampler[, keep], na.rm = TRUE),
+    simulator_sd = apply(draws[, keep], 2, sd, na.rm = TRUE),
+    sampler_sd = apply(sampler[, keep], 2, sd, na.rm = TRUE)
   )
   report$relative_gap <- report$sampler / report$simulator - 1
   cat(sprintf("%d simulator draws; sampler %d chains x %d steps, no data; %.1f minutes\n",
@@ -332,8 +354,9 @@ ranks <- parallel::mclapply(replicates, function(rep) {
 }, mc.cores = cores)
 failed <- vapply(ranks, is.null, logical(1))
 ranks <- do.call(rbind, ranks[!failed])
-if (!is.na(out)) saveRDS(ranks, out)
+if (!is.na(out) && length(replicates)) saveRDS(ranks, out)
 ranks <- do.call(rbind, c(lapply(earlier, readRDS), list(ranks)))
+if (!is.na(out) && !length(replicates)) saveRDS(ranks, out)
 
 cat(sprintf("%d replicates (%d failed), %d samples x %d loci of %d alleles, %d draws each, %.1f minutes\n",
             nrow(ranks), sum(failed), num_samples, num_loci, num_alleles,
