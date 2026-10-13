@@ -94,6 +94,28 @@ feature changes state.
   of formation, labels held throughout), from the plain start, left one
   of four K = 8 chains failing either way (with families 97.7%, 0%, 98%,
   99.3%; without 96%, 95%, 5%, 99%).
+  After the split diagnosis (ticket 04c): δ ~ Gamma(20, 1), and a clone
+  split-merge (`src/clone_split_merge.cpp`), up to 20 attempts a sweep,
+  held through clone formation when K > 1 (run during it, merges among
+  random labels glued the two simulated populations into one, ARI 0).
+  Its sequential allocation scores the two pieces' founders as one
+  family; scored apart, a one-carrier piece lost every carrier and
+  duplicate pieces of one clone could not merge (reverse split e^-35).
+  The exact probe covers it (two scenarios added, red on three planted
+  errors), the state probe is clean, and clone sharing's chains are
+  bit-identical. Checks (2026-10-12, 4 chains unless noted, seeds as in
+  the scripts): with no real families, K = 1 has no family-only pairs in
+  any chain (diagnosis: 427) and co-carries 100%, 100%, 99.5%, 99.7% of
+  true clone-mates; K = 8 from random labels 99.7%, 99.7%, 99.7%, 99.5%
+  (diagnosis: 10%), φ's 90% upper bound 0.80 to 0.86. Simulated families:
+  at φ = 0.85 family ARI 0.967, 0.967, 1, 0.999; at φ = 0.6 0.950, 0.943,
+  0.943, 0.889 with 300 burn-in sweeps and 0.950, 0.967, 0.943, 0.957
+  with 1000; φ inside its interval in every chain. One population at
+  K = 8 holds at the end of every chain, in 85% to 99.7% of steps (04b:
+  97% to 99.7%), two populations ARI 1 and 0.934
+  (simulated families) and 1 and 1 (none). The move costs 78% more run
+  time at K = 1 and 20% at K = 8 on 120 samples; it accepts about 0.1% of
+  attempts, more where pieces of one clone come and go.
 
 ## Parked
 

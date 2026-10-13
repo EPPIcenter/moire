@@ -43,7 +43,9 @@
   such as recombinant siblings, which a shared clone does not describe
   (ADR-0015). Shared clones with two or more carriers join families by a
   Chinese restaurant process with the family concentration δ (prior
-  Gamma(1, 1), `family_concentration_shape`, `family_concentration_rate`);
+  Gamma(20, 1), `family_concentration_shape`, `family_concentration_rate`,
+  under which two clones share a family with prior probability about
+  1/21);
   a clone carried by one sample is alone in its family until a second
   sample carries it. A family has a family founder at each locus, and a
   clone's founder copies it with the family copying rate φ (prior
@@ -57,7 +59,15 @@
   (a `family` column on `clones` and a `families` table). φ joins the
   parameter table, and `check_fit()` flags the family summaries when φ's
   interval reaches below `family_copying_min` (0.3), where families appear
-  that the data do not support. On a
+  that the data do not support. Besides moving one carrier at a time, the
+  sampler proposes merging two clones of one population or splitting a
+  clone's carriers in two, up to 20 times a sweep (with several
+  populations, once clone formation is over), so that a clone that formed
+  in pieces comes together: on simulated data with no families and eight
+  populations, fits from random labels co-carried 10% of true clone-mates
+  without it and 99.5% with it. It adds about 80% to a sweep with one
+  population and 20% with eight, and `acceptance_rates` reports its
+  counts. On a
   simulation of 120 samples carrying 15 shared clones in 5 families at
   φ = 0.6, the families came back with an adjusted Rand index of 1, φ's
   90% interval was 0.53 to 0.62, the clones were found as well as without
