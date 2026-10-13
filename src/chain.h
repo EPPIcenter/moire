@@ -639,13 +639,24 @@ class Chain
     void propose_clone_split(int i, int j, int clone, double log_anchor);
     void propose_clone_merge(int i, int ci, int j, int cj, double log_anchor);
     /// Sequential allocation of a clone's carriers `others` to two pieces
-    /// started by the anchors, each scored by its founders' posterior
-    /// predictive under population k's table; draws `labels` (0 for the
-    /// first anchor's piece) when `draw`, and returns their log probability.
+    /// started by the anchors: each carrier goes to a piece in proportion
+    /// to its size and to the joint founder mass of both pieces with it
+    /// there (pieces_locus_log_mass). Draws `labels` (0 for the first
+    /// anchor's piece) when `draw`, and returns their log probability.
     double allocate_clone_carriers(int k, std::vector<CarrierRows> const &rows,
                                    int anchor_a, int anchor_b,
                                    std::vector<int> const &others,
                                    std::vector<int> &labels, bool draw);
+    /// log of the founder mass at a locus of two clones whose carriers'
+    /// summed rows are `rows_a` and `rows_b`, taken as one family of
+    /// population k at the current phi, the family founder summed out.
+    /// Without the family the pieces' founders would score apart, and a
+    /// piece of one carrier, whose founder its several alleles leave
+    /// uncertain, would lose every carrier to the other, so a clone
+    /// would almost never be split into near-identical pieces and pieces
+    /// would almost never merge.
+    double pieces_locus_log_mass(int k, int locus, std::vector<double> const &rows_a,
+                                 std::vector<double> const &rows_b) const;
     /// The family and founders of a clone outside the family process
     /// (clone_family -1), from their joint conditional given every other
     /// clone and `tx`, its carriers' summed tempered transmission terms

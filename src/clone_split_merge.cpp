@@ -13,7 +13,8 @@
 // diagnosis found split, are proposed as often as the rest. Anchors of one
 // clone propose splitting it: each other carrier is allocated in a random
 // order to the anchors' pieces by sequential allocation (Dahl 2003), scored
-// by the pieces' founder predictives. Anchors of two clones propose merging
+// by the pieces' founders summed out as two clones of one family. Anchors
+// of two clones propose merging
 // them, impossible when a sample carries both. The clones a move creates
 // take a family and founders from their joint conditional given every other
 // clone, the founders summed out of that conditional's normaliser: a clone
@@ -218,47 +219,42 @@ double Chain::allocate_clone_carriers(int k, std::vector<CarrierRows> const &row
                                       std::vector<int> &labels, bool draw)
 {
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    // Each piece's founder posterior so far, unnormalised, per locus.
-    std::array<CarrierRows, 2> post;
+    // Each piece's members' summed rows so far, per locus.
+    std::array<CarrierRows, 2> members;
     for (int piece = 0; piece < 2; ++piece)
     {
-        auto const &anchor = rows[piece == 0 ? anchor_a : anchor_b];
-        post[piece].resize(num_loci);
-        for (int l = 0; l < num_loci; ++l)
-        {
-            const auto &table = p[k][l];
-            post[piece][l].resize(table.size());
-            for (std::size_t a = 0; a < table.size(); ++a)
-            {
-                post[piece][l][a] =
-                    std::log(static_cast<double>(table[a])) + anchor[l][a];
-            }
-        }
+        members[piece] = rows[piece == 0 ? anchor_a : anchor_b];
     }
     std::array<int, 2> size{1, 1};
     if (draw)
     {
         labels.assign(others.size(), 0);
     }
-    std::vector<double> joined;
     double log_q = 0.0;
+    std::vector<double> with_carrier;
     for (std::size_t idx = 0; idx < others.size(); ++idx)
     {
         auto const &row = rows[others[idx]];
-        // log of the piece's size times the carrier's predictive under it.
+        // log of the piece's size times the joint marginal of both pieces'
+        // founders with the carrier in it, over the joint without it.
         std::array<double, 2> score{};
         for (int piece = 0; piece < 2; ++piece)
         {
             double w = std::log(static_cast<double>(size[piece]));
             for (int l = 0; l < num_loci; ++l)
             {
-                auto const &post_l = post[piece][l];
-                joined.resize(post_l.size());
-                for (std::size_t a = 0; a < post_l.size(); ++a)
+                auto const &current = members[piece][l];
+                with_carrier.resize(current.size());
+                for (std::size_t a = 0; a < current.size(); ++a)
                 {
-                    joined[a] = post_l[a] + row[l][a];
+                    with_carrier[a] = current[a] + row[l][a];
                 }
-                w += log_sum_exp(joined) - log_sum_exp(post_l);
+                auto const &other = members[1 - piece][l];
+                w += piece == 0
+                         ? pieces_locus_log_mass(k, l, with_carrier, other) -
+                               pieces_locus_log_mass(k, l, current, other)
+                         : pieces_locus_log_mass(k, l, other, with_carrier) -
+                               pieces_locus_log_mass(k, l, other, current);
             }
             score[piece] = w;
         }
@@ -275,13 +271,48 @@ double Chain::allocate_clone_carriers(int k, std::vector<CarrierRows> const &row
         ++size[piece];
         for (int l = 0; l < num_loci; ++l)
         {
-            for (std::size_t a = 0; a < post[piece][l].size(); ++a)
+            for (std::size_t a = 0; a < members[piece][l].size(); ++a)
             {
-                post[piece][l][a] += row[l][a];
+                members[piece][l][a] += row[l][a];
             }
         }
     }
     return log_q;
+}
+
+double Chain::pieces_locus_log_mass(int k, int locus, std::vector<double> const &rows_a,
+                                    std::vector<double> const &rows_b) const
+{
+    // Two clones of one family at the locus, their founders and the family
+    // founder G summed out: sum_G p_G prod_piece [phi exp(R(G)) + (1 - phi)
+    // sum_F p_F exp(R(F))].
+    const auto &table = p[k][locus];
+    const std::size_t num_alleles = table.size();
+    const double log_phi = std::log(static_cast<double>(family_copying_rate));
+    const double log_fresh = std::log1p(-static_cast<double>(family_copying_rate));
+    std::vector<double> terms(num_alleles);
+    std::array<double, 2> log_fresh_mass{};
+    std::array<std::vector<double> const *, 2> piece_rows{&rows_a, &rows_b};
+    for (int piece = 0; piece < 2; ++piece)
+    {
+        for (std::size_t a = 0; a < num_alleles; ++a)
+        {
+            terms[a] = std::log(static_cast<double>(table[a])) + (*piece_rows[piece])[a];
+        }
+        log_fresh_mass[piece] = log_fresh + log_sum_exp(terms);
+    }
+    for (std::size_t a = 0; a < num_alleles; ++a)
+    {
+        double w = std::log(static_cast<double>(table[a]));
+        for (int piece = 0; piece < 2; ++piece)
+        {
+            const double copy = log_phi + (*piece_rows[piece])[a];
+            const double hi = std::max(copy, log_fresh_mass[piece]);
+            w += hi + std::log1p(std::exp(std::min(copy, log_fresh_mass[piece]) - hi));
+        }
+        terms[a] = w;
+    }
+    return log_sum_exp(terms);
 }
 
 double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
