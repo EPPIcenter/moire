@@ -49,8 +49,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // clone_slot_probe
-Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, std::string move, double phi, double delta);
-RcppExport SEXP _moire_clone_slot_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP moveSEXP, SEXP phiSEXP, SEXP deltaSEXP) {
+Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, std::string move, double phi, double delta, bool shuffle_ids);
+RcppExport SEXP _moire_clone_slot_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP moveSEXP, SEXP phiSEXP, SEXP deltaSEXP, SEXP shuffle_idsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -65,7 +65,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< std::string >::type move(moveSEXP);
     Rcpp::traits::input_parameter< double >::type phi(phiSEXP);
     Rcpp::traits::input_parameter< double >::type delta(deltaSEXP);
-    rcpp_result_gen = Rcpp::wrap(clone_slot_probe(args, coi, z, latent, rho, gamma, eta, draws, move, phi, delta));
+    Rcpp::traits::input_parameter< bool >::type shuffle_ids(shuffle_idsSEXP);
+    rcpp_result_gen = Rcpp::wrap(clone_slot_probe(args, coi, z, latent, rho, gamma, eta, draws, move, phi, delta, shuffle_ids));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -253,7 +254,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
     {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 2},
     {"_moire_sweep_timing_probe", (DL_FUNC) &_moire_sweep_timing_probe, 3},
-    {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 11},
+    {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 12},
     {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 10},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},

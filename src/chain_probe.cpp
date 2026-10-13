@@ -812,17 +812,22 @@ class ChainProbe::CloneStateEnumeration
         return s;
     }
 
-    /// Put a state in the chain under uniformly random clone ids 0, 1, ...
-    /// and rescore every term. The joint is symmetric in the ids, so this
-    /// is an exact draw of the labelled state; fixed ids would not be,
-    /// and a move that visits clones in id order (the founder move) would
-    /// not keep their distribution.
-    void set_chain_state(State const &s)
+    /// Put a state in the chain under clone ids 0, 1, ... and rescore every
+    /// term: uniformly random ids, or with `shuffle_ids` false the ids in
+    /// the state's own order. The chain does not keep its ids exchangeable
+    /// (a new clone takes the lowest free id), so a move must keep the
+    /// posterior over the clone state whatever the ids say: fixed ids test
+    /// that, where random ids would hide a move that visits clones in id
+    /// order.
+    void set_chain_state(State const &s, bool shuffle_ids = true)
     {
         const int num_clones = static_cast<int>(s.carriers.size());
         std::vector<int> id(num_clones);
         std::iota(id.begin(), id.end(), 0);
-        c.sampler.shuffle_vec(id);
+        if (shuffle_ids)
+        {
+            c.sampler.shuffle_vec(id);
+        }
         c.carried_clones.assign(c.z.size(), {});
         c.clone_founders.assign(num_clones, {});
         for (int b = 0; b < num_clones; ++b)
@@ -842,7 +847,10 @@ class ChainProbe::CloneStateEnumeration
                     : *std::max_element(s.family.begin(), s.family.end()) + 1;
             std::vector<int> family_id(num_families);
             std::iota(family_id.begin(), family_id.end(), 0);
-            c.sampler.shuffle_vec(family_id);
+            if (shuffle_ids)
+            {
+                c.sampler.shuffle_vec(family_id);
+            }
             c.clone_family.assign(num_clones, -1);
             c.family_clones.assign(num_families, 0);
             for (int b = 0; b < num_clones; ++b)
@@ -851,9 +859,12 @@ class ChainProbe::CloneStateEnumeration
                     s.family[b] < 0 ? -1 : family_id[s.family[b]];
             }
         }
-        for (auto &held : c.carried_clones)
+        if (shuffle_ids)
         {
-            c.sampler.shuffle_vec(held);
+            for (auto &held : c.carried_clones)
+            {
+                c.sampler.shuffle_vec(held);
+            }
         }
         c.initialize_likelihood();
     }
@@ -1206,13 +1217,14 @@ class ChainProbe::CloneStateEnumeration
 /// leaves is counted: a kernel that keeps the
 /// posterior leaves exact draws, so the counts are multinomial with the
 /// enumerated probabilities. `latent` is [sample][locus] of 0-based
-/// alleles, `z` 0-based.
+/// alleles, `z` 0-based. With `shuffle_ids` false each draw keeps the ids
+/// of its state's own order (see ChainProbe::set_chain_state).
 // [[Rcpp::export]]
 Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             Rcpp::IntegerVector z, Rcpp::List latent,
                             double rho, double gamma, double eta, int draws,
                             std::string move, double phi = 0.5,
-                            double delta = 1.0)
+                            double delta = 1.0, bool shuffle_ids = true)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -1281,7 +1293,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
             static_cast<int>(std::upper_bound(cumulative.begin(), cumulative.end(), u) -
                              cumulative.begin()),
             num_keys - 1);
-        exact.set_chain_state(exact.states[q]);
+        exact.set_chain_state(exact.states[q], shuffle_ids);
         probe.run_clone_moves(slots, families, split_merge, founders, d);
         if (d % 500 == 0)
         {

@@ -632,7 +632,15 @@ void Chain::update_founders(int iteration)
     {
         collect_family_members();
     }
-    for (int c = 0; c < num_clones; ++c)
+    // Clones in random order. Ids say nothing about the clone state in the
+    // posterior, but the chain does not keep them exchangeable (a new clone
+    // takes the lowest free id), so a scan in id order would make the
+    // move's effect on the clone state depend on them, and it then failed
+    // to keep the posterior after the slot move.
+    founder_order_.resize(num_clones);
+    std::iota(founder_order_.begin(), founder_order_.end(), 0);
+    sampler.shuffle_vec(founder_order_);
+    for (const int c : founder_order_)
     {
         if (clone_carriers[c] == 0)
         {

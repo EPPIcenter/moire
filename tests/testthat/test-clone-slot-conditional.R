@@ -97,6 +97,29 @@ test_that("the clone moves keep the clone posterior with clone families", {
   }
 })
 
+# The chain does not keep clone ids exchangeable: a new clone takes the
+# lowest free id. So each move must keep the posterior from exact draws
+# whose ids follow the state's own order, not only from random ids. The
+# founder move scanned clones in id order and failed here (p about 1e-31),
+# which biased the family calibration toward more clones; it now visits
+# them in random order.
+test_that("the clone moves keep the clone posterior whatever the clone ids", {
+  for (move in c("slots", "founders", "families", "split_merge", "all")) {
+    args <- probe_args(slot_probe_data(),
+      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+    )
+    res <- moire:::clone_slot_probe(args,
+      coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
+      latent = list(list(0L, c(0L, 1L)), list(0L, 1L), list(1L, 2L)),
+      rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = move,
+      phi = 0.7, delta = 0.7, shuffle_ids = FALSE
+    )
+    expect_lt(res$joint_spread, 1e-3)
+    expect_identical(res$outside, 0L)
+    expect_gt(slot_probe_p_value(res), 1e-4)
+  }
+})
+
 # With two populations a family's clones share one too. Four samples: the
 # first two in one population with two slots each, so that two shared
 # clones there can form one family or two, and the last two in the other,

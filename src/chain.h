@@ -710,6 +710,8 @@ class Chain
     std::vector<std::vector<std::vector<double>>> slot_log_tables_{};
     std::vector<float> clone_log_weights_{};
     std::vector<float> clone_probs_{};
+    /// The founder move's order over clone ids.
+    std::vector<int> founder_order_{};
     std::vector<int> clone_choices_{};
 
    public:
