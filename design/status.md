@@ -125,6 +125,11 @@ feature changes state.
   (Dcifer r median 0.60; prototype 254 at 0.74); one occupied population,
   chains' labels ARI 1. At K = 1 with no real families one chain of four
   ends at φ 0.91, near its cap, with its clone-mates still co-carried.
+  Five clone split-merge attempts a sweep instead of 20 (2026-10-13,
+  saving about 20 of 181 ms a sweep on Zambezi at K = 8) fail these
+  checks: three of four K = 1 chains end at φ about 0.91 with true clones
+  split, one K = 8 chain does too, and one two-population chain with
+  families collapses to one population (ARI 0). The cap stays at 20.
 
 ## Parked
 
