@@ -116,6 +116,15 @@ feature changes state.
   (simulated families) and 1 and 1 (none). The move costs 78% more run
   time at K = 1 and 20% at K = 8 on 120 samples; it accepts about 0.1% of
   attempts, more where pieces of one clone come and go.
+  Zambezi at K = 8 (4 chains, 2,500 burn-in and 2,500 sampled sweeps,
+  47 minutes): 99.9% of Dcifer's 701 near-clonal pairs same-clone or
+  same-family (chains 99.7% to 99.9%), 80.6% co-carried (ADR-0014 under
+  Beta(1, 19): 83.5%); φ 0.62 to 0.70 by chain, 90% intervals 0.59 to
+  0.67 and 0.65 to 0.76 at the extremes, so φ mixes slowly between
+  chains; 19 families of two or more clones per step, adding 315 pairs
+  (Dcifer r median 0.60; prototype 254 at 0.74); one occupied population,
+  chains' labels ARI 1. At K = 1 with no real families one chain of four
+  ends at φ 0.91, near its cap, with its clone-mates still co-carried.
 
 ## Parked
 
