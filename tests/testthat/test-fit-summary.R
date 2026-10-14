@@ -104,8 +104,8 @@ test_that("the parameter table and the check cover the clone-sharing parameters"
       clone_founders = rep(list(matrix(0L, 2, 0)), n),
       clone_fill_rate = rep(c(0.29, 0.31), n / 2),
       clone_concentration = rep(c(gamma - 0.1, gamma + 0.1), n / 2),
-      # Spread well past the Beta(1, 49) prior's central half, [0.0059, 0.028].
-      founder_mismatch_rate = rep(10^seq(-4, -0.5, length.out = n / 2), 2)
+      # Spread well past the Beta(1, 19) prior's central half, [0.015, 0.070].
+      founder_mismatch_rate = rep(seq(0.0001, 0.3, length.out = n / 2), 2)
     )
   }
   # The chains disagree on the clone concentration.

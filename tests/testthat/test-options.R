@@ -157,10 +157,27 @@ test_that("a clone-sharing option set with clone sharing off warns", {
   expect_no_warning(resolve(data, clone_sharing = TRUE, clone_fill_alpha = 2))
 })
 
-test_that("the founder mismatch rate's default prior has mean 0.02", {
-  args <- resolve(options_data(), clone_sharing = TRUE)$args
-  expect_identical(args$founder_mismatch_alpha, 1)
-  expect_identical(args$founder_mismatch_beta, 49)
+test_that("the founder mismatch rate's default prior depends on clone families, and a given one wins", {
+  data <- options_data()
+  # Clone sharing alone: mean 0.05, so a clone can hold close relatives.
+  alone <- resolve(data, clone_sharing = TRUE)$args
+  expect_identical(alone$founder_mismatch_alpha, 1)
+  expect_identical(alone$founder_mismatch_beta, 19)
+  # With clone families: mean 0.02, relatives belong to families.
+  families <- resolve(data, clone_sharing = TRUE, clone_families = TRUE)$args
+  expect_identical(families$founder_mismatch_alpha, 1)
+  expect_identical(families$founder_mismatch_beta, 49)
+  given <- resolve(data, clone_sharing = TRUE, founder_mismatch_beta = 49)
+  expect_identical(given$args$founder_mismatch_beta, 49)
+  expect_true("founder_mismatch_beta" %in% given$changed)
+  expect_identical(
+    resolve(data, clone_sharing = TRUE, clone_families = TRUE,
+            founder_mismatch_alpha = 2, founder_mismatch_beta = 19)$args[
+      c("founder_mismatch_alpha", "founder_mismatch_beta")],
+    list(founder_mismatch_alpha = 2, founder_mismatch_beta = 19)
+  )
+  expect_error(resolve(data, clone_sharing = TRUE, founder_mismatch_beta = -1),
+               "`founder_mismatch_beta` must be a single positive number")
 })
 
 test_that("clone families are their own part of the model, with their own options", {

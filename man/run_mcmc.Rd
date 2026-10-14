@@ -75,7 +75,7 @@ run_mcmc(
   clone_concentration_shape = 1,
   clone_concentration_rate = 0.01,
   founder_mismatch_alpha = 1,
-  founder_mismatch_beta = 49,
+  founder_mismatch_beta = NULL,
   clone_formation_fraction = 0.25,
   clone_families = FALSE,
   family_copy_alpha = 4,
@@ -393,10 +393,14 @@ than joining one. Only used with \code{clone_sharing = TRUE}.}
 
 \item{founder_mismatch_alpha, founder_mismatch_beta}{Positive numeric.
 Beta prior on the founder mismatch rate \eqn{\eta}, the chance a
-carrier's strain lacks its clone's founder allele at a locus. The
-default, Beta(1, 49) with mean 0.02, makes a shared clone the same
-strain give or take rare differences. Only used with
-\code{clone_sharing = TRUE}.}
+carrier's strain lacks its clone's founder allele at a locus.
+\code{founder_mismatch_beta = NULL}, the default, depends on the model. With
+\code{clone_families = TRUE} it is 49: Beta(1, 49), with mean 0.02, makes a
+shared clone the same strain give or take rare differences, and leaves
+close relatives to families. With clone sharing alone it is 19:
+Beta(1, 19), with mean 0.05, lets a shared clone hold close relatives,
+which would otherwise draw a population of their own. A value you give
+is used in either model. Only used with \code{clone_sharing = TRUE}.}
 
 \item{clone_formation_fraction}{Number in \eqn{[0, 1)}. Share of burn-in,
 from its start, during which the population labels, the mixing weights,

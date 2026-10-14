@@ -30,9 +30,12 @@
   linked through shared carriers change population together. Exploratory:
   it cannot be combined with `co_transmission` or `spatial`. The founder
   mismatch rate, the chance a carrier's strain lacks its clone's founder
-  allele at a locus, is learned and recorded as `founder_mismatch_rate`;
-  its default prior, Beta(1, 49) with mean 0.02, makes a shared clone the
-  same strain give or take rare differences.
+  allele at a locus, is learned and recorded as `founder_mismatch_rate`.
+  Its default prior is Beta(1, 19), mean 0.05, so that a shared clone can
+  hold close relatives, which would otherwise draw a population of their
+  own; with clone families it is Beta(1, 49), mean 0.02, since relatives
+  belong to families. `founder_mismatch_alpha` and `founder_mismatch_beta`
+  set it in either model.
   The first quarter of burn-in (`clone_formation_fraction`) holds the
   population labels, mixing weights and split-merge still, so shared
   clones form before populations can divide their carriers. With

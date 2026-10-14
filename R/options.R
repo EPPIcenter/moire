@@ -309,6 +309,9 @@ option_layers <- list(
         stop("`max_shared_clones` must be a single positive integer")
       }
       args$max_shared_clones <- max_shared_clones
+      if (is.null(args$founder_mismatch_beta)) {
+        args$founder_mismatch_beta <- default_founder_mismatch_beta(args$clone_families)
+      }
       for (nm in c(
         "clone_fill_alpha", "clone_fill_beta", "clone_concentration_shape",
         "clone_concentration_rate", "founder_mismatch_alpha",
@@ -351,6 +354,23 @@ option_layers <- list(
     }
   )
 )
+
+# The founder mismatch rate's default prior is Beta(1, b), with b by model
+# (ADR-0015, third amendment). With clone families a shared clone is the
+# same strain give or take rare differences, mean 0.02, and relatives
+# belong to families. With clone sharing alone a clone must hold close
+# relatives, mean 0.05: the tighter prior left them a spare population of
+# their own on one-population data.
+founder_mismatch_beta_with_families <- 49
+founder_mismatch_beta_alone <- 19
+
+default_founder_mismatch_beta <- function(clone_families) {
+  if (isTRUE(clone_families)) {
+    founder_mismatch_beta_with_families
+  } else {
+    founder_mismatch_beta_alone
+  }
+}
 
 # The spatial surface's arguments: coordinates, knots, resistance loci and
 # the range of correlation lengths.
