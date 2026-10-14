@@ -285,6 +285,44 @@ two fail, so the layer stays exploratory.
    sweeps is gone); 20 families of two or more per step, adding 353
    pairs at Dcifer r median 0.57.
 
+### Rerun after families wait for clones (ticket 09, 2026-10-13 and 14)
+
+On `families-wait-for-clones` at `720e70f` (scripts in
+`data-raw/shared_clone_checks/`, outputs in `/tmp/t09/`), against the
+checks as amended on 2026-10-14.
+
+1. **Pass.** With families off, chains bit-identical to `8ba8f3b` in the
+   six configurations without clone sharing or with η's prior set (K = 1
+   and 3, fixed and automatic label schedules); clone sharing at its
+   default η matches the explicit Beta(1, 19).
+2. **Pass, on ticket 07's diagnosis.** `fresh_vs_continued.R`, 240 pairs:
+   fresh minus continued, near duplicates +0.052 ± 0.034 (before:
+   +0.138 ± 0.037), shared clones +0.025 ± 0.020 (+0.090 ± 0.022),
+   families of two or more +0.006 ± 0.006 (+0.038 ± 0.010).
+   `family_calibration.R`, 1000 replicates: the lean is smaller (shared
+   clones 0.474, KS p 0.11, against 0.465 and 2e-5) and remains in ρ
+   (0.472) and founders at allele 1 (0.467). Two `geweke.R` runs of 6
+   chains x 200,000 sweeps disagree by about 2.6 standard errors with
+   each other (clones z +3.3, then -0.7), so 6 chains understate the
+   error, the COI rate mixing slowly; neither shows a consistent gap.
+3. **Pass.** `family_recovery.R`: family ARI 0.941 to 0.967 at φ = 0.6
+   and 0.953 to 1 at 0.85, φ inside its 90% interval in every chain,
+   clone ARI 0.968 to 1.
+4. **Fails.** `no_families.R`: a family of two or more clones holds in
+   the posterior majority on 5 of 13 data sets (seeds 22, 25, 26, 30 at
+   K = 1; 22 at K = 8), against 3 before. True clone-mates co-carried
+   (0.957 to 1 per chain); φ no longer sits at its cap (chain means 0.37
+   to 0.75).
+5. **Pass.** `zambezi.R`, 5000 + 5000 sweeps: modal labels agree
+   (pairwise ARI 1.00), one occupied population at 89% to 97% of steps,
+   φ 0.63 to 0.66 by chain, 20 families of two or more per step.
+
+`one_population_k8.R` passes (one population at 95% to 100% of steps,
+clone sharing alone under Beta(1, 19) and with families);
+`two_populations.R` with families collapses one chain of twelve (fit
+seed 3, ARI 0, 200 log units below its partner), against none of twelve
+before; not yet told apart from chance.
+
 ### Family concentration and chance relatives
 
 Under the Chinese restaurant process two clones share a family with prior
