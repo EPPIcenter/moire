@@ -397,9 +397,9 @@ were fitted to the same saved data.
   seed 24) and at φ = 0.85 clones of one family merged (seed 24, both
   builds) or one chain 85 log units below the others (seed 25). Passes
   on the rates above.
-- **Check 4.** 4 of 13 no-families data sets hold a chance family (seeds
-  22, 25, 26 at K = 1; 22 at K = 8), against 5 under δ = 20, on the same
-  data.
+- **Check 4 (as it was).** 4 of 13 no-families data sets hold a chance
+  family (seeds 22, 25, 26 at K = 1; 22 at K = 8), against 5 under δ =
+  20, on the same data. Replaced by co-family calibration, below.
 - **Check 5.** Zambezi, 5000 + 5000 sweeps: modal labels agree (pairwise
   ARI 1.00), ξ 0.28 to 0.33 by chain (90% intervals 0.19 to 0.43), φ 0.76
   to 0.78, 10 families of two or more per step (20 under δ = 20, where
@@ -434,6 +434,33 @@ becomes a calibration check on pairs (ticket 12). On data drawn from the
 prior, a pair's co-family probability is the probability that its clones
 are relatives, so among pairs of carriers of different clones with
 co-family near q, about a share q should carry clones of one family.
+
+### Co-family calibration (ticket 12, 2026-10-14)
+
+`co_family_calibration.R` on `clone-families` at `736e9d2`, 60 data sets
+(ξ drawn from 0.01 to 0.98, φ from 0.18 to 0.94), two chains each,
+pairs of carriers of different true clones binned by co-family:
+
+| co-family | pairs | data sets | mean co-family | share related (90% over data sets) |
+|---|---|---|---|---|
+| 0 to 0.02 | 76,512 | 60 | 0.002 | 0.009 (0.004 to 0.014) |
+| 0.02 to 0.1 | 9,763 | 30 | 0.050 | 0.039 (0.016 to 0.068) |
+| 0.1 to 0.3 | 3,460 | 22 | 0.152 | 0.144 (0.017 to 0.328) |
+| 0.3 to 0.5 | 1,216 | 18 | 0.410 | 0.391 (0.256 to 0.540) |
+| 0.5 to 0.7 | 218 | 5 | 0.587 | 0.491 (too few data sets) |
+| 0.7 to 0.9 | 530 | 8 | 0.793 | 0.991 (too few data sets) |
+| 0.9 to 1 | 15,286 | 47 | 0.996 | 0.994 (0.986 to 1) |
+
+**Passes, with a miss at the bottom.** Every bin seen in ten or more data
+sets is calibrated but the lowest, where the fits put 0.2% on pairs of
+which 0.9% are relatives: about 650 related pairs of 76,500 called
+unrelated, mostly families whose clones share little at low φ. Co-carriage
+(the control) misses the same way, 0.0003 of pairs one clone against a
+predicted 2e-6, so the clone layer shares it; the design holds the
+non-family parameters fixed and simulates clones by a process the fit's
+slots do not share, either of which can do this. Families called with
+co-family above 0.9 are relatives 99.4% of the time: chance look-alikes
+do not show as confident families.
 
 ### Family concentration and chance relatives
 

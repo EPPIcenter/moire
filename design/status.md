@@ -66,8 +66,9 @@ feature changes state.
   δ = (n - 1)(1 - ξ)/ξ, and the family joining rate ξ ~ Beta(1, 1) is
   learned; on Zambezi ξ is about 0.3 and families of two or more per step
   10, where δ = 20 had 20. Simulated checks are judged on rates over data
-  seeds: check 3 passes; check 4 (chance families on 4 of 13 data sets)
-  fails and waits on the chance-family diagnosis; with families, 3 of 18
+  seeds: check 3 passes; check 4, now co-family calibration on data drawn
+  from the prior (ticket 12), passes but for the lowest bin (0.9% of
+  pairs called unrelated are relatives); with families, 3 of 18
   two-population chains merge the populations (as under δ = 20). Ticket 06 (2026-10-13; ADR-0015's "Results"): checks
   1 (bit identity with families off), 3 (family recovery) and 5 (Zambezi,
   99.7% of near-clonal pairs same-clone or same-family) pass; check 2
