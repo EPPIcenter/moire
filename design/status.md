@@ -61,7 +61,14 @@ feature changes state.
   clones. Leaves "exploratory" when ADR-0015's
   six checks pass (amended 2026-10-14: Dcifer dropped, a recovery check on
   relatedness simulated by meiosis added, calibration's lean taken as slow
-  convergence, no comparison study before the merge). Ticket 06 (2026-10-13; ADR-0015's "Results"): checks
+  convergence, no comparison study before the merge). Since ticket 11
+  (2026-10-14) the family concentration grows with the shared clones,
+  δ = (n - 1)(1 - ξ)/ξ, and the family joining rate ξ ~ Beta(1, 1) is
+  learned; on Zambezi ξ is about 0.3 and families of two or more per step
+  10, where δ = 20 had 20. Simulated checks are judged on rates over data
+  seeds: check 3 passes; check 4 (chance families on 4 of 13 data sets)
+  fails and waits on the chance-family diagnosis; with families, 3 of 18
+  two-population chains merge the populations (as under δ = 20). Ticket 06 (2026-10-13; ADR-0015's "Results"): checks
   1 (bit identity with families off), 3 (family recovery) and 5 (Zambezi,
   99.7% of near-clonal pairs same-clone or same-family) pass; check 2
   (calibration) fails, the posterior holding more shared clones and more
