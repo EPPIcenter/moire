@@ -540,14 +540,13 @@ test_that("shared clones are recovered from read counts", {
 
 test_that("clone families are recovered, with phi, and the clones as well as without them", {
   skip_unless_slow()
-  # 15 shared clones in 5 families (4, 1, 5, 2 and 3 clones) at phi = 0.6,
-  # where ADR-0015's prototype first recovered families. On 2026-10-12:
-  # family ARI 1, phi's 90% interval 0.525 to 0.618, clone ARI 1 with
-  # families and 0.989 without; co-carriage alone gives a family ARI of 0.37.
-  # At 15 shared clones a joining rate of 14/15 is concentration 1, the
-  # value these families were drawn at.
+  # 15 shared clones at phi = 0.6, where ADR-0015's prototype first
+  # recovered families: families of 6, 3 and 3 clones and three clones
+  # alone. Families of two clones at this phi are near what 30 loci can
+  # tell from chance, so recovery over data sets with them is measured by
+  # data-raw/shared_clone_checks/family_recovery.R, not here.
   sim <- recovery_sim(24, founder_tilt = 1, clone_families = TRUE,
-                      family_joining_rate = 14 / 15, family_copying_rate = 0.6)
+                      family_joining_rate = 0.7, family_copying_rate = 0.6)
   on <- recovery_fit(sim, clone_sharing = TRUE, clone_families = TRUE)
   off <- recovery_fit(sim, clone_sharing = TRUE)
 
@@ -565,15 +564,14 @@ test_that("clone families are recovered, with phi, and the clones as well as wit
   expect_gte(adjusted_rand(true_family, co_family), 0.9)
 
   # The posterior families, read through their clones' carriers, are the
-  # true families, and four families hold two or more clones. Step by step
-  # the two-clone family is held about half the time under delta's
-  # Gamma(20, 1) prior (ticket 04c), so steps hold three or four.
+  # true families, as many as hold two or more clones, at most steps too.
   carried <- merge(summary_on$carriers, summary_on$clones[c("clone", "family")])
   posterior_family <- alone
   posterior_family[match(carried$sample_id, sim$sample_ids)] <- carried$family
   expect_gte(adjusted_rand(true_family, posterior_family), 0.9)
-  expect_identical(sum(summary_on$families$clones >= 2L), 4L)
-  expect_gte(mean(summary_on$steps$families %in% 3:4), 0.85)
+  true_families <- sum(tabulate(sim$clone_family) >= 2L)
+  expect_identical(sum(summary_on$families$clones >= 2L), true_families)
+  expect_gte(mean(summary_on$steps$families == true_families), 0.85)
 
   phi <- on$chains[[1]]$family_copying_rate
   interval <- stats::quantile(phi, c(0.05, 0.95))
