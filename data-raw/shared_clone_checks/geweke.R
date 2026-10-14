@@ -45,7 +45,7 @@ source_calibration_setting <- function(lib) {
   assign("commandArgs", function(...) c(lib, "0", "1"), envir = env)
   for (e in exprs[seq_len(max(stop_at) - 1)]) eval(e, env)
   rm("commandArgs", envir = env)
-  list2env(own, envir = env)
+  invisible(list2env(own, envir = env))
 }
 source_calibration_setting(lib)
 source("tests/testthat/helper-probe.R")
