@@ -181,7 +181,7 @@ family_fit <- function(phi, n = 200) {
     founder_mismatch_rate = rep(c(0.019, 0.021), n / 2),
     clone_family = rep(list(integer(0)), n),
     family_copying_rate = rep(phi + c(-0.01, 0.01), n / 2),
-    family_concentration = rep(c(0.9, 1.1), n / 2)
+    family_joining_rate = rep(c(0.45, 0.55), n / 2)
   )), clone_sharing = TRUE, clone_families = TRUE)
 }
 

@@ -186,8 +186,8 @@ test_that("clone families are their own part of the model, with their own option
   expect_true(r$model$clone_families)
   expect_identical(r$args$family_copy_alpha, 4)
   expect_identical(r$args$family_copy_beta, 2)
-  expect_identical(r$args$family_concentration_shape, 20)
-  expect_identical(r$args$family_concentration_rate, 1)
+  expect_identical(r$args$family_join_alpha, 1)
+  expect_identical(r$args$family_join_beta, 1)
   expect_identical(r$args$family_copy_max, 0.95)
   expect_error(
     resolve(data, clone_sharing = TRUE, clone_families = TRUE, family_copy_max = 1.2),
@@ -200,8 +200,8 @@ test_that("clone families are their own part of the model, with their own option
     "`family_copy_beta` must be a single positive number"
   )
   expect_warning(
-    resolve(data, clone_sharing = TRUE, family_concentration_rate = 2),
-    "`family_concentration_rate` has no effect without `clone_families = TRUE`"
+    resolve(data, clone_sharing = TRUE, family_join_beta = 2),
+    "`family_join_beta` has no effect without `clone_families = TRUE`"
   )
 })
 

@@ -309,7 +309,7 @@ test_that("a clone-sharing fit records its clones, and its seed reproduces it", 
   expect_identical(again$chains, fit$chains)
 })
 
-test_that("a clone-family fit records each clone's family, phi and delta", {
+test_that("a clone-family fit records each clone's family, phi and xi", {
   data <- clone_sim()
   run <- function() {
     moire::run_mcmc(data, clone_sharing = TRUE, clone_families = TRUE,
@@ -321,9 +321,9 @@ test_that("a clone-family fit records each clone's family, phi and delta", {
   chain <- fit$chains[[1]]
   expect_length(chain$clone_family, 10)
   expect_length(chain$family_copying_rate, 10)
-  expect_length(chain$family_concentration, 10)
+  expect_length(chain$family_joining_rate, 10)
   expect_true(all(chain$family_copying_rate > 0 & chain$family_copying_rate < 0.95))
-  expect_true(all(chain$family_concentration > 0))
+  expect_true(all(chain$family_joining_rate > 0 & chain$family_joining_rate < 1))
   for (t in 1:10) {
     family <- chain$clone_family[[t]]
     # One family per clone, families numbered 1, 2, ... with no gaps.
@@ -544,8 +544,10 @@ test_that("clone families are recovered, with phi, and the clones as well as wit
   # where ADR-0015's prototype first recovered families. On 2026-10-12:
   # family ARI 1, phi's 90% interval 0.525 to 0.618, clone ARI 1 with
   # families and 0.989 without; co-carriage alone gives a family ARI of 0.37.
+  # At 15 shared clones a joining rate of 14/15 is concentration 1, the
+  # value these families were drawn at.
   sim <- recovery_sim(24, founder_tilt = 1, clone_families = TRUE,
-                      family_concentration = 1, family_copying_rate = 0.6)
+                      family_joining_rate = 14 / 15, family_copying_rate = 0.6)
   on <- recovery_fit(sim, clone_sharing = TRUE, clone_families = TRUE)
   off <- recovery_fit(sim, clone_sharing = TRUE)
 
@@ -639,9 +641,9 @@ test_that("without data the clone moves sample their prior", {
 })
 
 test_that("without data the family moves sample their prior", {
-  # phi / 0.95 ~ Beta(4, 2) (mean 2/3, sd sqrt(8 / 252) = 0.178), delta ~
-  # Gamma(3, rate 2) (mean 1.5, sd 0.866). Summed over the founders, a
-  # family's founders weigh the same at every phi, so phi keeps its prior.
+  # phi / 0.95 ~ Beta(4, 2) (mean 2/3, sd sqrt(8 / 252) = 0.178), xi ~
+  # Beta(2, 3) (mean 0.4, sd 0.2). Summed over the founders, a family's
+  # founders weigh the same at every phi, so phi keeps its prior.
   # Twenty samples, so that a step has more than two shared clones on
   # average for the families to partition.
   data <- clone_sim(num_samples = 20)
@@ -650,28 +652,43 @@ test_that("without data the family moves sample their prior", {
     data, is_missing = missing, clone_sharing = TRUE, max_shared_clones = 1,
     clone_fill_alpha = 4, clone_fill_beta = 1, clone_concentration_shape = 8,
     clone_concentration_rate = 2, clone_families = TRUE,
-    family_concentration_shape = 3, family_concentration_rate = 2,
+    family_join_alpha = 2, family_join_beta = 3,
     burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
   )
   chain <- fit$chains[[1]]
   expect_lt(max(chain$family_copying_rate), 0.95)
   expect_equal(mean(chain$family_copying_rate), 0.95 * 2 / 3, tolerance = 0.05)
   expect_equal(sd(chain$family_copying_rate), 0.95 * sqrt(8 / 252), tolerance = 0.05)
-  expect_equal(mean(chain$family_concentration), 1.5, tolerance = 0.05)
-  expect_equal(sd(chain$family_concentration), sqrt(3) / 2, tolerance = 0.05)
-  # Given C shared clones (two or more carriers) and delta, the Chinese
-  # restaurant process seats them in sum_i delta / (delta + i), i = 0..C -
-  # 1, families on average; a clone carried once is alone in its own.
+  expect_equal(mean(chain$family_joining_rate), 0.4, tolerance = 0.05)
+  expect_equal(sd(chain$family_joining_rate), 0.2, tolerance = 0.05)
+  # Given C shared clones (two or more carriers) and xi, the Chinese
+  # restaurant process at delta = (C - 1)(1 - xi) / xi seats them in
+  # sum_i delta / (delta + i), i = 0..C - 1, families on average, and a
+  # shared clone has a family-mate with probability xi; a clone carried
+  # once is alone in its own.
   steps <- seq_along(chain$clone_family)
   carriers <- lapply(steps, function(t) {
     table(unlist(lapply(chain$carried_clones, `[[`, t)))
   })
   shared <- vapply(carriers, function(n) sum(n >= 2), integer(1))
   once <- vapply(carriers, function(n) sum(n == 1), integer(1))
-  expected_families <- once + mapply(function(n, delta) {
-    if (n == 0) 0 else sum(delta / (delta + 0:(n - 1)))
-  }, shared, chain$family_concentration)
+  expected_families <- once + mapply(function(n, xi) {
+    if (n <= 1) return(n)
+    delta <- (n - 1) * (1 - xi) / xi
+    sum(delta / (delta + 0:(n - 1)))
+  }, shared, chain$family_joining_rate)
   families <- vapply(chain$clone_family, function(f) length(unique(f)), integer(1))
   expect_gt(mean(shared), 2)
   expect_equal(mean(families), mean(expected_families), tolerance = 0.05)
+  # Shared clones with a family-mate, against xi times the shared clones.
+  with_mate <- vapply(steps, function(t) {
+    n <- carriers[[t]]
+    ids <- as.integer(names(n)[n >= 2])
+    family <- chain$clone_family[[t]][ids]
+    sum(family %in% family[duplicated(family)])
+  }, integer(1))
+  several <- shared >= 2
+  expect_equal(mean(with_mate[several]),
+               mean((shared * chain$family_joining_rate)[several]),
+               tolerance = 0.05)
 })

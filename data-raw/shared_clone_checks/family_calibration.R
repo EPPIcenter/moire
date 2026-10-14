@@ -1,5 +1,5 @@
 # ADR-0015, check 2: simulation-based calibration (Talts et al. 2018) of
-# the family copying rate phi and the family concentration delta, with the
+# the family copying rate phi and the family joining rate xi, with the
 # clone-sharing parameters and summaries calibration.R checks, at K = 1 on
 # small data with clone_sharing = TRUE, clone_families = TRUE. Each
 # replicate draws every parameter from the fit's own prior, simulates data
@@ -17,9 +17,10 @@
 # N draws of this script's prior with [cores] chains of N steps of the
 # sampler with every observation missing (no data), so that the simulator
 # is checked against the sampler before ranks are read. On 2026-10-13, at
-# N = 60000 with 8 chains, every summary (rho, gamma, eta, phi, delta,
-# filled slots, clones, shared clones, carriers, families of two or more
-# and their clones) agreed to within 0.7%.
+# N = 60000 with 8 chains, and delta's Gamma prior then in place of xi,
+# every summary (rho, gamma, eta, phi, delta, filled slots, clones, shared
+# clones, carriers, families of two or more and their clones) agreed to
+# within 0.7%.
 #
 # The prior is the model's, including its restriction: a sample cannot hold
 # one clone in two slots. The target is the product of the slot, clone
@@ -31,31 +32,29 @@
 # Chinese restaurant process over the shared clones, family founders and
 # the clones' founders) are a normalised conditional that the restriction
 # does not touch, so they are drawn after the accepted clone state; the
-# same is true of phi and delta, which no restricted term involves. That
+# same is true of phi and xi, which no restricted term involves. That
 # is the rejection of the whole product with the unrejectable part drawn
 # once. As in the sampler (src/clone_families.cpp, and the enumeration in
 # src/chain_probe.cpp's family_log_weight):
 #
 # - only shared clones (two or more carriers) join families, by a Chinese
-#   restaurant process with concentration delta; a clone carried once is in
+#   restaurant process with concentration delta = (n - 1)(1 - xi) / xi over
+#   the n shared clones (one family for one); a clone carried once is in
 #   no family and its founders are table draws;
 # - each family has a family founder per locus, a draw from the table, and
 #   a clone's founder copies it with probability phi and is otherwise a
 #   fresh table draw (which may equal it);
 # - phi / family_copy_max ~ Beta(family_copy_alpha, family_copy_beta) and
-#   delta ~ Gamma(family_concentration_shape, rate
-#   family_concentration_rate).
+#   xi ~ Beta(family_join_alpha, family_join_beta).
 #
 # The clone-sharing setting is calibration.R's (30 samples, 10 loci of 5
 # alleles, two slots, rho ~ Beta(2, 2), gamma ~ Gamma(2, 1), eta ~
 # Beta(2, 8)), so that its summaries compare directly; the family layer
 # changes their prior through the founders. The family hyperparameters
 # make the layer matter on this data, where a draw has about 5 clones, 3 of
-# them shared: delta ~ Gamma(2, rate 2) (mean 1, against the default
-# Gamma(20, 1), under which two clones share a family with prior
-# probability about 1/21 and families of two or more would be rare here),
-# so that about 60% of draws hold a family of two or more clones; phi /
-# 0.95 ~ Beta(2, 2), wide (sd 0.21 on phi) and off the boundaries, where
+# them shared: xi at its default Beta(1, 1), which makes families of two or
+# more common here; phi / 0.95 ~ Beta(2, 2), wide (sd 0.21 on phi) and off
+# the boundaries, where
 # the default Beta(4, 2) is tighter and leans on the cap. Phi is ranked on
 # its rescaled scale, phi / family_copy_max (ranks are unchanged by the
 # rescaling).
@@ -108,7 +107,7 @@ prior <- list(
   founder_mismatch_alpha = 2, founder_mismatch_beta = 8,
   max_shared_clones = 2L,
   family_copy_alpha = 2, family_copy_beta = 2, family_copy_max = 0.95,
-  family_concentration_shape = 2, family_concentration_rate = 2
+  family_join_alpha = 1, family_join_beta = 1
 )
 max_coi <- 40
 max_eps <- 2
@@ -154,11 +153,12 @@ draw_truth <- function() {
   shared <- which(carriers >= 2)
   phi <- prior$family_copy_max *
     stats::rbeta(1, prior$family_copy_alpha, prior$family_copy_beta)
-  delta <- stats::rgamma(1, prior$family_concentration_shape,
-                         rate = prior$family_concentration_rate)
-  # Families over the shared clones only; NA for a clone carried once.
+  xi <- stats::rbeta(1, prior$family_join_alpha, prior$family_join_beta)
+  # Families over the shared clones only, at delta(n); NA for a clone
+  # carried once.
   family <- rep(NA_integer_, num_clones)
-  family[shared] <- crp(length(shared), delta)
+  n <- length(shared)
+  family[shared] <- if (n <= 1) seq_len(n) else crp(n, (n - 1) * (1 - xi) / xi)
   num_families <- max(c(0L, family), na.rm = TRUE)
   freqs <- lapply(seq_len(num_loci), function(l) {
     x <- stats::rgamma(num_alleles, 1)
@@ -173,7 +173,7 @@ draw_truth <- function() {
     founders[l, ] <- ifelse(copies, family_founder[family], fresh)
   }
   list(lambda = lambda, coi = coi, rho = rho, gamma = gamma, eta = eta,
-       phi = phi, delta = delta, family = family,
+       phi = phi, xi = xi, family = family,
        carried = lapply(carried, as.integer), freqs = freqs,
        founders = founders,
        eps_pos = stats::rbeta(num_samples, prior$eps_pos_alpha, prior$eps_pos_beta),
@@ -268,7 +268,7 @@ if (prior_check) {
   draws <- t(vapply(seq_len(prior_draws), function(i) {
     truth <- draw_truth()
     c(rho = truth$rho, gamma = truth$gamma, eta = truth$eta,
-      phi_scaled = truth$phi / prior$family_copy_max, delta = truth$delta,
+      phi_scaled = truth$phi / prior$family_copy_max, xi = truth$xi,
       filled = sum(lengths(truth$carried)), clones = ncol(truth$founders),
       clone_statistics(truth$carried, truth$founders, truth$freqs, truth$family),
       founder_agreement(truth$carried, truth$founders, truth$family))
@@ -284,7 +284,7 @@ if (prior_check) {
     cbind(rho = chain$clone_fill_rate, gamma = chain$clone_concentration,
           eta = chain$founder_mismatch_rate,
           phi_scaled = chain$family_copying_rate / prior$family_copy_max,
-          delta = chain$family_concentration,
+          xi = chain$family_joining_rate,
           filled = Reduce(`+`, lapply(chain$carried_clones, lengths)),
           clones = vapply(chain$clone_founders, ncol, integer(1)),
           chain_statistics(chain),
@@ -337,7 +337,7 @@ replicate_ranks <- function(rep) {
     eta = rank_of(truth$eta, chain$founder_mismatch_rate),
     phi = rank_of(truth$phi / prior$family_copy_max,
                   chain$family_copying_rate / prior$family_copy_max),
-    delta = rank_of(truth$delta, chain$family_concentration),
+    xi = rank_of(truth$xi, chain$family_joining_rate),
     coi_rate = rank_of(truth$lambda, chain$lam_coi),
     vapply(colnames(post), function(s) rank_of(true_stats[[s]], post[, s]), numeric(1)),
     true_shared_clones = true_stats[["shared_clones"]],
@@ -366,7 +366,7 @@ cat(sprintf("true shared clones per replicate: median %.0f (range %d to %d); car
             max(ranks[, "true_shared_clones"]), median(ranks[, "true_carriers"])))
 cat(sprintf("true families of two or more: share with at least one %.2f, mean %.2f\n",
             mean(ranks[, "true_families_2plus"] >= 1), mean(ranks[, "true_families_2plus"])))
-quantities <- c("rho", "gamma", "eta", "phi", "delta", "coi_rate",
+quantities <- c("rho", "gamma", "eta", "phi", "xi", "coi_rate",
                 statistic_names)
 report <- do.call(rbind, lapply(quantities, function(q) {
   u <- ranks[, q]

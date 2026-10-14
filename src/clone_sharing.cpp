@@ -403,11 +403,20 @@ void Chain::calculate_clone_hyper_prior()
     }
 }
 
+double Chain::family_partition_log_prior(int n, int families, double xi) const
+{
+    if (n <= 1)
+    {
+        return 0.0;
+    }
+    const double delta = family_concentration_at(n, xi);
+    return families * std::log(delta) + std::lgamma(delta) - std::lgamma(delta + n);
+}
+
 double Chain::family_hyper_log_prior() const
 {
-    // The partition of shared clones into families (Ewens), and the
-    // rescaled Beta prior on phi and the Gamma prior on delta.
-    const double delta = family_concentration;
+    // The partition of shared clones into families (Ewens at delta(n)), and
+    // the rescaled Beta prior on phi and the Beta prior on xi.
     int clones = 0;
     int families = 0;
     double res = 0.0;
@@ -420,8 +429,8 @@ double Chain::family_hyper_log_prior() const
             res += std::lgamma(static_cast<double>(n_g));
         }
     }
-    res += families * std::log(delta) + std::lgamma(delta) -
-           std::lgamma(delta + clones);
+    const double xi = family_joining_rate;
+    res += family_partition_log_prior(clones, families, xi);
     // phi / phi_max ~ Beta(a, b), so phi's density carries 1 / phi_max.
     const double phi_max = params.family_copy_max;
     const double u = family_copying_rate / phi_max;
@@ -430,10 +439,10 @@ double Chain::family_hyper_log_prior() const
     res += (a - 1.0) * std::log(u) + (b - 1.0) * std::log1p(-u) +
            std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b) -
            std::log(phi_max);
-    const double shape = params.family_concentration_shape;
-    const double rate = params.family_concentration_rate;
-    res += shape * std::log(rate) - std::lgamma(shape) +
-           (shape - 1.0) * std::log(delta) - rate * delta;
+    const double ja = params.family_join_alpha;
+    const double jb = params.family_join_beta;
+    res += (ja - 1.0) * std::log(xi) + (jb - 1.0) * std::log1p(-xi) +
+           std::lgamma(ja + jb) - std::lgamma(ja) - std::lgamma(jb);
     return res;
 }
 

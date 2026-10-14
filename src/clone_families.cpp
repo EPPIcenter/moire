@@ -1,8 +1,11 @@
 // Clone families (ADR-0015): shared clones related by a recent ancestor.
 //
-// Shared clones of two or more carriers join clone families by a Chinese
-// restaurant process with family concentration delta; a clone carried once
-// is in no family (clone_family -1) and has ADR-0014's founder prior, the
+// The n shared clones of two or more carriers join clone families by a
+// Chinese restaurant process with family concentration delta(n) =
+// (n - 1)(1 - xi) / xi, so that a clone joins another's family with the
+// family joining rate xi whatever n; delta changes with n, so a move that
+// changes n scores the whole partition (family_partition_log_prior). A
+// clone carried once is in no family (clone_family -1) and has ADR-0014's founder prior, the
 // same as a clone alone in its family. A clone enters the family process
 // when a second sample takes it, in the slot move, which then draws its
 // family, and leaves it when it drops to one carrier. Through clone
@@ -62,8 +65,8 @@ void Chain::initialize_families()
     // has the Beta prior.
     family_copying_rate = params.family_copy_max * params.family_copy_alpha /
                           (params.family_copy_alpha + params.family_copy_beta);
-    family_concentration =
-        params.family_concentration_shape / params.family_concentration_rate;
+    family_joining_rate = params.family_join_alpha /
+                          (params.family_join_alpha + params.family_join_beta);
     family_copying_var = 1.0f;
     family_copying_accept = 0;
     families_held_ = false;
@@ -338,12 +341,20 @@ double Chain::family_entry_log_weights(int clone)
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     const int k = clone_population[clone];
     int clones = 0;
+    int families = 0;
     for (const int n_g : family_clones)
     {
         clones += n_g;
+        families += n_g > 0;
     }
-    const double delta = family_concentration;
-    const double log_seat = std::log(clones + delta);
+    // The clone takes the family process from n to n + 1 clones, and delta
+    // with it, so its Ewens terms are ratios of the partition's prior: by
+    // family size (n_g) into an existing family, by delta(n + 1) into a
+    // new one.
+    const double xi = family_joining_rate;
+    const double before = family_partition_log_prior(clones, families, xi);
+    const double log_join = family_partition_log_prior(clones + 1, families, xi) - before;
+    const double log_new = family_partition_log_prior(clones + 1, families + 1, xi) - before;
     // Each family of the clone's population: its Ewens term, and the
     // clone's founders under the family's predictive in place of the
     // table. Then a new family, where the founders keep the table.
@@ -377,12 +388,12 @@ double Chain::family_entry_log_weights(int clone)
             stamps[g] = family_lift_stamp_[g];
         }
         const double w =
-            std::log(static_cast<double>(family_clones[g])) - log_seat + sums[g];
+            std::log(static_cast<double>(family_clones[g])) + log_join + sums[g];
         family_options_.push_back(g);
         family_entry_weights_.push_back(static_cast<float>(w));
     }
     family_options_.push_back(-1);
-    family_entry_weights_.push_back(static_cast<float>(std::log(delta) - log_seat));
+    family_entry_weights_.push_back(static_cast<float>(log_new));
     return UtilFunctions::logSumExp(family_entry_weights_.begin(),
                                     family_entry_weights_.end());
 }
@@ -417,7 +428,12 @@ void Chain::update_clone_families(int iteration)
         }
     }
     sampler.shuffle_vec(order);
-    const double log_delta = std::log(static_cast<double>(family_concentration));
+    // Every clone in the order stays in the family process, so n and
+    // delta(n) hold through the step: given the others, a clone joins a
+    // family by its size or starts one by delta(n), the Ewens conditional.
+    const int n = static_cast<int>(order.size());
+    const double log_delta =
+        n >= 2 ? std::log(family_concentration_at(n, family_joining_rate)) : 0.0;
     std::vector<double> pred;
 
     for (const int c : order)
@@ -523,41 +539,79 @@ void Chain::update_family_copying(int iteration)
                      families_started_at_);
 }
 
-// Escobar and West (1995), section 6, as for the clone concentration: given
-// an auxiliary x ~ Beta(delta + 1, C) over the C shared clones, delta is a
-// two-component mixture of Gamma draws with rate b - log x, shapes a + F and
-// a + F - 1 for F families, weighted (a + F - 1) : C (b - log x).
-void Chain::update_family_concentration(int iteration)
+double Chain::family_joining_log_target(double x, int n, int families) const
+{
+    // xi = expit(x): the partition's prior, xi's Beta prior and the
+    // Jacobian xi (1 - xi).
+    const double log_xi = -std::log1p(std::exp(-x));
+    const double log_not_xi = -std::log1p(std::exp(x));
+    const double xi = std::exp(log_xi);
+    return family_partition_log_prior(n, families, xi) +
+           params.family_join_alpha * log_xi + params.family_join_beta * log_not_xi;
+}
+
+// Slice sampling on the logit scale (Neal 2003, stepping out and
+// shrinkage), as for co-transmission's psi: xi enters only the partition's
+// prior, a few lgamma calls given the number of shared clones and families,
+// so a slice step is cheap and leaves xi close to independent of where it
+// started.
+void Chain::update_family_joining(int iteration)
 {
     if (!families_active())
     {
         return;
     }
-    int clones = 0;
+    int n = 0;
     int families = 0;
     for (const int n_g : family_clones)
     {
-        if (n_g > 0)
-        {
-            clones += n_g;
-            ++families;
-        }
+        n += n_g;
+        families += n_g > 0;
     }
-    const float shape = params.family_concentration_shape;
-    float rate = params.family_concentration_rate;
-    float draw_shape = shape;
-    if (clones > 0)
+    // Initial width of the slice's bracket and the most steps it may grow
+    // by, on the logit scale, where xi's conditional is a few units wide.
+    constexpr double width = 1.0;
+    constexpr int max_steps = 20;
+    const double xi = family_joining_rate;
+    const double x0 = std::log(xi) - std::log1p(-xi);
+    const auto target = [this, n, families](double x) {
+        return family_joining_log_target(x, n, families);
+    };
+    const double log_y = target(x0) + std::log(sampler.sample_unif());
+    double left = x0 - width * sampler.sample_unif();
+    double right = left + width;
+    int steps_left = static_cast<int>(max_steps * sampler.sample_unif());
+    int steps_right = max_steps - 1 - steps_left;
+    while (steps_left > 0 and target(left) > log_y)
     {
-        const float aux = sampler.sample_beta(family_concentration + 1.0f,
-                                              static_cast<float>(clones),
-                                              min_sampled, max_fraction);
-        rate -= std::log(aux);
-        const float odds = (shape + families - 1.0f) / (clones * rate);
-        draw_shape = shape + families -
-                     (sampler.sample_unif() < odds / (1.0f + odds) ? 0.0f : 1.0f);
+        left -= width;
+        --steps_left;
     }
-    family_concentration =
-        std::max(sampler.sample_gamma(draw_shape, 1.0f / rate), min_sampled);
+    while (steps_right > 0 and target(right) > log_y)
+    {
+        right += width;
+        --steps_right;
+    }
+    double x1 = x0;
+    for (int attempt = 0; attempt < 100; ++attempt)
+    {
+        x1 = left + (right - left) * sampler.sample_unif();
+        if (target(x1) > log_y)
+        {
+            break;
+        }
+        if (x1 < x0)
+        {
+            left = x1;
+        }
+        else
+        {
+            right = x1;
+        }
+        x1 = x0;
+    }
+    family_joining_rate = std::clamp(static_cast<float>(1.0 / (1.0 + std::exp(-x1))),
+                                     min_sampled, max_fraction);
     calculate_clone_hyper_prior();
     prior = calc_new_prior();
 }

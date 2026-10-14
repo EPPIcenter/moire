@@ -45,11 +45,11 @@
   clones form clone families: clones descended from one recent ancestor,
   such as recombinant siblings, which a shared clone does not describe
   (ADR-0015). Shared clones with two or more carriers join families by a
-  Chinese restaurant process with the family concentration δ (prior
-  Gamma(20, 1), `family_concentration_shape`, `family_concentration_rate`,
-  under which two clones share a family with prior probability about
-  1/21);
-  a clone carried by one sample is alone in its family until a second
+  Chinese restaurant process whose concentration grows with the number of
+  shared clones, so that a shared clone belongs to another's family with
+  the family joining rate ξ whatever their number (prior Beta(1, 1),
+  `family_join_alpha`, `family_join_beta`, learned from the data); a
+  clone carried by one sample is alone in its family until a second
   sample carries it. Families wait for clones: through clone formation
   (`clone_formation_fraction`) no clone joins a family and the family
   moves do not run, so a clone that forms in pieces is merged rather than
@@ -59,7 +59,7 @@
   Beta(4, 2) rescaled onto [0, `family_copy_max`], default 0.95,
   `family_copy_alpha`, `family_copy_beta`); a clone alone in its family
   has the founders it has without families. Each chain
-  records `clone_family`, `family_copying_rate` and `family_concentration`,
+  records `clone_family`, `family_copying_rate` and `family_joining_rate`,
   and `summarize_shared_clones()` adds `post_co_family`, the posterior
   probability that two samples carry clones of one family, the number of
   families of two or more shared clones per step, and posterior families
@@ -98,8 +98,9 @@
   unchanged.
 
 * `simulate_data(clone_families = TRUE)` groups shared clones into clone
-  families (ADR-0015) by a Chinese restaurant process with concentration
-  `family_concentration`. Each family has a family founder per locus, and
+  families (ADR-0015) by a Chinese restaurant process at the family
+  joining rate `family_joining_rate`, as `run_mcmc()`'s prior has them.
+  Each family has a family founder per locus, and
   a clone's founder copies it with the family copying rate
   `family_copying_rate` and is otherwise a fresh draw. The result records
   each clone's family in `clone_family` and each family's founders in

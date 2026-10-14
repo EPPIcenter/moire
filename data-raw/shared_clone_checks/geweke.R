@@ -68,7 +68,7 @@ truth_summaries <- function(truth) {
   c(clone_fill_rate = truth$rho, clone_concentration = truth$gamma,
     founder_mismatch_rate = truth$eta,
     family_copying_rate = if (families) truth$phi else 0,
-    family_concentration = if (families) truth$delta else 0,
+    family_joining_rate = if (families) truth$xi else 0,
     coi_rate = truth$lambda, mean_coi = mean(truth$coi),
     filled_slots = sum(lengths(truth$carried)), clones = length(ids),
     shared_clones = length(shared), families_2plus = sum(sizes >= 2),

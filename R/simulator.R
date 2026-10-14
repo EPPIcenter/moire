@@ -389,16 +389,18 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  lineage. The default 0 gives every carrier one shared clone and spends
 #'  no random draws on second clones.
 #' @param clone_families Whether shared clones form clone families. When
-#'  `TRUE`, which needs `clone_sharing_fraction` above 0, the shared clones
-#'  join families by a Chinese restaurant process with concentration
-#'  `family_concentration`, in order of their first carrier. Each family has
+#'  `TRUE`, which needs `clone_sharing_fraction` above 0, the \eqn{n} shared
+#'  clones join families by a Chinese restaurant process with concentration
+#'  \eqn{(n - 1)(1 - \xi) / \xi}, \eqn{\xi} the `family_joining_rate`, in
+#'  order of their first carrier, as [run_mcmc()]'s prior has them. Each family has
 #'  a family founder per locus, drawn as `founder_tilt` says clone founders
 #'  are, and a clone's founder copies it with probability
 #'  `family_copying_rate` and is otherwise a fresh draw. The default `FALSE`
 #'  spends no random draws on families.
-#' @param family_concentration Family concentration: how readily a shared
-#'  clone starts a family of its own rather than joining one. The default 1
-#'  is the mean of the Gamma(1, 1) prior ADR-0015 sets on it.
+#' @param family_joining_rate Family joining rate \eqn{\xi} in \eqn{(0, 1]}:
+#'  the probability that a shared clone belongs to the family of another,
+#'  whatever the number of shared clones. The default 0.5 is the mean of
+#'  [run_mcmc()]'s Beta(1, 1) prior.
 #' @param family_copying_rate Family copying rate \eqn{\phi}: the
 #'  probability that a clone's founder copies its family founder at a
 #'  locus. The default 0.75 is about what the prototype estimated on real
@@ -455,14 +457,14 @@ simulate_data <- function(coi_rate = NULL,
                           founder_mismatch_rate = 0,
                           second_clone_fraction = 0,
                           clone_families = FALSE,
-                          family_concentration = 1,
+                          family_joining_rate = 0.5,
                           family_copying_rate = 0.75,
                           mean_coi = NULL) {
   coi_rate <- deprecated_coi_rate(coi_rate, mean_coi)
   check_shared_clone_args(clone_sharing_fraction, clone_concentration,
                           founder_tilt, founder_mismatch_rate,
                           second_clone_fraction)
-  check_clone_family_args(clone_families, family_concentration,
+  check_clone_family_args(clone_families, family_joining_rate,
                           family_copying_rate, clone_sharing_fraction)
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
@@ -507,7 +509,7 @@ simulate_data <- function(coi_rate = NULL,
     num_samples, allele_freqs, clone_sharing_fraction, clone_concentration,
     founder_tilt,
     families = if (clone_families) {
-      list(concentration = family_concentration,
+      list(joining_rate = family_joining_rate,
            copying_rate = family_copying_rate)
     }
   )
@@ -605,15 +607,15 @@ check_shared_clone_args <- function(clone_sharing_fraction,
   }
 }
 
-check_clone_family_args <- function(clone_families, family_concentration,
+check_clone_family_args <- function(clone_families, family_joining_rate,
                                     family_copying_rate,
                                     clone_sharing_fraction) {
   if (!isTRUE(clone_families) && !isFALSE(clone_families)) {
     stop("`clone_families` must be TRUE or FALSE")
   }
-  if (length(family_concentration) != 1L || is.na(family_concentration) ||
-      family_concentration <= 0) {
-    stop("`family_concentration` must be a single positive number")
+  if (length(family_joining_rate) != 1L || is.na(family_joining_rate) ||
+      family_joining_rate <= 0 || family_joining_rate > 1) {
+    stop("`family_joining_rate` must be a single number in (0, 1]")
   }
   if (length(family_copying_rate) != 1L || is.na(family_copying_rate) ||
       family_copying_rate < 0 || family_copying_rate > 1) {
@@ -701,7 +703,14 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
       family_founders = no_founders
     ))
   }
-  clone_family <- seat_chinese_restaurant(num_clones, families$concentration)
+  # The concentration at n shared clones, (n - 1)(1 - xi) / xi, seats each
+  # clone with another's family with probability xi; one clone is alone.
+  clone_family <- if (num_clones == 1L) {
+    1L
+  } else {
+    xi <- families$joining_rate
+    seat_chinese_restaurant(num_clones, (num_clones - 1) * (1 - xi) / xi)
+  }
   family_founders <- draw_founders(allele_freqs, max(clone_family),
                                    founder_tilt)
   # Each clone's founder copies its family founder with the family copying

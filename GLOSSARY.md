@@ -248,9 +248,14 @@ _Avoid_: ancestral allele (that is the ancestral frequencies')
 The probability that a clone's founder copies its family founder at a locus.
 _Avoid_: family relatedness, IBD
 
+**Family joining rate** (\(\xi\)):
+The probability that a shared clone belongs to the family of another shared
+clone, whatever their number.
+_Avoid_: relatedness rate, sibling rate
+
 **Family concentration** (\(\delta\)):
-How readily a shared clone starts a family of its own rather than joining
-one.
+The Chinese restaurant process's concentration over the \(n\) shared clones,
+\((n - 1)(1 - \xi) / \xi\), set by the family joining rate.
 _Avoid_: family alpha
 
 **Family group**:

@@ -272,7 +272,7 @@
 #'  clones descended from one recent ancestor, such as recombinant siblings,
 #'  whose founders copy the family's at most loci. Needs `clone_sharing =
 #'  TRUE`. Exploratory. Adds `clone_family`, `family_copying_rate` and
-#'  `family_concentration` to each chain; [summarize_shared_clones()] adds
+#'  `family_joining_rate` to each chain; [summarize_shared_clones()] adds
 #'  the co-family probability of each pair of samples.
 #' @param family_copy_alpha,family_copy_beta Positive numeric. Beta prior on
 #'  \eqn{\phi / }`family_copy_max`, where the family copying rate
@@ -286,13 +286,13 @@
 #'  locus are one clone, which the founder mismatch rate describes; the
 #'  default 0.95 keeps families from standing in for clones. Only used with
 #'  `clone_families = TRUE`.
-#' @param family_concentration_shape,family_concentration_rate Positive
-#'  numeric. Gamma prior (shape, rate) on the family concentration
-#'  \eqn{\delta}, how readily a shared clone starts a family of its own
-#'  rather than joining one. The default, Gamma(20, 1) with mean 20, gives
-#'  two clones a prior chance of about 1 in 21 of sharing a family, so a
-#'  clone stands alone unless the data link it. Only used with
-#'  `clone_families = TRUE`.
+#' @param family_join_alpha,family_join_beta Positive numeric. Beta prior on
+#'  the family joining rate \eqn{\xi}, the chance that a shared clone
+#'  belongs to the family of another. It holds whatever the number of
+#'  shared clones, so the families the prior expects grow with that number
+#'  rather than with its square. The default, Beta(1, 1), says nothing
+#'  about how many shared clones have sampled relatives and lets the data
+#'  decide. Only used with `clone_families = TRUE`.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and
@@ -625,8 +625,8 @@ run_mcmc <-
            family_copy_alpha = 4,
            family_copy_beta = 2,
            family_copy_max = 0.95,
-           family_concentration_shape = 20,
-           family_concentration_rate = 1) {
+           family_join_alpha = 1,
+           family_join_beta = 1) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")

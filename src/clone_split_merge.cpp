@@ -350,8 +350,20 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
 
     // Each option's founder prior per locus (the family's predictive, or
     // the table) and its log weight: the Ewens term and the founders
-    // summed out.
-    const double log_delta = std::log(static_cast<double>(family_concentration));
+    // summed out. The clone takes the family process from n clones to
+    // n + 1, so a new family is weighted by delta(n + 1); the weights are
+    // normalised over the options, so the factor every option shares (the
+    // rest of the partition's prior ratio) drops out. Alone in the
+    // process, a new family is the only option.
+    int in_process = 0;
+    for (const int n_g : family_clones)
+    {
+        in_process += n_g;
+    }
+    const double log_delta =
+        in_process >= 1
+            ? std::log(family_concentration_at(in_process + 1, family_joining_rate))
+            : 0.0;
     std::vector<std::vector<std::vector<double>>> prior(options.size(),
                                                         CarrierRows(num_loci));
     std::vector<double> weight(options.size());

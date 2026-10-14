@@ -415,13 +415,13 @@ class ChainProbe
 
     /// Fix the clone moves' scenario: each sample's COI, label and latent
     /// genotypes ([sample][locus], 0-based), and rho, gamma, eta, and with
-    /// families phi and delta.
+    /// families phi and xi.
     void set_clone_scenario(Rcpp::IntegerVector coi, Rcpp::IntegerVector z,
                             Rcpp::List latent, double rho, double gamma,
-                            double eta, double phi, double delta)
+                            double eta, double phi, double xi)
     {
         c.family_copying_rate = static_cast<float>(phi);
-        c.family_concentration = static_cast<float>(delta);
+        c.family_joining_rate = static_cast<float>(xi);
         const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
         for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
         {
@@ -544,7 +544,7 @@ class ChainProbe
     static std::vector<std::string> summary_names()
     {
         return {"clone_fill_rate", "clone_concentration", "founder_mismatch_rate",
-                "family_copying_rate", "family_concentration", "coi_rate",
+                "family_copying_rate", "family_joining_rate", "coi_rate",
                 "mean_coi", "filled_slots", "clones", "shared_clones",
                 "families_2plus", "clones_in_families_2plus",
                 "founders_at_allele_1", "near_duplicates"};
@@ -607,7 +607,7 @@ class ChainProbe
                 c.clone_concentration,
                 c.founder_mismatch_rate,
                 families ? c.family_copying_rate : 0.0,
-                families ? c.family_concentration : 0.0,
+                families ? c.family_joining_rate : 0.0,
                 c.mean_coi[0],
                 coi / static_cast<double>(c.m.size()),
                 static_cast<double>(filled),
@@ -1386,23 +1386,29 @@ class ChainProbe::CloneStateEnumeration
         return out;
     }
 
-    // The families' terms: the Chinese restaurant process over shared
-    // clones with concentration delta, and at each locus each family's
+    // The families' terms: the Chinese restaurant process over the n shared
+    // clones with concentration delta(n) = (n - 1)(1 - xi) / xi (one
+    // partition for n <= 1), and at each locus each family's
     // founders with the family founder G enumerated: sum_G p_G prod_c
     // [phi 1(F_c = G) + (1 - phi) p_(F_c)]. A clone carried once has its
     // founders from the table.
     double family_log_weight(State const &s) const
     {
         const double phi = c.family_copying_rate;
-        const double delta = c.family_concentration;
+        const double xi = c.family_joining_rate;
         const int n = static_cast<int>(s.family.size());
         const int num_families =
             n == 0 ? 0 : *std::max_element(s.family.begin(), s.family.end()) + 1;
         const int num_shared = static_cast<int>(
             std::count_if(s.family.begin(), s.family.end(),
                           [](int f) { return f >= 0; }));
-        double w = num_families * std::log(delta) + std::lgamma(delta) -
-                   std::lgamma(delta + num_shared);
+        double w = 0.0;
+        if (num_shared >= 2)
+        {
+            const double delta = (num_shared - 1) * (1.0 - xi) / xi;
+            w = num_families * std::log(delta) + std::lgamma(delta) -
+                std::lgamma(delta + num_shared);
+        }
         for (int b = 0; b < n; ++b)
         {
             if (s.family[b] >= 0)
@@ -1468,8 +1474,9 @@ class ChainProbe::CloneStateEnumeration
 /// sample per clone, founders from the table, the founder-aware
 /// transmission terms), then positions are forgotten. With clone families,
 /// every partition of the clones into families is enumerated too (the
-/// Chinese restaurant process over clones with delta, the family founders
-/// enumerated per family and locus, phi and delta as given), and the
+/// Chinese restaurant process over the n shared clones with delta(n) =
+/// (n - 1)(1 - xi) / xi, the family founders enumerated per family and
+/// locus, phi and xi as given), and the
 /// founders' table term is the families'. `draws` times, an exact draw goes
 /// into the chain, `move` ("slots", "founders", "families", "split_merge"
 /// for the clone split-merge, "both" for the first two, or "all", in the
@@ -1487,7 +1494,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             Rcpp::IntegerVector z, Rcpp::List latent,
                             double rho, double gamma, double eta, int draws,
                             std::string move, double phi = 0.5,
-                            double delta = 1.0, bool shuffle_ids = true,
+                            double xi = 0.5, bool shuffle_ids = true,
                             bool hold_families = false)
 {
     Parameters params(args);
@@ -1517,7 +1524,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     }
     Chain &c = mcmc.chains[0];
     ChainProbe probe(c);
-    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, phi, delta);
+    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, phi, xi);
     if (hold_families)
     {
         c.hold_families();
@@ -1624,7 +1631,7 @@ Rcpp::List group_label_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     ChainProbe probe(c);
     probe.set_clone_scenario(coi, z, latent, c.clone_fill_rate,
                              c.clone_concentration, eta, phi,
-                             c.family_concentration);
+                             c.family_joining_rate);
     for (int k = 0; k < params.num_populations; ++k)
     {
         Rcpp::List by_locus = tables[k];

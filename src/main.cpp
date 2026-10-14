@@ -276,7 +276,7 @@ Rcpp::List run_mcmc(Rcpp::List args)
     {
         res.add("clone_family", mcmc.clone_family_store);
         res.add("family_copying_rate", mcmc.family_copying_store);
-        res.add("family_concentration", mcmc.family_concentration_store);
+        res.add("family_joining_rate", mcmc.family_joining_store);
     }
     res.add("latent_genotypes", mcmc.latent_genotypes_store);
     res.add("population_labels", mcmc.z_store);

@@ -28,7 +28,8 @@ sim <- simulate_data(
   locus_freq_alphas = replicate(30, rep(1, 8), simplify = FALSE),
   epsilon_pos = 0.005, epsilon_neg = 0.1,
   clone_sharing_fraction = 0.6, clone_concentration = 8, founder_tilt = 1,
-  clone_families = TRUE, family_concentration = 1, family_copying_rate = phi
+  # Concentration 1 at its 15 shared clones, as these families were drawn.
+  clone_families = TRUE, family_joining_rate = 14 / 15, family_copying_rate = phi
 )
 n <- length(sim$sample_ids)
 alone <- seq_len(n) + 1000L

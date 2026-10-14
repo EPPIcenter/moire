@@ -334,12 +334,12 @@ option_layers <- list(
     without = "`clone_families = TRUE`",
     options = c(
       "family_copy_alpha", "family_copy_beta", "family_copy_max",
-      "family_concentration_shape", "family_concentration_rate"
+      "family_join_alpha", "family_join_beta"
     ),
     resolve = function(args, data) {
       for (nm in c(
         "family_copy_alpha", "family_copy_beta",
-        "family_concentration_shape", "family_concentration_rate"
+        "family_join_alpha", "family_join_beta"
       )) {
         require_positive(args[[nm]], nm)
         args[[nm]] <- as.numeric(args[[nm]])

@@ -338,8 +338,8 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         {
             chain.update_family_copying(step);
             done("family_copying");
-            chain.update_family_concentration(step);
-            done("family_concentration");
+            chain.update_family_joining(step);
+            done("family_joining");
         }
     }
 }
@@ -629,8 +629,7 @@ void MCMC::sample(int step)
                 {
                     record_clone_families(chain);
                     family_copying_store.push_back(chain.family_copying_rate);
-                    family_concentration_store.push_back(
-                        chain.family_concentration);
+                    family_joining_store.push_back(chain.family_joining_rate);
                 }
             }
             if (params.count_observation)

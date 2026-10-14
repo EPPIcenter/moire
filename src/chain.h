@@ -436,9 +436,23 @@ class Chain
     /// (Ewens), plus the Beta priors on rho and eta and the Gamma prior on
     /// gamma, from the carrier counts.
     void calculate_clone_hyper_prior();
-    /// With families, the Ewens term of the partition of clones into
-    /// families and the priors on phi and delta, from family_clones.
+    /// With families, the partition's prior (family_partition_log_prior)
+    /// and the priors on phi and xi, from family_clones.
     double family_hyper_log_prior() const;
+    /// The family concentration at n shared clones in the family process,
+    /// delta(n) = (n - 1)(1 - xi) / xi: a shared clone joins another's
+    /// family with probability xi whatever n (ADR-0015, the family joining
+    /// rate).
+    double family_concentration_at(int n, double xi) const
+    {
+        return (n - 1) * (1.0 - xi) / xi;
+    }
+    /// The log Ewens probability of a partition of n shared clones into
+    /// `families` families at delta(n), less the sum over families of
+    /// log Gamma(size), which the callers add or difference out. 0 for
+    /// n <= 1, which has one partition. Every move that scores families
+    /// goes through this, since delta changes with n.
+    double family_partition_log_prior(int n, int families, double xi) const;
     /// Filled slots (carriers summed over clones) and shared clones with a
     /// carrier, from clone_carriers: the counts the Ewens term and the
     /// clone concentration update read.
@@ -898,10 +912,10 @@ class Chain
     // over families of family_locus_log_mass.
     std::vector<int> clone_family{};
     std::vector<int> family_clones{};
-    // Family copying rate phi, family concentration delta, and the
+    // Family copying rate phi, family joining rate xi, and the
     // logit-scale step and acceptances of phi's move.
     float family_copying_rate{0.0f};
-    float family_concentration{0.0f};
+    float family_joining_rate{0.0f};
     float family_copying_var{1.0f};
     int family_copying_accept{0};
     /// Gibbs step on each shared clone's family, over every family of its
@@ -910,8 +924,12 @@ class Chain
     /// Metropolis step on phi, a logit random walk; it changes only the
     /// founder prior.
     void update_family_copying(int iteration);
-    /// Escobar and West's auxiliary-variable draw of delta.
-    void update_family_concentration(int iteration);
+    /// Slice sampling of xi on the logit scale against the partition's
+    /// prior, which is all xi enters.
+    void update_family_joining(int iteration);
+    /// The log of xi's conditional at logit(xi) = x, given n shared clones
+    /// in `families` families, with the Jacobian of the logit.
+    double family_joining_log_target(double x, int n, int families) const;
     /// Clone split-merge, in clone_split_merge.cpp: Metropolis-Hastings
     /// steps that merge two clones of one population into one or split a
     /// clone's carriers in two, the clones' families and founders drawn

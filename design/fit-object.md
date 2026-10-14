@@ -208,7 +208,7 @@ Exploratory (ADR-0015).
 |---|---|---|---|
 | `clone_family` | list over steps of integer | **Clone family** | Element `c` is the family of the clone with id `c` at that step (the columns of `clone_founders`); families are numbered 1, 2, ... with no gaps. A clone carried by one sample is alone in a family of its own, numbered after the families of shared clones. |
 | `family_copying_rate` | numeric over steps | **Family copying rate** (φ) | |
-| `family_concentration` | numeric over steps | **Family concentration** (δ) | |
+| `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n shared clones. |
 
 Family numbers are as arbitrary as clone ids. Family founders are summed
 out by the sampler, so they are not recorded. `summarize_shared_clones()`

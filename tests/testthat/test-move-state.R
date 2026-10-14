@@ -14,7 +14,9 @@ state_sim <- function(within_host_evenness = NULL, clone_sharing_fraction = 0,
     co_transmission_fraction = 0.4, co_transmission_duplication = 1 / 3,
     within_host_evenness = within_host_evenness,
     clone_sharing_fraction = clone_sharing_fraction, clone_concentration = 2,
-    clone_families = clone_families, family_copying_rate = 0.6
+    clone_families = clone_families, family_copying_rate = 0.6,
+    # Concentration 1 at its three shared clones, as these data were drawn.
+    family_joining_rate = 2 / 3
   )
 }
 
@@ -29,7 +31,7 @@ expect_clean_state <- function(args) {
   }
   if (isTRUE(args$clone_families)) {
     expect_true(all(c("clone_families", "clone_split_merge", "family_copying",
-                      "family_concentration") %in% res$move))
+                      "family_joining") %in% res$move))
   }
   expect_clean_moves(res)
 }
@@ -172,7 +174,7 @@ test_that("clone formation holds the family layer, with no clone in a family, th
     )
     moire:::sweep_state_probe(args, sweeps = 30)
   }
-  family_moves <- c("clone_families", "family_copying", "family_concentration")
+  family_moves <- c("clone_families", "family_copying", "family_joining")
   for (k in c(1L, 3L)) {
     # Burn-in of 60: all 30 sweeps form clones.
     forming <- probe(60, k)

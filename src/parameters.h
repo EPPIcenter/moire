@@ -110,18 +110,19 @@ class Parameters
     // form before populations can divide their carriers or families can
     // keep their pieces.
     int clone_formation_steps;
-    // Clone families (ADR-0015). Shared clones of two or more carriers join
-    // families by a Chinese restaurant process with family concentration
-    // delta ~ Gamma(family_concentration_shape, rate
-    // family_concentration_rate); a clone's founder copies its family
-    // founder with the family copying rate phi, where phi / family_copy_max
-    // ~ Beta(family_copy_alpha, family_copy_beta).
+    // Clone families (ADR-0015). The n shared clones of two or more carriers
+    // join families by a Chinese restaurant process with concentration
+    // delta = (n - 1)(1 - xi) / xi, so that a shared clone joins another's
+    // family with the family joining rate xi ~ Beta(family_join_alpha,
+    // family_join_beta); a clone's founder copies its family founder with
+    // the family copying rate phi, where phi / family_copy_max ~
+    // Beta(family_copy_alpha, family_copy_beta).
     bool clone_families;
     float family_copy_alpha;
     float family_copy_beta;
     float family_copy_max;
-    float family_concentration_shape;
-    float family_concentration_rate;
+    float family_join_alpha;
+    float family_join_beta;
 
     // Population structure
     int num_populations;
