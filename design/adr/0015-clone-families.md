@@ -239,6 +239,37 @@ Steorts 2022). Settled in review:
 Supersedes δ ~ Gamma(20, 1) and the second amendment's N²-scaled
 fallback. (ξ, since ψ is co-transmission's duplication probability.)
 
+## Amended: clone sharing means clones with families (2026-10-14)
+
+Clone sharing alone (ADR-0014 without this layer) works at K = 1 and not
+at K > 1, where no setting of clone formation gets both checks: without
+formation a third of K = 8 chains on one-population data keep a spare
+population holding clones (4 of 24 chains at 2,000 burn-in sweeps), and
+with it two-population data collapse to one population (25 of 36 chains
+at 2,000 burn-in sweeps; 0 of 18 without clone sharing). Formation holds
+the labels at their random start, so the two populations converge on the
+same mixed frequencies and, freed, one drains into the other; the longer
+the hold the more chains collapse (1 of 48 at 100 burn-in sweeps). With
+families and no formation, neither happens: 0 of 18 two-population
+chains collapse, and 22 of 24 K = 8 chains hold one population in 95% of
+steps (the other two 85%), none for long at two. Fits from fit seeds s
+and s + 1 share chains (chain k is seeded s + k), so about half these
+chains are repeats; the rates stand. Clones with families contain clone
+sharing alone: with no relatives in the data ξ goes towards 0 and every
+family is a single clone. Settled in review:
+
+- **`clone_sharing = TRUE` means shared clones with clone families.**
+  `clone_families` goes as an option; η's default is Beta(1, 49), the
+  families' (ADR-0014's Beta(1, 19) default for clone sharing alone
+  goes). ADR-0014's decisions stand where they describe the clone layer;
+  its checks 4 and 5 give way to this ADR's.
+- **Clone formation off by default** (`clone_formation_fraction = 0`),
+  once the checks it protected pass without it: the fresh-versus-
+  continued comparison (ticket 09's near-duplicate excess, which families
+  waiting for clones removed), family recovery over data seeds, and
+  Zambezi. If they fail, a formation that does not hold the labels comes
+  first. The option stays.
+
 ## Before it leaves "exploratory"
 
 1. With `clone_families = FALSE`, chains bit-identical to clone sharing

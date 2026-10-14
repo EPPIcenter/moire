@@ -5,6 +5,10 @@ date: 2026-10-12
 
 # Samples can carry shared clones; populations stop absorbing them
 
+Since 2026-10-14 clone sharing comes with clone families (ADR-0015,
+"clone sharing means clones with families"): clone sharing alone is not
+an option, and this ADR's checks 4 and 5 give way to ADR-0015's.
+
 MOIRE models relatedness within a sample (ADR-0007, ADR-0009) but treats
 samples as independent draws from their population. In low-transmission
 settings they are not: a clone spreads to many hosts, and each of them is
