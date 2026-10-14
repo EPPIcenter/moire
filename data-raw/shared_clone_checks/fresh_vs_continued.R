@@ -43,9 +43,13 @@ source_calibration_setting <- function(lib) {
     grepl("^if \\(prior_check\\)", deparse(e)[1])
   }, logical(1)))
   env <- globalenv()
+  # family_calibration.R reads its own arguments into cores, out and the
+  # like; keep this script's.
+  own <- mget(ls(env), envir = env)
   assign("commandArgs", function(...) c(lib, "0", "1"), envir = env)
   for (e in exprs[seq_len(max(stop_at) - 1)]) eval(e, env)
   rm("commandArgs", envir = env)
+  list2env(own, envir = env)
 }
 source_calibration_setting(lib)
 source("tests/testthat/helper-probe.R")
