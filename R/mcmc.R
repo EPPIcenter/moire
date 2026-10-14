@@ -259,7 +259,11 @@
 #'  from its start, during which the population labels, the mixing weights,
 #'  split-merge and, with clone families and `num_populations > 1`, the
 #'  clone split-merge are held still, so that shared clones form before
-#'  populations can divide their carriers. `0` holds nothing. Only used with `clone_sharing = TRUE`.
+#'  populations can divide their carriers. With clone families, no clone
+#'  joins a family and the family moves wait until it ends, so that a clone
+#'  that forms in pieces is merged rather than kept as a family of near
+#'  copies; each shared clone then starts alone in a family. `0` holds
+#'  nothing. Only used with `clone_sharing = TRUE`.
 #' @param clone_families Logical. Let shared clones form clone families:
 #'  clones descended from one recent ancestor, such as recombinant siblings,
 #'  whose founders copy the family's at most loci. Needs `clone_sharing =

@@ -198,3 +198,48 @@ test_that("the clone split-merge keeps the clone posterior", {
     expect_gt(slot_probe_p_value(res), 1e-4)
   }
 })
+
+# Through clone formation families are held: every clone is in no family,
+# so the clone moves must keep clone sharing alone's posterior, which the
+# enumeration then scores (no family partitions, founders from the table).
+# The slot move must not seat a clone that a second sample takes in a
+# family, and the clone split-merge, which runs during formation with one
+# population, must place the clones it makes in none.
+test_that("with families held, the clone moves keep clone sharing alone's posterior", {
+  for (move in c("slots", "founders", "families", "split_merge", "all")) {
+    args <- probe_args(slot_probe_data(),
+      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+    )
+    res <- moire:::clone_slot_probe(args,
+      coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
+      latent = list(list(0L, c(0L, 1L)), list(0L, 1L), list(1L, 2L)),
+      rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = move,
+      phi = 0.7, delta = 0.7, hold_families = TRUE
+    )
+    expect_false(any(grepl("|", res$key, fixed = TRUE)))
+    expect_lt(res$joint_spread, 1e-3)
+    expect_lt(res$drift, 1e-3)
+    expect_identical(res$outside, 0L)
+    expect_gt(slot_probe_p_value(res), 1e-4)
+  }
+  # Where the split-merge's proposals matter: clones of several carriers.
+  set.seed(1)
+  data <- moire::simulate_data(
+    coi_rate = 1, num_samples = 5,
+    locus_freq_alphas = list(rep(1, 2), rep(1, 3)),
+    epsilon_pos = 0.01, epsilon_neg = 0.1
+  )
+  args <- probe_args(data,
+    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+  )
+  res <- moire:::clone_slot_probe(args,
+    coi = rep(1L, 5), z = rep(0L, 5),
+    latent = c(rep(list(list(0L, 1L)), 4), list(list(1L, 1L))),
+    rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = "split_merge",
+    phi = 0.7, delta = 0.7, hold_families = TRUE
+  )
+  expect_gt(res$moved, 10000L)
+  expect_lt(res$joint_spread, 1e-3)
+  expect_identical(res$outside, 0L)
+  expect_gt(slot_probe_p_value(res), 1e-4)
+})

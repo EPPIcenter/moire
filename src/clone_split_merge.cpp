@@ -19,10 +19,10 @@
 // take a family and founders from their joint conditional given every other
 // clone, the founders summed out of that conditional's normaliser: a clone
 // carried by two or more samples over the families of its population and a
-// new one, a clone carried once in none. A split places the first anchor's
-// piece, then the second given it. Clones never change population; with
-// several populations clone formation holds the move all the same
-// (MCMC::sweep).
+// new one, a clone carried once, or any clone while families are held
+// (clone formation), in none. A split places the first anchor's piece, then
+// the second given it. Clones never change population; with several
+// populations clone formation holds the move all the same (MCMC::sweep).
 //
 // The anchors are auxiliary: the same anchors reverse a move, so the
 // acceptance ratio takes their probability in both states with the target,
@@ -130,7 +130,7 @@ int Chain::clone_anchor_category(int first, int second) const
     {
         return same_clone;
     }
-    if (clone_is_shared(first) and clone_is_shared(second) and
+    if (in_family(first) and in_family(second) and
         clone_family[first] == clone_family[second])
     {
         return same_family;
@@ -320,9 +320,9 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
                           bool draw)
 {
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    const bool shared = clone_is_shared(clone);
+    const bool shared = families_active() and clone_is_shared(clone);
     // The options: each family of population k by its other clones, then a
-    // new family (or, carried once, none), id -1.
+    // new family (or, carried once or with families held, none), id -1.
     std::vector<int> options;
     std::vector<std::vector<int>> members;
     if (shared)
@@ -331,7 +331,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         for (int d = 0; d < static_cast<int>(clone_family.size()); ++d)
         {
             const int g = clone_family[d];
-            if (d == clone or g < 0 or !clone_is_shared(d) or
+            if (d == clone or g < 0 or !in_family(d) or
                 clone_population[d] != k)
             {
                 continue;
@@ -496,8 +496,12 @@ void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
 
     // Reverse: the merge would draw the clone's family and founders given
     // every other clone.
+    // In none while families are held.
     const int family = clone_family[clone];
-    leave_family(clone);
+    if (family >= 0)
+    {
+        leave_family(clone);
+    }
     double log_q_ratio = place_clone(clone, k, tx, family, false);
 
     // Apply: the second piece moves to a new clone id, then each piece

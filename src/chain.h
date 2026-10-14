@@ -378,7 +378,8 @@ class Chain
     // empty or zero unless params.clone_sharing, and nothing draws from the
     // sampler then.
     void initialize_clones();
-    /// Whether a clone has two or more carriers: only those join families.
+    /// Whether a clone has two or more carriers: only those join families,
+    /// once families have started (in_family).
     bool clone_is_shared(int clone) const { return clone_carriers[clone] > 1; }
     /// Number of shared clones sample i carries; 0 without clone sharing.
     int carried_count(int sample) const
@@ -507,6 +508,22 @@ class Chain
     // Clone families (ADR-0015), in clone_families.cpp. Empty or zero
     // unless params.clone_families, and nothing draws from the sampler then.
     void initialize_families();
+    /// The founder and hyper priors rescored after families are held or
+    /// started.
+    void rescore_families();
+    /// Whether shared clones are in the family process now.
+    bool families_active() const
+    {
+        return params.clone_families and !families_held_;
+    }
+    /// Whether clone c is in a family: shared, with families active.
+    bool in_family(int clone) const
+    {
+        return params.clone_families and clone_family[clone] >= 0;
+    }
+    bool families_held_{false};
+    /// The sweep at which families started, from which phi's step adapts.
+    int families_started_at_{0};
     /// Family founders summed out of the founders of `clones` but `except`
     /// (or -1) at a locus, under `table`: returns log Q, where
     /// Q = sum_a p_a prod_c [phi 1(F_c = a) + (1 - phi) p_(F_c)], and if
@@ -595,7 +612,8 @@ class Chain
     void leave_family(int clone);
     void join_family(int clone, int family);
     /// Recount family_clones from clone_family over shared clones, putting
-    /// clones carried once or not at all in no family (-1).
+    /// clones carried once or not at all, and every clone while families
+    /// are held, in no family (-1).
     void count_family_clones();
     /// The log of each family's predictive over the table, at each locus
     /// for the slot move: family_log_lift_[family][locus][allele] =
@@ -699,8 +717,11 @@ class Chain
     bool accept_clone_proposal(std::vector<int> const &carriers,
                                CloneState saved, double log_q_ratio);
     /// Robbins-Monro adaptation in burn-in of a logit random walk's step,
-    /// shared by the founder mismatch rate and the family copying rate.
-    void adapt_logit_step(float &var, int accepted, int iteration) const;
+    /// shared by the founder mismatch rate and the family copying rate:
+    /// `accepted` counts acceptances since sweep `first`, when the move
+    /// began to run.
+    void adapt_logit_step(float &var, int accepted, int iteration,
+                          int first = 0) const;
     /// The slot move's choice code for a new clone (-1 is an empty slot).
     static constexpr int new_clone_choice = -2;
 
@@ -715,6 +736,18 @@ class Chain
     std::vector<int> clone_choices_{};
 
    public:
+    /// Families wait for clones (ADR-0015, third amendment): while held,
+    /// every clone is in no family, so the founder prior and the clone
+    /// moves are clone sharing alone's, and the family moves do not run
+    /// (MCMC::sweep holds them through clone formation). Holding moves
+    /// every clone out of its family; starting puts each shared clone
+    /// alone in a family of its own, a state of the family process whose
+    /// founder prior is the held state's, so that only the family
+    /// partition's term changes. Both rescore the founder and hyper priors.
+    void hold_families();
+    void start_families(int iteration);
+    bool families_held() const { return families_held_; }
+
     std::vector<float> genotyping_llik_old{};
     std::vector<float> genotyping_llik_new{};
 
@@ -859,8 +892,8 @@ class Chain
     void update_founder_mismatch(int iteration);
 
     // Clone families (ADR-0015); empty unless params.clone_families. The
-    // family of each clone id (-1 for a free id or a clone carried once)
-    // and the number of shared clones in each family id. A family's founders are summed out,
+    // family of each clone id (-1 for a free id, a clone carried once, or
+    // any clone while families are held) and the number of shared clones in each family id. A family's founders are summed out,
     // so they are not state: founder_prior_new holds, per locus, the sum
     // over families of family_locus_log_mass.
     std::vector<int> clone_family{};

@@ -365,12 +365,15 @@ class ChainProbe
         }
         if (c.params.clone_families)
         {
-            // Every shared clone is in a family and no other clone is,
-            // and the family counts are the recount.
+            // Every shared clone is in a family and no other clone is, or
+            // no clone at all while families are held, and the family
+            // counts are the recount.
             bool families_ok = c.clone_family.size() == c.clone_carriers.size();
             for (std::size_t k = 0; families_ok and k < c.clone_family.size(); ++k)
             {
-                families_ok = c.clone_is_shared(static_cast<int>(k))
+                const bool in_one = c.families_active() and
+                                    c.clone_is_shared(static_cast<int>(k));
+                families_ok = in_one
                                   ? c.clone_family[k] >= 0 and
                                         c.clone_family[k] <
                                             static_cast<int>(c.family_clones.size())
@@ -460,6 +463,26 @@ class ChainProbe
     }
 
     float sample_unif() { return c.sampler.sample_unif(); }
+
+    /// Shared clones, and clones in a family, at the current state.
+    int shared_clones() const
+    {
+        int res = 0;
+        for (std::size_t k = 0; k < c.clone_carriers.size(); ++k)
+        {
+            res += c.clone_is_shared(static_cast<int>(k));
+        }
+        return res;
+    }
+    int clones_in_families() const
+    {
+        int res = 0;
+        for (std::size_t k = 0; k < c.clone_family.size(); ++k)
+        {
+            res += c.in_family(static_cast<int>(k));
+        }
+        return res;
+    }
 
     /// The group-label move's draws against the enumerated conditional of
     /// one group; see group_label_probe.
@@ -578,7 +601,8 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
 
 /// Runs `sweeps` burn-in sweeps of a single chain built from run_mcmc's
 /// argument list, checking the cached state after every move (see
-/// ChainProbe::state_error). One row per move, with its worst errors.
+/// ChainProbe::state_error). One row per move, with its worst errors, and
+/// the most shared clones and clones in a family it left.
 // [[Rcpp::export]]
 Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 {
@@ -596,9 +620,13 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
     std::vector<double> total;
     std::vector<std::string> fresh_field;
     std::vector<std::string> saved_field;
+    std::vector<int> shared;
+    std::vector<int> in_family;
     const MCMC::MoveHook check = [&](const char *move) {
         const auto e = probe.state_error();
         const double t = probe.drift_from_fresh();
+        const int n_shared = params.clone_sharing ? probe.shared_clones() : 0;
+        const int n_in_family = probe.clones_in_families();
         auto at = std::find(moves.begin(), moves.end(), move);
         if (at == moves.end())
         {
@@ -608,9 +636,13 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
             total.push_back(t);
             fresh_field.push_back(e.fresh_field);
             saved_field.push_back(e.saved_field);
+            shared.push_back(n_shared);
+            in_family.push_back(n_in_family);
             return;
         }
         const auto i = at - moves.begin();
+        shared[i] = std::max(shared[i], n_shared);
+        in_family[i] = std::max(in_family[i], n_in_family);
         if (e.fresh > fresh[i])
         {
             fresh[i] = e.fresh;
@@ -632,6 +664,7 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
         Rcpp::Named("saved") = saved, Rcpp::Named("total") = total,
         Rcpp::Named("fresh_field") = fresh_field,
         Rcpp::Named("saved_field") = saved_field,
+        Rcpp::Named("shared") = shared, Rcpp::Named("in_family") = in_family,
         Rcpp::Named("stringsAsFactors") = false);
 }
 
@@ -804,7 +837,7 @@ class ChainProbe::CloneStateEnumeration
             }
             s.carriers.push_back(carriers);
             s.founders.push_back(c.clone_founders[k]);
-            if (c.params.clone_families)
+            if (c.families_active())
             {
                 s.family.push_back(c.clone_family[k]);
             }
@@ -851,9 +884,10 @@ class ChainProbe::CloneStateEnumeration
             {
                 c.sampler.shuffle_vec(family_id);
             }
+            // With families held a state has none.
             c.clone_family.assign(num_clones, -1);
             c.family_clones.assign(num_families, 0);
-            for (int b = 0; b < num_clones; ++b)
+            for (int b = 0; b < num_clones and !s.family.empty(); ++b)
             {
                 c.clone_family[id[b]] =
                     s.family[b] < 0 ? -1 : family_id[s.family[b]];
@@ -1012,8 +1046,9 @@ class ChainProbe::CloneStateEnumeration
             }
         }
         // Only shared clones, those of two or more carriers, join families;
-        // a clone carried once is in none (-1).
-        const bool families = c.params.clone_families;
+        // a clone carried once is in none (-1), and while families are held
+        // no clone is.
+        const bool families = c.families_active();
         std::vector<int> shared;
         for (int b = 0; b < num_blocks; ++b)
         {
@@ -1218,13 +1253,17 @@ class ChainProbe::CloneStateEnumeration
 /// posterior leaves exact draws, so the counts are multinomial with the
 /// enumerated probabilities. `latent` is [sample][locus] of 0-based
 /// alleles, `z` 0-based. With `shuffle_ids` false each draw keeps the ids
-/// of its state's own order (see ChainProbe::set_chain_state).
+/// of its state's own order (see ChainProbe::set_chain_state). With
+/// `hold_families`, families are held as in clone formation: the posterior
+/// is clone sharing alone's, and the moves must keep it with every clone in
+/// no family.
 // [[Rcpp::export]]
 Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             Rcpp::IntegerVector z, Rcpp::List latent,
                             double rho, double gamma, double eta, int draws,
                             std::string move, double phi = 0.5,
-                            double delta = 1.0, bool shuffle_ids = true)
+                            double delta = 1.0, bool shuffle_ids = true,
+                            bool hold_families = false)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -1254,6 +1293,10 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     Chain &c = mcmc.chains[0];
     ChainProbe probe(c);
     probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, phi, delta);
+    if (hold_families)
+    {
+        c.hold_families();
+    }
     using Enumeration = ChainProbe::CloneStateEnumeration;
 
     Enumeration exact(c);

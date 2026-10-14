@@ -47,7 +47,11 @@
   under which two clones share a family with prior probability about
   1/21);
   a clone carried by one sample is alone in its family until a second
-  sample carries it. A family has a family founder at each locus, and a
+  sample carries it. Families wait for clones: through clone formation
+  (`clone_formation_fraction`) no clone joins a family and the family
+  moves do not run, so a clone that forms in pieces is merged rather than
+  kept as a family of near copies; when formation ends, each shared clone
+  starts alone in a family. A family has a family founder at each locus, and a
   clone's founder copies it with the family copying rate φ (prior
   Beta(4, 2) rescaled onto [0, `family_copy_max`], default 0.95,
   `family_copy_alpha`, `family_copy_beta`); a clone alone in its family

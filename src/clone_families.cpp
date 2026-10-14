@@ -5,7 +5,11 @@
 // is in no family (clone_family -1) and has ADR-0014's founder prior, the
 // same as a clone alone in its family. A clone enters the family process
 // when a second sample takes it, in the slot move, which then draws its
-// family, and leaves it when it drops to one carrier. A family has a family founder at each locus,
+// family, and leaves it when it drops to one carrier. Through clone
+// formation families are held (hold_families): every clone is in no
+// family, so the chain is clone sharing alone, where a duplicate piece of a
+// clone costs its founders' full prior and is merged away rather than kept
+// cheaply in one family. A family has a family founder at each locus,
 // a draw from its population's table p, and a clone's founder copies it with
 // the family copying rate phi and is otherwise a fresh draw from p. The
 // family founders are summed out: at a locus, a family's clone founders
@@ -62,6 +66,45 @@ void Chain::initialize_families()
         params.family_concentration_shape / params.family_concentration_rate;
     family_copying_var = 1.0f;
     family_copying_accept = 0;
+    families_held_ = false;
+    families_started_at_ = 0;
+}
+
+void Chain::hold_families()
+{
+    families_held_ = true;
+    std::fill(clone_family.begin(), clone_family.end(), -1);
+    count_family_clones();
+    rescore_families();
+}
+
+void Chain::start_families(int iteration)
+{
+    families_held_ = false;
+    families_started_at_ = iteration;
+    // Each shared clone alone: its founders keep the table prior they had
+    // while held, so the founder prior is unchanged and the family Gibbs
+    // step, which runs next in the sweep, draws the families from their
+    // conditional. No draws are spent.
+    for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
+    {
+        if (clone_is_shared(c))
+        {
+            join_family(c, free_family_id());
+        }
+    }
+    rescore_families();
+}
+
+void Chain::rescore_families()
+{
+    for (int l = 0; l < static_cast<int>(genotyping_data.num_loci); ++l)
+    {
+        calculate_founder_prior(l);
+        save_founder_prior(l);
+    }
+    calculate_clone_hyper_prior();
+    prior = calc_new_prior();
 }
 
 double Chain::family_locus_log_mass(std::vector<float> const &table,
@@ -163,7 +206,7 @@ void Chain::collect_family_members()
     }
     for (std::size_t c = 0; c < clone_family.size(); ++c)
     {
-        if (clone_is_shared(static_cast<int>(c)))
+        if (in_family(static_cast<int>(c)))
         {
             family_members_[clone_family[c]].push_back(static_cast<int>(c));
         }
@@ -210,10 +253,11 @@ void Chain::count_family_clones()
     {
         return;
     }
-    // A clone carried once or not at all is in no family.
+    // A clone carried once or not at all is in no family, nor is any while
+    // families are held.
     for (std::size_t c = 0; c < clone_family.size(); ++c)
     {
-        if (!clone_is_shared(static_cast<int>(c)))
+        if (families_held_ or !clone_is_shared(static_cast<int>(c)))
         {
             clone_family[c] = -1;
         }
@@ -246,7 +290,7 @@ void Chain::index_family_populations()
     family_population_.assign(family_clones.size(), -1);
     for (std::size_t c = 0; c < clone_family.size(); ++c)
     {
-        if (clone_is_shared(static_cast<int>(c)))
+        if (in_family(static_cast<int>(c)))
         {
             family_population_[clone_family[c]] = clone_population[c];
         }
@@ -261,7 +305,7 @@ void Chain::refresh_family_pred(int family)
     members.clear();
     for (std::size_t c = 0; c < clone_family.size(); ++c)
     {
-        if (clone_is_shared(static_cast<int>(c)) and clone_family[c] == family)
+        if (in_family(static_cast<int>(c)) and clone_family[c] == family)
         {
             members.push_back(static_cast<int>(c));
         }
@@ -357,7 +401,7 @@ void Chain::enter_family(int clone)
 
 void Chain::update_clone_families(int iteration)
 {
-    if (!params.clone_families)
+    if (!families_active())
     {
         return;
     }
@@ -367,7 +411,7 @@ void Chain::update_clone_families(int iteration)
     std::vector<int> order;
     for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
     {
-        if (clone_is_shared(c))
+        if (in_family(c))
         {
             order.push_back(c);
         }
@@ -433,7 +477,7 @@ void Chain::update_clone_families(int iteration)
 
 void Chain::update_family_copying(int iteration)
 {
-    if (!params.clone_families)
+    if (!families_active())
     {
         return;
     }
@@ -475,7 +519,8 @@ void Chain::update_family_copying(int iteration)
             save_founder_prior(l);
         }
     }
-    adapt_logit_step(family_copying_var, family_copying_accept, iteration);
+    adapt_logit_step(family_copying_var, family_copying_accept, iteration,
+                     families_started_at_);
 }
 
 // Escobar and West (1995), section 6, as for the clone concentration: given
@@ -484,7 +529,7 @@ void Chain::update_family_copying(int iteration)
 // a + F - 1 for F families, weighted (a + F - 1) : C (b - log x).
 void Chain::update_family_concentration(int iteration)
 {
-    if (!params.clone_families)
+    if (!families_active())
     {
         return;
     }

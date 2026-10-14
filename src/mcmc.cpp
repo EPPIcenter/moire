@@ -248,6 +248,21 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         }
     };
     chain.resync_totals();
+    // Families wait for clones: held through clone formation, started when
+    // it ends.
+    if (params.clone_families and forming_clones(step) != chain.families_held())
+    {
+        if (forming_clones(step))
+        {
+            chain.hold_families();
+            done("hold_families");
+        }
+        else
+        {
+            chain.start_families(step);
+            done("start_families");
+        }
+    }
     chain.update_eps_neg(step);
     done("eps_neg");
     chain.update_eps_pos(step);
@@ -294,14 +309,17 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         done("clone_slots");
         if (params.clone_families)
         {
-            chain.update_clone_families(step);
-            done("clone_families");
+            if (!forming_clones(step))
+            {
+                chain.update_clone_families(step);
+                done("clone_families");
+            }
             // Held through clone formation with several populations: merges
-            // among the random starting labels' members build clones and
-            // families across the true populations, which then move
-            // population as one. With one population there are no labels
-            // to protect, and holding it leaves split clones time to pull
-            // phi to its cap, where duplicate clones cost little.
+            // among the random starting labels' members build clones
+            // across the true populations, which then move population as
+            // one. With one population there are no labels to protect, and
+            // the move merges the pieces a clone formed in; with families
+            // held, it places the clones it makes in no family.
             if (params.num_populations == 1 or !forming_clones(step))
             {
                 chain.update_clone_split_merge(step);
@@ -316,7 +334,7 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         done("clone_concentration");
         chain.update_founder_mismatch(step);
         done("founder_mismatch");
-        if (params.clone_families)
+        if (params.clone_families and !forming_clones(step))
         {
             chain.update_family_copying(step);
             done("family_copying");

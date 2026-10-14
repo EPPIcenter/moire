@@ -291,8 +291,7 @@ void Chain::calculate_founder_prior(int locus)
     }
     for (std::size_t c = 0; c < clone_founders.size(); ++c)
     {
-        if (clone_carriers[c] > 0 and
-            !(params.clone_families and clone_is_shared(static_cast<int>(c))))
+        if (clone_carriers[c] > 0 and !in_family(static_cast<int>(c)))
         {
             const auto &table = p[clone_population[c]][locus];
             res += std::log(static_cast<double>(table[clone_founders[c][locus]]));
@@ -497,7 +496,7 @@ void Chain::update_clone_slots(int iteration)
                 --clone_carriers[held];
                 // A clone left with one carrier leaves its family, and its
                 // founders take the table again.
-                if (params.clone_families and clone_carriers[held] == 1)
+                if (clone_carriers[held] == 1 and in_family(held))
                 {
                     leave_family(held);
                     clones_changed = true;
@@ -534,8 +533,9 @@ void Chain::update_clone_slots(int iteration)
                 }
                 // A clone carried once enters the family process with a
                 // second carrier: summed over the families it could join.
+                // While families are held it joins none.
                 const double family =
-                    params.clone_families and clone_carriers[c] == 1
+                    families_active() and clone_carriers[c] == 1
                         ? family_entry_log_weights(c)
                         : 0.0;
                 clone_choices_.push_back(c);
@@ -572,7 +572,7 @@ void Chain::update_clone_slots(int iteration)
                 clones_changed = true;
                 changed = true;
             }
-            else if (chosen >= 0 and params.clone_families and
+            else if (chosen >= 0 and families_active() and
                      clone_carriers[chosen] == 1)
             {
                 enter_family(chosen);
@@ -650,7 +650,7 @@ void Chain::update_founders(int iteration)
         {
             const auto &table = p[clone_population[c]][l];
             weights.resize(table.size());
-            if (params.clone_families and clone_is_shared(c))
+            if (in_family(c))
             {
                 // The founder's prior given its family's other founders.
                 family_locus_log_mass(table, family_members_[clone_family[c]],
@@ -820,12 +820,14 @@ void Chain::update_founder_mismatch(int iteration)
     adapt_logit_step(founder_mismatch_var, founder_mismatch_accept, iteration);
 }
 
-void Chain::adapt_logit_step(float &var, int accepted, int iteration) const
+void Chain::adapt_logit_step(float &var, int accepted, int iteration,
+                             int first) const
 {
-    if (iteration < params.burnin and iteration > adaptation_start)
+    const int runs = iteration - first;
+    if (iteration < params.burnin and runs > adaptation_start)
     {
-        var += (accepted / float(iteration) - target_acceptance) /
-               std::pow(iteration + 1, adaptation_decay);
+        var += (accepted / float(runs) - target_acceptance) /
+               std::pow(runs + 1, adaptation_decay);
         var = std::max(var, min_logit_step);
     }
 }
@@ -874,7 +876,7 @@ std::vector<Chain::CloneGroup> Chain::find_clone_groups() const
         std::vector<int> first(family_clones.size(), -1);
         for (int c = 0; c < num_clones; ++c)
         {
-            if (!clone_is_shared(c))
+            if (!in_family(c))
             {
                 continue;
             }
