@@ -484,6 +484,141 @@ class ChainProbe
         return res;
     }
 
+    /// Fresh data given the latent genotypes, from the presence/absence
+    /// observation model, at every observed locus of every sample, and
+    /// every term rescored: the data half of a successive-conditional
+    /// (Geweke 2004) step.
+    void redraw_observations()
+    {
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        const int num_samples = static_cast<int>(c.genotyping_data.num_samples);
+        std::vector<char> present;
+        for (int l = 0; l < num_loci; ++l)
+        {
+            const int num_alleles = c.genotyping_data.num_alleles[l];
+            for (int i = 0; i < num_samples; ++i)
+            {
+                if (c.genotyping_data.is_missing(l, i))
+                {
+                    continue;
+                }
+                // The per-allele rates as the binary observation model
+                // scales them.
+                const double fn = c.eps_neg[i] * c.params.max_eps_neg / num_alleles;
+                const double fp = c.eps_pos[i] * c.params.max_eps_pos / num_alleles;
+                present.assign(num_alleles, 0);
+                for (const int a : c.latent_genotypes_new[l][i])
+                {
+                    present[a] = 1;
+                }
+                auto &called = GenotypingData::observed_alleles[l][i];
+                for (int a = 0; a < num_alleles; ++a)
+                {
+                    const double u = c.sampler.sample_unif();
+                    called[a] = present[a] ? u >= fn : u < fp;
+                }
+            }
+        }
+        c.initialize_likelihood();
+    }
+
+    /// The observed barcodes, [locus][sample] of 0/1 per allele, as
+    /// run_mcmc's `data` takes them.
+    static Rcpp::List observations()
+    {
+        const auto &obs = GenotypingData::observed_alleles;
+        Rcpp::List loci(obs.size());
+        for (std::size_t l = 0; l < obs.size(); ++l)
+        {
+            Rcpp::List samples(obs[l].size());
+            for (std::size_t i = 0; i < obs[l].size(); ++i)
+            {
+                samples[i] = Rcpp::IntegerVector(obs[l][i].begin(), obs[l][i].end());
+            }
+            loci[l] = samples;
+        }
+        return loci;
+    }
+
+    /// Label-free summaries of the state, as geweke_probe records them.
+    static std::vector<std::string> summary_names()
+    {
+        return {"clone_fill_rate", "clone_concentration", "founder_mismatch_rate",
+                "family_copying_rate", "family_concentration", "coi_rate",
+                "mean_coi", "filled_slots", "clones", "shared_clones",
+                "families_2plus", "clones_in_families_2plus",
+                "founders_at_allele_1", "near_duplicates"};
+    }
+    std::vector<double> summaries() const
+    {
+        const bool families = c.params.clone_families;
+        int clones = 0;
+        int filled = 0;
+        int at_first = 0;
+        for (std::size_t k = 0; k < c.clone_carriers.size(); ++k)
+        {
+            if (c.clone_carriers[k] > 0)
+            {
+                ++clones;
+                filled += c.clone_carriers[k];
+                at_first += static_cast<int>(
+                    std::count(c.clone_founders[k].begin(), c.clone_founders[k].end(), 0));
+            }
+        }
+        int families_2plus = 0;
+        int in_families_2plus = 0;
+        for (const int n_g : c.family_clones)
+        {
+            if (n_g >= 2)
+            {
+                ++families_2plus;
+                in_families_2plus += n_g;
+            }
+        }
+        // Pairs of shared clones of one family whose founders differ at
+        // one locus or none: the pieces of one clone a family can hold.
+        int near_duplicates = 0;
+        for (std::size_t a = 0; families and a < c.clone_family.size(); ++a)
+        {
+            if (!c.in_family(static_cast<int>(a)))
+            {
+                continue;
+            }
+            for (std::size_t b = a + 1; b < c.clone_family.size(); ++b)
+            {
+                if (c.clone_family[b] != c.clone_family[a])
+                {
+                    continue;
+                }
+                int differ = 0;
+                for (std::size_t l = 0; l < c.clone_founders[a].size(); ++l)
+                {
+                    differ += c.clone_founders[a][l] != c.clone_founders[b][l];
+                }
+                near_duplicates += differ <= 1;
+            }
+        }
+        double coi = 0.0;
+        for (const int m : c.m)
+        {
+            coi += m;
+        }
+        return {c.clone_fill_rate,
+                c.clone_concentration,
+                c.founder_mismatch_rate,
+                families ? c.family_copying_rate : 0.0,
+                families ? c.family_concentration : 0.0,
+                c.mean_coi[0],
+                coi / static_cast<double>(c.m.size()),
+                static_cast<double>(filled),
+                static_cast<double>(clones),
+                static_cast<double>(shared_clones()),
+                static_cast<double>(families_2plus),
+                static_cast<double>(in_families_2plus),
+                static_cast<double>(at_first),
+                static_cast<double>(near_duplicates)};
+    }
+
     /// The group-label move's draws against the enumerated conditional of
     /// one group; see group_label_probe.
     Rcpp::List group_label_draws(Rcpp::List carried, Rcpp::IntegerVector family,
@@ -666,6 +801,96 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
         Rcpp::Named("saved_field") = saved_field,
         Rcpp::Named("shared") = shared, Rcpp::Named("in_family") = in_family,
         Rcpp::Named("stringsAsFactors") = false);
+}
+
+/// A successive-conditional (Geweke 2004) chain on a single chain built
+/// from run_mcmc's argument list: each step is one sweep given the data,
+/// then fresh data given the latent genotypes from the presence/absence
+/// observation model (redraw_observations). Its draws of the state then
+/// follow the prior, so their summaries can be compared with draws from a
+/// prior simulator; a move that does not keep its conditional shows as a
+/// gap. After `burn` steps, every `thin`-th of `sweeps` steps records the
+/// state's summaries (a row of `summaries`; see ChainProbe::summaries)
+/// and, with `keep_data`, the data (an element of `data`, as run_mcmc's
+/// `data` takes it). With `continue_sweeps` > 0 the chain then also
+/// continues from each recorded state with the data frozen, as a fit
+/// started from an exact draw of the posterior of those data would: its
+/// summaries every `continue_thin` sweeps are an element of `continued`.
+/// The Geweke chain resumes from where the continuation stopped, which is
+/// still a step of the joint. Sweeps are counted as run_mcmc counts them,
+/// so clone formation and adaptation follow the arguments' burn-in.
+// [[Rcpp::export]]
+Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
+                        bool keep_data = false, int continue_sweeps = 0,
+                        int continue_thin = 1)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (params.count_observation or params.spatial)
+    {
+        Rcpp::stop("the probe redraws presence/absence data, without a spatial field");
+    }
+    if (thin < 1 or continue_thin < 1 or sweeps < 0 or burn < 0 or continue_sweeps < 0)
+    {
+        Rcpp::stop("`thin` and `continue_thin` must be positive, the counts non-negative");
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    ChainProbe probe(mcmc.chains[0]);
+    const auto names = ChainProbe::summary_names();
+    const int num_columns = static_cast<int>(names.size());
+    const auto as_matrix = [&](std::vector<std::vector<double>> const &rows) {
+        Rcpp::NumericMatrix out(static_cast<int>(rows.size()), num_columns);
+        for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+        {
+            for (int q = 0; q < num_columns; ++q)
+            {
+                out(r, q) = rows[r][q];
+            }
+        }
+        Rcpp::colnames(out) = Rcpp::wrap(names);
+        return out;
+    };
+
+    std::vector<std::vector<double>> recorded;
+    Rcpp::List data;
+    Rcpp::List continued;
+    int iteration = 0;
+    for (int step = 0; step < burn + sweeps; ++step)
+    {
+        mcmc.sweep(probe.c, iteration, mcmc.split_merge_due(iteration));
+        ++iteration;
+        probe.redraw_observations();
+        if (step < burn or (step - burn) % thin != 0)
+        {
+            continue;
+        }
+        recorded.push_back(probe.summaries());
+        if (keep_data)
+        {
+            data.push_back(ChainProbe::observations());
+        }
+        if (continue_sweeps > 0)
+        {
+            std::vector<std::vector<double>> rows;
+            for (int t = 1; t <= continue_sweeps; ++t)
+            {
+                mcmc.sweep(probe.c, iteration, mcmc.split_merge_due(iteration));
+                ++iteration;
+                if (t % continue_thin == 0)
+                {
+                    rows.push_back(probe.summaries());
+                }
+            }
+            continued.push_back(as_matrix(rows));
+        }
+    }
+    return Rcpp::List::create(Rcpp::Named("summaries") = as_matrix(recorded),
+                              Rcpp::Named("data") = data,
+                              Rcpp::Named("continued") = continued);
 }
 
 /// Runs `sweeps` sweeps of a single chain built from run_mcmc's argument

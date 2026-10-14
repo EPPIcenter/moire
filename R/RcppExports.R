@@ -9,6 +9,10 @@ sweep_state_probe <- function(args, sweeps) {
     .Call(`_moire_sweep_state_probe`, args, sweeps)
 }
 
+geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L) {
+    .Call(`_moire_geweke_probe`, args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin)
+}
+
 sweep_timing_probe <- function(args, warmup, sweeps) {
     .Call(`_moire_sweep_timing_probe`, args, warmup, sweeps)
 }
