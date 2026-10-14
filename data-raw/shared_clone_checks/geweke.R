@@ -17,7 +17,10 @@
 # sweeps with families matched the prior on every summary, |z| < 1.3.
 # With [families] FALSE the sampler runs clone sharing alone; the simulator
 # still copies family founders, which leaves each founder a table draw at
-# the margin, so the means the test compares are unchanged.
+# the margin, so the means the test compares are unchanged. SEED_OFF in the
+# environment shifts the chains' seeds (default 100), so that runs saved to
+# [out.rds] can be pooled: the COI rate, and with it the clone counts, mix
+# slowly in these chains, and 6 chains give a rough standard error.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -84,7 +87,7 @@ args <- do.call(probe_args, c(
 ))
 started <- Sys.time()
 runs <- parallel::mclapply(seq_len(chains), function(k) {
-  args$seed <- 100L + k
+  args$seed <- as.integer(Sys.getenv("SEED_OFF", "100")) + k
   moire:::geweke_probe(args, burn, sweeps, thin)$summaries
 }, mc.cores = chains)
 cat(sprintf("%d chains x %d sweeps (families %s), %.1f minutes\n", chains, sweeps,
