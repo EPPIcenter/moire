@@ -130,8 +130,10 @@ reports clones as populations.
    layer. (A spare population briefly holding a few samples is ordinary
    behaviour of an overfitted mixture, so the check is on the share of
    steps, not on the last one.)
-5. On Zambezi, >= 90% of Dcifer's near-clonal pairs found, and K = 8 chains
-   agreeing on the partition.
+5. On Zambezi, K = 8 chains agreeing on the partition. (Until ADR-0015's
+   2026-10-14 amendment also >= 90% of Dcifer's near-clonal pairs found;
+   Dcifer is another model's estimate, not the truth, and its r >= 0.9
+   admits relatives that clone families hold.)
 
 ## Results
 

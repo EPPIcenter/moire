@@ -52,13 +52,16 @@ feature changes state.
   rare-allele frequencies) pass. Check 4 fails under the new η default:
   one K = 8 chain of four holds two populations on one-population data,
   where Beta(1, 19) passes; the default may belong with the mode. Check 5
-  fails: 83.6% of Dcifer's near-clonal pairs on Zambezi, against 90%,
-  chains agreeing. Clone sharing costs about 2.5x to 3.5x a plain sweep
+  is chain agreement on Zambezi since 2026-10-14 (Dcifer dropped,
+  ADR-0015), and the chains agree. The layer leaves "exploratory" with
+  clone families, not alone (ADR-0015, 2026-10-14). Clone sharing costs about 2.5x to 3.5x a plain sweep
   on Zambezi after the 2026-10-13 speed-ups. Scripts in
   `data-raw/shared_clone_checks/`, timing in `data-raw/profiling/`.
 - Clone families, `clone_families = TRUE` (ADR-0015), over shared
   clones. Leaves "exploratory" when ADR-0015's
-  five checks pass. Ticket 06 (2026-10-13; ADR-0015's "Results"): checks
+  six checks pass (amended 2026-10-14: Dcifer dropped, a recovery check on
+  relatedness simulated by meiosis added, calibration's lean taken as slow
+  convergence, no comparison study before the merge). Ticket 06 (2026-10-13; ADR-0015's "Results"): checks
   1 (bit identity with families off), 3 (family recovery) and 5 (Zambezi,
   99.7% of near-clonal pairs same-clone or same-family) pass; check 2
   (calibration) fails, the posterior holding more shared clones and more

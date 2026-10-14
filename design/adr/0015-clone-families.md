@@ -168,6 +168,39 @@ look-alike clones form families at δ's default. Settled in review:
   family-recovery and Zambezi checks), not with the number of shared
   clones, which the slot move changes.
 
+## Amended: what the checks measure (2026-10-14)
+
+Settled in review:
+
+- **Clones plus families is the model.** Clone sharing alone stays an
+  option, but the layer leaves "exploratory" with families. A clone stays
+  strict (η ~ Beta(1, 49) with families): near-identical strains, with
+  relatives in families.
+- **Dcifer is not a check.** Its near-clonal pairs were check 5 here and in
+  ADR-0014, as if they were the truth on Zambezi. They are another model's
+  estimate: a pairwise IBD between one strain of each sample, with no
+  transitivity, no genotyping error, and allele frequencies and COI from a
+  fit without clone sharing, which counts a clone once per carrier and so
+  lowers r for the pairs in question. Its r ≥ 0.9 admits strains two or
+  three loci apart, which this ADR assigns to families, and nothing in
+  Dcifer corresponds to φ. Zambezi's check keeps only agreement between
+  chains.
+- **Recovery is checked on data the model did not generate.** Checks 3 and
+  4 simulate from the model's own families. A new check simulates
+  relatedness by meiosis: a family is the offspring of a cross between two
+  unrelated strains, each taking each locus from either parent with
+  probability 1/2, loci unlinked; a clone is one offspring carried exactly
+  by several hosts; a host's other strains are unrelated. Half-siblings,
+  within-host siblings and linkage are later scenarios. Small data first
+  (about 100 samples), larger panels later.
+- **Calibration's lean is taken as slow convergence** from the empty
+  start (ticket 07), not a wrong target: the code has been probed exactly
+  and the lean is small. Check 2 passes on that diagnosis once the
+  fresh-versus-continued comparison shows the near-duplicate excess gone
+  under families waiting for clones.
+- **No comparison study.** The merge into `moire-ps` waits on this ADR's
+  checks as amended, the meiosis check among them (see "Process").
+
 ## Before it leaves "exploratory"
 
 1. With `clone_families = FALSE`, chains bit-identical to clone sharing
@@ -179,8 +212,12 @@ look-alike clones form families at δ's default. Settled in review:
 4. With no real families (φ = 0 in simulation): no family of two or more
    clones holds in the posterior majority, and `check_fit()` flags the
    family summaries. This guards against what the prototype showed.
-5. Zambezi: ≥ 95% of Dcifer's r ≥ 0.9 pairs same-clone or same-family, and
-   every chain agrees.
+5. Zambezi: every chain agrees. (Until the 2026-10-14 amendment also
+   ≥ 95% of Dcifer's r ≥ 0.9 pairs same-clone or same-family.)
+6. Relatedness simulated by meiosis (2026-10-14 amendment): clone ARI
+   ≥ 0.95, family ARI ≥ 0.9, allele-frequency error no worse than
+   deduplicating by the true clones, and with no crosses no family of two
+   or more clones in the posterior majority.
 
 ADR-0014's checks are rerun under the new η default, with 4,000 more
 calibration replicates for the lean it recorded.
@@ -286,6 +323,8 @@ hold the chance-family rate per data set fixed. Not decided.
 
 ## Process
 
-Built on the branch `clone-families` off `clone-sharing`. Neither merges
-into `moire-ps` before a comparison study of no clone sharing, clone
-sharing, and clone sharing with families across the metrics MOIRE reports.
+Built on the branch `clone-families` off `clone-sharing`. It merges into
+`moire-ps` when the checks above pass, with check 2 on ticket 07's
+diagnosis. Until the 2026-10-14 amendment the merge waited on a comparison
+study of no clone sharing, clone sharing, and clone sharing with families;
+that study is dropped.
