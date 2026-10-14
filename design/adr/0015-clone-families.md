@@ -217,12 +217,12 @@ number of relatives and related pairs should grow as n, the setting of
 microclustering priors (Zanella et al. 2016; Betancourt, Zanella and
 Steorts 2022). Settled in review:
 
-- **δ = c (n - 1) with c = (1 - ψ) / ψ**, n the shared clones in the
+- **δ = c (n - 1) with c = (1 - ξ) / ξ**, n the shared clones in the
   family process. Then a shared clone joins one of the other clones'
-  families with probability exactly ψ, the **family joining rate**,
+  families with probability exactly ξ, the **family joining rate**,
   whatever n. Given n the partition is the Ewens partition at δ(n); for
   n ≤ 1 it is the one partition, with probability 1.
-- **ψ is learned**, ψ ~ Beta(1, 1) by default (`family_join_alpha`,
+- **ξ is learned**, ξ ~ Beta(1, 1) by default (`family_join_alpha`,
   `family_join_beta`), as Scott and Berger (2010) learn an inclusion
   probability so that the prior adjusts for multiplicity. There is no
   prior knowledge of how many shared clones have sampled relatives.
@@ -231,13 +231,13 @@ Steorts 2022). Settled in review:
   A clone entering the family process (the slot move, the clone
   split-merge) is weighted by the ratio of the Ewens probabilities at
   δ(n + 1) and δ(n), not by the predictive at a fixed δ. The family Gibbs
-  step keeps n and uses δ(n). ψ moves by a random walk on its logit
+  step keeps n and uses δ(n). ξ moves by a random walk on its logit
   against the partition's prior.
-- **The fit records ψ**, `family_joining_rate`, in place of
+- **The fit records ξ**, `family_joining_rate`, in place of
   `family_concentration`.
 
 Supersedes δ ~ Gamma(20, 1) and the second amendment's N²-scaled
-fallback.
+fallback. (ξ, since ψ is co-transmission's duplication probability.)
 
 ## Before it leaves "exploratory"
 
