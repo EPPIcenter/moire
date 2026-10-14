@@ -201,6 +201,44 @@ Settled in review:
 - **No comparison study.** The merge into `moire-ps` waits on this ADR's
   checks as amended, the meiosis check among them (see "Process").
 
+## Amended: the family joining rate replaces δ's prior (2026-10-14)
+
+Under the Chinese restaurant process two shared clones share a family with
+prior probability 1/(1 + δ) whatever their number n, so linked pairs grow
+as n² and the prior's expectation of families grows with the data: at
+δ = 20 it puts 0.86 on some family among 10 shared clones and expects 19.5
+families of two or more among 100, Zambezi's count, where the fits report
+20 per step. With δ ~ Gamma(20, 1) the data cannot move it far. The
+pairwise Bayes factor (`family_bayes_factor.R`) puts about 7 chance links
+among 100 shared clones on Zambezi's 26 loci at δ = 20.
+
+A family is the sampled progeny of a cross, so a clone has a bounded
+number of relatives and related pairs should grow as n, the setting of
+microclustering priors (Zanella et al. 2016; Betancourt, Zanella and
+Steorts 2022). Settled in review:
+
+- **δ = c (n - 1) with c = (1 - ψ) / ψ**, n the shared clones in the
+  family process. Then a shared clone joins one of the other clones'
+  families with probability exactly ψ, the **family joining rate**,
+  whatever n. Given n the partition is the Ewens partition at δ(n); for
+  n ≤ 1 it is the one partition, with probability 1.
+- **ψ is learned**, ψ ~ Beta(1, 1) by default (`family_join_alpha`,
+  `family_join_beta`), as Scott and Berger (2010) learn an inclusion
+  probability so that the prior adjusts for multiplicity. There is no
+  prior knowledge of how many shared clones have sampled relatives.
+- **Moves that change n carry the whole partition's prior.** The prior is
+  not projective: adding a clone changes δ for the clones already placed.
+  A clone entering the family process (the slot move, the clone
+  split-merge) is weighted by the ratio of the Ewens probabilities at
+  δ(n + 1) and δ(n), not by the predictive at a fixed δ. The family Gibbs
+  step keeps n and uses δ(n). ψ moves by a random walk on its logit
+  against the partition's prior.
+- **The fit records ψ**, `family_joining_rate`, in place of
+  `family_concentration`.
+
+Supersedes δ ~ Gamma(20, 1) and the second amendment's N²-scaled
+fallback.
+
 ## Before it leaves "exploratory"
 
 1. With `clone_families = FALSE`, chains bit-identical to clone sharing
