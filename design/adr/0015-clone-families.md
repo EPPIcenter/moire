@@ -247,9 +247,13 @@ fallback. (ξ, since ψ is co-transmission's duplication probability.)
    exact clone-slot test (`clone_slot_probe`) extended to families.
 3. Simulated families at φ = 0.6 and 0.85: family recovery with ARI ≥ 0.9,
    φ inside its 90% interval, clone recovery no worse than without families.
-4. With no real families (φ = 0 in simulation): no family of two or more
-   clones holds in the posterior majority, and `check_fit()` flags the
-   family summaries. This guards against what the prototype showed.
+4. Co-family probabilities calibrated (since 2026-10-14; ticket 12): on
+   data sets drawn with ξ and φ from their priors, among pairs of carriers
+   of different clones, the share whose clones are of one family matches
+   the co-family probability within binomial error in each bin. Until
+   then: with no real families (φ = 0 in simulation), no family of two or
+   more clones in the posterior majority, and `check_fit()` flagging the
+   family summaries.
 5. Zambezi: every chain agrees. (Until the 2026-10-14 amendment also
    ≥ 95% of Dcifer's r ≥ 0.9 pairs same-clone or same-family.)
 6. Relatedness simulated by meiosis (2026-10-14 amendment): clone ARI
@@ -265,8 +269,7 @@ two-population checks) run over several data seeds and are judged on rates
 over chains: one data set has passed or failed a check by luck in both
 directions. Check 3 passes when, over data seeds 24 to 28 at each φ, the
 median chain's family ARI is at least 0.9, the median clone ARI at least
-0.95, and φ inside its 90% interval in at least 90% of chains. The bar for
-check 4 waits on the chance-family diagnosis.
+0.95, and φ inside its 90% interval in at least 90% of chains.
 
 ## Results (ticket 06, 2026-10-13)
 
@@ -409,6 +412,28 @@ were fitted to the same saved data.
   K = 8 with families (three data sets, two fit seeds, four chains): one
   population in at least 95% of steps in 19 of 24 chains (lowest 0.84),
   against 24 of 24; no chain keeps a spare population for long.
+
+### Chance families are chance look-alikes (2026-10-14)
+
+On the three K = 1 no-families data sets that hold a chance family under
+the joining rate (seeds 22, 25, 26; fits kept, `/tmp/fjr/flex/`), every
+pair of true clones a family joins agrees at as many loci in its fitted
+founders as in its true ones: 14 of 30 (seeds 22 and 25) and 13 (26),
+against 7 to 8 expected. The sampler does not choose founders in
+polyclonal carriers to agree; the data hold pairs of unrelated clones
+that look like half-siblings, about a 1% event per pair, which 30 loci
+cannot tell from relatives. The joining rate does not remove them on
+small data: with about 10 shared clones ξ stays near its prior mean, and
+at ξ = 0.5 a pair's prior link probability is 1/10, against 1/21 under
+δ = 20. Pairs that agree at chance level (7 to 9 loci) are co-family in
+10% to 46% of steps on seed 22, below the majority.
+
+So check 4, no family in the posterior majority on data without
+families, asks for something the data cannot give. Settled in review: it
+becomes a calibration check on pairs (ticket 12). On data drawn from the
+prior, a pair's co-family probability is the probability that its clones
+are relatives, so among pairs of carriers of different clones with
+co-family near q, about a share q should carry clones of one family.
 
 ### Family concentration and chance relatives
 
