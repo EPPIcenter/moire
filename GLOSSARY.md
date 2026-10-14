@@ -209,8 +209,9 @@ _Avoid_: component, cluster
 **Clone formation**:
 The first `clone_formation_fraction` of burn-in, during which the population
 labels, mixing weights, split-merge and, with several populations, the
-clone split-merge are held still, so that shared clones form before
-populations can divide their carriers.
+clone split-merge are held still, and no shared clone is in a clone
+family, so that shared clones form before populations can divide their
+carriers or families can hold their pieces.
 _Avoid_: warm-up, clone burn-in
 
 **Posterior clone**:
