@@ -161,6 +161,14 @@ feature changes state.
   samples that are not clones, as populations in some chains and as
   clone carriers in others. The one-population Zambezi of earlier runs
   was formation's trap.
+  2026-10-15, check 6 (ticket 10; `meiosis_recovery.R`,
+  `simulate_meiotic_data()`): on relatedness simulated by meiosis, 100
+  samples, 30 loci, 5 data seeds x 2 fit seeds x 4 chains, it passes.
+  With crosses, clone ARI median 1 (39 of 40 chains ≥ 0.95), family ARI
+  median 1 (40 of 40 ≥ 0.9), the 4 true families in every chain, φ 0.70
+  to 0.76; with clones only, no posterior-majority family in any chain,
+  φ 0.45 to 0.65 (one chain 0.91). Frequency error below deduplicating by
+  the true clones in all 20 fits.
 
 ## Parked
 

@@ -561,6 +561,44 @@ slots do not share, either of which can do this. Families called with
 co-family above 0.9 are relatives 99.4% of the time: chance look-alikes
 do not show as confident families.
 
+### Relatedness simulated by meiosis (ticket 10, 2026-10-15)
+
+`meiosis_recovery.R` on `clone-families` at `e62a332` plus the simulator
+(`simulate_meiotic_data()`, which observes its strains through
+`simulate_data(strains = )`). 100 samples, 30 loci of 8 alleles, COI rate
+1.5, 15 clones of 2 to 5 carriers each (46 to 55 carriers). "Crosses":
+4 crosses of 3 offspring, each offspring a clone, plus 3 unrelated clones;
+"clones": 15 unrelated clones. Data seeds 24 to 28, fit seeds 11 and 31,
+4 chains, 1,000 + 500 sweeps, K = 1, default priors: 40 chains a
+scenario. Frequency error is the mean absolute error of the medoid
+frequencies, against the hosts' distinct strains (each clone counted
+once) and against the population's frequencies; "dedup" fits without
+clone sharing on one carrier per true clone. Outputs in `/tmp/t10/`.
+
+| | crosses | clones |
+|---|---|---|
+| clone ARI, median (≥ 0.95) | 1.000 (39 of 40; lowest 0.911) | 1.000 (40 of 40; lowest 0.955) |
+| family ARI, median (≥ 0.9) | 1.000 (40 of 40; lowest 0.922) | 1.000 (40 of 40) |
+| frequency error, each clone once: fit / dedup | 0.0102 / 0.0142; fit lower in 10 of 10 fits | 0.0094 / 0.0140; 10 of 10 |
+| frequency error, population: fit / dedup | 0.0192 / 0.0219; 10 of 10 | 0.0201 / 0.0222; 10 of 10 |
+| chains with a posterior-majority family of two or more clones | 40 of 40, each the 4 true families | 0 of 40 |
+| φ by chain | 0.70 to 0.76 (90% intervals within 0.64 to 0.81) | 0.45 to 0.65, one chain 0.91 |
+| ξ by chain | 0.66 to 0.76 | 0.12 to 0.27 |
+
+**Passes** every criterion of check 6. With crosses, φ about 0.73 is
+what a cross's offspring look like to the family layer: two siblings
+match at a locus with probability 1/2 + Σp²/2 (about 0.61 here), and
+two clones copying one family founder at φ = 0.73 match at about φ² +
+(1 - φ²)Σp², 0.64. With no crosses, φ is barely identified (90% intervals
+from about 0.1 to 0.35 up to 0.72 to 0.94) and ξ goes towards 0 as the 2026-10-14
+amendment expected. One chain (data seed 24, fit seed 31, chain 4) sits
+at φ 0.91, near the cap, with a family of two or more clones in at
+least half its steps, but no one family in the majority of them, so it
+reports none. The one crosses chain under 0.95 (seed 24, fit seed 11,
+0.911) and a chain at 0.965 on the same fit sit about 20 to 40 log units
+below the fit's other two chains. Not yet run: half-siblings, siblings
+within a host, linkage, larger panels.
+
 ### Family concentration and chance relatives
 
 Under the Chinese restaurant process two clones share a family with prior
