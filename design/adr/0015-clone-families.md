@@ -270,6 +270,72 @@ family is a single clone. Settled in review:
   Zambezi. If they fail, a formation that does not hold the labels comes
   first. The option stays.
 
+## Amended: formation holds families only; Zambezi has structure (2026-10-15)
+
+Formation off, Zambezi failed: chains kept 3 to 8 populations and
+disagreed. Four findings changed the reading (ticket 13; scripts
+`prior_decomposition.R` and `zambezi_populations.R` in
+`data-raw/shared_clone_checks/`):
+
+- **Formation's one population on Zambezi was a trap, not the posterior.**
+  Every start ended where it began: random labels with formation off
+  stayed carved, chains started in one population stayed there, and the
+  population split-merge accepted 0 of about 120,000 splits and at most
+  one merge per chain across the runs. The carved states score 3,000 to
+  4,000 higher in log posterior density, but almost all of it is the
+  allele tables' Dirichlet density, which rewards sharply pinned tables
+  and does not compare posterior mass. The terms that are probabilities
+  (likelihood, founders, partitions) favour the carved states by 600 to
+  1,300.
+- **The split-merge's table proposal ignored clones.** It counted a
+  clone's strain in every carrier, where the model draws it once, at the
+  founders; a true split on two-population data showed +110 of
+  likelihood instead of +280 and was never accepted. Counted once
+  (`ce7ff23`), a chain started in one population splits: 18 of 18 chains
+  over three data sets, against 16 of 18. Zambezi's splits stay at zero:
+  splitting off 21 particular samples of 457 needs both random anchors
+  among them.
+- **Zambezi has groups that are not clones.** A plain fit at K = 8
+  (no clone sharing, 4 chains, 2,500 sweeps) makes 8 populations of 284,
+  45, 38, 26, 24, 22, 11 and 7 samples. Clone sharing absorbs the ones
+  made of carriers (24, 26 and 38 samples, 97% to 100% carrying a shared
+  clone, one family carried by 23 of the 24) in every chain. A group of
+  22, mostly carrying no shared clone and found by every plain chain,
+  costs about 1,000 of likelihood to merge into the main population. It
+  and a group of 11 are kept as populations in some chains and made
+  clone carriers and absorbed in others, which is where the chains
+  disagree. Zambezi borders Zambia, Botswana and Zimbabwe; imported
+  infections would look like this.
+- **Formation's family hold does work at K = 1.** With it removed
+  outright, co-family calibration (check 4) fails in the middle bins
+  (co-family 0.3 to 0.5: 76% of pairs of one family, interval 49% to
+  93%, against 39% with the hold).
+
+Settled:
+
+- **Clone formation holds the family layer only.** The labels, weights,
+  population split-merge and clone split-merge run from the first sweep;
+  families and the family moves wait for the first
+  `clone_formation_fraction` (0.25) of burn-in, as before. Fits at K = 1
+  are bit-identical to the old formation, so K = 1's results stand.
+- **Check 5 is ADR-0014's question asked against the plain model:** on
+  Zambezi at K = 8, every plain-fit population made of carriers (80% of
+  its samples carrying a shared clone at most steps) is absorbed in every
+  chain (`zambezi_populations.R`). Chain agreement on the groups that are
+  not clones is not required while the sampler cannot move between them.
+- **Open:** mixing between "small population" and "clone carriers" for
+  those groups. Parallel tempering or a move that turns one into the
+  other would settle which the posterior prefers.
+
+Results with this build (2026-10-15, seeds as in the scripts):
+
+| Check | Result |
+|---|---|
+| Two populations from random labels, 18 chains over data seeds 31 to 33 | 18 correct (ARI 1 and 0.967); formation holding the labels: 30 of 36 collapsed |
+| K = 8 on one-population data, 24 chains over data seeds 21 to 23 | 22 at one population in ≥ 89% of steps, one at 88%, one at 22% (up to three populations) |
+| Zambezi at K = 8, 4 chains, 5,000 + 5,000 sweeps | Every population made of carriers absorbed in every chain: PASS. Main population 404 to 432 samples; the 22- and 11-sample groups kept or absorbed by chain |
+| K = 1 checks (recovery, co-family calibration, fresh versus continued) | Unchanged: the fits are bit-identical to the old formation's |
+
 ## Before it leaves "exploratory"
 
 1. With `clone_families = FALSE`, chains bit-identical to clone sharing
@@ -285,8 +351,10 @@ family is a single clone. Settled in review:
    then: with no real families (φ = 0 in simulation), no family of two or
    more clones in the posterior majority, and `check_fit()` flagging the
    family summaries.
-5. Zambezi: every chain agrees. (Until the 2026-10-14 amendment also
-   ≥ 95% of Dcifer's r ≥ 0.9 pairs same-clone or same-family.)
+5. Zambezi at K = 8: every population a plain fit makes of clone
+   carriers is absorbed in every chain (since 2026-10-15; until then
+   every chain agrees, and until 2026-10-14 also ≥ 95% of Dcifer's
+   r ≥ 0.9 pairs same-clone or same-family).
 6. Relatedness simulated by meiosis (2026-10-14 amendment): clone ARI
    ≥ 0.95, family ARI ≥ 0.9, allele-frequency error no worse than
    deduplicating by the true clones, and with no crosses no family of two

@@ -121,43 +121,22 @@ test_that("every move leaves its cached state current: spatial", {
   ))
 })
 
-test_that("clone formation holds the labels, weights and split-merge still, then lets them run", {
-  data <- state_sim(clone_sharing_fraction = 0.6)
-  moves_seen <- function(burnin, ...) {
-    args <- probe_args(
-      data, clone_sharing = TRUE, max_coi = 8, num_populations = 3,
-      population_concentration = 1, burnin = burnin,
-      clone_formation_fraction = 0.5, ...
-    )
-    moire:::sweep_state_probe(args, sweeps = 30)$move
-  }
-  label_moves <- c("z", "pi", "split_merge")
-  clone_moves <- c("clone_slots", "founders", "clone_fill", "clone_concentration",
-                   "founder_mismatch")
-  # Burn-in of 60: the first 30 sweeps form clones.
-  forming <- moves_seen(60)
-  expect_false(any(label_moves %in% forming))
-  expect_true(all(c(clone_moves, "p", "latent_genotypes", "m") %in% forming))
-  # Burn-in of 40: the label moves run from sweep 20.
-  expect_true(all(c(label_moves, clone_moves) %in% moves_seen(40)))
-})
-
-test_that("clone formation holds the clone split-merge still with several populations, then lets it run", {
+# Clone formation holds only the family layer: the label, mixing-weight
+# and split-merge moves and the clone split-merge run from the first sweep
+# (ADR-0015, 2026-10-15; held at their random start, two populations' labels
+# converged and one drained into the other).
+test_that("clone formation leaves the labels, weights and split-merges running", {
   data <- state_sim(clone_sharing_fraction = 0.8, clone_families = TRUE)
-  moves_seen <- function(burnin, num_populations = 3) {
-    args <- probe_args(
-      data, clone_sharing = TRUE, clone_families = TRUE, max_coi = 8,
-      num_populations = num_populations, burnin = burnin,
-      clone_formation_fraction = 0.5
-    )
-    moire:::sweep_state_probe(args, sweeps = 30)$move
-  }
-  forming <- moves_seen(60)
-  expect_false("clone_split_merge" %in% forming)
-  expect_true("clone_slots" %in% forming)
-  expect_true("clone_split_merge" %in% moves_seen(40))
-  # With one population there are no labels to protect.
-  expect_true("clone_split_merge" %in% moves_seen(60, num_populations = 1))
+  args <- probe_args(
+    data, clone_sharing = TRUE, clone_families = TRUE, max_coi = 8,
+    num_populations = 3, population_concentration = 1, burnin = 60,
+    clone_formation_fraction = 0.5
+  )
+  forming <- moire:::sweep_state_probe(args, sweeps = 30)
+  expect_true(all(c("z", "clone_groups", "pi", "split_merge", "clone_split_merge",
+                    "clone_slots", "founders") %in% forming$move))
+  expect_false(any(c("clone_families", "family_copying", "family_joining") %in% forming$move))
+  expect_clean_moves(forming)
 })
 
 # Families wait for clones (ADR-0015): through clone formation the family

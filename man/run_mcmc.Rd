@@ -403,14 +403,11 @@ which would otherwise draw a population of their own. A value you give
 is used in either model. Only used with \code{clone_sharing = TRUE}.}
 
 \item{clone_formation_fraction}{Number in \eqn{[0, 1)}. Share of burn-in,
-from its start, during which the population labels, the mixing weights,
-split-merge and, with clone families and \code{num_populations > 1}, the
-clone split-merge are held still, so that shared clones form before
-populations can divide their carriers. With clone families, no clone
-joins a family and the family moves wait until it ends, so that a clone
-that forms in pieces is merged rather than kept as a family of near
-copies; each shared clone then starts alone in a family. \code{0} holds
-nothing. Only used with \code{clone_sharing = TRUE}.}
+from its start, during which, with clone families, no clone joins a
+family and the family moves wait, so that a clone that forms in pieces
+is merged rather than kept as a family of near copies; each shared
+clone then starts alone in a family. \code{0} holds nothing. Only used with
+\code{clone_sharing = TRUE}.}
 
 \item{clone_families}{Logical. Let shared clones form clone families:
 clones descended from one recent ancestor, such as recombinant siblings,
@@ -609,9 +606,9 @@ checks them and the mixing of the most uncertain pairs' co-carriage.
 
 Clone sharing is exploratory. With \code{num_populations > 1} the clones
 linked through samples carrying more than one, with their carriers,
-change population together, and the population labels are held still
-for the first \code{clone_formation_fraction} of burn-in, so that shared
-clones form before populations can divide their carriers. Such a group
+change population together, in the label move and in the population
+split-merge, which allocates whole groups and counts each clone's
+founders once in its proposed allele frequencies. Such a group
 with more than 512 joint founder classes at a locus stays where it is
 that sweep; \code{acceptance_rates} reports \code{clone_group_attempt} and
 \code{clone_group_capped}, the groups visited and those left in place.
@@ -636,8 +633,8 @@ that two samples carry clones of one family.
 
 Besides moving one carrier at a time, the sampler proposes merging two
 clones of one population into one, or splitting a clone's carriers in
-two, with their families and founders, up to 20 times a sweep (with
-\code{num_populations > 1}, once clone formation is over). This lets a clone that formed in pieces, each
+two, with their families and founders, up to 20 times a sweep. This
+lets a clone that formed in pieces, each
 piece with its own founders, come together. \code{acceptance_rates} reports \code{clone_split_accept},
 \code{clone_split_attempt}, \code{clone_merge_accept} and \code{clone_merge_attempt}.
 

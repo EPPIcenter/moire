@@ -207,11 +207,10 @@ as a whole.
 _Avoid_: component, cluster
 
 **Clone formation**:
-The first `clone_formation_fraction` of burn-in, during which the population
-labels, mixing weights, split-merge and, with several populations, the
-clone split-merge are held still, and no shared clone is in a clone
-family, so that shared clones form before populations can divide their
-carriers or families can hold their pieces.
+The first `clone_formation_fraction` of burn-in, during which no shared
+clone is in a clone family and the family moves wait, so that shared
+clones form before families can hold their pieces. Until 2026-10-15 it
+also held the population labels, mixing weights and split-merge still.
 _Avoid_: warm-up, clone burn-in
 
 **Posterior clone**:

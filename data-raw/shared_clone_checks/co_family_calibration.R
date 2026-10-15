@@ -16,7 +16,7 @@
 # Pairs of carriers of one true clone are reported too, as a control on
 # co-carriage. Run from the package root:
 #
-#   Rscript data-raw/shared_clone_checks/co_family_calibration.R <lib> [data_seeds] [cores] [out.rds]
+#   Rscript data-raw/shared_clone_checks/co_family_calibration.R <lib> [data_seeds] [cores] [out.rds] ["<extra run_mcmc args>"]
 #
 # [data_seeds] an R expression (default 1:40); [cores] parallel fits
 # (default 6), each of two chains on one core.
@@ -25,7 +25,8 @@ a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
 data_seeds <- if (length(a) >= 2) eval(parse(text = a[2])) else 1:40
 cores <- if (length(a) >= 3) as.integer(a[3]) else 6L
-out <- if (length(a) >= 4) a[4] else NA
+out <- if (length(a) >= 4 && nzchar(a[4])) a[4] else NA
+extra <- eval(parse(text = paste0("list(", if (length(a) >= 5) a[5] else "", ")")))
 suppressMessages(library(moire, lib.loc = lib))
 
 # The fit's priors on the family layer (run_mcmc's defaults).
@@ -52,9 +53,9 @@ one_data_set <- function(seed) {
     clone_sharing_fraction = 0.6, clone_concentration = 8,
     clone_families = TRUE, family_joining_rate = xi, family_copying_rate = phi
   )
-  fit <- run_mcmc(sim, clone_sharing = TRUE, clone_families = TRUE,
+  fit <- do.call(run_mcmc, c(list(sim, clone_sharing = TRUE, clone_families = TRUE,
                   num_chains = 2, num_cores = 1, burnin = 1000,
-                  samples_per_chain = 300, verbose = FALSE, seed = 11L)
+                  samples_per_chain = 300, verbose = FALSE, seed = 11L), extra))
   n <- length(sim$sample_ids)
   co_family <- moire:::co_carriage_matrix(fit$chains, n, by_family = TRUE)
   co_carriage <- moire:::co_carriage_matrix(fit$chains, n)

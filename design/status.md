@@ -152,6 +152,15 @@ feature changes state.
   checks: three of four K = 1 chains end at φ about 0.91 with true clones
   split, one K = 8 chain does too, and one two-population chain with
   families collapses to one population (ARI 0). The cap stays at 20.
+  2026-10-15 (ADR-0015, "formation holds families only"): clone
+  formation no longer holds the labels, and split-merge's table proposal
+  counts each clone once. Two populations 18 of 18 chains correct; K = 8
+  one-population 22 of 24 chains at one population in ≥ 89% of steps;
+  Zambezi passes the amended check 5 (populations made of carriers
+  absorbed in every chain) but keeps one or two groups of 11 to 22
+  samples that are not clones, as populations in some chains and as
+  clone carriers in others. The one-population Zambezi of earlier runs
+  was formation's trap.
 
 ## Parked
 

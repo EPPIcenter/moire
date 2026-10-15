@@ -711,7 +711,7 @@ test_that("the population split-merge keeps the posterior with shared clones", {
     fit <- moire::run_mcmc(
       data, clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 1,
       num_populations = 2, population_concentration = 1,
-      clone_formation_fraction = 0, split_merge_interval = split_merge_interval,
+      split_merge_interval = split_merge_interval,
       burnin = 200, samples_per_chain = 20000, verbose = FALSE, seed = seed
     )
     chain <- fit$chains[[1]]
@@ -753,7 +753,7 @@ test_that("a population splits off clone groups from a one-population start", {
                                        population(freqs[[2]], "B"))
   fit <- moire::run_mcmc(
     sim, clone_sharing = TRUE, clone_families = TRUE, num_populations = 2,
-    clone_formation_fraction = 0, initial_population_labels = rep(1L, 120),
+    initial_population_labels = rep(1L, 120),
     num_chains = 2, num_cores = 2, burnin = 2000, samples_per_chain = 300,
     verbose = FALSE, seed = 3L
   )

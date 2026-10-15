@@ -277,22 +277,23 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
     done("drift_hyper");
     chain.update_p_anc(step);
     done("p_anc");
-    if (!forming_clones(step))
+    // The labels run through clone formation too: held at their random
+    // start, they let the populations converge on the same mixed
+    // frequencies, and freed, one drained into the other (ADR-0015,
+    // 2026-10-15).
+    chain.update_z(step);
+    done("z");
+    if (params.clone_sharing and params.num_populations > 1)
     {
-        chain.update_z(step);
-        done("z");
-        if (params.clone_sharing and params.num_populations > 1)
-        {
-            chain.update_clone_groups(step);
-            done("clone_groups");
-        }
-        chain.update_pi(step);
-        done("pi");
-        if (split_merge)
-        {
-            chain.update_split_merge(step);
-            done("split_merge");
-        }
+        chain.update_clone_groups(step);
+        done("clone_groups");
+    }
+    chain.update_pi(step);
+    done("pi");
+    if (split_merge)
+    {
+        chain.update_split_merge(step);
+        done("split_merge");
     }
     chain.update_latent_genotypes(step);
     done("latent_genotypes");
@@ -314,17 +315,10 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
                 chain.update_clone_families(step);
                 done("clone_families");
             }
-            // Held through clone formation with several populations: merges
-            // among the random starting labels' members build clones
-            // across the true populations, which then move population as
-            // one. With one population there are no labels to protect, and
-            // the move merges the pieces a clone formed in; with families
-            // held, it places the clones it makes in no family.
-            if (params.num_populations == 1 or !forming_clones(step))
-            {
-                chain.update_clone_split_merge(step);
-                done("clone_split_merge");
-            }
+            // It merges the pieces a clone formed in; with families held,
+            // it places the clones it makes in no family.
+            chain.update_clone_split_merge(step);
+            done("clone_split_merge");
         }
         chain.update_founders(step);
         done("founders");

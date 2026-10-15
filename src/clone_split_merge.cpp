@@ -21,8 +21,7 @@
 // carried by two or more samples over the families of its population and a
 // new one, a clone carried once, or any clone while families are held
 // (clone formation), in none. A split places the first anchor's piece, then
-// the second given it. Clones never change population; with several
-// populations clone formation holds the move all the same (MCMC::sweep).
+// the second given it. Clones never change population.
 //
 // The anchors are auxiliary: the same anchors reverse a move, so the
 // acceptance ratio takes their probability in both states with the target,

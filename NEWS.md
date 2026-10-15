@@ -36,9 +36,9 @@
   own; with clone families it is Beta(1, 49), mean 0.02, since relatives
   belong to families. `founder_mismatch_alpha` and `founder_mismatch_beta`
   set it in either model.
-  The first quarter of burn-in (`clone_formation_fraction`) holds the
-  population labels, mixing weights and split-merge still, so shared
-  clones form before populations can divide their carriers. With
+  With several populations a clone group changes population as a whole,
+  in the label move and in the population split-merge, whose proposed
+  allele frequencies count each shared clone once. With
   `clone_sharing = FALSE`, the default, fits are unchanged.
 
 * `run_mcmc(clone_sharing = TRUE, clone_families = TRUE)` lets shared
@@ -68,8 +68,7 @@
   interval reaches below `family_copying_min` (0.3), where families appear
   that the data do not support. Besides moving one carrier at a time, the
   sampler proposes merging two clones of one population or splitting a
-  clone's carriers in two, up to 20 times a sweep (with several
-  populations, once clone formation is over), so that a clone that formed
+  clone's carriers in two, up to 20 times a sweep, so that a clone that formed
   in pieces comes together: on simulated data with no families and eight
   populations, fits from random labels co-carried 10% of true clone-mates
   without it and 99.5% with it. It adds about 80% to a sweep with one
