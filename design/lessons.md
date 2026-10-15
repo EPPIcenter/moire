@@ -28,6 +28,10 @@ learns something the next one would otherwise relearn.
   INSTALL reuses the objects `devtools::load_all()` (and so `make test`)
   left in `src/`, which are unoptimised, and a sweep runs about 8 times
   slower. `data-raw/profiling/sweep_moves.R` times each move.
+- Data-free runs cannot test a table proposal: the planted error (merge
+  counts doubled) went unseen without data and showed at 8 standard errors
+  on three loci, comparing split-merge on and off over paired seeds.
+  ADR-0015, ticket 13.
 
 ## Numerics
 
@@ -59,6 +63,10 @@ learns something the next one would otherwise relearn.
 - Centre table proposals on effective allele counts. Count-centred proposals
   miss by about 1 sd per parameter (tens of nats over 3L parameters);
   centring on the fitted tables was worse for small groups. Slice 3.
+- With clone sharing, count a shared clone once in split-merge's table
+  proposal, at its founders. Counted in every carrier, the proposal sat on
+  clone alleles: a true split showed about +110 nats of likelihood instead
+  of +280 and was never accepted. ADR-0015, ticket 13.
 - The 0.5 floor on split-merge proposal concentrations beats an additive
   0.1: it keeps the floor probability near 1e-6, where 0.1 lets it reach
   about 0.04. §5, trapped singletons.

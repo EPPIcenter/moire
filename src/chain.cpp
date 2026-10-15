@@ -2122,11 +2122,34 @@ Chain::Tables Chain::effective_allele_counts(std::vector<int> const &samples) co
     {
         counts[l].assign(genotyping_data.num_alleles[l], 0.0f);
     }
+    std::vector<int> clones;
     for (const int s : samples)
     {
         add_effective_alleles(counts, s);
+        if (params.clone_sharing)
+        {
+            for (const int c : carried_clones[s])
+            {
+                if (std::find(clones.begin(), clones.end(), c) == clones.end())
+                {
+                    clones.push_back(c);
+                }
+            }
+        }
     }
+    add_founder_alleles(counts, clones);
     return counts;
+}
+
+void Chain::add_founder_alleles(Tables &counts, std::vector<int> const &clones) const
+{
+    for (const int c : clones)
+    {
+        for (std::size_t l = 0; l < counts.size(); ++l)
+        {
+            counts[l][clone_founders[c][l]] += 1.0f;
+        }
+    }
 }
 
 /*
@@ -2140,13 +2163,24 @@ Chain::Tables Chain::effective_allele_counts(std::vector<int> const &samples) co
  */
 void Chain::add_effective_alleles(Tables &counts, int sample) const
 {
+    // A shared clone is one draw from its population's table, its founders,
+    // however many samples carry it, so a carrier counts only its other
+    // strains here and effective_allele_counts adds the founders once.
+    // Counting the clone's strain in every carrier pulled split-merge's
+    // tables towards clone alleles and sharpened them, and its splits went
+    // unaccepted even between well-separated populations.
+    const int fresh = m[sample] - carried_count(sample);
     // The law's mean. Computed in float on the relatedness path, which is
     // what LineageLaw::effective_coi does in double; keeping the float form
     // here holds master's draws, and the two agree to rounding.
-    float effective_coi = static_cast<float>(m[sample]);
+    float effective_coi = static_cast<float>(fresh);
     if (params.co_transmission)
     {
         effective_coi = static_cast<float>(sample_law(sample).effective_coi());
+    }
+    else if (fresh <= 0)
+    {
+        effective_coi = 0.0f;
     }
     else if (params.allow_relatedness)
     {
@@ -2447,6 +2481,7 @@ float Chain::sequential_allocation(int k, int k2, float theta_k, float theta_k2,
             {
                 add_effective_alleles(counts_k, s);
             }
+            add_founder_alleles(counts_k, units.clones[u]);
             n_k += size;
         }
         else
@@ -2456,6 +2491,7 @@ float Chain::sequential_allocation(int k, int k2, float theta_k, float theta_k2,
             {
                 add_effective_alleles(counts_k2, s);
             }
+            add_founder_alleles(counts_k2, units.clones[u]);
             n_k2 += size;
         }
     }

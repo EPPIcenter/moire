@@ -690,3 +690,81 @@ test_that("without data the family moves sample their prior", {
                mean((shared * chain$family_joining_rate)[several]),
                tolerance = 0.05)
 })
+
+test_that("the population split-merge keeps the posterior with shared clones", {
+  # On weak data (three loci, twelve samples) the labels and tables move
+  # under the other moves alone, so fits with the split-merge on and off
+  # target the same posterior. Over eight seeds the paired differences sit
+  # within a standard error of zero. A merge whose table proposal disagrees
+  # with what the reverse split scores (merged counts doubled) moves the
+  # share of steps at which samples 1 and 2 share a population by 8
+  # standard errors, and the spread of the population sizes by 5.
+  skip_unless_slow()
+  set.seed(4)
+  data <- moire::simulate_data(
+    coi_rate = 1.5, num_samples = 12,
+    locus_freq_alphas = replicate(3, rep(1, 5), simplify = FALSE),
+    epsilon_pos = 0.01, epsilon_neg = 0.05,
+    clone_sharing_fraction = 0.6, clone_concentration = 2
+  )
+  summarise <- function(split_merge_interval, seed) {
+    fit <- moire::run_mcmc(
+      data, clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 1,
+      num_populations = 2, population_concentration = 1,
+      clone_formation_fraction = 0, split_merge_interval = split_merge_interval,
+      burnin = 200, samples_per_chain = 20000, verbose = FALSE, seed = seed
+    )
+    chain <- fit$chains[[1]]
+    labels <- moire:::label_matrix(chain)
+    in_first <- rowSums(labels == 1)
+    c(together = mean(labels[, 1] == labels[, 2]),
+      spread = mean((in_first - 6)^2),
+      split_accept = chain$acceptance_rates[[1]]$split_accept)
+  }
+  seeds <- 1:8
+  on <- sapply(seeds, function(s) summarise(1L, s))
+  off <- sapply(seeds, function(s) summarise(0L, s))
+  expect_true(all(on["split_accept", ] > 0))
+  for (stat in c("together", "spread")) {
+    diff <- on[stat, ] - off[stat, ]
+    expect_lt(abs(mean(diff)) / (sd(diff) / sqrt(length(seeds))), 4)
+  }
+})
+
+test_that("a population splits off clone groups from a one-population start", {
+  # Two populations, each with shared clones in families, and every sample
+  # started in one. A split has to move whole clone groups and is the only
+  # way to occupy the second population. Its tables once counted a clone's
+  # strain in every carrier; at this seed one chain then never split.
+  skip_unless_slow()
+  set.seed(33)
+  freqs <- moire::simulate_f_model_freqs(
+    num_loci = 20, num_alleles = 6, drift = 0.1, num_populations = 2
+  )
+  population <- function(f, prefix) {
+    moire::simulate_data(
+      coi_rate = 1.5, num_samples = 60, allele_freqs = f,
+      epsilon_pos = 0.005, epsilon_neg = 0.1, clone_sharing_fraction = 0.6,
+      clone_concentration = 4, clone_families = TRUE, family_copying_rate = 0.6,
+      sample_ids = paste0(prefix, 1:60)
+    )
+  }
+  sim <- moire::combine_simulated_data(population(freqs[[1]], "A"),
+                                       population(freqs[[2]], "B"))
+  fit <- moire::run_mcmc(
+    sim, clone_sharing = TRUE, clone_families = TRUE, num_populations = 2,
+    clone_formation_fraction = 0, initial_population_labels = rep(1L, 120),
+    num_chains = 2, num_cores = 2, burnin = 2000, samples_per_chain = 300,
+    verbose = FALSE, seed = 3L
+  )
+  for (chain in fit$chains) {
+    labels <- moire:::label_matrix(chain)
+    modal <- apply(labels, 2, function(x) as.integer(names(which.max(table(x)))))
+    expect_length(unique(modal), 2)
+    purity <- mean(sapply(unique(modal), function(k) {
+      counts <- table(sim$group[modal == k])
+      max(counts) / sum(counts)
+    }))
+    expect_gt(purity, 0.95)
+  }
+})

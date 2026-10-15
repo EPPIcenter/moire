@@ -283,9 +283,13 @@ class Chain
     using Tables = std::vector<std::vector<float>>;
     /// Effective allele counts over `samples`: each sample spreads its
     /// effective COI over the alleles of its current latent genotype at each
-    /// locus. Missing loci skipped.
+    /// locus, missing loci skipped, and each shared clone they carry adds
+    /// its founders once.
     Tables effective_allele_counts(std::vector<int> const &samples) const;
+    /// One sample's term, less the strains of the shared clones it carries.
     void add_effective_alleles(Tables &counts, int sample) const;
+    /// One count per locus at each of `clones`' founders.
+    void add_founder_alleles(Tables &counts, std::vector<int> const &clones) const;
     /// Dirichlet shape 1 + theta p_anc + counts, the near-conjugate
     /// conditional of a population's tables given its members.
     Tables table_proposal_shape(Tables const &counts, float theta) const;
