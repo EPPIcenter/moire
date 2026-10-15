@@ -405,6 +405,14 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  probability that a clone's founder copies its family founder at a
 #'  locus. The default 0.75 is about what the prototype estimated on real
 #'  data; 0 gives families with no shared alleles.
+#' @param strains The hosts' strains, to observe instead of drawing them:
+#'  a list with one integer matrix per sample, one row per locus and one
+#'  column per strain, holding allele indices into `allele_freqs`. The COI
+#'  is then each matrix's number of columns, relatedness is 0, and only the
+#'  observation (errors, missingness, read counts) is drawn. Needs
+#'  `allele_freqs`, and no clone sharing or co-transmission, which draw
+#'  strains. [simulate_meiotic_data()] uses it. The default `NULL` draws the
+#'  strains as above and spends no random draws on this argument.
 #' @param mean_coi Deprecated name for `coi_rate`, which it always was.
 #' @return List structured for [run_mcmc()], with elements `data`,
 #'  `sample_ids`, `loci`, and `is_missing`, along with the simulated truth
@@ -459,8 +467,20 @@ simulate_data <- function(coi_rate = NULL,
                           clone_families = FALSE,
                           family_joining_rate = 0.5,
                           family_copying_rate = 0.75,
+                          strains = NULL,
                           mean_coi = NULL) {
   coi_rate <- deprecated_coi_rate(coi_rate, mean_coi)
+  if (!is.null(strains)) {
+    check_strains(strains, num_samples, allele_freqs, sample_cois,
+                  clone_sharing_fraction, co_transmission_fraction,
+                  co_transmitting)
+    # The strains fix COI, and a host's strains are as related as they
+    # are: no lineage is lost to within-host relatedness.
+    sample_cois <- vapply(strains, ncol, integer(1))
+    if (is.null(internal_relatedness)) {
+      internal_relatedness <- rep(0, num_samples)
+    }
+  }
   check_shared_clone_args(clone_sharing_fraction, clone_concentration,
                           founder_tilt, founder_mismatch_rate,
                           second_clone_fraction)
@@ -495,10 +515,10 @@ simulate_data <- function(coi_rate = NULL,
       co_transmitting <- rbinom(num_samples, sample_cois,
                                 co_transmission_fraction)
     }
-    strains <- sample_cois + co_transmitting
+    strain_count <- sample_cois + co_transmitting
     effective <- sample_cois + co_transmitting * co_transmission_duplication
     internal_relatedness <- ifelse(
-      strains > 1, 1 - (effective - 1) / (strains - 1), 0
+      strain_count > 1, 1 - (effective - 1) / (strain_count - 1), 0
     )
   }
 
@@ -519,6 +539,9 @@ simulate_data <- function(coi_rate = NULL,
   two_clones <- any(!is.na(clones$sample_second_clone))
 
   true_sample_genotypes <- lapply(seq_along(allele_freqs), function(l) {
+    if (!is.null(strains)) {
+      return(strain_genotypes(strains, l, allele_freqs[[l]]))
+    }
     founder_alleles <- if (ncol(clones$founders) > 0L) {
       carried_founders(clones$founders[l, clones$sample_clone],
                        founder_mismatch_rate)
@@ -580,6 +603,43 @@ simulate_data <- function(coi_rate = NULL,
     )
   }
   res
+}
+
+check_strains <- function(strains, num_samples, allele_freqs, sample_cois,
+                          clone_sharing_fraction, co_transmission_fraction,
+                          co_transmitting) {
+  if (is.null(allele_freqs)) {
+    stop("`strains` needs `allele_freqs`, which their alleles index")
+  }
+  if (!is.list(strains) || length(strains) != num_samples) {
+    stop("`strains` must be a list with one matrix per sample")
+  }
+  num_alleles <- lengths(allele_freqs)
+  for (s in strains) {
+    if (!is.matrix(s) || nrow(s) != length(allele_freqs) || ncol(s) < 1L ||
+        anyNA(s) || any(s < 1L | s > num_alleles)) {
+      stop("each of `strains` must be a matrix of allele indices with one ",
+           "row per locus and at least one strain")
+    }
+  }
+  if (!is.null(sample_cois)) {
+    stop("give `strains` or `sample_cois`, not both: the strains fix COI")
+  }
+  if (clone_sharing_fraction > 0 || !is.null(co_transmission_fraction) ||
+      !is.null(co_transmitting)) {
+    stop("`strains` cannot be combined with clone sharing or ",
+         "co-transmission, which draw the strains")
+  }
+}
+
+# One locus's genotypes from given strains, as `simulate_sample_genotype()`
+# returns them: per sample a one-row matrix counting the strains carrying
+# each allele, so the observation path cannot tell them from drawn ones.
+strain_genotypes <- function(strains, locus, locus_allele_dist) {
+  lapply(strains, function(s) {
+    counts <- tabulate(s[locus, ], length(locus_allele_dist))
+    matrix(counts, nrow = 1L, dimnames = list(NULL, names(locus_allele_dist)))
+  })
 }
 
 check_shared_clone_args <- function(clone_sharing_fraction,
@@ -748,6 +808,151 @@ draw_founders <- function(allele_freqs, n, founder_tilt) {
   founders <- t(matrix(founders, nrow = n))
   dimnames(founders) <- list(names(allele_freqs), NULL)
   founders
+}
+
+#' Simulate shared clones related by meiosis
+#'
+#' @details Simulates relatedness by a process [run_mcmc()]'s model does not
+#'  assume, to check what it recovers from data it did not generate:
+#'
+#'  - An unrelated strain draws each locus from `allele_freqs`.
+#'  - A cross takes two unrelated parent strains; each of its offspring
+#'    takes each locus from either parent with probability 1/2, loci
+#'    unlinked. Two siblings then match at a locus with probability 1/2
+#'    beyond chance.
+#'  - A clone is one strain carried exactly, with no mutation, by
+#'    several hosts: each offspring of a cross is a clone, and
+#'    `unrelated_clones` more are unrelated strains.
+#'  - A host draws its COI from a zero-truncated Poisson. A carrier holds
+#'    one clone; every other strain of every host is a fresh unrelated
+#'    strain, so no host carries siblings.
+#'
+#'  The strains are then observed by [simulate_data()] through its
+#'  `strains` argument, so errors, missingness and read counts are drawn
+#'  as they are for its own strains.
+#'
+#' @export
+#'
+#' @param num_samples Number of samples (hosts).
+#' @param allele_freqs Population allele frequencies: a named list with one
+#'  named frequency vector per locus, as [simulate_data()] takes them.
+#' @param coi_rate Rate of the zero-truncated Poisson for COI.
+#' @param num_crosses Number of crosses. 0 gives clones of unrelated strains
+#'  only.
+#' @param offspring_per_cross Offspring of each cross, each a clone.
+#' @param unrelated_clones Number of clones whose strain is unrelated to
+#'  every other strain.
+#' @param clone_carriers The number of hosts carrying each clone, drawn
+#'  uniformly between these two bounds (inclusive). A clone has at least
+#'  two carriers, since a strain carried once is shared with no one.
+#' @param ... Passed to [simulate_data()]: the observation arguments
+#'  (`epsilon_pos`, `epsilon_neg`, `missingness`, `within_host_evenness`,
+#'  and so on) and `sample_ids`.
+#'
+#' @return The [simulate_data()] list for the observed strains, with the
+#'  truth: `sample_cois`; `sample_strains`, the strains each host carries
+#'  (the clone first in a carrier); `sample_clone`, the clone each host
+#'  carries (`NA` for none); `clone_founders`, an integer matrix with one
+#'  row per locus and one column per clone holding the clone's strain;
+#'  `clone_family`, each clone's cross, the clones of no cross numbered
+#'  after the crosses, one family each; `cross_parents`, a list with each
+#'  cross's two parent strains as a two-column matrix; and `strain_freqs`,
+#'  the allele frequencies among the hosts' distinct strains, each clone
+#'  counted once.
+#'
+#' @examples
+#' freqs <- lapply(1:5, function(l) setNames(rep(0.25, 4), paste0("L", l, "_", 1:4)))
+#' names(freqs) <- paste0("L", 1:5)
+#' sim <- simulate_meiotic_data(
+#'   num_samples = 30, allele_freqs = freqs, coi_rate = 1.5,
+#'   num_crosses = 2, offspring_per_cross = 2, unrelated_clones = 1,
+#'   epsilon_pos = 0.01, epsilon_neg = 0.1
+#' )
+#' table(sim$clone_family)
+simulate_meiotic_data <- function(num_samples, allele_freqs, coi_rate,
+                                  num_crosses = 4, offspring_per_cross = 3,
+                                  unrelated_clones = 3,
+                                  clone_carriers = c(2, 5), ...) {
+  if (length(clone_carriers) != 2L || anyNA(clone_carriers) ||
+      clone_carriers[[1]] < 2L || clone_carriers[[2]] < clone_carriers[[1]]) {
+    stop("`clone_carriers` must be two bounds, the lower at least 2")
+  }
+  if (num_crosses < 0 || offspring_per_cross < 1 || unrelated_clones < 0) {
+    stop("`num_crosses` and `unrelated_clones` must be at least 0 and ",
+         "`offspring_per_cross` at least 1")
+  }
+  num_loci <- length(allele_freqs)
+  sample_cois <- simulate_sample_coi(num_samples, coi_rate)
+
+  cross_parents <- lapply(seq_len(num_crosses), function(c) {
+    draw_founders(allele_freqs, 2L, founder_tilt = 1)
+  })
+  # Meiosis with unlinked loci: each locus from either parent, evenly.
+  offspring <- lapply(cross_parents, function(parents) {
+    from_second <- matrix(runif(num_loci * offspring_per_cross) < 0.5,
+                          nrow = num_loci)
+    ifelse(from_second, parents[, 2], parents[, 1])
+  })
+  clone_strains <- do.call(cbind, c(
+    offspring,
+    if (unrelated_clones > 0) {
+      list(draw_founders(allele_freqs, unrelated_clones, founder_tilt = 1))
+    }
+  ))
+  num_clones <- num_crosses * offspring_per_cross + unrelated_clones
+  if (num_clones > 0) {
+    storage.mode(clone_strains) <- "integer"
+    dimnames(clone_strains) <- list(names(allele_freqs), NULL)
+  } else {
+    clone_strains <- matrix(integer(), nrow = num_loci, ncol = 0,
+                            dimnames = list(names(allele_freqs), NULL))
+  }
+  clone_family <- c(rep(seq_len(num_crosses), each = offspring_per_cross),
+                    num_crosses + seq_len(unrelated_clones))
+
+  carriers_per_clone <- clone_carriers[[1]] - 1L +
+    sample.int(clone_carriers[[2]] - clone_carriers[[1]] + 1L, num_clones,
+               replace = TRUE)
+  if (sum(carriers_per_clone) > num_samples) {
+    stop("the clones need more carriers than there are samples")
+  }
+  sample_clone <- rep(NA_integer_, num_samples)
+  sample_clone[sample.int(num_samples, sum(carriers_per_clone))] <-
+    rep(seq_len(num_clones), carriers_per_clone)
+
+  sample_strains <- lapply(seq_len(num_samples), function(i) {
+    held <- clone_strains[, sample_clone[i][!is.na(sample_clone[i])],
+                          drop = FALSE]
+    fresh <- sample_cois[[i]] - ncol(held)
+    if (fresh == 0L) {
+      return(unname(held))
+    }
+    unname(cbind(held, draw_founders(allele_freqs, fresh, founder_tilt = 1)))
+  })
+
+  # The distinct strains: every host's strains, a clone's only in its
+  # first carrier.
+  first_carrier <- !is.na(sample_clone) & !duplicated(sample_clone)
+  distinct <- do.call(cbind, lapply(seq_len(num_samples), function(i) {
+    s <- sample_strains[[i]]
+    if (is.na(sample_clone[i]) || first_carrier[i]) s else s[, -1L, drop = FALSE]
+  }))
+  strain_freqs <- lapply(seq_len(num_loci), function(l) {
+    counts <- tabulate(distinct[l, ], length(allele_freqs[[l]]))
+    stats::setNames(counts / sum(counts), names(allele_freqs[[l]]))
+  })
+  names(strain_freqs) <- names(allele_freqs)
+
+  sim <- simulate_data(num_samples = num_samples, allele_freqs = allele_freqs,
+                       strains = sample_strains, ...)
+  sim$sample_strains <- sample_strains
+  sim$sample_clone <- sample_clone
+  sim$clone_founders <- clone_strains
+  sim$clone_family <- clone_family
+  sim$family_founders <- NULL
+  sim$cross_parents <- cross_parents
+  sim$strain_freqs <- strain_freqs
+  sim
 }
 
 #' Combine independently simulated sample groups

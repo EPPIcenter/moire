@@ -107,6 +107,17 @@
   `clone_families = FALSE`, the default, the draws for a seed are
   unchanged.
 
+* `simulate_meiotic_data()` simulates shared clones related by meiosis,
+  which `run_mcmc()`'s model does not assume. A cross of two unrelated
+  parent strains has offspring that take each locus from either parent
+  with probability 1/2; each offspring, and each of `unrelated_clones`
+  unrelated strains, is a clone carried exactly by several hosts, and every
+  other strain is unrelated. The truth records the clones, each clone's
+  cross as its family, and the allele frequencies with each clone counted
+  once (`strain_freqs`). It observes the strains through
+  `simulate_data(strains = )`, which takes each host's strains instead of
+  drawing them; without `strains` the draws for a seed are unchanged.
+
 * `run_mcmc()` warns when an option is set away from its default in a
   part of the model that is off: a population option with
   `num_populations = 1`, `omega_*` or `psi_*` without `co_transmission`,

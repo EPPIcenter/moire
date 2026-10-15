@@ -32,6 +32,7 @@ simulate_data(
   clone_families = FALSE,
   family_joining_rate = 0.5,
   family_copying_rate = 0.75,
+  strains = NULL,
   mean_coi = NULL
 )
 }
@@ -148,6 +149,15 @@ whatever the number of shared clones. The default 0.5 is the mean of
 probability that a clone's founder copies its family founder at a
 locus. The default 0.75 is about what the prototype estimated on real
 data; 0 gives families with no shared alleles.}
+
+\item{strains}{The hosts' strains, to observe instead of drawing them:
+a list with one integer matrix per sample, one row per locus and one
+column per strain, holding allele indices into \code{allele_freqs}. The COI
+is then each matrix's number of columns, relatedness is 0, and only the
+observation (errors, missingness, read counts) is drawn. Needs
+\code{allele_freqs}, and no clone sharing or co-transmission, which draw
+strains. \code{\link[=simulate_meiotic_data]{simulate_meiotic_data()}} uses it. The default \code{NULL} draws the
+strains as above and spends no random draws on this argument.}
 
 \item{mean_coi}{Deprecated name for \code{coi_rate}, which it always was.}
 }
