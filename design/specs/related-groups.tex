@@ -1,0 +1,380 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, mathtools}
+\usepackage{booktabs, array, tabularx}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\Dir}{\operatorname{Dir}}
+\newcommand{\Cat}{\operatorname{Cat}}
+\newcommand{\BetaD}{\operatorname{Beta}}
+\newcommand{\GammaD}{\operatorname{Gamma}}
+\newcommand{\Binom}{\operatorname{Binom}}
+\newcommand{\ZTPois}{\operatorname{ZTPois}}
+\newcommand{\Ewens}{\operatorname{Ewens}}
+\newcommand{\CRP}{\operatorname{CRP}}
+\newcommand{\DirMult}{\operatorname{DirMult}}
+\newcommand{\Unif}{\operatorname{Unif}}
+\newcommand{\panc}{p^{\mathrm{anc}}}
+\newcommand{\one}{\mathbf{1}}
+\newcommand{\Carr}{\mathcal{A}}   % carriers of a clone
+\newcommand{\Clo}{\mathcal{C}}    % clones carried by a sample
+\newcommand{\Fam}{\mathcal{S}}    % clones in the family process
+
+\title{Clone families and related groups\\[2pt]
+\large The current model (ADR-0006, 0014, 0015) against a three-level alternative}
+\date{17 October 2026}
+\author{}
+
+\begin{document}
+\maketitle
+
+\noindent
+This note writes out the generative model MOIRE fits with
+\texttt{clone\_sharing = TRUE} (shared clones with clone families) and a
+proposed replacement in which clone families and small populations become
+one layer, \emph{related groups}. The within-host model and the observation
+model are the same in both and are written once
+(Section~\ref{sec:shared}). Terms follow \texttt{GLOSSARY.md}; ``related
+group'', its drift $F_g$ and its coverage $v_g$ are new.
+
+\section{Notation}
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+$i = 1,\dots,N$ & samples \\
+$l = 1,\dots,L$; $a = 1,\dots,A_l$ & loci; alleles at locus $l$ \\
+$k = 1,\dots,K$ & populations, label $z_i$ \\
+$c$ & shared clones; carriers $\Carr_c \subseteq \{1,\dots,N\}$ \\
+$\Clo_i$ & the clones sample $i$ carries (its filled clone slots) \\
+$G$ & a clone family (current) or a related group (proposed), a set of clones \\
+$f_{cl}$ & founder of clone $c$ at locus $l$ \\
+$m_i,\ r_i,\ d_{il}$ & COI, relatedness, lineage count \\
+$g_{il},\ y_{il}$ & latent genotype, observed barcode \\
+$S$ & \texttt{max\_shared\_clones} (default 3); sample $i$ has $s_i = \min(m_i, S)$ slots \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+Drift and Dirichlet concentration are interchangeable,
+$\theta = (1 - F)/F$, $F = 1/(1 + \theta)$. For a set of alleles $U$ at
+locus $l$ in population $k$, $p_k(U) = \sum_{a \in U} p_{kla}$.
+
+\section{Shared by both models}\label{sec:shared}
+
+\paragraph{Within host.} As in ADR-0007 and ADR-0009 (the sampler moves
+through effective COI, but the model is this one):
+\begin{align*}
+\lambda &\sim \GammaD(0.1,\ \text{scale } 10), &
+m_i \mid \lambda &\sim \ZTPois(\lambda), \\
+r_i &\sim \BetaD(1, 1), &
+d_{il} - 1 \mid m_i, r_i &\sim \Binom(m_i - 1,\ 1 - r_i).
+\end{align*}
+
+\paragraph{Transmission process with founders.} Let $\Phi_{il}$ be the
+multiset of founders $\{f_{cl} : c \in \Clo_i\}$. Each is present with
+probability $1 - \eta$ and then takes one of the $d$ lineages; the other
+lineages are fresh draws from the sample's population. With $T \subseteq
+\Phi_{il}$ the present founders and $G = g_{il}$,
+\begin{equation}\label{eq:transmission}
+\Pr(g_{il} = G \mid d, \Phi_{il}, \eta, p_{z_i l})
+= \sum_{T \subseteq \Phi_{il}} (1 - \eta)^{|T|}\, \eta^{|\Phi_{il}| - |T|}\,
+  \one[T \subseteq G]
+  \sum_{U \subseteq G \setminus T} (-1)^{|U|}
+  \bigl(p_{z_i}(G) - p_{z_i}(U)\bigr)^{d - |T|},
+\end{equation}
+zero when $d < |T|$. The inner sum is the chance that $d - |T|$ fresh draws
+stay in $G$ and cover $G \setminus T$. With no founders it is the model
+without clone sharing. The locus term is
+$\sum_d \Pr(d \mid m_i, r_i)\Pr(g_{il} \mid d, \Phi_{il}, \eta,
+p_{z_i l})$.
+
+\paragraph{Observation.} $p(y_{il} \mid g_{il}, \epsilon^+_i,
+\epsilon^-_i)$: presence/absence with sample error rates, or read counts
+with within-host evenness (ADR-0010). Unchanged.
+
+\paragraph{Founder mismatch.} $\eta \sim \BetaD(1, 49)$: a shared clone is
+the same strain give or take rare differences.
+
+\paragraph{Clone slots.} Each of the $s_i$ slots of sample $i$ is filled
+with probability $\rho$; filled slots are seated at shared clones by a
+Chinese restaurant process with concentration $\gamma$:
+\[
+p(\text{slots} \mid m, \rho, \gamma) \;\propto\;
+\prod_i \rho^{|\Clo_i|}(1 - \rho)^{s_i - |\Clo_i|}
+\cdot \CRP_\gamma(\text{filled slots} \to \text{clones})
+\cdot \one[\text{valid}],
+\]
+$\rho \sim \BetaD(1, 1)$, $\gamma \sim \GammaD(1,\ \text{rate } 0.01)$.
+``Valid'' means no sample holds one clone twice and every carrier of a
+clone has the clone's population label.
+
+\section{The current model}\label{sec:current}
+
+\paragraph{Level 1: populations} (ADR-0004, 0005, 0006).
+\begin{align*}
+\panc_l &\sim \Dir(\one), &
+p_{kl} \mid \panc_l, F_k &\sim \Dir\!\left(\tfrac{1 - F_k}{F_k}\, \panc_l\right), \\
+F_k \mid \mu, \kappa &\sim \BetaD\bigl(\mu\kappa,\ (1 - \mu)\kappa\bigr), &
+\mu &\sim \Unif(0, 1),\quad \kappa \sim \GammaD(2,\ \text{scale } 10), \\
+\pi &\sim \Dir(0.01 \cdot \one_K), &
+z_i \mid \pi &\sim \Cat(\pi).
+\end{align*}
+
+\paragraph{Level 2: clone families} (ADR-0015). Only shared clones with two
+or more carriers enter the family process:
+$\Fam = \{c : |\Carr_c| \ge 2\}$, $n = |\Fam|$.
+\begin{align*}
+\text{families of } \Fam \mid \xi &\sim \Ewens\bigl(\delta(n)\bigr),
+\qquad \delta(n) = (n - 1)\,\tfrac{1 - \xi}{\xi},
+\qquad \xi \sim \BetaD(1, 1), \\
+\phi / \phi^{\max} &\sim \BetaD(4, 2), \qquad \phi^{\max} = 0.95.
+\end{align*}
+Each family $G$ has a \emph{family founder} $h_{Gl} \sim \Cat(p_{k(G)l})$.
+A clone's founder copies it with probability $\phi$ and is otherwise a
+fresh draw:
+\[
+\Pr(f_{cl} = a \mid h_{Gl}, \phi) = \phi\, \one[a = h_{Gl}] + (1 - \phi)\, p_{kla}.
+\]
+A clone carried once is in no family and has $f_{cl} \sim \Cat(p_{kl})$.
+
+\paragraph{Founder prior.} With family founders summed out:
+\begin{equation}\label{eq:star}
+p(f_{\cdot l} \mid \text{families}, p, \phi)
+= \prod_{c \notin \Fam} p_{k l f_{cl}}
+  \prod_{G}\ \sum_{h=1}^{A_l} p_{klh}
+  \prod_{c \in G}\Bigl[\phi\,\one[f_{cl} = h] + (1 - \phi)\, p_{k l f_{cl}}\Bigr].
+\end{equation}
+This is a \emph{star}: one ancestral allele per family per locus, every
+clone either copying it or not, independently.
+
+\paragraph{Joint density.} Four factors:
+\begin{align*}
+p(\cdot) ={}& \underbrace{\prod_l p(\panc_l) \prod_{k,l} p(p_{kl} \mid \panc_l, F_k)
+  \prod_k p(F_k \mid \mu, \kappa)\; p(\mu, \kappa)\; p(\pi) \prod_i \pi_{z_i}}_{\text{populations}} \\
+&\cdot\; \underbrace{\Ewens(\text{families} \mid \delta(n))\; p(\xi)\; p(\phi)
+  \prod_l \text{Eq.~\eqref{eq:star}}}_{\text{clone families}} \\
+&\cdot\; \underbrace{p(\text{slots} \mid m, \rho, \gamma)\; p(\rho)\; p(\gamma)\; p(\eta)}_{\text{clones}} \\
+&\cdot\; \underbrace{p(\lambda) \prod_i p(m_i \mid \lambda)\, p(r_i)\, p(\epsilon_i)
+  \prod_l \Bigl[\sum_d \Pr(d \mid m_i, r_i)\, \text{Eq.~\eqref{eq:transmission}}\Bigr]
+  p(y_{il} \mid g_{il}, \epsilon_i)}_{\text{within host and observation}}.
+\end{align*}
+
+\paragraph{Sampler devices that are not part of the model.} Clone formation
+holds the family layer for the first quarter of burn-in; family groups
+(families linked through shared carriers) change population as a whole;
+the uncommitted population--family exchange move proposes between a small
+population and a family inside a larger one. The last exists because the
+model has two homes for one structure (Section~\ref{sec:why}).
+
+\section{The proposed model: related groups}\label{sec:proposed}
+
+Three changes. Populations are held to low drift. Clone families become
+related groups, whose founders are a Dirichlet--multinomial (P\'olya urn)
+draw rather than a star. A clone carried once may join a group.
+
+\paragraph{Level 1: populations.} As above, with the drift prior restricted
+to between-population values:
+\[
+F_k \mid \mu, \kappa \sim \BetaD\bigl(\mu\kappa,\ (1 - \mu)\kappa\bigr)
+\ \text{truncated to } [0, F_P^{\max}],
+\qquad F_P^{\max} \approx 0.25 \ \text{(to be set)}.
+\]
+
+\paragraph{Level 2: related groups.} Every clone held in a slot, including one
+carried by a single sample, is in the group process: $n$ is the number of
+such clones.
+\begin{align*}
+\text{groups of clones} \mid \xi &\sim \Ewens\bigl(\delta(n)\bigr),
+\qquad \delta(n) = (n - 1)\,\tfrac{1 - \xi}{\xi},
+\qquad \xi \sim \BetaD(1, 1), \\
+q_{Gl} \mid p_{k(G)l}, F_G &\sim
+  \Dir\!\left(\tfrac{1 - F_G}{F_G}\, p_{k(G)l}\right), \\
+F_G \mid \mu_G, \kappa_G &\sim \BetaD\bigl(\mu_G\kappa_G,\ (1 - \mu_G)\kappa_G\bigr)
+  \ \text{on } [0, F_G^{\max}], \\
+F_G^{\max} &\approx (\phi^{\max})^2 \approx 0.9.
+\end{align*}
+The cap keeps a group from standing in for a clone (ADR-0015, ticket~04).
+A group, its clones and their carriers share one population, as family
+groups do now.
+
+\paragraph{Level 3: founders.} $f_{cl} \mid q_{G(c)l} \sim \Cat(q_{G(c)l})$.
+With $q_G$ summed out, and $n_{Gla}$ the number of clones of $G$ with
+founder $a$ at locus $l$, $n_G = |G|$, $\theta_G = (1 - F_G)/F_G$:
+\begin{equation}\label{eq:polya}
+p(f_{\cdot l} \mid \text{groups}, p, F)
+= \prod_G \DirMult\bigl(\{f_{cl}\}_{c \in G} \mid \theta_G\, p_{k(G)l}\bigr)
+= \prod_G \frac{\Gamma(\theta_G)}{\Gamma(\theta_G + n_G)}
+  \prod_{a=1}^{A_l}\frac{\Gamma(\theta_G\, p_{kla} + n_{Gla})}{\Gamma(\theta_G\, p_{kla})}.
+\end{equation}
+Sequentially, a P\'olya urn:
+\[
+\Pr(f_{cl} = a \mid f_{-c,l}, G) =
+\frac{\theta_G\, p_{kla} + n_{G,-c,la}}{\theta_G + n_G - 1}.
+\]
+A group of one clone gives $\Pr(f_{cl} = a) = p_{kla}$, ADR-0014's founder.
+
+\paragraph{Joint density.} The current one with the clone-family factor
+replaced,
+\begin{align*}
+\text{current:}\quad & \Ewens(\text{families} \mid \delta(n))\; p(\xi)\; p(\phi)
+  \prod_l \text{Eq.~\eqref{eq:star}}, \\
+\text{proposed:}\quad & \Ewens(\text{groups} \mid \delta(n))\; p(\xi)
+  \prod_G p(F_G \mid \mu_G, \kappa_G)\; p(\mu_G, \kappa_G)
+  \prod_l \text{Eq.~\eqref{eq:polya}},
+\end{align*}
+and the truncation on $F_k$. Nothing below the founders changes.
+
+\section{Side by side}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright}p{2.9cm}XX@{}}
+\toprule
+& \textbf{Current} & \textbf{Proposed} \\
+\midrule
+Population drift & $F_k$ learned, any value in $(0,1)$ & $F_k$ learned, truncated to $[0, F_P^{\max}]$ \\
+Middle layer & clone family & related group \\
+Who joins & clones with $\ge 2$ carriers & every clone in a slot, one carrier or more \\
+Partition prior & $\Ewens(\delta(n))$, $\delta(n) = (n-1)(1-\xi)/\xi$ & same \\
+Middle-layer state & family founder $h_{Gl}$ (summed out) & group table $q_{Gl}$ (summed out) \\
+Relatedness parameter & one $\phi \in [0, 0.95]$ for all families & $F_G \in [0, 0.9]$ per group, learned hyperprior \\
+Founder law & star, Eq.~\eqref{eq:star} & P\'olya urn, Eq.~\eqref{eq:polya} \\
+Alleles a group can share at a locus & one (the family founder) & any number \\
+Clone & founders, mismatch $\eta$ & same \\
+Within host, observation & Eq.~\eqref{eq:transmission} & same \\
+A small related subset of samples can be & a population ($F_k$ high) \emph{or} a family & a related group only \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Where each allele comes from.}
+\begin{align*}
+\textbf{Current:}\quad
+& \panc \xrightarrow{\;F_k \in (0,1)\;} p_k \longrightarrow h_G
+  \xrightarrow{\;\phi\;} f_c\ (|\Carr_c| \ge 2) \xrightarrow{\;\eta\;} \text{a strain of } i \\
+& \phantom{\panc \xrightarrow{\;F_k \in (0,1)\;}} p_k \longrightarrow f_c\ (\text{carried once}) \xrightarrow{\;\eta\;} \text{a strain of } i \\
+& \phantom{\panc \xrightarrow{\;F_k \in (0,1)\;}} p_{z_i} \xrightarrow{\;\text{fresh}\;} \text{the other lineages of } i \\[6pt]
+\textbf{Proposed:}\quad
+& \panc \xrightarrow{\;F_k \le F_P^{\max}\;} p_k \xrightarrow{\;F_G \le F_G^{\max}\;} q_G
+  \xrightarrow{\;\text{P\'olya}\;} f_c\ (\text{any carriers}) \xrightarrow{\;\eta\;} \text{a strain of } i \\
+& \phantom{\panc \xrightarrow{\;F_k \le F_P^{\max}\;}} p_{z_i} \xrightarrow{\;\text{fresh}\;} \text{the other lineages of } i
+\end{align*}
+
+\section{Why the current model has two homes for one structure}\label{sec:why}
+
+\paragraph{Pairs.} Two strains drawn from one Dirichlet table of drift $F$
+over $p$ match at a locus with probability
+\[
+\sum_a \frac{\theta p_a(\theta p_a + 1)}{\theta(\theta + 1)} = F + (1 - F)\, s_2,
+\qquad s_2 = \sum_a p_a^2 .
+\]
+Two clones of one star family match with probability
+\[
+\sum_h p_h \sum_a \bigl[\phi\,\one[a = h] + (1 - \phi)\, p_a\bigr]^2
+= \phi^2 + (1 - \phi^2)\, s_2 .
+\]
+At $F = \phi^2$ they agree for every $p$. A small population of drift
+$\phi^2$ and a clone family at copying rate $\phi$ predict the same pairwise
+allele sharing; Zambezi's $\phi \approx 0.75$ is a ``population'' with
+$F \approx 0.56$, which the learned drift prior allows.
+
+\paragraph{Triples.} With $s_3 = \sum_a p_a^3$, three members agree at a
+locus with probability
+\begin{align*}
+\text{star:}\quad & \phi^3 + 3\phi^2(1 - \phi)\, s_2 + (1 - \phi)^2(1 + 2\phi)\, s_3, \\
+\text{P\'olya:}\quad & \frac{(1 - F)^2 s_3 + 3F(1 - F)\, s_2 + 2F^2}{1 + F}.
+\end{align*}
+At $F = \phi^2 = 0.5625$ and $s_2, s_3 \to 0$ these are $0.422$ and $0.405$.
+The two forms separate only from third order up, and most sharply in how
+many distinct alleles a group holds at a locus: the star allows one shared
+allele, the urn any number.
+
+\paragraph{How much the data can see.}
+\texttt{data-raw/shared\_clone\_checks/family\_vs\_population\_bf.R}: log
+Bayes factor of the star over the urn, each with its parameter marginalised
+on a grid; 26 loci of 10 alleles, members monoclonal, no genotyping error,
+frequencies known (a ceiling, not a real-data figure). Median over 400
+replicates:
+
+\begin{center}
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+members & truth: star, $\phi = 0.75$ & truth: urn, $F = 0.5625$ & truth: offspring of one cross \\
+\midrule
+3  & $-0.3$  & $-0.4$   & $-1.2$ \\
+6  & $+7.1$  & $-11.1$  & $-29.1$ \\
+11 & $+22.8$ & $-38.3$  & $-98.0$ \\
+22 & $+52.2$ & $-122.1$ & $-268.8$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+Offspring of a cross carry either parent's allele at each locus: two group
+alleles per locus, which the urn holds and the star does not. Past about six
+members, real siblings look like a high-drift population, not like the star
+family. At three or fewer nothing separates the forms.
+
+\section{How the models nest}
+
+\begin{itemize}
+\item $\xi \to 0$ in either model: every middle-layer set is one clone;
+  ADR-0014's clone sharing.
+\item Proposed, with clones carried once barred from groups and
+  Eq.~\eqref{eq:polya} replaced by Eq.~\eqref{eq:star}: the current model,
+  except for the truncation on $F_k$.
+\item Proposed, with clones carried once barred but the urn kept: the
+  intermediate step (option~2 in discussion).
+\item Proposed at $K = 1$, a group of clones each carried once, holding
+  every strain of its carriers: the plain fit's ``small population'', now a
+  group inside the one population.
+\end{itemize}
+
+\section{What a fit would report}
+
+Per group, with posterior intervals:
+\begin{itemize}
+\item \textbf{Depth}, $F_G$. Measured from the ancestral table, drift
+  composes along the path,
+  $1 - F_{\text{path}} = (1 - F_G)(1 - F_{k(G)})$.
+\item \textbf{Coverage},
+  $v_G = \frac{1}{|\Carr_G|}\sum_{i \in \Carr_G}
+  \frac{|\{c \in \Clo_i : c \in G\}|}{m_i}$, with $\Carr_G$ the samples
+  carrying a clone of $G$. Near $1$ with monoclonal carriers looks like a
+  small population; well below $1$ like a family inside polyclonal hosts.
+  Only polyclonal carriers inform it.
+\item \textbf{Co-group probability} for each pair of samples, as co-family
+  is reported now.
+\end{itemize}
+Whether a group is an imported population or a sibship is read from
+$(F_G, v_G, |G|)$; it is not part of the state. On unlinked loci, depth is
+the only thing that separates the two.
+
+\section{Open choices}
+
+\begin{enumerate}
+\item \emph{A clone carried once, alone in its group,} has nearly the
+  likelihood of a background strain (they differ through $\eta$). The
+  current model has the same redundancy (a new clone in the slot move).
+  Leaving it avoids a constraint whose normaliser would depend on $\rho$,
+  $\gamma$ and $\xi$.
+\item \emph{Groups across populations.} Here a group's carriers share its
+  population. An imported group is then a high-$F_G$ group inside the local
+  population.
+\item \emph{The drift priors} are the one remaining boundary: $F_k$ low,
+  $F_G$ in a kin range below $F_G^{\max}$, $\eta$'s prior above both. It is
+  on one continuous scale with a genealogical reading, not a rule about
+  which layer may hold what. $F_P^{\max}$ and the hyperpriors on
+  $(\mu_G, \kappa_G)$ are to be set by calibration.
+\item \emph{The slot cap $S$} limits how many of a host's strains can be in
+  groups.
+\item \emph{Population tables} see grouped founders through
+  Eq.~\eqref{eq:polya} rather than as categorical draws, so the update of
+  $p_k$ carries Dirichlet--multinomial terms. The star already makes this
+  update non-conjugate, so the cost is of the same kind.
+\end{enumerate}
+
+\end{document}
