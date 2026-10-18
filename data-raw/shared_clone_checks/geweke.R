@@ -21,6 +21,8 @@
 # environment shifts the chains' seeds (default 100), so that runs saved to
 # [out.rds] can be pooled: the COI rate, and with it the clone counts, mix
 # slowly in these chains, and 6 chains give a rough standard error.
+# FAMILY_LAW=urn runs the sampler and the simulator under ADR-0016's urn
+# (family_calibration.R's setting takes it), F in place of phi.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -65,9 +67,10 @@ truth_summaries <- function(truth) {
                         truth$founders[, pairs[2, ], drop = FALSE])
     near <- sum(same & differ <= 1)
   }
+  rate <- if (!families) 0 else if (urn) truth$drift else truth$phi
   c(clone_fill_rate = truth$rho, clone_concentration = truth$gamma,
     founder_mismatch_rate = truth$eta,
-    family_copying_rate = if (families) truth$phi else 0,
+    stats::setNames(rate, if (urn) "family_drift" else "family_copying_rate"),
     family_joining_rate = if (families) truth$xi else 0,
     coi_rate = truth$lambda, mean_coi = mean(truth$coi),
     filled_slots = sum(lengths(truth$carried)), clones = length(ids),
