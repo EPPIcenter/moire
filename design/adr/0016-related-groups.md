@@ -649,3 +649,99 @@ Scripts: `data-raw/shared_clone_checks/cross_recovery.R` (one law per run,
 (every scenario, both laws, 4 cores, 2.8 hours) and
 `cross_recovery_summary.R` (these tables and the rule). Outputs are in
 `/tmp/rg-06/runs/`, the summary in `/tmp/rg-06/summary.txt`.
+
+### Ticket 09: clones carried once join groups (2026-10-18)
+
+Under the urn, every clone with a carrier is in the family process once
+families start (`Chain::clone_joins_families`: one carrier or more under the
+urn, two or more under the star). Clone formation still holds families, so
+clones carried once stay outside them until then. No option is added: the
+rule goes with `family_founder_law = "urn"`, and the star is unchanged.
+
+- **Slot move.** A new clone is drawn with its family: joining family g
+  weighs log n_g plus the ratio of Ewens probabilities and the family's
+  predictive (θ p_a + n_a) / (θ + n) summed against the carrier's row at
+  each locus; a new family weighs δ(n + 1)'s term and the table. The sum
+  over families is in closed form, O(clones × loci) per slot. A clone leaves
+  its family when its last carrier leaves.
+- **Clone split-merge.** Every piece, carried once or more, is placed over
+  the families of its population and a new one.
+- **Family Gibbs, group-label move, population moves.** Unchanged in code:
+  they act on whatever the family process holds, so family groups now take
+  in clones carried once.
+- **Group share** (`group_share`): `summarize_shared_clones()` gains
+  `groups` and `group_carriers`. Posterior groups are built as posterior
+  clones are, from the co-family matrix and each family's carriers at each
+  step, so a group can hold samples that share no clone. At each step a
+  group's share is the mean over its family's carriers of the family's slots
+  over the carrier's strain count; `group_share` is its mean over the steps
+  at which the group is present. `steps$families` counts families of two or
+  more clones of any carriers (the same as before under the star).
+- `simulate_data(family_clones_carried_once = TRUE)`, urn only: a sample
+  alone at its clone carries a clone of its own, which joins the families
+  with the shared clones.
+
+Checks (scripts in `data-raw/shared_clone_checks/`, built at `5a8df21` and
+later commits that change only R scripts and tests):
+
+1. **Pass.** `families_off_identity.R --families` against `related-groups`
+   at `1f29c55`: the star bit-identical in all six configurations.
+2. **Pass.** Probes, each red on a planted error. The urn slot probe now has
+   64% of its mass on groups holding a clone carried once (32% on groups of
+   clones carried once only). It goes red (p ≈ 0) on a predictive that
+   ignores the family's founders, on a join weight without the Ewens ratio
+   and on founders drawn from the table; the split-merge placing a piece
+   carried once in no family puts 34% of draws outside the support. At ten
+   times the test's draws every move is clean (COI 1: family Gibbs p 0.19,
+   split-merge 0.26, all 0.64; a scenario with COI 2 samples, 5.3 million
+   states, 200,000 draws: slots 0.59, family Gibbs 0.15, split-merge 0.84,
+   all 0.34). The urn group-label probe has a scenario in which a fifth
+   sample joins the group through a clone carried once. The population
+   split-merge on against off now runs under the urn too.
+3. **Pass.** Data-free check (`family_calibration.R --prior 200000`, 4
+   chains of 200,000 steps after 3,000 of burn-in) on the new prior, clones carried once in
+   families: every summary within 0.52% of the simulator. Families of two or
+   more per draw are 0.88 (0.53 before), clones in them 2.52 (1.37).
+4. **The known lean shows, slightly larger.** Geweke (`geweke.R`, 32 chains
+   of 200,000 sweeps): F, ξ and η match (|z| ≤ 1.6), but the COI rate sits
+   27% above the prior (z 5.2), shared clones 3.5% (z 4.0) and clones 3.2%
+   (z 3.1). The COI rate mixes slowly (chain means 1.30 to 3.68; a chain is
+   worth two or three independent draws of it). The build before this ticket
+   leans the same way: ticket 04's build at the same 16 seeds and ticket 05's
+   16 chains pooled give a COI rate of 2.02 (prior 1.84), clones +1% to +2%.
+   This branch's chain means are higher (COI 2.34 against 2.02, Wilcoxon p
+   0.03; clones p 0.07; shared clones p 0.12). Every clone move is exact
+   given COI and latent genotypes (check 2), so the lean is in the parts the
+   probes hold fixed, which this ticket does not change. This is ticket 05's
+   shared-clone lean, deferred.
+5. **Pass.** Fresh against continued (`fresh_vs_continued.R`,
+   `FAMILY_LAW=urn`, 240 pairs, three times the length: 6,000 burn-in
+   sweeps and 15,000 samples, 40 minutes on 4 cores): near-duplicate excess +0.016 ± 0.013, against ticket 04's
+   +0.034 ± 0.018 at 1x and +0.018 ± 0.023 at 3x. Near duplicates are now
+   counted over every clone of a family, clones carried once included
+   (fresh 0.372, continued 0.356). Every other difference is within two
+   se (shared clones +0.018 ± 0.011, clones +0.026 ± 0.019). No pair has a
+   stuck fresh fit; ticket 04's 3x run had pairs at −3.0 and +4.8 shared
+   clones. Ticket 07 is not opened.
+6. **Co-family calibration, recovery design** (`co_family_calibration.R`,
+   `FAMILY_LAW=urn`, 60 data sets, F from 0.08 to 0.82, ξ from 0.01 to
+   0.98, two chains of 3,000 + 300 sweeps, 150 minutes). Over all pairs of
+   carriers of different true clones, every bin is calibrated, the lowest
+   too (0.0018 predicted, 0.0029 related, interval 0.0013 to 0.0052; the
+   star missed it in ADR-0015). Pairs with a carrier of a clone carried once
+   are called low: co-family 0.02 to 0.1 holds 34% relatives, 0.1 to 0.3
+   holds 72%, and the related ones average 0.23 at F ≤ 0.3, 0.79 at 0.3 to
+   0.5 and 0.98 above. No unrelated pair is called: above 0.9, all are
+   relatives. This simulator is not the fit's slot process (every sample
+   alone at its clone carries a clone carried once; the fit fills slots at
+   ρ), and a relative carried once differs from a background strain only
+   through its founders and η, so its posterior leans on the prior.
+   `co_family_exact.R` repeats the check on the fit's own prior (check 7).
+8. **Pass.** Population checks (`population_checks.sh`, the urn, 1x burn-in
+   as ticket 04 ran them, read by the same parser, which gives ticket 04's
+   counts on its logs): one population at K = 8, 48 of 60 chains at one
+   population in ≥ 89% of steps (ticket 04: 42, star 44); two populations
+   from random labels, 17 of 18 chains with ARI ≥ 0.9 (ticket 04: 17). The
+   group-label move left 0.10% of its K = 8 group visits in place for the
+   512-class cap (ticket 04: 0.07%) and 0.37% of its two-population visits
+   (0.11%).
