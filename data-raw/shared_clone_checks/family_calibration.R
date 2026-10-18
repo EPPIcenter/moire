@@ -75,7 +75,8 @@
 # family_drift_beta) at run_mcmc()'s defaults, Beta(2, 2) on [0, 0.9], and
 # F takes phi's place in the report, ranked as F / family_drift_max. Fresh
 # urn fits take about three times the star's burn-in to settle (ADR-0016,
-# ticket 04), so the urn triples both burn-ins.
+# ticket 04), so the urn triples both burn-ins (BURNIN_FACTOR in the
+# environment overrides the factor, for either law).
 #
 # Families are calibrated through label-free functions of them: the number
 # of families with two or more clones, and the number of shared clones in
@@ -126,8 +127,8 @@ samples <- 5000
 thin <- 25
 urn <- Sys.getenv("FAMILY_LAW", "star") == "urn"
 # Applied where this script runs fits, not to `burnin`, which the scripts
-# that source this setting read.
-burnin_factor <- if (urn) 3 else 1
+# that source this setting read. BURNIN_FACTOR in the environment sets it.
+burnin_factor <- as.numeric(Sys.getenv("BURNIN_FACTOR", if (urn) 3 else 1))
 if (urn) {
   prior[c("family_copy_alpha", "family_copy_beta", "family_copy_max")] <- NULL
   prior$family_founder_law <- "urn"
