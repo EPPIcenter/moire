@@ -24,7 +24,13 @@ A list of data frames:
 and \code{post_co_carriage}, the posterior probability that they share
 a clone. With \code{clone_families = TRUE}, also \code{post_co_family}, the
 posterior probability that they carry clones of one clone family
-(one clone counts), at least \code{post_co_carriage}.}
+(one clone counts), at least \code{post_co_carriage}. With
+\code{num_populations > 1}, also \code{post_co_population}, the posterior
+probability that they share a population other than the main one.
+Always \code{post_related}, the posterior probability that they are
+related by any of these routes: at least each of the others, and at
+most \code{post_co_family} (or \code{post_co_carriage}) plus
+\code{post_co_population}.}
 \item{\code{steps}}{One row per recorded step of each chain: \code{chain},
 \code{step}, \code{shared_clones} (the number of shared clones) and
 \code{carriers} (the number of samples carrying one). With
@@ -71,6 +77,20 @@ are one clone. Family numbers are as arbitrary as clone ids.
 
 A shared clone has two or more carriers. The sampler can seat a clone in
 one sample only; such a clone is not counted here.
+
+Two samples are related at a step when they share recent ancestry by any
+route: they carry one shared clone, carry clones of one family, or, with
+\code{num_populations > 1}, share a population other than the main one. The
+main population is the occupied population with the most samples at that
+step; populations tied for the most are all main. Their probability of
+being related is the share of recorded steps at which they are.
+
+Only that total is identified. A small population of drift \eqn{F} and a
+clone family at copying rate \eqn{\phi} predict the same allele sharing
+between two samples at \eqn{F = \phi^2}, so a related set of samples can
+sit in either layer, and chains that agree it is related can disagree on
+which (ADR-0016). Read \code{post_related} across chains and fits; read
+\code{post_co_family} and \code{post_co_population} as how one chain split it.
 
 Posterior clones come from the co-carriage matrix. Two samples are
 linked when their co-carriage exceeds \code{threshold}, and each largest set

@@ -13,6 +13,20 @@
 #'  A shared clone has two or more carriers. The sampler can seat a clone in
 #'  one sample only; such a clone is not counted here.
 #'
+#'  Two samples are related at a step when they share recent ancestry by any
+#'  route: they carry one shared clone, carry clones of one family, or, with
+#'  `num_populations > 1`, share a population other than the main one. The
+#'  main population is the occupied population with the most samples at that
+#'  step; populations tied for the most are all main. Their probability of
+#'  being related is the share of recorded steps at which they are.
+#'
+#'  Only that total is identified. A small population of drift \eqn{F} and a
+#'  clone family at copying rate \eqn{\phi} predict the same allele sharing
+#'  between two samples at \eqn{F = \phi^2}, so a related set of samples can
+#'  sit in either layer, and chains that agree it is related can disagree on
+#'  which (ADR-0016). Read `post_related` across chains and fits; read
+#'  `post_co_family` and `post_co_population` as how one chain split it.
+#'
 #'  Posterior clones come from the co-carriage matrix. Two samples are
 #'  linked when their co-carriage exceeds `threshold`, and each largest set
 #'  of samples all linked to one another is the core of a posterior clone.
@@ -52,7 +66,13 @@
 #'      and `post_co_carriage`, the posterior probability that they share
 #'      a clone. With `clone_families = TRUE`, also `post_co_family`, the
 #'      posterior probability that they carry clones of one clone family
-#'      (one clone counts), at least `post_co_carriage`.}
+#'      (one clone counts), at least `post_co_carriage`. With
+#'      `num_populations > 1`, also `post_co_population`, the posterior
+#'      probability that they share a population other than the main one.
+#'      Always `post_related`, the posterior probability that they are
+#'      related by any of these routes: at least each of the others, and at
+#'      most `post_co_family` (or `post_co_carriage`) plus
+#'      `post_co_population`.}
 #'    \item{`steps`}{One row per recorded step of each chain: `chain`,
 #'      `step`, `shared_clones` (the number of shared clones) and
 #'      `carriers` (the number of samples carrying one). With
@@ -111,6 +131,7 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
   upper <- which(upper.tri(diag(n)), arr.ind = TRUE)
   upper <- upper[order(upper[, 1], upper[, 2]), , drop = FALSE]
   families <- fit_model(mcmc_results)$clone_families
+  populations <- population_count(mcmc_results) > 1
   pairs <- per_chain(mcmc_results, function(chains) {
     out <- data.frame(
       sample_1 = ids[upper[, 1]],
@@ -121,6 +142,10 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     if (families) {
       out$post_co_family <- co_carriage_matrix(chains, n, by_family = TRUE)[upper]
     }
+    if (populations) {
+      out$post_co_population <- co_population_matrix(chains)[upper]
+    }
+    out$post_related <- related_matrix(chains, n, families, populations)[upper]
     out
   }, merge_chains)
   groups <- if (merge_chains) {
@@ -186,21 +211,58 @@ chain_steps <- function(chains) {
 # The share of steps at which each pair of samples carries one clone, or with
 # `by_family`, clones of one clone family.
 co_carriage_matrix <- function(chains, n, by_family = FALSE) {
+  share_of_steps(chains, function(chain, t, r) step_co_carriage(chain, t, n, by_family))
+}
+
+# The share of steps at which each pair of samples is related by any route:
+# carrying clones of one family (`by_family`) or one clone, or, with
+# `populations`, sharing a population other than the main one.
+related_matrix <- function(chains, n, by_family, populations) {
+  labels <- if (populations) lapply(chains, label_matrix)
+  share_of_steps(chains, function(chain, t, r) {
+    related <- step_co_carriage(chain, t, n, by_family)
+    if (populations) related <- related | step_co_population(labels[[r]][t, ])
+    related
+  })
+}
+
+# The share of steps at which each pair of samples shares a population other
+# than the main one.
+co_population_matrix <- function(chains) {
+  labels <- lapply(chains, label_matrix)
+  share_of_steps(chains, function(chain, t, r) step_co_population(labels[[r]][t, ]))
+}
+
+# The mean over the steps of `chains` of `pair_matrix(chain, t, r)`, a
+# logical [sample x sample] matrix at step t of chain r.
+share_of_steps <- function(chains, pair_matrix) {
   steps <- chain_steps(chains)
-  shared <- matrix(0, n, n)
+  total <- 0
   for (s in seq_len(nrow(steps))) {
-    chain <- chains[[steps[s, 1]]]
-    carried <- lapply(chain$carried_clones, `[[`, steps[s, 2])
-    if (by_family) {
-      family <- chain$clone_family[[steps[s, 2]]]
-      carried <- lapply(carried, function(clones) family[clones])
-    }
-    incidence <- matrix(0, n, max(c(0L, unlist(carried))))
-    incidence[cbind(rep(seq_len(n), lengths(carried)), unlist(carried))] <- 1
-    shared <- shared + (tcrossprod(incidence) > 0)
+    r <- steps[s, 1]
+    total <- total + pair_matrix(chains[[r]], steps[s, 2], r)
   }
-  shared <- shared / nrow(steps)
-  shared
+  total / nrow(steps)
+}
+
+step_co_carriage <- function(chain, t, n, by_family) {
+  carried <- lapply(chain$carried_clones, `[[`, t)
+  if (by_family) {
+    family <- chain$clone_family[[t]]
+    carried <- lapply(carried, function(clones) family[clones])
+  }
+  incidence <- matrix(0, n, max(c(0L, unlist(carried))))
+  incidence[cbind(rep(seq_len(n), lengths(carried)), unlist(carried))] <- 1
+  tcrossprod(incidence) > 0
+}
+
+# Pairs sharing a population other than the main one, the occupied
+# population with the most samples. Populations tied for the most are all
+# main, so no label decides which of them is background.
+step_co_population <- function(labels) {
+  sizes <- tabulate(labels)
+  minor <- sizes[labels] < max(sizes)
+  outer(labels, labels, "==") & outer(minor, minor)
 }
 
 # Posterior clones from the co-carriage matrix. Samples whose co-carriage
