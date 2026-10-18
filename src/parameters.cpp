@@ -83,6 +83,7 @@ Parameters::Parameters(const Rcpp::List &args)
     drift_alpha = UtilFunctions::r_to_float(args["drift_alpha"]);
     drift_beta = UtilFunctions::r_to_float(args["drift_beta"]);
     hierarchical_drift = UtilFunctions::r_to_bool(args["hierarchical_drift"]);
+    max_drift = UtilFunctions::r_to_float(args["max_drift"]);
     population_coi = UtilFunctions::r_to_bool(args["population_coi"]);
     split_merge_interval = UtilFunctions::r_to_int(args["split_merge_interval"]);
     label_gibbs_interval = UtilFunctions::r_to_int(args["label_gibbs_interval"]);
