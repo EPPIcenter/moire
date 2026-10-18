@@ -1,5 +1,5 @@
 ---
-status: partly superseded by ADR-0006 (F-model formulation); the overfitted-mixture decision stands; frequencies-only assignment narrowed by ADR-0008 and ADR-0009; amended by ADR-0014 (proposed): on clone-sharing data the mixture holds only with shared clones modelled
+status: partly superseded by ADR-0006 (F-model formulation); the overfitted-mixture decision stands; frequencies-only assignment narrowed by ADR-0008 and ADR-0009; amended by ADR-0014 (proposed): on clone-sharing data the mixture holds only with shared clones modelled; amended by ADR-0016 (proposed): a population is broad structure at low drift, and a related subset at kin-level drift is a related group
 date: 2026-09-15
 ---
 
