@@ -723,7 +723,8 @@ later commits that change only R scripts and tests):
    se (shared clones +0.018 ± 0.011, clones +0.026 ± 0.019). No pair has a
    stuck fresh fit; ticket 04's 3x run had pairs at −3.0 and +4.8 shared
    clones. Ticket 07 is not opened.
-6. **Co-family calibration, recovery design** (`co_family_calibration.R`,
+6. **Recovery design: pass over all carrier pairs; pairs with a clone
+   carried once low, from the check's selection.** (`co_family_calibration.R`,
    `FAMILY_LAW=urn`, 60 data sets, F from 0.08 to 0.82, ξ from 0.01 to
    0.98, two chains of 3,000 + 300 sweeps, 150 minutes). Over all pairs of
    carriers of different true clones, every bin is calibrated, the lowest
@@ -736,7 +737,35 @@ later commits that change only R scripts and tests):
    alone at its clone carries a clone carried once; the fit fills slots at
    ρ), and a relative carried once differs from a background strain only
    through its founders and η, so its posterior leans on the prior.
-   `co_family_exact.R` repeats the check on the fit's own prior (check 7).
+   The selection explains it: these pairs are chosen by the truth (true
+   carriers, sharing no true clone), and a posterior is not calibrated
+   given part of the state it is uncertain about. A sample whose strain the
+   fit cannot tell from a background strain is, given that it truly carries
+   a clone, more often related than the fit says. Check 7 avoids the
+   selection.
+7. **Pass on pairs; clones carried once in groups lean high.**
+   `co_family_exact.R` (`FAMILY_LAW=urn`): data from the fit's own prior
+   (`family_calibration.R`'s setting and simulator), 1,000 replicates,
+   6,000 + 5,000 sweeps, every pair of samples binned (435,000 pairs),
+   related meaning clones of one family or one clone:
+
+   | co-family | pairs | mean co-family | share related (90% over data sets) |
+   |---|---|---|---|
+   | 0 to 0.02 | 168,934 | 0.0081 | 0.0117 (0.0101 to 0.0134) |
+   | 0.02 to 0.1 | 161,417 | 0.053 | 0.056 (0.051 to 0.061) |
+   | 0.1 to 0.3 | 62,619 | 0.168 | 0.165 (0.153 to 0.178) |
+   | 0.3 to 0.5 | 14,006 | 0.390 | 0.382 (0.354 to 0.409) |
+   | 0.5 to 0.7 | 7,799 | 0.596 | 0.595 (0.560 to 0.628) |
+   | 0.7 to 0.9 | 7,948 | 0.811 | 0.792 (0.763 to 0.822) |
+   | 0.9 to 1 | 12,277 | 0.974 | 0.971 (0.964 to 0.978) |
+
+   Every bin but the lowest is calibrated, and the lowest misses as the
+   star's did in ADR-0015. Posterior means against the truth, paired over
+   replicates: relatives that share no clone 17.73 against 17.53 (+0.21 ±
+   0.84); clones carried once in families of two or more 1.09 against 0.96
+   (+0.135 ± 0.040). The fit does not miss relatives carried once on its
+   own prior; it holds slightly more of them than the truth, the direction
+   of ticket 05's shared-clone lean and of check 4.
 8. **Pass.** Population checks (`population_checks.sh`, the urn, 1x burn-in
    as ticket 04 ran them, read by the same parser, which gives ticket 04's
    counts on its logs): one population at K = 8, 48 of 60 chains at one
@@ -744,4 +773,5 @@ later commits that change only R scripts and tests):
    from random labels, 17 of 18 chains with ARI ≥ 0.9 (ticket 04: 17). The
    group-label move left 0.10% of its K = 8 group visits in place for the
    512-class cap (ticket 04: 0.07%) and 0.37% of its two-population visits
-   (0.11%).
+   (0.11%). At three times the burn-in (1,500 and 900 sweeps): 54 of 60
+   and 18 of 18 (lowest ARI 0.902); the cap left 0.18% and 0.05% in place.
