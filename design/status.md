@@ -181,6 +181,9 @@ feature changes state.
   become related groups (a Pólya urn over an explicit group table at one
   shared drift, clones carried once allowed in), with populations held to
   low drift. Model in `specs/related-groups.tex`; stages in ADR-0016.
+  Built so far: the urn founder law for clone families, opt-in
+  (`family_founder_law = "urn"`, ticket 04), one shared family drift F;
+  population checks no worse than the star's.
 
 ## Parked
 
