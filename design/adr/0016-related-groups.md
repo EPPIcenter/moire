@@ -250,3 +250,37 @@ unit linked through carriers keeps the name **Family group** beside
 
 Built on branches off `related-groups`, one per ticket, each merged there
 when its gate passes. Results are recorded here, by ticket.
+
+## Results
+
+### Ticket 02: route-invariant relatedness (2026-10-17)
+
+`summarize_shared_clones()$pairs` gains `post_related`, the share of
+steps at which two samples carry one shared clone, carry clones of one
+family, or share a population other than the **Main population** (the
+occupied population with the most samples at that step; ties are all
+main), and, with K > 1, `post_co_population`, that last route alone. No
+clone, family or population id enters it; its documentation says only the
+total is identified.
+
+**Gate fails as written; the route part holds.**
+`data-raw/shared_clone_checks/zambezi_related.R` on the check-5 fit
+(`zambezi.R`'s call with families, 4 chains, 5,000 + 5,000 sweeps, seed
+2026; 32.3 minutes) against the plain fit `zambezi_populations.R` makes
+(chain 1: populations of 284, 45, 38, 26, 24, 22, 11 and 7 samples, as on
+2026-10-15):
+
+| Plain group | Max spread of `post_related` across chains | Route by chain (mean co-family / co-population inside the group) |
+|---|---|---|
+| 11 samples | 0.000 (every pair 1.000 in every chain) | population, family, population, both (1: 0.01 / 1.00; 2: 1.00 / 0.00; 3: 0.01 / 1.00; 4: 1.00 / 1.00) |
+| 22 samples | 1.000; 0.000 over the 19 samples every chain holds | population in chains 1, 2 and 4 (co-population 1.00, 0.82, 0.91), family in chain 3 (co-family 1.00) |
+
+Where the chains hold the 11-sample group in different layers, the
+summary agrees exactly, which is what it is for. The 22-sample group's
+spread comes from three samples, not from the route: in chain 2, samples
+355 and 444 are related to the group at 0.048 (0.95 to 1 in the other
+chains), and in chain 4, sample 253 is at 0.000. Each chain is confident
+either way, so this is stuck membership of single samples, which no
+route-invariant summary removes. 59 of the group's 231 pairs differ by
+more than 0.1, all of them with one of those three samples. Whether the gate should read "for the samples every chain
+places in the group" is for review.
