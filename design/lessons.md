@@ -83,6 +83,11 @@ learns something the next one would otherwise relearn.
   ω ↔ B. Slice 9.
 - Master re-proposed latent genotypes at missing loci, an unconstrained
   variable whose support grows with m. They are now empty. Slice 7.
+- Don't hold a child Dirichlet table, such as a group table q ~ Dir(θp),
+  across the update of its parent p. Where p_a is near zero so is q_a, and
+  log Dir(q | θp) pins p_a: two populations from random labels fell to 10 of
+  18 chains. Sum q out, and draw it only inside the move that needs it.
+  ADR-0016, ticket 04.
 
 ## Model findings
 

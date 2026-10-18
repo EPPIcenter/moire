@@ -65,8 +65,9 @@ That the subset is related is identified; which layer holds it is not.
 
 ## Decision
 
-Proposed in the design discussion of 2026-10-17. Nothing below is built
-yet; each stage is gated by its own checks (see "Stages").
+Proposed in the design discussion of 2026-10-17. Each stage is gated by
+its own checks (see "Stages"); tickets 02 to 06 and 10 are built, with
+results below.
 
 - **What is identified.** Whether a related subset of samples is held by a
   population or by a clone family is not identified on its own; that the
@@ -98,17 +99,25 @@ yet; each stage is gated by its own checks (see "Stages").
   genealogical reading (population, then group, then clone through η's
   prior), rather than a rule about which layer may hold what.
 - **Implementation decisions** (2026-10-17):
-  - **q_G is explicit state**, not summed out. The population label move
-    on a family group sums founders out under each candidate population;
-    under the star, given the one family founder, the clones' founders
-    are independent, so the sum factorises over clones. Summed out, the
-    urn couples every clone of a group, and the joint founder classes
-    outgrow the 512 cap ADR-0014 set for the group label move. With q_G
-    held, founders are independent given it and the move factorises as it
-    does under the star: it draws each group's q_G under the target
-    population inside the proposal. q_G moves by its exact conditional,
-    Dir(θ_G p_k + founder counts), and the population table update scores
-    q_G's Dirichlet density.
+  - **q_G is held only by the group-label move** (amended 2026-10-18,
+    after ticket 04). That move sums founders out under each candidate
+    population; summed out, the urn couples every clone of a group, and
+    the joint founder classes outgrow the 512 cap ADR-0014 set for it. So
+    the move draws each family's q_G from its exact conditional,
+    Dir(θ_G p_k + founder counts), takes its Metropolis-Hastings step
+    given them, under which founders are independent and the sum
+    factorises as under the star, and drops them. Every other move,
+    including the population table update, the split-merge and the
+    founders' Gibbs step, sums q_G out (the Dirichlet-multinomial, with
+    predictive (θ_G p_ka + n_a) / (θ_G + n)). As first decided, q_G was
+    state held across moves and the table update scored its Dirichlet
+    density; that froze the tables, since where p_a is near zero so is
+    q_a and the density pins p_a (two populations from random labels: 10
+    of 18 chains; see "Results (ticket 04)").
+  - **The urn is kept, provisionally** (2026-10-18, on ticket 06's
+    results). It carries on into ticket 09; the star stays the default
+    until ticket 12 sets it. If Zambezi says no-go at ticket 11, the urn
+    can still ship as an opt-in founder law.
   - **One shared drift F first.** Every group draws from its table at one
     learned F on [0, 0.9], in place of φ. A drift per group, F_G under a
     learned hyperprior, comes only if crosses of different sizes in one
@@ -148,12 +157,12 @@ Each stage is an opt-in build checked before the next; tickets in
 |---|---|---|
 | 02 | Route-invariant relatedness summary on the current model | On Zambezi at K = 8, chains agree on it (within 0.1 per pair) for the samples every chain places in the 22- and 11-sample groups, where their labels disagree (amended 2026-10-17) |
 | 03 | The star behind one founder-law interface | Chains bit-identical; probes clean |
-| 04 | Urn families: explicit q_G, one shared F, membership as now | Probes; identity with the option off |
+| 04 | Urn families: q_G held in the group-label move, one shared F, membership as now | Probes; identity with the option off |
 | 05 | Prior simulator and data-free check for the urn | Sampler without data within 1% of the simulator; calibration of F and ξ |
 | 06 | Crosses of 3, 6, 11 and 20 offspring, star against urn | The urn is kept if it recovers crosses of 6 or more at least as well as the star and better at 11 and 20 |
 | 07 | Merge of pieces sharing a carrier (conditional) | Opened only on near-duplicate excess, as above |
 | 08 | Drift per group (conditional) | Opened only if drift differs between groups of one data set |
-| 09 | Clones carried once join groups; coverage reported | Fresh against continued, co-family calibration, population checks no worse than ticket 04 |
+| 09 | Clones carried once join groups; group share reported | Fresh against continued, co-family calibration, population checks no worse than ticket 04 |
 | 10 | Low-drift population prior (option, default off) | Population checks at F_P^max of 0.15, 0.25, 0.35 |
 | 11 | Zambezi with related groups | Go or no-go: whether the 22- and 11-sample groups come out as groups, in every chain |
 | 12 | Readiness checks; the default founder law | ADR-0015's checks 1 to 6 rerun under related groups |
@@ -176,12 +185,12 @@ Not decided here:
   population. Whether that reads right on Zambezi's border groups is for
   ticket 11 to show.
 - **The slot cap.** `max_shared_clones` (default 3) limits how many of a
-  host's strains can be in groups, which bounds a group's coverage in
+  host's strains can be in groups, which bounds a group's share in
   polyclonal hosts.
-- **The names.** "Coverage" is on GLOSSARY's avoid list (under **Recovered
-  mass**, as sequencing depth); "related group" sits beside **Clone
-  group** and **Family group**, which name sampler units linked through
-  carriers. See "Proposed glossary entries".
+- **The name of the sampler unit.** **Family group** keeps its name beside
+  "related group" for now, with "related group" on its avoid line. When
+  ticket 12 renames clone families to related groups, "family group" stops
+  meaning anything and the unit is renamed then.
 
 ## Proposed glossary entries
 
@@ -204,19 +213,13 @@ How far a related group's table sits from its population's frequencies, on
 the same scale as **Drift**. One value for every group in the first stage.
 _Avoid_: family copying rate (φ, the star's), relatedness (within a sample)
 
-**Coverage** (\(v_G\)):
+**Group share** (\(v_G\)):
 The share of its carriers' strains that a related group holds, averaged over
 its carriers. Near 1 with monoclonal carriers reads as a small population;
-well below 1 as a family inside polyclonal hosts.
-_Avoid_: share, prevalence
+well below 1 as a family inside polyclonal hosts. Fit field `group_share`.
+_Avoid_: coverage (that is sequencing depth), prevalence
 
-Open: "coverage" collides with the avoided sense in **Recovered mass**.
-Either that avoid line changes to "coverage (that is sequencing depth, or a
-related group's coverage)", or this quantity takes another name, such as
-**group share** of its carriers' strains. Also open: whether the sampler
-unit linked through carriers keeps the name **Family group** beside
-"related group", or is renamed (for instance, **linked group**) so the two
-"groups" are not read as one.
+Named 2026-10-18.
 
 ## Considered options
 
@@ -240,7 +243,7 @@ unit linked through carriers keeps the name **Family group** beside
   population, kin, clone.
 - **Strain-level groups now.** Put every strain of every sample in the
   group process, not only those in clone slots, which removes the slot
-  cap from coverage. The model tracks lineage counts and founders, not
+  cap from group share. The model tracks lineage counts and founders, not
   each strain's alleles in a polyclonal host, and one observation per host
   does not phase them (the parked phased-strain-proportions work); slots
   are how the model holds a strain's alleles across hosts. Left until the
