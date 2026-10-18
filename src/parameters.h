@@ -134,8 +134,8 @@ class Parameters
     // Sample the drift prior's mean and concentration rather than fixing
     // Beta(drift_alpha, drift_beta); the latter then only initialises them.
     bool hierarchical_drift;
-    // Upper bound of the drift prior's support, [1e-6, max_drift].
-    float max_drift;
+    // Upper bound of the drift prior's support, [1e-6, max_population_drift].
+    float max_population_drift;
     // One COI mean per population (each with the mean_coi_shape/scale
     // hyperprior) instead of one shared by all samples.
     bool population_coi;

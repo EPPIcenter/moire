@@ -1,4 +1,4 @@
-# Ticket 10: with the drift prior truncated to [1e-6, max_drift] and learned
+# Ticket 10: with the drift prior truncated to [1e-6, max_population_drift] and learned
 # (hierarchical_drift = TRUE), a run with every observation missing
 # reproduces the prior: mu ~ Uniform(0.001, 0.999), kappa ~ Gamma(2, scale
 # 10), F_k ~ Beta(mu kappa, (1 - mu) kappa) truncated. The reference is a
@@ -45,10 +45,10 @@ for (cap in caps) {
   res <- run_mcmc(data, is_missing = missing, verbose = FALSE,
                   num_populations = 2, burnin = 500, samples_per_chain = 40000,
                   max_coi = 6, seed = 5L, hierarchical_drift = TRUE,
-                  split_merge_interval = 0, max_drift = cap)
+                  split_merge_interval = 0, max_population_drift = cap)
   chain <- res$chains[[1]]
   ref <- reference(cap)
-  cat(sprintf("max_drift = %.2f\n", cap))
+  cat(sprintf("max_population_drift = %.2f\n", cap))
   compare("mu", chain$population_drift_mean, ref$mu)
   compare("kappa", chain$population_drift_concentration, ref$kappa)
   compare("F", unlist(chain$population_drift), ref$f)

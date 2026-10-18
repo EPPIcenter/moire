@@ -163,7 +163,7 @@ test_that("an empty population is redrawn from the drift prior", {
 
 test_that("an empty population's tables stay finite at drift near its bound", {
   sim <- two_population_data(n_loci = 6, n_per_pop = 10)
-  # A drift prior piled against max_drift (0.99) puts theta near 0.01, so
+  # A drift prior piled against max_population_drift (0.99) puts theta near 0.01, so
   # the spare population's tables are drawn from Dirichlet concentrations
   # near 0.003, where all the Gamma draws at a locus can sum to a subnormal.
   res <- run_pops(sim$data, num_populations = 3, burnin = 30, samples_per_chain = 30,
@@ -225,23 +225,23 @@ test_that("the drift prior's concentration targets its hyperprior without data",
   expect_equal(sd(kappa), sqrt(2) * 10, tolerance = 0.1)
 })
 
-test_that("max_drift caps every population's drift", {
+test_that("max_population_drift caps every population's drift", {
   # Strongly separated populations want a drift near 0.5; the cap holds it,
   # whether the prior is fixed or learned and whether the population is
   # occupied or drawn from the prior.
   sim <- two_population_data(hi = 0.49, n_loci = 6, n_per_pop = 10)
   for (hierarchical in c(FALSE, TRUE)) {
     res <- run_pops(sim$data, num_populations = 3, burnin = 50, samples_per_chain = 50,
-                    hierarchical_drift = hierarchical, max_drift = 0.05)
+                    hierarchical_drift = hierarchical, max_population_drift = 0.05)
     drift <- unlist(res$chains[[1]]$population_drift)
     expect_lte(max(drift), 0.05)
     expect_gt(max(drift), 0.03)
   }
-  expect_error(run_pops(sim$data, num_populations = 2, max_drift = 1),
-               "`max_drift` must be a single number in")
+  expect_error(run_pops(sim$data, num_populations = 2, max_population_drift = 1),
+               "`max_population_drift` must be a single number in")
 })
 
-test_that("the learned drift prior under max_drift targets its hyperprior without data", {
+test_that("the learned drift prior under max_population_drift targets its hyperprior without data", {
   # With the support truncated to [1e-6, 0.25] the mean's marginal stays
   # Uniform only if its update carries the truncated normaliser; left out,
   # the mean falls to about 0.16 (data-raw/shared_clone_checks/drift_cap_prior.R).
@@ -249,7 +249,7 @@ test_that("the learned drift prior under max_drift targets its hyperprior withou
   missing <- matrix(TRUE, nrow = 2, ncol = 8)
   res <- run_pops(sim$data, is_missing = missing, num_populations = 2, burnin = 500,
                   samples_per_chain = 40000, hierarchical_drift = TRUE,
-                  split_merge_interval = 0, max_drift = 0.25)
+                  split_merge_interval = 0, max_population_drift = 0.25)
   chain <- res$chains[[1]]
   expect_equal(mean(chain$population_drift_mean), 0.5, tolerance = 0.2)
   expect_equal(mean(chain$population_drift_concentration), 20, tolerance = 0.1)

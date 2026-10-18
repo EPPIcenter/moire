@@ -160,9 +160,9 @@ void Chain::initialize_p()
         drift_conc_accept = 0;
         calculate_drift_hyper_prior();
         const float prior_mean = drift_a / (drift_a + drift_b);
-        drift.assign(num_populations, prior_mean < params.max_drift
+        drift.assign(num_populations, prior_mean < params.max_population_drift
                                           ? prior_mean
-                                          : params.max_drift / 2);
+                                          : params.max_population_drift / 2);
         drift_var.assign(num_populations, 1.0f);
         drift_accept.assign(num_populations, 0);
         p_prior_new.assign(num_populations, std::vector<float>(num_loci, 0.0f));
@@ -2022,7 +2022,7 @@ void Chain::update_drift(int iteration)
             continue;
         }
         const auto prop_adj = sampler.sample_constrained(
-            drift[pop], drift_var[pop], min_drift, params.max_drift);
+            drift[pop], drift_var[pop], min_drift, params.max_population_drift);
         const float prop_drift = std::get<0>(prop_adj);
         const float adj = std::get<1>(prop_adj);
         if (!(prop_drift > 1e-32 && prop_drift < 1.0f))
@@ -2560,7 +2560,7 @@ void Chain::propose_split(int i, int j)
 
     const float theta_k = drift_to_theta(drift[k]);
     const float drift_k2_new = sampler.sample_beta_truncated(
-        drift_a, drift_b, min_drift, params.max_drift);
+        drift_a, drift_b, min_drift, params.max_population_drift);
     const float theta_k2 = drift_to_theta(drift_k2_new);
 
     std::vector<int> other_labels;
@@ -2663,7 +2663,7 @@ void Chain::propose_merge(int i, int j)
         table_proposal_shape(effective_allele_counts(merged), theta_k);
     Tables p_k_new = sample_tables(shape_merged);
     const float drift_k2_new = sampler.sample_beta_truncated(
-        drift_a, drift_b, min_drift, params.max_drift);
+        drift_a, drift_b, min_drift, params.max_population_drift);
     const float theta_k2_new = drift_to_theta(drift_k2_new);
     Tables prior_shape_k2(genotyping_data.num_loci);
     for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
@@ -4001,7 +4001,7 @@ void Chain::calculate_p_prior(int pop, int locus)
 void Chain::draw_empty_population_from_prior(int pop)
 {
     drift[pop] = sampler.sample_beta_truncated(drift_a, drift_b, min_drift,
-                                               params.max_drift);
+                                               params.max_population_drift);
     calculate_drift_prior(pop);
     drift_prior_old[pop] = drift_prior_new[pop];
 
@@ -4015,12 +4015,14 @@ void Chain::draw_empty_population_from_prior(int pop)
     prior = calc_new_prior();
 }
 
-// The drift prior is Beta(a, b) truncated to [min_drift, params.max_drift].
-// The normalising constant matters once (a, b) are sampled: without it a prior
-// mean near either bound is penalised by the mass the truncation removes.
+// The drift prior is Beta(a, b) truncated to
+// [min_drift, params.max_population_drift]. The normalising constant matters
+// once (a, b) are sampled: without it a prior mean near either bound is
+// penalised by the mass the truncation removes.
 float Chain::log_drift_density(float f, float a, float b)
 {
-    return sampler.dbeta_truncated(f, a, b, min_drift, params.max_drift);
+    return sampler.dbeta_truncated(f, a, b, min_drift,
+                                   params.max_population_drift);
 }
 
 void Chain::calculate_drift_prior(int pop)

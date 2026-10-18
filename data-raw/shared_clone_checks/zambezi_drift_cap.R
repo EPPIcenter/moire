@@ -1,7 +1,7 @@
 # Ticket 10 (related groups): on Zambezi at K = 8 without clone sharing,
 # which populations of the plain fit survive when the drift prior is capped
-# at `max_drift`. Each fit is zambezi_populations.R's plain fit (4 chains,
-# 2000 + 500 sweeps, seed 1) with `max_drift` set. A plain population
+# at `max_population_drift`. Each fit is zambezi_populations.R's plain fit (4 chains,
+# 2000 + 500 sweeps, seed 1) with `max_population_drift` set. A plain population
 # survives in a chain of the capped fit when one of that chain's
 # populations holds at least `kept_share` of its samples and draws at least
 # `kept_share` of its own from it (zambezi_populations.R's rule). The
@@ -11,7 +11,7 @@
 #   Rscript data-raw/shared_clone_checks/zambezi_drift_cap.R <lib> <dir> [caps] [cores]
 #
 # Fits are read from <dir>/zambezi_plain_<cap>.rds, or run and saved there;
-# `off` is the uncapped fit (max_drift = 0.99). caps defaults to
+# `off` is the uncapped fit (max_population_drift = 0.99). caps defaults to
 # off,0.15,0.25,0.35; cores (default 4) is passed to run_mcmc().
 
 a <- commandArgs(trailingOnly = TRUE)
@@ -32,8 +32,8 @@ fit_at <- function(cap) {
   started <- Sys.time()
   fit <- run_mcmc(data, num_populations = 8L, burnin = 2000L, samples_per_chain = 500L,
                   num_chains = 4L, num_cores = cores, verbose = TRUE, seed = 1L,
-                  max_drift = if (cap == "off") 0.99 else as.numeric(cap))
-  cat(sprintf("fit at max_drift %s: %.1f min\n", cap,
+                  max_population_drift = if (cap == "off") 0.99 else as.numeric(cap))
+  cat(sprintf("fit at max_population_drift %s: %.1f min\n", cap,
               as.numeric(difftime(Sys.time(), started, units = "mins"))))
   saveRDS(fit, file)
   fit

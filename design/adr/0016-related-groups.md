@@ -290,12 +290,12 @@ related groups (fits kept at `/tmp/rg-02/`).
 
 ### Ticket 10: low-drift population prior (2026-10-17)
 
-`max_drift` (default 0.99) is the upper end of the drift prior's support:
+`max_population_drift` (default 0.99) is the upper end of the drift prior's support:
 \(F_k \sim \mathrm{Beta}(a, b)\) truncated to \([10^{-6}, F_P^{\max}]\),
 fixed or learned. The truncated Beta, its normaliser (the regularised
 incomplete beta, `R::pbeta`) and inversion draws already existed for the
 fixed bounds of ADR-0006; the option replaces the constant upper bound with
-`Parameters::max_drift`. Every move that touches a drift reads it: the
+`Parameters::max_population_drift`. Every move that touches a drift reads it: the
 drift random walk, the hyperprior updates, the empty-population draw and
 the split-merge's fresh drift. A starting drift (the prior mean) at or
 above the cap starts at half the cap.

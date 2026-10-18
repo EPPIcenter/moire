@@ -22,7 +22,7 @@ ldirichlet <- function(x, alpha) {
   sum((alpha - 1) * log(x) - lgamma(alpha)) + lgamma(sum(alpha))
 }
 lbeta_density <- function(x, a, b) stats::dbeta(x, a, b, log = TRUE)
-# Matches Chain::min_drift and max_drift.
+# Matches Chain::min_drift and max_population_drift.
 drift_bounds <- c(1e-6, 0.99)
 
 # Chain::family_locus_log_mass: the founders of one family's clones at a

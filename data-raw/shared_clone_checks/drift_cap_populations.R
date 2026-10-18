@@ -3,7 +3,7 @@
 # two_populations.R's (two populations of 60 drifted F = 0.1 apart), both
 # with shared clones in clone families (phi = 0.6), over several data seeds.
 # Each is fitted from random labels without clone sharing and with clone
-# families, at each `max_drift` (`off` is 0.99, the uncapped prior). Rates
+# families, at each `max_population_drift` (`off` is 0.99, the uncapped prior). Rates
 # per chain:
 #   one population, K = 8: share of steps with one occupied population;
 #     a chain passes at >= 0.89 (ADR-0015, 2026-10-15)
@@ -90,11 +90,11 @@ for (seed in seeds) {
         sim, num_populations = if (one) 8L else 2L,
         num_chains = chains, num_cores = cores, burnin = burnin,
         samples_per_chain = samples, verbose = FALSE, seed = if (one) 5L else 3L,
-        max_drift = if (cap == "off") 0.99 else as.numeric(cap)
+        max_population_drift = if (cap == "off") 0.99 else as.numeric(cap)
       ), fits[[fit_name]]))
       r <- t(vapply(fit$chains, chain_rate, numeric(4), sim = sim))
       minutes <- as.numeric(difftime(Sys.time(), started, units = "mins"))
-      cat(sprintf("seed %d, %s, max_drift %s (%.1f min)\n", seed, fit_name, cap, minutes))
+      cat(sprintf("seed %d, %s, max_population_drift %s (%.1f min)\n", seed, fit_name, cap, minutes))
       print(round(r, 3))
       rows[[length(rows) + 1]] <- data.frame(
         seed = seed, fit = fit_name, cap = cap, chain = seq_len(nrow(r)), r
