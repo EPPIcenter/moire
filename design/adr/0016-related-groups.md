@@ -146,7 +146,7 @@ Each stage is an opt-in build checked before the next; tickets in
 
 | Ticket | Stage | Gate |
 |---|---|---|
-| 02 | Route-invariant relatedness summary on the current model | On Zambezi at K = 8, chains agree on it (within 0.1 per pair) for the 22- and 11-sample groups where their labels disagree |
+| 02 | Route-invariant relatedness summary on the current model | On Zambezi at K = 8, chains agree on it (within 0.1 per pair) for the samples every chain places in the 22- and 11-sample groups, where their labels disagree (amended 2026-10-17) |
 | 03 | The star behind one founder-law interface | Chains bit-identical; probes clean |
 | 04 | Urn families: explicit q_G, one shared F, membership as now | Probes; identity with the option off |
 | 05 | Prior simulator and data-free check for the urn | Sampler without data within 1% of the simulator; calibration of F and ξ |
@@ -250,3 +250,106 @@ unit linked through carriers keeps the name **Family group** beside
 
 Built on branches off `related-groups`, one per ticket, each merged there
 when its gate passes. Results are recorded here, by ticket.
+
+## Results
+
+### Ticket 02: route-invariant relatedness (2026-10-17)
+
+`summarize_shared_clones()$pairs` gains `post_related`, the share of
+steps at which two samples carry one shared clone, carry clones of one
+family, or share a population other than the **Main population** (the
+occupied population with the most samples at that step; ties are all
+main), and, with K > 1, `post_co_population`, that last route alone. No
+clone, family or population id enters it; its documentation says only the
+total is identified.
+
+**Passes, on the gate as amended in review (2026-10-17).**
+`data-raw/shared_clone_checks/zambezi_related.R` on the check-5 fit
+(`zambezi.R`'s call with families, 4 chains, 5,000 + 5,000 sweeps, seed
+2026; 32.3 minutes) against the plain fit `zambezi_populations.R` makes
+(chain 1: populations of 284, 45, 38, 26, 24, 22, 11 and 7 samples, as on
+2026-10-15):
+
+| Plain group | Max spread of `post_related` across chains | Route by chain (mean co-family / co-population inside the group) |
+|---|---|---|
+| 11 samples | 0.000 (every pair 1.000 in every chain) | population, family, population, both (1: 0.01 / 1.00; 2: 1.00 / 0.00; 3: 0.01 / 1.00; 4: 1.00 / 1.00) |
+| 22 samples | 1.000; 0.000 over the 19 samples every chain holds | population in chains 1, 2 and 4 (co-population 1.00, 0.82, 0.91), family in chain 3 (co-family 1.00) |
+
+Where the chains hold the 11-sample group in different layers, the
+summary agrees exactly, which is what it is for. The 22-sample group's
+spread comes from three samples, not from the route: in chain 2, samples
+355 and 444 are related to the group at 0.048 (0.95 to 1 in the other
+chains), and in chain 4, sample 253 is at 0.000. Each chain is confident
+either way, so this is stuck membership of single samples, which no
+route-invariant summary removes. 59 of the group's 231 pairs differ by
+more than 0.1, all of them with one of those three samples. Settled in
+review: the gate reads "for the samples every chain places in the group",
+since the summary answers the route question and not stuck membership;
+samples 253, 355 and 444 go to ticket 11, which reruns Zambezi under
+related groups (fits kept at `/tmp/rg-02/`).
+
+### Ticket 10: low-drift population prior (2026-10-17)
+
+`max_population_drift` (default 0.99) is the upper end of the drift prior's support:
+\(F_k \sim \mathrm{Beta}(a, b)\) truncated to \([10^{-6}, F_P^{\max}]\),
+fixed or learned. The truncated Beta, its normaliser (the regularised
+incomplete beta, `R::pbeta`) and inversion draws already existed for the
+fixed bounds of ADR-0006; the option replaces the constant upper bound with
+`Parameters::max_population_drift`. Every move that touches a drift reads it: the
+drift random walk, the hyperprior updates, the empty-population draw and
+the split-merge's fresh drift. A starting drift (the prior mean) at or
+above the cap starts at half the cap.
+
+**Checks.**
+
+| Check | Result |
+|---|---|
+| Option off: chains bit-identical (`bit_identity.R`, 8 configurations) against `related-groups` at `c879b13` | 8 of 8 |
+| Data-free, learned prior, 40,000 sweeps (`drift_cap_prior.R`) | mean of \(\mu\) 0.50, 0.49, 0.52 at caps 0.15, 0.25, 0.35 (prior 0.50), KS distance 0.01 to 0.03 for \(\mu\), \(\kappa\) and \(F\) |
+| Same, normaliser left out of `log_drift_density` | mean of \(\mu\) 0.12, 0.16, 0.21; KS distance 0.51 to 0.66 for \(\mu\); goes red in `test-populations.R` |
+| One population at K = 8 without clone sharing, 6 data seeds x 4 chains (`drift_cap_populations.R one`) | 0 of 24 chains at one population, at every cap and uncapped; every chain holds 5 to 8 |
+| Same with clone families | 20, 20, 22, 17 of 24 at uncapped, 0.15, 0.25, 0.35 |
+| Two populations (F = 0.1) from random labels, K = 2, 6 data seeds, 18 chains (`drift_cap_populations.R two`) | without clone sharing 17, 17, 18, 18 correct (ARI ≥ 0.9); with clone families 18, 17, 18, 18 |
+
+Pass on one-population data means one occupied population at ≥ 89% of
+steps (ADR-0015, 2026-10-15). Without the cap the spare populations of the
+plain fit have drifts of 0.4 to 0.97; capped, they sit at the cap and stay
+occupied. The one two-population failure with clone families is at 0.15,
+where a chain merged the populations; uncapped, the largest drift a chain
+draws for these populations is 0.12 to 0.33.
+
+**Zambezi at K = 8 without clone sharing.**
+
+`zambezi_drift_cap.R`: 4 chains, 2,000 + 500 sweeps, seed 1, about 3
+minutes a fit on 2 cores. The reference is chain 1 of the uncapped fit,
+which makes populations of 284, 45, 38, 26, 24, 22, 11 and 7 samples (as in
+ADR-0015's plain fit) with posterior mean drifts of 0.03, 0.07, 0.14, 0.17,
+0.20, 0.21, 0.22 and 0.19. Every population of the uncapped fit is already
+below 0.25.
+
+| Reference population | 284 | 45 | 38 | 26 | 24 | 22 | 11 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| Kept, uncapped chains 2 to 4 | 2 | 1 | 0 | 0 | 3 | 2 | 0 | 0 |
+| Kept, 0.15 (of 4) | 2 | 0 | 0 | 1 | 3 | 3 | 2 | 0 |
+| Kept, 0.25 (of 4) | 3 | 0 | 0 | 1 | 0 | 2 | 1 | 1 |
+| Kept, 0.35 (of 4) | 3 | 0 | 0 | 1 | 2 | 2 | 0 | 0 |
+
+"Kept" is `zambezi_populations.R`'s rule: one population of the chain holds
+≥ 80% of the reference population's samples and draws ≥ 80% of its own
+from it. Every chain at every cap holds 7 or 8 occupied populations. The
+cap dissolves no group: the 24-sample group (clone carriers, one family
+carried by 23 of them, per ADR-0015), the 22 and the 11 stay together (88% to 100% of
+their samples in one population) in every chain at every cap. Where they
+are not "kept" they are merged with another small group, as in the
+uncapped chains. The 45 and 38 split between chains, capped or not. At
+0.15 the small populations' drifts sit at the cap.
+
+**Reading for ticket 11.**
+
+A cap between 0.15 and 0.35 does not, by itself, stop a group of related
+infections from being a population. Without clone sharing a kin group
+still fits far better as a population held at the cap than in the main
+population, on simulated data and on Zambezi. The cap can only decide
+where such a group goes once groups offer it another home. On the
+population checks it costs nothing at 0.25 or 0.35. At 0.15 it is at the
+drift of the simulated populations, and one chain in 18 merged them.

@@ -141,6 +141,7 @@ option_layers <- list(
     options = c(
       "population_concentration", "initial_population_labels",
       "drift_alpha", "drift_beta", "hierarchical_drift",
+      "max_population_drift",
       "split_merge_interval", "label_gibbs_interval", "ancestral_offset",
       "sample_ancestral", "population_coi"
     ),
@@ -175,6 +176,13 @@ option_layers <- list(
           stop(sprintf("`%s` must be a single positive number", nm))
         }
       }
+      max_population_drift <- args$max_population_drift
+      if (length(max_population_drift) != 1L ||
+        !is.finite(max_population_drift) || max_population_drift <= 1e-6 ||
+        max_population_drift > 0.99) {
+        stop("`max_population_drift` must be a single number in (1e-6, 0.99]")
+      }
+      args$max_population_drift <- as.numeric(max_population_drift)
       split_merge_interval <- as.integer(args$split_merge_interval)
       if (length(split_merge_interval) != 1L || is.na(split_merge_interval) ||
         split_merge_interval < 0L) {

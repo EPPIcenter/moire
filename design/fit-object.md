@@ -188,7 +188,16 @@ population labels, and get no relabelling: summaries must not depend on
 them. `summarize_shared_clones()` reads `carried_clones` and
 `clone_founders` into label-free tables: co-carriage per pair, the number
 of shared clones (clones with two or more carriers) and of carriers per
-step, and posterior clones with their carriers and modal founders.
+step, and posterior clones with their carriers and modal founders. Its
+`pairs` table also has `post_related`: the share of steps at which the two
+samples carry one shared clone, carry clones of one **Clone family**, or
+share a population other than the main one (the **Occupied population**
+with the most samples at that step, read from `population_labels`;
+populations tied for the most are all main). With `num_populations > 1`,
+`post_co_population` is that last route alone. Only `post_related` is
+identified: a small population and a clone family predict the same pairwise
+allele sharing, so chains can hold one related set in either (ADR-0016).
+No clone, family or population id enters it.
 `fit_series()` reads the three traces into the parameter table as
 `clone_fill_rate`, `clone_concentration` and `founder_mismatch_rate`,
 shared rows that `check_fit()` checks for mixing and against their
