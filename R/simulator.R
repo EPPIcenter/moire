@@ -925,7 +925,8 @@ draw_founders <- function(allele_freqs, n, founder_tilt) {
 #' @param coi_rate Rate of the zero-truncated Poisson for COI.
 #' @param num_crosses Number of crosses. 0 gives clones of unrelated strains
 #'  only.
-#' @param offspring_per_cross Offspring of each cross, each a clone.
+#' @param offspring_per_cross Offspring of each cross, each a clone: one
+#'  number for every cross, or one per cross.
 #' @param unrelated_clones Number of clones whose strain is unrelated to
 #'  every other strain.
 #' @param clone_carriers The number of hosts carrying each clone, drawn
@@ -963,10 +964,14 @@ simulate_meiotic_data <- function(num_samples, allele_freqs, coi_rate,
       clone_carriers[[1]] < 2L || clone_carriers[[2]] < clone_carriers[[1]]) {
     stop("`clone_carriers` must be two bounds, the lower at least 2")
   }
-  if (num_crosses < 0 || offspring_per_cross < 1 || unrelated_clones < 0) {
+  if (!length(offspring_per_cross) %in% c(1L, num_crosses)) {
+    stop("`offspring_per_cross` must be one number or one per cross")
+  }
+  if (num_crosses < 0 || any(offspring_per_cross < 1) || unrelated_clones < 0) {
     stop("`num_crosses` and `unrelated_clones` must be at least 0 and ",
          "`offspring_per_cross` at least 1")
   }
+  offspring_per_cross <- rep_len(offspring_per_cross, num_crosses)
   num_loci <- length(allele_freqs)
   sample_cois <- simulate_sample_coi(num_samples, coi_rate)
 
@@ -974,18 +979,17 @@ simulate_meiotic_data <- function(num_samples, allele_freqs, coi_rate,
     draw_founders(allele_freqs, 2L, founder_tilt = 1)
   })
   # Meiosis with unlinked loci: each locus from either parent, evenly.
-  offspring <- lapply(cross_parents, function(parents) {
-    from_second <- matrix(runif(num_loci * offspring_per_cross) < 0.5,
-                          nrow = num_loci)
+  offspring <- Map(function(parents, size) {
+    from_second <- matrix(runif(num_loci * size) < 0.5, nrow = num_loci)
     ifelse(from_second, parents[, 2], parents[, 1])
-  })
+  }, cross_parents, offspring_per_cross)
   clone_strains <- do.call(cbind, c(
     offspring,
     if (unrelated_clones > 0) {
       list(draw_founders(allele_freqs, unrelated_clones, founder_tilt = 1))
     }
   ))
-  num_clones <- num_crosses * offspring_per_cross + unrelated_clones
+  num_clones <- sum(offspring_per_cross) + unrelated_clones
   if (num_clones > 0) {
     storage.mode(clone_strains) <- "integer"
     dimnames(clone_strains) <- list(names(allele_freqs), NULL)
@@ -993,7 +997,7 @@ simulate_meiotic_data <- function(num_samples, allele_freqs, coi_rate,
     clone_strains <- matrix(integer(), nrow = num_loci, ncol = 0,
                             dimnames = list(names(allele_freqs), NULL))
   }
-  clone_family <- c(rep(seq_len(num_crosses), each = offspring_per_cross),
+  clone_family <- c(rep(seq_len(num_crosses), offspring_per_cross),
                     num_crosses + seq_len(unrelated_clones))
 
   carriers_per_clone <- clone_carriers[[1]] - 1L +

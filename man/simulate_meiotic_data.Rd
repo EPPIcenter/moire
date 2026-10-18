@@ -26,7 +26,8 @@ named frequency vector per locus, as \code{\link[=simulate_data]{simulate_data()
 \item{num_crosses}{Number of crosses. 0 gives clones of unrelated strains
 only.}
 
-\item{offspring_per_cross}{Offspring of each cross, each a clone.}
+\item{offspring_per_cross}{Offspring of each cross, each a clone: one
+number for every cross, or one per cross.}
 
 \item{unrelated_clones}{Number of clones whose strain is unrelated to
 every other strain.}

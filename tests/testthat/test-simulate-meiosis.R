@@ -32,6 +32,41 @@ test_that("a cross's siblings share half their loci beyond chance", {
   }
 })
 
+test_that("crosses can have different numbers of offspring", {
+  set.seed(45)
+  sim <- moire::simulate_meiotic_data(
+    num_samples = 120, allele_freqs = uniform_freqs(50, 4), coi_rate = 1,
+    num_crosses = 3, offspring_per_cross = c(2, 5, 9), unrelated_clones = 2,
+    epsilon_pos = 0, epsilon_neg = 0
+  )
+  expect_equal(sim$clone_family, c(rep(1:3, c(2, 5, 9)), 4, 5))
+  expect_identical(ncol(sim$clone_founders), 18L)
+  for (k in which(sim$clone_family <= 3)) {
+    parents <- sim$cross_parents[[sim$clone_family[k]]]
+    expect_true(all(sim$clone_founders[, k] == parents[, 1] |
+                      sim$clone_founders[, k] == parents[, 2]))
+  }
+  expect_error(
+    moire::simulate_meiotic_data(
+      num_samples = 60, allele_freqs = uniform_freqs(5, 4), coi_rate = 1,
+      num_crosses = 3, offspring_per_cross = c(2, 3),
+      epsilon_pos = 0, epsilon_neg = 0
+    ),
+    "offspring_per_cross"
+  )
+
+  # One number for every cross draws as before.
+  draw <- function(offspring) {
+    set.seed(46)
+    moire::simulate_meiotic_data(
+      num_samples = 60, allele_freqs = uniform_freqs(10, 4), coi_rate = 1.5,
+      num_crosses = 2, offspring_per_cross = offspring, unrelated_clones = 2,
+      epsilon_pos = 0.01, epsilon_neg = 0.1
+    )
+  }
+  expect_identical(draw(3), draw(c(3, 3)))
+})
+
 test_that("a clone's carriers carry its strain exactly, and their other strains are unrelated", {
   set.seed(42)
   sim <- moire::simulate_meiotic_data(
