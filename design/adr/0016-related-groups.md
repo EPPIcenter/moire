@@ -481,3 +481,168 @@ the star's burn-in (ticket 04); `BURNIN_FACTOR` overrides it.
 Scripts: `data-raw/shared_clone_checks/family_calibration.R` (with
 `FAMILY_LAW=urn`, `--prior`, `BURNIN_FACTOR`) and `geweke.R`. Outputs are
 in `/tmp/rg-05/`.
+
+### Ticket 06: crosses of 3 to 20 offspring, star against urn (2026-10-18)
+
+ADR-0015's check 6 (relatedness simulated by meiosis), at larger crosses,
+fitted under each founder law on the same data. Built at `124780d`
+(`related-groups` at `862eef7` plus `simulate_meiotic_data()` taking one
+number of offspring per cross). 30 loci of 8 alleles, COI rate 1.5, each
+offspring a clone carried by 2 to 5 hosts, K = 1, default priors. Data seeds
+24 to 28, fit seeds 11 and 31, 4 chains: 40 chains per scenario and law.
+**Burn-in: the star 1,000 sweeps, the urn 3,000 (three times, as ticket 04
+found its fresh fits need), both then 500 samples.** "Dedup" fits without
+clone sharing on one carrier per true clone, at 1,000 + 500.
+
+| Scenario | Samples | Crosses | Unrelated clones |
+|---|---|---|---|
+| cross3 | 120 | 4 of 3 | 3 |
+| cross6 | 120 | 2 of 6 | 3 |
+| cross11 | 120 | 1 of 11 | 3 |
+| cross20 | 120 | 1 of 20 | 3 |
+| mixed | 220 | one each of 3, 6, 11 and 20 | 3 |
+| clones | 100 | none | 15 (ADR-0015's) |
+
+Recovery, chains pooled: clone and family ARI as medians, with the count of
+chains at ≥ 0.95 and ≥ 0.9 and the lowest chain; the shared drift is φ under
+the star and F under the urn, as the median of chain means, their range, and
+the span of the chains' 90% intervals.
+
+| Scenario | Law | Clone ARI | Family ARI | Shared drift | ξ |
+|---|---|---|---|---|---|
+| cross3 | star | 0.994 (38; 0.857) | 0.998 (39; 0.889) | φ 0.73 (0.69 to 0.78; 0.64 to 0.82) | 0.72 |
+| cross3 | urn | 0.997 (40; 0.969) | 0.999 (40; 0.957) | F 0.52 (0.48 to 0.60; 0.41 to 0.67) | 0.72 |
+| cross6 | star | 1.000 (37; 0.833) | 1.000 (38; 0.609) | φ 0.65 (0.62 to 0.71; 0.57 to 0.76) | 0.82 |
+| cross6 | urn | 1.000 (34; 0.833) | 1.000 (40; 0.979) | F 0.60 (0.55 to 0.63; 0.48 to 0.71) | 0.82 |
+| cross11 | star | 1.000 (39; 0.948) | 0.726 (6; 0.646) | φ 0.71 (0.60 to 0.75; 0.55 to 0.79) | 0.81 |
+| cross11 | urn | 1.000 (40; 0.953) | 1.000 (40; 0.973) | F 0.67 (0.65 to 0.71; 0.56 to 0.79) | 0.85 |
+| cross20 | star | 0.987 (34; 0.754) | 0.573 (15; 0.398) | φ 0.69 (0.62 to 0.75; 0.59 to 0.78) | 0.90 |
+| cross20 | urn | 1.000 (40; 0.980) | 1.000 (40; 0.956) | F 0.71 (0.69 to 0.74; 0.61 to 0.82) | 0.93 |
+| mixed | star | 0.989 (40; 0.952) | 0.643 (3; 0.501) | φ 0.70 (0.66 to 0.73; 0.63 to 0.76) | 0.90 |
+| mixed | urn | 0.992 (40; 0.950) | 1.000 (40; 0.965) | F 0.65 (0.62 to 0.67; 0.57 to 0.72) | 0.94 |
+| clones | star | 1.000 (40; 0.955) | 1.000 (40; 0.955) | φ 0.55 (0.45 to 0.91; 0.10 to 0.94) | 0.17 |
+| clones | urn | 1.000 (39; 0.889) | 1.000 (39; 0.889) | F 0.36 (0.29 to 0.83; 0.01 to 0.89) | 0.16 |
+
+Sibling recall: the mean co-family probability over pairs of carriers of
+different offspring of one cross, median over chains (chains below 0.9 in
+brackets). Pairs between a cross's carriers and other clones' carriers sit
+at a median co-family probability of 0 in every row.
+
+| Offspring | Alone: star | Alone: urn | In mixed: star | In mixed: urn |
+|---|---|---|---|---|
+| 3 | 1.000 (14 of 160) | 1.000 (9 of 160) | 1.000 (2 of 40) | 1.000 (3 of 40) |
+| 6 | 1.000 (7 of 80) | 1.000 (5 of 80) | 0.918 (20 of 40) | 1.000 (9 of 40) |
+| 11 | 0.560 (36 of 40) | 1.000 (0 of 40) | 0.489 (40 of 40) | 1.000 (0 of 40) |
+| 20 | 0.469 (40 of 40) | 1.000 (0 of 40) | 0.323 (40 of 40) | 1.000 (0 of 40) |
+
+The star holds a cross of 11 or 20 offspring as two or three families. A
+star family copies one founder allele per locus, and a large sibship holds
+both parents' alleles. That is what the Bayes factors in "Evidence"
+predicted, and what the urn's table removes: it never splits a cross of 11
+or 20.
+
+Allele-frequency error (mean absolute, medoid frequencies; median over 10
+fits; dedup 5 fits) against two references. "Each clone once" is the hosts'
+distinct strains, so a cross of 20 counts its 20 offspring. "Population" is
+the frequencies the strains were drawn from.
+
+| Scenario | Each clone once: star / urn / dedup | Population: star / urn / dedup |
+|---|---|---|
+| cross3 | 0.0086 / 0.0089 / 0.0111 | 0.0173 / 0.0174 / 0.0190 |
+| cross6 | 0.0098 / 0.0102 / 0.0112 | 0.0163 / 0.0165 / 0.0197 |
+| cross11 | 0.0104 / 0.0117 / 0.0110 | 0.0178 / 0.0176 / 0.0215 |
+| cross20 | 0.0144 / 0.0209 / 0.0165 | 0.0207 / 0.0186 / 0.0325 |
+| mixed | 0.0099 / 0.0137 / 0.0120 | 0.0151 / 0.0144 / 0.0258 |
+| clones | 0.0094 / 0.0096 / 0.0140 | 0.0201 / 0.0202 / 0.0222 |
+
+Against the population every fit of either law beats dedup (10 of 10 in
+every row). Against each clone once, the urn is worse than dedup in every
+fit at cross11 and cross20 and in 8 of 10 mixed fits. The urn discounts a
+sibship towards its two parents' alleles, which moves it away from a
+reference that counts every sibling and towards the population. ADR-0015's
+check 6 criterion ("no worse than deduplicating by the true clones") was
+written for crosses of 3, where the two references agree. With large
+sibships it fails the urn for doing what the urn is for. Ticket 12's rerun
+of check 6 has to choose its reference; the population is the one that
+matches what the fit estimates.
+
+**No crosses (criterion 2): pass under both laws.** No chain under either
+law has a family of two or more clones in the posterior majority. One urn
+chain (data seed 26, fit seed 11, chain 4) has clone ARI 0.889, with a log
+posterior 50 to 95 below its fit's other chains: a chain stuck in a worse
+state, like the low chains ADR-0015 recorded for check 6. Its other chains
+are at 0.988 to 0.994. As in ADR-0015, a chain on no-cross data can sit
+near the drift cap (data seed 24, fit seed 31, chain 4: φ 0.91, and F 0.83
+under the urn, on the same data and fit seed).
+
+**Drift between crosses of one data set (criterion 3, for ticket 08).** The
+fit has one shared F, so the per-cross figure is a group drift F_G computed
+after the fit. At each step, take the family holding most of the cross's
+clones. Score its founders' Dirichlet-multinomial likelihood under
+Dir((1 − F_G) / F_G · p) at that step's frequencies, with F_G / 0.9 ~
+Beta(2, 2) on a grid of 0.01. Average the posteriors over steps. The same
+calculation on the true offspring at the true frequencies is the data's own
+figure. Mixed scenario, median over chains of the posterior mean and of the
+90% interval:
+
+| Cross | Urn fit | Star fit | True offspring |
+|---|---|---|---|
+| 3 | 0.51 (0.39 to 0.64) | 0.51 (0.39 to 0.64) | 0.52 (0.40 to 0.64) |
+| 6 | 0.58 (0.48 to 0.68) | 0.56 (0.45 to 0.67) | 0.58 (0.48 to 0.68) |
+| 11 | 0.63 (0.55 to 0.71) | 0.60 (0.51 to 0.70) | 0.65 (0.57 to 0.72) |
+| 20 | 0.70 (0.62 to 0.78) | 0.62 (0.54 to 0.71) | 0.70 (0.62 to 0.78) |
+
+Group drift rises with cross size, by the same amount on the true
+offspring, so the rise is in the data and not in the sampler. A sibship's
+table at a locus is two alleles at one half each, not a Dirichlet draw. A
+Dirichlet table puts most of its weight on one or two alleles only at high
+drift, so the more siblings show only their parents' two alleles, the higher
+the drift that fits them. Pairs alone give about 0.5 at any size (siblings
+match at 1/2 + Σp²/2). The difference does not clear the intervals: the 90%
+intervals of the crosses of 3 and 20 are disjoint in 8 of 40 urn chains,
+all 8 at data seed 27, by one or two grid steps (upper end 0.635 against
+lower ends 0.645 to 0.655). On the true offspring they are disjoint at the
+same data seed only (0.635 against 0.655). No other pair of crosses is
+disjoint in any chain, and none in any star chain. The single-size
+scenarios show the same rise in the shared F (0.52, 0.60, 0.67, 0.71 at 3, 6,
+11, 20). With one shared F the mixed fit sits at 0.65, between them. The
+star's figure at 20 is lower (0.62) because it holds the cross as two
+families.
+
+For ticket 08: the drifts differ by cross size consistently but not
+beyond their intervals at these sizes and 30 loci. A drift per group would
+track cross size, through the urn's misfit to a sibship, rather than
+separate groups of different relatedness. Under ticket 08's gate
+("opened only if drift differs between groups of one data set") this is not
+yet a reason to open it.
+
+**Verdict rule (from "Stages"): the urn is kept if it recovers crosses of 6
+or more at least as well as the star and better at 11 and 20.** Read on
+family ARI, the mean over a data set's 8 chains, paired by data set (urn
+minus star). "At least as well" means a mean paired difference no lower
+than −0.01, and no smaller share of chains at family ARI ≥ 0.9. "Better"
+means a mean paired difference above +0.01, with the urn ahead in at least
+4 of 5 data sets. Clone ARI and frequency error are reported beside the
+rule, not in it.
+
+| Scenario | Star | Urn | Urn − star | Urn ahead / behind | Chains ≥ 0.9, star / urn | At least as well | Better |
+|---|---|---|---|---|---|---|---|
+| cross3 | 0.985 | 0.992 | +0.007 | 4 / 1 | 39 / 40 | yes | no (not required) |
+| cross6 | 0.981 | 0.996 | +0.015 | 3 / 0 | 38 / 40 | yes | no (not required) |
+| cross11 | 0.754 | 0.999 | +0.245 | 5 / 0 | 6 / 40 | yes | yes |
+| cross20 | 0.708 | 0.997 | +0.289 | 5 / 0 | 15 / 40 | yes | yes |
+
+**The rule falls on the side of keeping the urn.** The decision is the
+user's. Against it: clone ARI is slightly lower under the urn at cross6
+(34 of 40 chains at ≥ 0.95, star 37; paired −0.009). Its frequency error
+against each clone once is worse at 11 and 20 offspring, as explained
+above. Fresh urn fits need three times the burn-in, which here means twice
+the run time (cross20: 17.7 against 8.7 minutes on 4 cores; mixed: 33.0
+against 16.2). The calibration lean in shared clones (tickets 04 and 05) is
+not measured by this check; with clone ARI at or near 1 it does not show.
+
+Scripts: `data-raw/shared_clone_checks/cross_recovery.R` (one law per run,
+`FAMILY_LAW=star|urn`, `BURNIN_FACTOR`, `DEDUP=0`), `cross_recovery.sh`
+(every scenario, both laws, 4 cores, 2.8 hours) and
+`cross_recovery_summary.R` (these tables and the rule). Outputs are in
+`/tmp/rg-06/runs/`, the summary in `/tmp/rg-06/summary.txt`.
