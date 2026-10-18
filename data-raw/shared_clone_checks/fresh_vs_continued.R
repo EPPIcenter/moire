@@ -69,15 +69,11 @@ near_duplicates <- function(carried, founders, family) {
   sum(same & differ <= 1)
 }
 
+# FAMILY_LAW=urn in the environment runs both chains under ADR-0016's urn
+# founder law: family_calibration.R's setting takes it. data0 only shapes
+# the data.
 set.seed(1)
 data0 <- simulate_observations(draw_truth())
-# FAMILY_LAW=urn in the environment runs both chains under ADR-0016's urn
-# founder law, at its default prior on the family drift F. data0 only
-# shapes the data, so the star's simulator draws it either way.
-if (Sys.getenv("FAMILY_LAW", "star") == "urn") {
-  prior[c("family_copy_alpha", "family_copy_beta", "family_copy_max")] <- NULL
-  prior$family_founder_law <- "urn"
-}
 args <- do.call(probe_args, c(
   list(data0, is_missing = data0$is_missing, clone_sharing = TRUE,
        clone_families = TRUE, allow_relatedness = FALSE, max_coi = max_coi,
