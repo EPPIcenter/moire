@@ -414,3 +414,70 @@ population, on simulated data and on Zambezi. The cap can only decide
 where such a group goes once groups offer it another home. On the
 population checks it costs nothing at 0.25 or 0.35. At 0.15 it is at the
 drift of the simulated populations, and one chain in 18 merged them.
+
+### Ticket 05: urn prior simulator and data-free check (2026-10-17)
+
+`simulate_data()` takes `family_founder_law = "urn"` with `family_drift`
+(F) and `family_sizes` (the shared clones, in order of first carrier, fill
+families of these sizes; the rest are alone), and returns each family's
+group tables in `family_tables`; the star stays the default and its draws
+for a seed are unchanged. `family_calibration.R`, `geweke.R` and
+`fresh_vs_continued.R` take `FAMILY_LAW=urn`: the prior is
+F / 0.9 ~ Beta(2, 2), and a family of two or more clones draws
+q ~ Dir(θ p) per locus with its clones' founders from q (a family of one
+has a table draw). The calibration's fits under the urn run three times
+the star's burn-in (ticket 04); `BURNIN_FACTOR` overrides it.
+
+1. **Pass.** Data-free check (`family_calibration.R --prior 200000`, 4
+   chains of 200,000 steps, 3,000 of burn-in): every summary within 0.6%
+   of the simulator. Shared clones −0.12%, clones in families of two or
+   more +0.58%, families of two or more +0.34%, F / 0.9 −0.33%, ξ +0.53%,
+   founders at allele 1 −0.31%, same-family founder agreement −0.09%. A
+   planted error in the simulator (θ = 1 / F) moves same-family agreement
+   by 18.7% and nothing else beyond 1.4%.
+2. **Pass on F and ξ.** Simulation-based calibration, 2000 replicates at
+   6,000 + 5,000 sweeps, thinned to 200 draws. Rank means (0.5 uniform,
+   se 0.0065), KS and χ² p-values:
+
+   | Quantity | Rank mean | KS p | χ² p |
+   |---|---|---|---|
+   | F / 0.9 | 0.505 | 0.30 | 0.16 |
+   | ξ | 0.500 | 0.60 | 0.07 |
+   | η | 0.497 | 0.88 | 0.27 |
+   | γ | 0.493 | 0.37 | 0.44 |
+   | COI rate | 0.509 | 0.11 | 0.24 |
+   | ρ | 0.481 | 0.03 | 0.05 |
+   | Shared clones | 0.482 | 0.02 | 0.002 |
+   | Founders at allele 1 | 0.486 | 0.21 | 0.004 |
+   | Families of two or more | 0.490 | 0.10 | 0.14 |
+   | Clones in families of two or more | 0.491 | 0.52 | 0.66 |
+   | Carriers | 0.491 | 0.28 | 0.51 |
+
+   The clone counts lean as ADR-0015's check 2 found for the star: the
+   posterior holds slightly more shared clones than the truth (the lowest
+   rank bin has 263 of 2000 replicates). Diagnosis:
+   - not burn-in: replicates 1 to 600 rerun at 18,000 burn-in sweeps
+     (nine times the star's) move by less than 1.2 se, paired
+     (shared clones 0.482 to 0.486, ρ 0.482 to 0.479, founders at allele
+     1 0.477 to 0.478);
+   - not the target: the urn's Geweke test (`geweke.R`, 16 chains of
+     200,000 sweeps) matches the prior with every |z| ≤ 2.1 (clones +0.9%,
+     z 2.1; F z −0.1; ξ z 0.8). The first 8 chains alone gave clones and
+     shared clones z 3.3 and 3.4. The second 8 gave 0.8 and 0.3. The COI
+     rate mixes slowly in these chains (chain means 1.35 to 3.38 against
+     1.84), so 8 chains do not settle a z near 3. The star on the same
+     build, 8 chains, gave |z| ≤ 2.4;
+   - not the urn: the star on the same replicates 1 to 1000 at the same
+     burn-in leans the same way (shared clones 0.477, ρ 0.481, founders
+     at allele 1 0.474, φ 0.505, ξ 0.500). The star and the urn draw the
+     same clone state for a replicate, and urn minus star is within
+     1.3 se on every clone summary, paired (shared clones +0.003 ± 0.007).
+
+   The lean is the one ADR-0015 left open, under either law, and more
+   burn-in does not remove it. Ticket 07's merge of pieces sharing a
+   carrier is its candidate, since fresh fits build a true clone as pieces
+   that the clone merge refuses.
+
+Scripts: `data-raw/shared_clone_checks/family_calibration.R` (with
+`FAMILY_LAW=urn`, `--prior`, `BURNIN_FACTOR`) and `geweke.R`. Outputs are
+in `/tmp/rg-05/`.
