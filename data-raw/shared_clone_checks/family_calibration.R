@@ -67,6 +67,17 @@
 # observation model scales them (rate * 2 / alleles per allele). All loci
 # are marked observed, so a barcode with no calls is data, not missing.
 #
+# FAMILY_LAW=urn in the environment puts ADR-0016's urn in place of the
+# star, in the fit and the simulator: a family of two or more clones has a
+# group table q ~ Dir(theta p) per locus, theta = (1 - F) / F, and its
+# clones' founders are draws from q; a family of one has ADR-0014's founder,
+# a table draw. F / family_drift_max ~ Beta(family_drift_alpha,
+# family_drift_beta) at run_mcmc()'s defaults, Beta(2, 2) on [0, 0.9], and
+# F takes phi's place in the report, ranked as F / family_drift_max. Fresh
+# urn fits take about three times the star's burn-in to settle (ADR-0016,
+# ticket 04), so the urn triples both burn-ins (BURNIN_FACTOR in the
+# environment overrides the factor, for either law).
+#
 # Families are calibrated through label-free functions of them: the number
 # of families with two or more clones, and the number of shared clones in
 # such families. Founders are calibrated as in calibration.R: the number of
@@ -114,6 +125,38 @@ max_eps <- 2
 burnin <- 2000
 samples <- 5000
 thin <- 25
+urn <- Sys.getenv("FAMILY_LAW", "star") == "urn"
+# Applied where this script runs fits, not to `burnin`, which the scripts
+# that source this setting read. BURNIN_FACTOR in the environment sets it.
+burnin_factor <- as.numeric(Sys.getenv("BURNIN_FACTOR", if (urn) 3 else 1))
+if (urn) {
+  prior[c("family_copy_alpha", "family_copy_beta", "family_copy_max")] <- NULL
+  prior$family_founder_law <- "urn"
+  prior$family_drift_alpha <- 2
+  prior$family_drift_beta <- 2
+  prior$family_drift_max <- 0.9
+}
+# The family's founder-law parameter, on the scale it is ranked on.
+rate_name <- if (urn) "drift" else "phi"
+true_rate <- function(truth) {
+  if (urn) truth$drift / prior$family_drift_max else truth$phi / prior$family_copy_max
+}
+chain_rate <- function(chain) {
+  if (urn) {
+    chain$family_drift / prior$family_drift_max
+  } else {
+    chain$family_copying_rate / prior$family_copy_max
+  }
+}
+
+# One draw of Dir(alpha), through log Gamma draws, log G(a) = log G(a + 1) +
+# log(U) / a: at high F the shapes are small enough for G(a) to underflow.
+rdirichlet <- function(alpha) {
+  log_gamma <- log(stats::rgamma(length(alpha), alpha + 1)) +
+    log(stats::runif(length(alpha))) / alpha
+  q <- exp(log_gamma - max(log_gamma))
+  q / sum(q)
+}
 
 rztpois <- function(n, lambda) {
   # Inverse CDF on (P(0), 1], truncated at max_coi as the sampler is.
@@ -151,8 +194,13 @@ draw_truth <- function() {
   num_clones <- max(c(0L, seats))
   carriers <- tabulate(seats, num_clones)
   shared <- which(carriers >= 2)
-  phi <- prior$family_copy_max *
-    stats::rbeta(1, prior$family_copy_alpha, prior$family_copy_beta)
+  if (urn) {
+    drift <- prior$family_drift_max *
+      stats::rbeta(1, prior$family_drift_alpha, prior$family_drift_beta)
+  } else {
+    phi <- prior$family_copy_max *
+      stats::rbeta(1, prior$family_copy_alpha, prior$family_copy_beta)
+  }
   xi <- stats::rbeta(1, prior$family_join_alpha, prior$family_join_beta)
   # Families over the shared clones only, at delta(n); NA for a clone
   # carried once.
@@ -165,15 +213,26 @@ draw_truth <- function() {
     x / sum(x)
   })
   founders <- matrix(0L, num_loci, num_clones)
+  sizes <- tabulate(family, num_families)
   for (l in seq_len(num_loci)) {
     p <- freqs[[l]]
+    if (urn) {
+      founders[l, ] <- sample.int(num_alleles, num_clones, replace = TRUE, prob = p)
+      for (g in which(sizes >= 2)) {
+        q <- rdirichlet((1 - drift) / drift * p)
+        members <- which(family == g)
+        founders[l, members] <- sample.int(num_alleles, length(members),
+                                           replace = TRUE, prob = q)
+      }
+      next
+    }
     family_founder <- sample.int(num_alleles, num_families, replace = TRUE, prob = p)
     fresh <- sample.int(num_alleles, num_clones, replace = TRUE, prob = p)
     copies <- !is.na(family) & stats::runif(num_clones) < phi
     founders[l, ] <- ifelse(copies, family_founder[family], fresh)
   }
   list(lambda = lambda, coi = coi, rho = rho, gamma = gamma, eta = eta,
-       phi = phi, xi = xi, family = family,
+       phi = if (!urn) phi, drift = if (urn) drift, xi = xi, family = family,
        carried = lapply(carried, as.integer), freqs = freqs,
        founders = founders,
        eps_pos = stats::rbeta(num_samples, prior$eps_pos_alpha, prior$eps_pos_beta),
@@ -268,7 +327,7 @@ if (prior_check) {
   draws <- t(vapply(seq_len(prior_draws), function(i) {
     truth <- draw_truth()
     c(rho = truth$rho, gamma = truth$gamma, eta = truth$eta,
-      phi_scaled = truth$phi / prior$family_copy_max, xi = truth$xi,
+      stats::setNames(true_rate(truth), paste0(rate_name, "_scaled")), xi = truth$xi,
       filled = sum(lengths(truth$carried)), clones = ncol(truth$founders),
       clone_statistics(truth$carried, truth$founders, truth$freqs, truth$family),
       founder_agreement(truth$carried, truth$founders, truth$family))
@@ -276,14 +335,14 @@ if (prior_check) {
   data <- simulate_observations(draw_truth())
   data$is_missing[] <- TRUE
   fits <- parallel::mclapply(seq_len(cores), function(r) {
-    do.call(run_mcmc, fit_args(data, seed = 7000L + r, burnin = 1000,
+    do.call(run_mcmc, fit_args(data, seed = 7000L + r, burnin = 1000 * burnin_factor,
                                samples_per_chain = prior_draws, thin = 1))
   }, mc.cores = cores)
   sampler <- do.call(rbind, lapply(fits, function(fit) {
     chain <- fit$chains[[1]]
+    rate <- matrix(chain_rate(chain), dimnames = list(NULL, paste0(rate_name, "_scaled")))
     cbind(rho = chain$clone_fill_rate, gamma = chain$clone_concentration,
-          eta = chain$founder_mismatch_rate,
-          phi_scaled = chain$family_copying_rate / prior$family_copy_max,
+          eta = chain$founder_mismatch_rate, rate,
           xi = chain$family_joining_rate,
           filled = Reduce(`+`, lapply(chain$carried_clones, lengths)),
           clones = vapply(chain$clone_founders, ncol, integer(1)),
@@ -302,8 +361,8 @@ if (prior_check) {
     sampler_sd = apply(sampler[, keep], 2, sd, na.rm = TRUE)
   )
   report$relative_gap <- report$sampler / report$simulator - 1
-  cat(sprintf("%d simulator draws; sampler %d chains x %d steps, no data; %.1f minutes\n",
-              prior_draws, cores, prior_draws,
+  cat(sprintf("%s: %d simulator draws; sampler %d chains x %d steps, no data; %.1f minutes\n",
+              if (urn) "urn" else "star", prior_draws, cores, prior_draws,
               as.numeric(difftime(Sys.time(), started, units = "mins"))))
   print(report, digits = 4, row.names = FALSE)
   freq <- function(x) round(table(factor(x, levels = 0:6)) / length(x), 4)
@@ -326,7 +385,8 @@ replicate_ranks <- function(rep) {
   set.seed(1000L + rep)
   truth <- draw_truth()
   data <- simulate_observations(truth)
-  fit <- do.call(run_mcmc, fit_args(data, seed = 5000L + rep, burnin = burnin,
+  fit <- do.call(run_mcmc, fit_args(data, seed = 5000L + rep,
+                                    burnin = burnin * burnin_factor,
                                     samples_per_chain = samples, thin = thin))
   chain <- fit$chains[[1]]
   post <- chain_statistics(chain)
@@ -335,8 +395,7 @@ replicate_ranks <- function(rep) {
   c(rho = rank_of(truth$rho, chain$clone_fill_rate),
     gamma = rank_of(truth$gamma, chain$clone_concentration),
     eta = rank_of(truth$eta, chain$founder_mismatch_rate),
-    phi = rank_of(truth$phi / prior$family_copy_max,
-                  chain$family_copying_rate / prior$family_copy_max),
+    stats::setNames(rank_of(true_rate(truth), chain_rate(chain)), rate_name),
     xi = rank_of(truth$xi, chain$family_joining_rate),
     coi_rate = rank_of(truth$lambda, chain$lam_coi),
     vapply(colnames(post), function(s) rank_of(true_stats[[s]], post[, s]), numeric(1)),
@@ -358,15 +417,15 @@ if (!is.na(out) && length(replicates)) saveRDS(ranks, out)
 ranks <- do.call(rbind, c(lapply(earlier, readRDS), list(ranks)))
 if (!is.na(out) && !length(replicates)) saveRDS(ranks, out)
 
-cat(sprintf("%d replicates (%d failed), %d samples x %d loci of %d alleles, %d draws each, %.1f minutes\n",
-            nrow(ranks), sum(failed), num_samples, num_loci, num_alleles,
+cat(sprintf("%s: %d replicates (%d failed), %d samples x %d loci of %d alleles, %d draws each, %.1f minutes\n",
+            if (urn) "urn" else "star", nrow(ranks), sum(failed), num_samples, num_loci, num_alleles,
             samples / thin, as.numeric(difftime(Sys.time(), started, units = "mins"))))
 cat(sprintf("true shared clones per replicate: median %.0f (range %d to %d); carriers median %.0f\n",
             median(ranks[, "true_shared_clones"]), min(ranks[, "true_shared_clones"]),
             max(ranks[, "true_shared_clones"]), median(ranks[, "true_carriers"])))
 cat(sprintf("true families of two or more: share with at least one %.2f, mean %.2f\n",
             mean(ranks[, "true_families_2plus"] >= 1), mean(ranks[, "true_families_2plus"])))
-quantities <- c("rho", "gamma", "eta", "phi", "xi", "coi_rate",
+quantities <- c("rho", "gamma", "eta", rate_name, "xi", "coi_rate",
                 statistic_names)
 report <- do.call(rbind, lapply(quantities, function(q) {
   u <- ranks[, q]

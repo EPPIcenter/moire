@@ -183,7 +183,9 @@ feature changes state.
   low drift. Model in `specs/related-groups.tex`; stages in ADR-0016.
   Built so far: the urn founder law for clone families, opt-in
   (`family_founder_law = "urn"`, ticket 04), one shared family drift F;
-  population checks no worse than the star's.
+  population checks no worse than the star's. `simulate_data()` draws urn
+  families (ticket 05); the sampler without data matches it to 0.6%, and F
+  and ξ calibrate (the clone counts' lean is the star's, ADR-0015).
 
 ## Parked
 
