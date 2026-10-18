@@ -845,7 +845,8 @@ test_that("the population split-merge keeps the posterior with shared clones", {
   # within a standard error of zero. A merge whose table proposal disagrees
   # with what the reverse split scores (merged counts doubled) moves the
   # share of steps at which samples 1 and 2 share a population by 8
-  # standard errors, and the spread of the population sizes by 5.
+  # standard errors, and the spread of the population sizes by 5. Under the
+  # urn clones carried once are in families too, so clone groups are larger.
   skip_unless_slow()
   set.seed(4)
   data <- moire::simulate_data(
@@ -854,9 +855,10 @@ test_that("the population split-merge keeps the posterior with shared clones", {
     epsilon_pos = 0.01, epsilon_neg = 0.05,
     clone_sharing_fraction = 0.6, clone_concentration = 2
   )
-  summarise <- function(split_merge_interval, seed) {
+  summarise <- function(split_merge_interval, seed, law) {
     fit <- moire::run_mcmc(
       data, clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 1,
+      family_founder_law = law,
       num_populations = 2, population_concentration = 1,
       split_merge_interval = split_merge_interval,
       burnin = 200, samples_per_chain = 20000, verbose = FALSE, seed = seed
@@ -869,12 +871,14 @@ test_that("the population split-merge keeps the posterior with shared clones", {
       split_accept = chain$acceptance_rates[[1]]$split_accept)
   }
   seeds <- 1:8
-  on <- sapply(seeds, function(s) summarise(1L, s))
-  off <- sapply(seeds, function(s) summarise(0L, s))
-  expect_true(all(on["split_accept", ] > 0))
-  for (stat in c("together", "spread")) {
-    diff <- on[stat, ] - off[stat, ]
-    expect_lt(abs(mean(diff)) / (sd(diff) / sqrt(length(seeds))), 4)
+  for (law in c("star", "urn")) {
+    on <- sapply(seeds, function(s) summarise(1L, s, law))
+    off <- sapply(seeds, function(s) summarise(0L, s, law))
+    expect_true(all(on["split_accept", ] > 0))
+    for (stat in c("together", "spread")) {
+      diff <- on[stat, ] - off[stat, ]
+      expect_lt(abs(mean(diff)) / (sd(diff) / sqrt(length(seeds))), 4)
+    }
   }
 })
 
