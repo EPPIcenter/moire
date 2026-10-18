@@ -61,6 +61,7 @@ void Chain::update_clone_split_merge(int iteration)
     {
         return;
     }
+    forget_group_tables();
     int filled = 0;
     for (const int n_c : clone_carriers)
     {

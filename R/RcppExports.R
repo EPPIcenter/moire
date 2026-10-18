@@ -17,12 +17,12 @@ sweep_timing_probe <- function(args, warmup, sweeps) {
     .Call(`_moire_sweep_timing_probe`, args, warmup, sweeps)
 }
 
-clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move, phi = 0.5, xi = 0.5, shuffle_ids = TRUE, hold_families = FALSE) {
-    .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, phi, xi, shuffle_ids, hold_families)
+clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move, phi = 0.5, xi = 0.5, shuffle_ids = TRUE, hold_families = FALSE, family_drift = 0.5) {
+    .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, phi, xi, shuffle_ids, hold_families, family_drift)
 }
 
-group_label_probe <- function(args, coi, z, latent, carried, family, tables, eta, phi, draws) {
-    .Call(`_moire_group_label_probe`, args, coi, z, latent, carried, family, tables, eta, phi, draws)
+group_label_probe <- function(args, coi, z, latent, carried, family, tables, eta, phi, draws, family_drift = 0.5) {
+    .Call(`_moire_group_label_probe`, args, coi, z, latent, carried, family, tables, eta, phi, draws, family_drift)
 }
 
 lineage_law <- function(model, par) {

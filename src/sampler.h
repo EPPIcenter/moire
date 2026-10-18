@@ -78,6 +78,9 @@ class Sampler
     float sample_normal(float mean, float sd);
     /// Draw from Gamma(shape, scale).
     float sample_gamma(float shape, float scale);
+    /// The log of a draw from Gamma(shape, 1), finite for shapes so small
+    /// that the draw itself underflows.
+    double sample_log_gamma(double shape);
 
     float sample_log_mh_acceptance();
     float sample_unif();

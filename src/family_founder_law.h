@@ -167,3 +167,90 @@ class StarFounderLaw final : public FamilyFounderLaw
     std::vector<float> draw_weights_{};
     std::vector<float> draw_probs_{};
 };
+
+/// ADR-0016's urn: a family has a group table q at each locus, a draw from
+/// Dirichlet(theta p) over its population's table p with theta = (1 - F) / F
+/// at the family drift F, and its clones' founders are draws from q. With q
+/// summed out a family's founders at a locus are a Polya urn, the
+/// Dirichlet-multinomial
+///   Gamma(theta) / Gamma(theta + n) prod_a Gamma(theta p_a + n_a) / Gamma(theta p_a),
+/// for n founders of which n_a are allele a, and a further founder has the
+/// predictive (theta p_a + n_a) / (theta + n); for a clone alone that is
+/// p_(F_c), ADR-0014's founder prior, and a family of one has no group
+/// table.
+///
+/// The group tables are state while `held`: the chain draws them from
+/// their exact conditional, Dirichlet(theta p + counts), and the founder
+/// prior, the population table update, the population split-merge and the
+/// group-label move then condition on them. The moves that change families
+/// or founders, and F's, sum them out (the chain stops holding them first),
+/// and the chain draws them again before anything conditions on them: a
+/// partially collapsed Gibbs sampler (van Dyk and Park 2008).
+///
+/// In the group-label move, given its families' group tables a family
+/// group's founders factorise over its parts as under the star given the
+/// family founders, with one class per family: a clone's factor is its
+/// class's mass under its family's group table.
+class UrnFounderLaw final : public FamilyFounderLaw
+{
+   public:
+    /// F, which the chain's Metropolis step moves.
+    float drift{0.5f};
+    /// Whether the group tables are state.
+    bool held{false};
+    /// log q, [family][locus][allele], for each family of two or more
+    /// clones while held; empty otherwise.
+    std::vector<std::vector<std::vector<double>>> log_tables{};
+
+    double theta() const { return (1.0 - drift) / drift; }
+    /// log of the Dirichlet-multinomial of `founders` under `table`, and if
+    /// `predictive` is given the urn's predictive of one more founder.
+    double collapsed_log_mass(std::vector<float> const &table,
+                              std::vector<int> const &founders,
+                              std::vector<double> *predictive) const;
+    /// Draw a group table, in logs, into `log_table` from Dirichlet(theta
+    /// table + counts of `founders`); returns its log density.
+    double draw_table(Sampler &sampler, std::vector<float> const &table,
+                      std::vector<int> const &founders,
+                      std::vector<double> &log_table) const;
+    /// log density of the group table `log_table` under Dirichlet(theta
+    /// table + counts of `founders`).
+    double table_log_density(std::vector<float> const &table,
+                             std::vector<int> const &founders,
+                             std::vector<double> const &log_table) const;
+
+    /// While held, log Dirichlet(q | theta table) + sum_c log q(F_c) for a
+    /// family with a group table; otherwise collapsed_log_mass.
+    double locus_log_mass(int family, int locus, std::vector<float> const &table,
+                          std::vector<int> const &founders,
+                          std::vector<double> *predictive) override;
+    double pieces_locus_log_mass(std::vector<float> const &table,
+                                 std::vector<double> const &rows_a,
+                                 std::vector<double> const &rows_b) const override;
+    void family_group_classes(FamilyGroupLayout const &layout, int locus,
+                              int num_alleles,
+                              FamilyGroupClasses &out) const override;
+    void score_family_group(FamilyGroupLayout const &layout, int locus,
+                            std::vector<float> const &table,
+                            FamilyGroupClasses const &classes,
+                            FamilyGroupScore &out) override;
+    void draw_family_group(FamilyGroupLayout const &layout, int locus,
+                           std::vector<float> const &table,
+                           FamilyGroupClasses const &classes,
+                           FamilyGroupScore const &score, Sampler &sampler,
+                           std::vector<std::vector<int>> &clone_founders) override;
+
+   private:
+    /// The Dirichlet shape theta table + counts of `founders`.
+    void table_shape(std::vector<float> const &table, std::vector<int> const &founders,
+                     std::vector<double> &shape) const;
+    /// Log weights into draw_weights_ less their largest, so that a group
+    /// table's log masses, which can run to thousands, keep their
+    /// differences in float.
+    void draw_relative(std::vector<double> const &log_weights);
+    mutable std::vector<double> shape_{};
+    mutable std::vector<int> counts_{};
+    std::vector<double> part_weights_{};
+    std::vector<float> draw_weights_{};
+    std::vector<float> draw_probs_{};
+};

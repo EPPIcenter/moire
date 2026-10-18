@@ -517,10 +517,54 @@ class Chain
     bool families_held_{false};
     /// The sweep at which families started, from which phi's step adapts.
     int families_started_at_{0};
-    /// The founder law every family term goes through; ADR-0015's star is
-    /// the only one.
-    FamilyFounderLaw &family_law() { return star_law; }
-    FamilyFounderLaw const &family_law() const { return star_law; }
+    /// The founder law every family term goes through: ADR-0015's star, or
+    /// with params.family_urn ADR-0016's urn.
+    FamilyFounderLaw &family_law()
+    {
+        if (params.family_urn)
+        {
+            return urn_law;
+        }
+        return star_law;
+    }
+    FamilyFounderLaw const &family_law() const
+    {
+        if (params.family_urn)
+        {
+            return urn_law;
+        }
+        return star_law;
+    }
+    /// Under the urn, stop holding the group tables, so that the founder
+    /// prior sums them out; the moves that change families, founders or F
+    /// begin with it. Nothing draws from the sampler.
+    void forget_group_tables();
+    /// Under the urn, the founders of each family of two or more clones at
+    /// each locus, into family_founders_.
+    void family_locus_founders(std::vector<int> const &clones, int locus);
+    /// The group-label move on a family group under the urn: the
+    /// population proposed from its conditional given the founders, the
+    /// group tables summed out; the families' group tables drawn under it
+    /// from their conditional given the founders, then the founders from
+    /// theirs given the tables; accepted by Metropolis-Hastings. Returns
+    /// the group's population after it (-1, and nothing drawn, when a
+    /// locus has too many classes), and in `probs` the population's
+    /// conditional given the founders it ends with.
+    int move_urn_family_group(CloneGroup const &group, std::vector<float> &probs);
+    /// log of the group's population conditional given its founders, the
+    /// group tables summed out, at each population into `out`: the
+    /// carriers' label terms and tempered transmission terms, and the
+    /// founders' prior.
+    void urn_population_log_weights(CloneGroup const &group,
+                                    FamilyGroupLayout const &layout,
+                                    std::vector<double> &out);
+    /// The group's joint at population k given the families' group tables,
+    /// its founders summed out (a family group's terms in
+    /// move_urn_family_group's ratio); the founder classes' weights go into
+    /// `scores` for drawing.
+    double urn_group_log_mass(CloneGroup const &group, FamilyGroupLayout const &layout,
+                              std::vector<FamilyGroupClasses> const &classes, int k,
+                              std::vector<FamilyGroupScore> &scores);
     /// The founder law's log prior of the founders of `clones` but `except`
     /// (or -1) of `family` at a locus, under `table`, and if `predictive`
     /// is given the founder distribution of one more clone of the family
@@ -839,6 +883,12 @@ class Chain
     // family joining rate xi, and the logit-scale step and acceptances of
     // phi's move.
     StarFounderLaw star_law{};
+    // The urn founder law (with params.family_urn), which holds the family
+    // drift F and the group tables, and the logit-scale step and
+    // acceptances of F's move.
+    UrnFounderLaw urn_law{};
+    float family_drift_var{1.0f};
+    int family_drift_accept{0};
     float family_joining_rate{0.0f};
     float family_copying_var{1.0f};
     int family_copying_accept{0};
@@ -848,6 +898,12 @@ class Chain
     /// Metropolis step on phi, a logit random walk; it changes only the
     /// founder prior.
     void update_family_copying(int iteration);
+    /// Under the urn, Metropolis step on F, a logit random walk on F /
+    /// family_drift_max, with the group tables summed out.
+    void update_family_drift(int iteration);
+    /// Under the urn, each family's group tables drawn from their exact
+    /// conditional, Dirichlet(theta p + founder counts), and held.
+    void update_group_tables(int iteration);
     /// Slice sampling of xi on the logit scale against the partition's
     /// prior, which is all xi enters.
     void update_family_joining(int iteration);
