@@ -35,6 +35,7 @@ simulate_data(
   family_founder_law = "star",
   family_drift = 0.5,
   family_sizes = NULL,
+  family_clones_carried_once = FALSE,
   strains = NULL,
   mean_coi = NULL
 )
@@ -173,6 +174,14 @@ fill families of these sizes in turn, and every clone after them is
 alone in a family of its own. A draw with fewer shared clones than
 \code{sum(family_sizes)} is an error. The default \code{NULL} draws the families.}
 
+\item{family_clones_carried_once}{Under the urn only: whether a sample
+alone at its clone carries a clone of its own, which joins the families
+with the shared clones (in order of first carrier, as \code{family_sizes}
+counts them), as \code{\link[=run_mcmc]{run_mcmc()}}'s urn puts every clone in a family. Its
+founders are drawn from its family's tables like any clone's, so its
+carrier is a relative that shares no clone. The default \code{FALSE} leaves
+such samples without a clone, as the star has them.}
+
 \item{strains}{The hosts' strains, to observe instead of drawing them:
 a list with one integer matrix per sample, one row per locus and one
 column per strain, holding allele indices into \code{allele_freqs}. The COI
@@ -189,7 +198,8 @@ List structured for \code{\link[=run_mcmc]{run_mcmc()}}, with elements \code{dat
 \code{sample_ids}, \code{loci}, and \code{is_missing}, along with the simulated truth
 (\code{allele_freqs}, \code{sample_cois}, \code{sample_relatedness}, \code{true_genotypes})
 and the \code{input} arguments. The truth includes \code{sample_clone}, the shared
-clone each sample carries (\code{NA} for none), \code{sample_second_clone}, the
+clone each sample carries (\code{NA} for none; with
+\code{family_clones_carried_once}, also clones carried once), \code{sample_second_clone}, the
 second shared clone a sample carries (\code{NA} for none), and
 \code{clone_founders}, an
 integer matrix with one row per locus and one column per shared clone
