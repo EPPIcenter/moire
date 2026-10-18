@@ -225,6 +225,22 @@ test_that("the drift prior's concentration targets its hyperprior without data",
   expect_equal(sd(kappa), sqrt(2) * 10, tolerance = 0.1)
 })
 
+test_that("max_drift caps every population's drift", {
+  # Strongly separated populations want a drift near 0.5; the cap holds it,
+  # whether the prior is fixed or learned and whether the population is
+  # occupied or drawn from the prior.
+  sim <- two_population_data(hi = 0.49, n_loci = 6, n_per_pop = 10)
+  for (hierarchical in c(FALSE, TRUE)) {
+    res <- run_pops(sim$data, num_populations = 3, burnin = 50, samples_per_chain = 50,
+                    hierarchical_drift = hierarchical, max_drift = 0.05)
+    drift <- unlist(res$chains[[1]]$population_drift)
+    expect_lte(max(drift), 0.05)
+    expect_gt(max(drift), 0.03)
+  }
+  expect_error(run_pops(sim$data, num_populations = 2, max_drift = 1),
+               "`max_drift` must be a single number in")
+})
+
 test_that("the hierarchical prior learns a shared drift", {
   # Four populations drifted equally (F = 0.3) from one ancestor, 8 loci.
   # The learned prior mean should land near 0.3 and each population's
