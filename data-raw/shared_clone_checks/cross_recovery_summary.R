@@ -31,8 +31,9 @@ burnins <- unique(errors[errors$fit == "clone_families", c("scenario", "law", "b
 
 dedup <- errors[errors$fit == "dedup", ]
 fits <- errors[errors$fit == "clone_families", ]
-fits$dedup_strains <- dedup$error_strains[match(paste(fits$scenario, fits$data_seed),
-                                                paste(dedup$scenario, dedup$data_seed))]
+dedup_of <- match(paste(fits$scenario, fits$data_seed), paste(dedup$scenario, dedup$data_seed))
+fits$dedup_strains <- dedup$error_strains[dedup_of]
+fits$dedup_population <- dedup$error_population[dedup_of]
 
 cat("== Recovery by scenario and law (chains pooled over data seeds and fit seeds)\n")
 rows <- list()
@@ -51,14 +52,17 @@ for (s in scenarios) for (l in c("star", "urn")) {
     freq_err = sprintf("%.4f / %.4f (%d of %d)", stats::median(fe$error_strains),
                        stats::median(fe$dedup_strains),
                        sum(fe$error_strains <= fe$dedup_strains), nrow(fe)),
+    freq_err_pop = sprintf("%.4f / %.4f (%d of %d)", stats::median(fe$error_population),
+                           stats::median(fe$dedup_population),
+                           sum(fe$error_population <= fe$dedup_population), nrow(fe)),
     drift = sprintf("%.2f (%.2f-%.2f; CI %.2f-%.2f)", stats::median(ch$drift), min(ch$drift),
                     max(ch$drift), min(ch$drift_lo), max(ch$drift_hi)),
     xi = sprintf("%.2f (%.2f-%.2f)", stats::median(ch$xi), min(ch$xi), max(ch$xi)),
     majority_2 = sum(ch$majority_families_2 > 0))
 }
 print(do.call(rbind, rows), right = FALSE, row.names = FALSE)
-cat("clone_ari / family_ari: median (chains at >= 0.95 / >= 0.9); freq_err: median fit / dedup",
-    "(fits no worse than dedup); drift: phi (star) or F (urn), median of chain means (range;",
+cat("clone_ari / family_ari: median (chains at >= 0.95 / >= 0.9); freq_err (each clone once)",
+    "and freq_err_pop (the population's): median fit / dedup (fits no worse than dedup); drift: phi (star) or F (urn), median of chain means (range;",
     "90% intervals' span); majority_2: chains with a posterior-majority family of two or more clones\n")
 
 cat("\n== Recall by cross size: mean co-family probability over sibling carrier pairs\n")
@@ -95,6 +99,8 @@ for (s in c("cross3", "cross6", "cross11", "cross20")) {
     diff_mean = round(mean(d), 3), urn_ahead = sum(d > 0), urn_behind = sum(d < 0),
     clone_diff = round(mean(cu - cs), 3),
     freq_err_diff = round(stats::median(fu$error_strains) - stats::median(fs$error_strains), 4),
+    freq_err_pop_diff = round(stats::median(fu$error_population) -
+                                stats::median(fs$error_population), 4),
     at_least_as_well = as_well, better = better)
 }
 if (length(verdict)) {
