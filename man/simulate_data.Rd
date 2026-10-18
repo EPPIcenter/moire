@@ -32,6 +32,9 @@ simulate_data(
   clone_families = FALSE,
   family_joining_rate = 0.5,
   family_copying_rate = 0.75,
+  family_founder_law = "star",
+  family_drift = 0.5,
+  family_sizes = NULL,
   strains = NULL,
   mean_coi = NULL
 )
@@ -134,11 +137,10 @@ no random draws on second clones.}
 \code{TRUE}, which needs \code{clone_sharing_fraction} above 0, the \eqn{n} shared
 clones join families by a Chinese restaurant process with concentration
 \eqn{(n - 1)(1 - \xi) / \xi}, \eqn{\xi} the \code{family_joining_rate}, in
-order of their first carrier, as \code{\link[=run_mcmc]{run_mcmc()}}'s prior has them. Each family has
-a family founder per locus, drawn as \code{founder_tilt} says clone founders
-are, and a clone's founder copies it with probability
-\code{family_copying_rate} and is otherwise a fresh draw. The default \code{FALSE}
-spends no random draws on families.}
+order of their first carrier, as \code{\link[=run_mcmc]{run_mcmc()}}'s prior has them, or by
+\code{family_sizes}. How a family's founders are drawn is
+\code{family_founder_law}'s. The default \code{FALSE} spends no random draws on
+families.}
 
 \item{family_joining_rate}{Family joining rate \eqn{\xi} in \eqn{(0, 1]}:
 the probability that a shared clone belongs to the family of another,
@@ -149,6 +151,27 @@ whatever the number of shared clones. The default 0.5 is the mean of
 probability that a clone's founder copies its family founder at a
 locus. The default 0.75 is about what the prototype estimated on real
 data; 0 gives families with no shared alleles.}
+
+\item{family_founder_law}{\code{"star"} (default) or \code{"urn"}, as in
+\code{\link[=run_mcmc]{run_mcmc()}}. Under the star each family has a family founder per
+locus, drawn as \code{founder_tilt} says clone founders are, and a clone's
+founder copies it with probability \code{family_copying_rate} and is
+otherwise a fresh draw. Under the urn each family has a group table per
+locus, \eqn{q \sim \mathrm{Dir}(\theta w)} with \eqn{\theta = (1 - F) /
+ F}, \eqn{F} the \code{family_drift} and \eqn{w} the frequencies \code{founder_tilt}
+draws founders from, and its clones' founders are draws from \eqn{q}.}
+
+\item{family_drift}{Family drift \eqn{F} in \eqn{[0, 1]} under the urn:
+two clones of one family share their founder at a locus with
+probability \eqn{F + (1 - F) \sum_a w_a^2}. 0 makes the founders
+independent draws from \eqn{w}; 1 gives every clone of a family its
+founders. The default 0.5 is the mean of \code{\link[=run_mcmc]{run_mcmc()}}'s prior.}
+
+\item{family_sizes}{Sizes of the families, in place of drawing them by
+the joining rate: the shared clones, in order of their first carrier,
+fill families of these sizes in turn, and every clone after them is
+alone in a family of its own. A draw with fewer shared clones than
+\code{sum(family_sizes)} is an error. The default \code{NULL} draws the families.}
 
 \item{strains}{The hosts' strains, to observe instead of drawing them:
 a list with one integer matrix per sample, one row per locus and one
@@ -174,7 +197,9 @@ holding the index of the clone's founder allele, \code{clone_family}, each
 shared clone's clone family (all \code{NA} with \code{clone_families = FALSE}),
 and \code{family_founders}, an integer
 matrix with one row per locus and one column per family holding the
-family founder's allele index. When \code{within_host_evenness} is set, also
+family founder's allele index (\code{NULL} under the urn). Under the urn,
+\code{family_tables} holds the group tables: one matrix per locus with one
+row per allele and one column per family. When \code{within_host_evenness} is set, also
 \code{read_counts}, \code{depth}, \code{detection_floor}, \code{sample_evenness}, and
 \code{pipeline}, a table of every called allele's pre-filter fraction.
 }

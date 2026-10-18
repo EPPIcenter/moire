@@ -100,6 +100,61 @@ test_that("clone founders copy their family founder at the family copying rate",
   expect_lt(match_rate(0), 0.12)
 })
 
+test_that("urn founders share alleles at the family drift", {
+  # Twenty equally common alleles, w_a = 1 / 20. Founders drawn from
+  # q ~ Dir(theta w), theta = (1 - F) / F: two of one family agree with
+  # probability sum_a w_a (theta w_a + 1) / (theta + 1) = F + (1 - F) / 20,
+  # three with sum_a w_a (theta w_a + 1)(theta w_a + 2) / ((theta + 1)(theta + 2)).
+  freqs <- lapply(1:200, function(l) {
+    stats::setNames(rep(1 / 20, 20), paste0("L", l, "_", 1:20))
+  })
+  names(freqs) <- paste0("L", 1:200)
+  agreement <- function(drift) {
+    sim <- moire::simulate_data(
+      coi_rate = 1, num_samples = 150, epsilon_pos = 0.01, epsilon_neg = 0.1,
+      allele_freqs = freqs,
+      clone_sharing_fraction = 1, clone_concentration = 10,
+      clone_families = TRUE, family_founder_law = "urn",
+      family_drift = drift, family_sizes = c(3, 3, 3, 3)
+    )
+    expect_null(sim$family_founders)
+    expect_length(sim$family_tables, 200)
+    expect_equal(dim(sim$family_tables[[1]]), c(20L, max(sim$clone_family)))
+    expect_equal(unname(colSums(sim$family_tables[[7]])),
+                 rep(1, max(sim$clone_family)))
+    trios <- lapply(1:4, function(g) sim$clone_founders[, sim$clone_family == g])
+    c(pair = mean(unlist(lapply(trios, function(f) {
+        c(f[, 1] == f[, 2], f[, 1] == f[, 3], f[, 2] == f[, 3])
+      }))),
+      trio = mean(unlist(lapply(trios, function(f) f[, 1] == f[, 2] & f[, 2] == f[, 3]))))
+  }
+  set.seed(34)
+  at_04 <- agreement(0.4)
+  theta <- 1.5
+  expect_equal(at_04[["pair"]], 0.4 + 0.6 / 20, tolerance = 0.04 / 0.43)
+  expect_equal(at_04[["trio"]],
+               (theta / 20 + 1) * (theta / 20 + 2) / ((theta + 1) * (theta + 2)),
+               tolerance = 0.05 / 0.255)
+  expect_lt(agreement(0)[["pair"]], 0.1)
+  expect_identical(agreement(1)[["trio"]], 1)
+})
+
+test_that("family sizes fix the families in order of the clones' first carrier", {
+  for (law in c("star", "urn")) {
+    set.seed(35)
+    sim <- moire::simulate_data(
+      coi_rate = 1, num_samples = 60, epsilon_pos = 0.01, epsilon_neg = 0.1,
+      allele_freqs = family_freqs(),
+      clone_sharing_fraction = 1, clone_concentration = 6,
+      clone_families = TRUE, family_founder_law = law, family_sizes = c(2, 4)
+    )
+    num_clones <- ncol(sim$clone_founders)
+    expect_gt(num_clones, 6L)
+    expect_identical(sim$clone_family,
+                     c(1L, 1L, 2L, 2L, 2L, 2L, 2L + seq_len(num_clones - 6L)))
+  }
+})
+
 test_that("combine_simulated_data keeps clone families, numbered across datasets", {
   set.seed(33)
   sim <- function(n, prefix, families) {
@@ -158,4 +213,12 @@ test_that("clone families reject bad arguments and need clone sharing", {
              family_copying_rate = 1.1),
     "family_copying_rate"
   )
+  on <- function(...) {
+    simulate(clone_sharing_fraction = 1, clone_families = TRUE, ...)
+  }
+  expect_error(on(family_founder_law = "tree"), "family_founder_law")
+  expect_error(on(family_founder_law = "urn", family_drift = -0.1),
+               "family_drift")
+  expect_error(on(family_sizes = c(2, 0)), "family_sizes")
+  expect_error(on(family_sizes = 50), "shared clones")
 })
