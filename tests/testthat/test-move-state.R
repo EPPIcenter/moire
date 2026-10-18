@@ -186,3 +186,19 @@ test_that("clone formation holds the family layer, with no clone in a family, th
     expect_clean_moves(started)
   }
 })
+
+# Under the urn clones carried once join families too (ADR-0016), but not
+# through clone formation: they start in families with the shared clones.
+test_that("under the urn, clones carried once wait for formation, then join families", {
+  data <- state_sim(clone_sharing_fraction = 0.8, clone_families = TRUE)
+  args <- probe_args(
+    data, clone_sharing = TRUE, clone_families = TRUE, max_coi = 8,
+    family_founder_law = "urn", burnin = 40, clone_formation_fraction = 0.5
+  )
+  res <- moire:::sweep_state_probe(args, sweeps = 30)
+  hold <- res[res$move == "hold_families", ]
+  expect_identical(hold$in_family, 0L)
+  start <- res[res$move == "start_families", ]
+  expect_gt(start$in_family, start$shared)
+  expect_clean_moves(res)
+})

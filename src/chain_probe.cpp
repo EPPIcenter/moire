@@ -382,14 +382,14 @@ class ChainProbe
         }
         if (c.params.clone_families)
         {
-            // Every shared clone is in a family and no other clone is, or
-            // no clone at all while families are held, and the family
-            // counts are the recount.
+            // Every clone in the family process is in a family and no other
+            // clone is, or no clone at all while families are held, and the
+            // family counts are the recount.
             bool families_ok = c.clone_family.size() == c.clone_carriers.size();
             for (std::size_t k = 0; families_ok and k < c.clone_family.size(); ++k)
             {
                 const bool in_one = c.families_active() and
-                                    c.clone_is_shared(static_cast<int>(k));
+                                    c.clone_joins_families(static_cast<int>(k));
                 families_ok = in_one
                                   ? c.clone_family[k] >= 0 and
                                         c.clone_family[k] <
@@ -1027,7 +1027,7 @@ class ChainProbe::CloneStateEnumeration
         std::vector<std::string> families;
         if (!s.family.empty())
         {
-            // A clone carried once is in no family (-1).
+            // A clone outside the family process is in no family (-1).
             std::map<int, std::vector<std::string>> members;
             for (std::size_t b = 0; b < parts.size(); ++b)
             {
@@ -1294,14 +1294,15 @@ class ChainProbe::CloneStateEnumeration
                 combos *= c.genotyping_data.num_alleles[l];
             }
         }
-        // Only shared clones, those of two or more carriers, join families;
-        // a clone carried once is in none (-1), and while families are held
-        // no clone is.
+        // Under the star only shared clones, those of two or more carriers,
+        // join families and a clone carried once is in none (-1); under the
+        // urn every clone joins. While families are held no clone is in one.
         const bool families = c.families_active();
+        const std::size_t min_carriers = c.params.family_urn ? 1 : 2;
         std::vector<int> shared;
         for (int b = 0; b < num_blocks; ++b)
         {
-            if (s.carriers[b].size() > 1)
+            if (s.carriers[b].size() >= min_carriers)
             {
                 shared.push_back(b);
             }
@@ -1410,14 +1411,14 @@ class ChainProbe::CloneStateEnumeration
         return out;
     }
 
-    // The families' terms: the Chinese restaurant process over the n shared
-    // clones with concentration delta(n) = (n - 1)(1 - xi) / xi (one
-    // partition for n <= 1), and at each locus each family's
+    // The families' terms: the Chinese restaurant process over the n clones
+    // in the family process with concentration delta(n) = (n - 1)(1 - xi) /
+    // xi (one partition for n <= 1), and at each locus each family's
     // founders with the family founder G enumerated: sum_G p_G prod_c
     // [phi 1(F_c = G) + (1 - phi) p_(F_c)]; under the urn, with the group
     // table summed out, the Dirichlet-multinomial with concentration
     // theta = (1 - F) / F, and a family of one's founders from the table.
-    // A clone carried once has its founders from the table.
+    // A clone in no family has its founders from the table.
     double family_log_weight(State const &s) const
     {
         const double phi = c.star_law.copying_rate;
@@ -1546,7 +1547,8 @@ class ChainProbe::CloneStateEnumeration
 /// no family. Under the urn founder law (`family_founder_law = "urn"`),
 /// each family's founders take the Dirichlet-multinomial with the family
 /// drift F = `family_drift`: the group tables are summed out, as the clone
-/// moves sum them out.
+/// moves sum them out; and every clone, carried once or more, is in the
+/// family process.
 // [[Rcpp::export]]
 Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             Rcpp::IntegerVector z, Rcpp::List latent,
@@ -1657,8 +1659,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
 /// population and founders, on a tiny chain built from run_mcmc's argument
 /// list with its COI, labels, latent genotypes, the clones each sample
 /// carries (`carried`, [sample] of 0-based clone ids) and, with clone
-/// families, each clone's family (`family`, 0-based; a clone carried once
-/// is in none whatever it says) and each
+/// families, each clone's family (`family`, 0-based; under the star a clone
+/// carried once is in none whatever it says) and each
 /// population's tables (`tables`, [population][locus]) set as given, and
 /// everything else fixed (eta and phi as given, the weights as
 /// initialised). The clones must form one group. Every population and

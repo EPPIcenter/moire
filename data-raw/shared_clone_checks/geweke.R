@@ -59,9 +59,12 @@ truth_summaries <- function(truth) {
   family <- if (families) truth$family else rep(NA_integer_, length(carriers))
   sizes <- table(family[ids])
   shared <- ids[carriers[ids] >= 2]
+  # The probe counts pairs of clones in one family, which under the urn
+  # holds clones carried once too.
+  in_family <- if (urn) ids else shared
   near <- 0
-  if (families && length(shared) >= 2) {
-    pairs <- utils::combn(shared, 2)
+  if (families && length(in_family) >= 2) {
+    pairs <- utils::combn(in_family, 2)
     same <- family[pairs[1, ]] == family[pairs[2, ]]
     differ <- colSums(truth$founders[, pairs[1, ], drop = FALSE] !=
                         truth$founders[, pairs[2, ], drop = FALSE])

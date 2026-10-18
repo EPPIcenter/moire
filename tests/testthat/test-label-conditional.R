@@ -186,8 +186,19 @@ for (name in names(group_scenarios)) {
 # founders with the tables drawn from their conditional given those, so a
 # move that keeps the joint leaves exact draws. The drawn table's mean is
 # checked against its conditional mean, (theta p_a + n_a) / (theta + n).
+# Under the urn every clone is in a family: clone 2, carried once by the
+# first sample, alone in one, and clone 3, carried once by the fifth
+# sample, in the family of clones 0 and 1, so that the fifth sample, which
+# shares no clone, is in the group through its family.
 test_that("the group-label move keeps its conditional under the urn founder law", {
-  sc <- group_scenarios$family_group
+  sc <- list(
+    coi = c(2L, 1L, 1L, 1L, 1L),
+    latent = list(
+      list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L), list(1L, 1L),
+      list(0L, 0L)
+    ),
+    carried = list(c(0L, 2L), 0L, 1L, 1L, 3L), family = c(0L, 0L, 1L, 0L)
+  )
   args <- probe_args(group_probe_data(length(sc$coi)),
     clone_sharing = TRUE, clone_families = TRUE, family_founder_law = "urn",
     max_shared_clones = 2L, num_populations = 2L

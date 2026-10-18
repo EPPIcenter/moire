@@ -71,7 +71,8 @@
 # star, in the fit and the simulator: a family of two or more clones has a
 # group table q ~ Dir(theta p) per locus, theta = (1 - F) / F, and its
 # clones' founders are draws from q; a family of one has ADR-0014's founder,
-# a table draw. F / family_drift_max ~ Beta(family_drift_alpha,
+# a table draw. Under the urn every clone, carried once or more, is in the
+# family process (ADR-0016, ticket 09). F / family_drift_max ~ Beta(family_drift_alpha,
 # family_drift_beta) at run_mcmc()'s defaults, Beta(2, 2) on [0, 0.9], and
 # F takes phi's place in the report, ranked as F / family_drift_max. Fresh
 # urn fits take about three times the star's burn-in to settle (ADR-0016,
@@ -202,11 +203,13 @@ draw_truth <- function() {
       stats::rbeta(1, prior$family_copy_alpha, prior$family_copy_beta)
   }
   xi <- stats::rbeta(1, prior$family_join_alpha, prior$family_join_beta)
-  # Families over the shared clones only, at delta(n); NA for a clone
-  # carried once.
+  # Families over the clones of the family process, at delta(n): under the
+  # star the shared clones only, NA for a clone carried once; under the urn
+  # every clone.
+  in_process <- if (urn) seq_len(num_clones) else shared
   family <- rep(NA_integer_, num_clones)
-  n <- length(shared)
-  family[shared] <- if (n <= 1) seq_len(n) else crp(n, (n - 1) * (1 - xi) / xi)
+  n <- length(in_process)
+  family[in_process] <- if (n <= 1) seq_len(n) else crp(n, (n - 1) * (1 - xi) / xi)
   num_families <- max(c(0L, family), na.rm = TRUE)
   freqs <- lapply(seq_len(num_loci), function(l) {
     x <- stats::rgamma(num_alleles, 1)

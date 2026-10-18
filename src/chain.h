@@ -384,9 +384,16 @@ class Chain
     // empty or zero unless params.clone_sharing, and nothing draws from the
     // sampler then.
     void initialize_clones();
-    /// Whether a clone has two or more carriers: only those join families,
-    /// once families have started (in_family).
+    /// Whether a clone has two or more carriers.
     bool clone_is_shared(int clone) const { return clone_carriers[clone] > 1; }
+    /// Whether a clone is in the family process once families have started
+    /// (in_family): under the star a shared clone (ADR-0015), under the urn
+    /// any clone with a carrier, so that a group can hold relatives that
+    /// share no clone (ADR-0016).
+    bool clone_joins_families(int clone) const
+    {
+        return clone_carriers[clone] > (params.family_urn ? 0 : 1);
+    }
     /// Number of shared clones sample i carries; 0 without clone sharing.
     int carried_count(int sample) const
     {
@@ -509,7 +516,8 @@ class Chain
     {
         return params.clone_families and !families_held_;
     }
-    /// Whether clone c is in a family: shared, with families active.
+    /// Whether clone c is in a family: in the family process
+    /// (clone_joins_families), with families active.
     bool in_family(int clone) const
     {
         return params.clone_families and clone_family[clone] >= 0;
@@ -632,6 +640,27 @@ class Chain
     void enter_family(int clone);
     std::vector<float> family_entry_weights_{};
     std::vector<int> family_options_{};
+    /// Under the urn, the slot move's new clone, which enters the family
+    /// process carried once (clone_joins_families): the log weight of each
+    /// family of `population` it could join (its Ewens term, and its
+    /// founders summed against the urn's predictive and clone_with_) and of
+    /// a new family (founders summed against the table), into
+    /// new_family_weights_, the family ids (-1 for new) into
+    /// new_family_options_. Returns their log sum. Reads clone_with_.
+    double new_clone_family_log_weights(int population);
+    /// Draw the new clone's family from those weights, then its founders
+    /// at each locus from the family's predictive (or the table) times its
+    /// carrier's terms; returns its id, in the family.
+    int new_clone_in_family(int population);
+    std::vector<float> new_family_weights_{};
+    std::vector<int> new_family_options_{};
+    /// Per locus: clone_with_'s tempered row less its peak, [locus][allele];
+    /// the peak; and the table's total and its mass under the row's
+    /// exponential.
+    std::vector<std::vector<double>> new_clone_rows_{};
+    std::vector<double> new_clone_peak_{};
+    std::vector<double> new_clone_mass_{};
+    std::vector<double> new_clone_total_{};
     /// A free clone id in `population`, appending one if none is free.
     int claim_clone_id(int population);
 

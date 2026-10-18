@@ -506,9 +506,10 @@ void Chain::update_clone_slots(int iteration)
             {
                 carried.erase(std::find(carried.begin(), carried.end(), held));
                 --clone_carriers[held];
-                // A clone left with one carrier leaves its family, and its
-                // founders take the table again.
-                if (clone_carriers[held] == 1 and in_family(held))
+                // A clone that leaves the family process (under the star
+                // when left with one carrier, under the urn with none)
+                // leaves its family, and its founders take the table again.
+                if (in_family(held) and !clone_joins_families(held))
                 {
                     leave_family(held);
                     clones_changed = true;
@@ -543,31 +544,39 @@ void Chain::update_clone_slots(int iteration)
                 {
                     lik += clone_with_[l][clone_founders[c][l]];
                 }
-                // A clone carried once enters the family process with a
-                // second carrier: summed over the families it could join.
-                // While families are held it joins none.
-                const double family =
-                    families_active() and clone_carriers[c] == 1
-                        ? family_entry_log_weights(c)
-                        : 0.0;
+                // Under the star a clone carried once enters the family
+                // process with a second carrier: summed over the families
+                // it could join. While families are held it joins none.
+                const double family = families_active() and !in_family(c)
+                                          ? family_entry_log_weights(c)
+                                          : 0.0;
                 clone_choices_.push_back(c);
                 clone_log_weights_.push_back(static_cast<float>(
                     log_rho + std::log(static_cast<double>(clone_carriers[c])) -
                     log_seat + temp * lik + family));
             }
             // A new clone in the sample's population, its founders summed
-            // against that population's table. Carried once, it is in no
-            // family.
+            // against that population's table. Under the star, carried once,
+            // it is in no family; under the urn it enters the family
+            // process, summed over the families it could join.
+            const bool new_in_family = families_active() and params.family_urn;
             double new_lik = 0.0;
-            for (std::size_t l = 0; l < num_loci; ++l)
+            if (new_in_family)
             {
-                const auto &logs = slot_log_tables_[pop][l];
-                row.resize(logs.size());
-                for (std::size_t a = 0; a < logs.size(); ++a)
+                new_lik = new_clone_family_log_weights(pop);
+            }
+            else
+            {
+                for (std::size_t l = 0; l < num_loci; ++l)
                 {
-                    row[a] = logs[a] + temp * clone_with_[l][a];
+                    const auto &logs = slot_log_tables_[pop][l];
+                    row.resize(logs.size());
+                    for (std::size_t a = 0; a < logs.size(); ++a)
+                    {
+                        row[a] = logs[a] + temp * clone_with_[l][a];
+                    }
+                    new_lik += log_sum_exp(row);
                 }
-                new_lik += log_sum_exp(row);
             }
             clone_choices_.push_back(new_clone_choice);
             clone_log_weights_.push_back(static_cast<float>(
@@ -579,13 +588,13 @@ void Chain::update_clone_slots(int iteration)
             {
                 // It may take the id `held` has just freed, with new
                 // founders, so it is a change even then.
-                chosen = new_clone_from_tables(pop);
+                chosen = new_in_family ? new_clone_in_family(pop)
+                                       : new_clone_from_tables(pop);
                 clear_family_entry_sums(chosen);
                 clones_changed = true;
                 changed = true;
             }
-            else if (chosen >= 0 and families_active() and
-                     clone_carriers[chosen] == 1)
+            else if (chosen >= 0 and families_active() and !in_family(chosen))
             {
                 enter_family(chosen);
                 clones_changed = true;

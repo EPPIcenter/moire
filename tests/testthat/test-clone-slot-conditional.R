@@ -250,6 +250,15 @@ test_that("the clone split-merge keeps the clone posterior", {
 # apart, put 15% of the posterior on families of two clones, where the
 # group table matters; the moves go red there (p below 1e-12) on the
 # predictive leaving out the family's founders. Then two populations.
+#
+# Under the urn every clone is in the family process, so a group can hold
+# clones carried once, relatives that share no clone: here 64% of the
+# posterior, and 32% on groups of clones carried once only. The slot move's
+# new clone then draws its family; the slot move goes red (p about 0) on
+# its join weight leaving out the Ewens ratio, on its predictive leaving
+# out the family's founders, and on drawing its founders from the table,
+# and the split-merge (34% of draws outside the support) on placing a piece
+# carried once in no family.
 test_that("the clone moves keep the clone posterior under the urn founder law", {
   set.seed(1)
   data <- moire::simulate_data(
@@ -274,6 +283,10 @@ test_that("the clone moves keep the clone posterior under the urn founder law", 
     )
     families <- sub(".*\\|", "", res$key)
     expect_gt(sum(res$prob[grepl("\\+[^)]*\\+", families)]), 0.1)
+    # A family of two or more holding a clone of one carrier, "{i}:".
+    once <- grepl("\\([^)]*\\{[0-9]+\\}:[^)]*\\+[^)]*\\+", families) |
+      grepl("\\([^)]*\\+[^)]*\\{[0-9]+\\}:[^)]*\\+", families)
+    expect_gt(sum(res$prob[once]), 0.3)
     expect_gt(res$moved, draws[[move]] / 10)
     expect_lt(res$joint_spread, 1e-3)
     expect_lt(res$drift, 1e-3)

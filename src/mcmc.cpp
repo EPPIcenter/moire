@@ -698,8 +698,9 @@ void MCMC::record_clone_founders(Chain const &chain)
 void MCMC::record_clone_families(Chain const &chain)
 {
     // Each family's 1-based rank among the families with clones, so that
-    // families are numbered 1, 2, ... at every step; a clone carried once
-    // is alone in a family of its own, numbered after them.
+    // families are numbered 1, 2, ... at every step; a clone in no family
+    // (under the star, one carried once) is alone in a family of its own,
+    // numbered after them.
     std::vector<int> rank(chain.family_clones.size(), 0);
     int families = 0;
     for (std::size_t g = 0; g < chain.family_clones.size(); ++g)

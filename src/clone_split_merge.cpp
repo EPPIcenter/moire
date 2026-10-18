@@ -18,9 +18,10 @@
 // them, impossible when a sample carries both. The clones a move creates
 // take a family and founders from their joint conditional given every other
 // clone, the founders summed out of that conditional's normaliser: a clone
-// carried by two or more samples over the families of its population and a
-// new one, a clone carried once, or any clone while families are held
-// (clone formation), in none. A split places the first anchor's piece, then
+// in the family process (under the star, carried by two or more samples;
+// under the urn, any) over the families of its population and a new one,
+// any other clone, or any clone while families are held (clone formation),
+// in none. A split places the first anchor's piece, then
 // the second given it. Clones never change population.
 //
 // The anchors are auxiliary: the same anchors reverse a move, so the
@@ -286,9 +287,10 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
                           bool draw)
 {
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    const bool shared = families_active() and clone_is_shared(clone);
+    const bool shared = families_active() and clone_joins_families(clone);
     // The options: each family of population k by its other clones, then a
-    // new family (or, carried once or with families held, none), id -1.
+    // new family (or, outside the family process or with families held,
+    // none), id -1.
     std::vector<int> options;
     std::vector<std::vector<int>> members;
     if (shared)
