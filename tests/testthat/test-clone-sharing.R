@@ -136,10 +136,11 @@ family_fit <- function(...) {
            clone_sharing = TRUE, clone_families = TRUE)
 }
 
-test_that("families of two or more shared clones are counted per step", {
+test_that("families of two or more clones are counted per step", {
+  # C and D's family counts: under the urn a clone carried once joins one.
   steps <- moire::summarize_shared_clones(family_fit())$steps
   expect_identical(steps$shared_clones, rep(3L, 5))
-  expect_identical(steps$families, c(1L, 1L, 1L, 0L, 0L))
+  expect_identical(steps$families, c(2L, 2L, 2L, 1L, 1L))
 
   permuted <- family_fit(ids = permuted_clone_ids, family_ids = family_ids)
   expect_identical(moire::summarize_shared_clones(permuted)$steps, steps)
@@ -174,6 +175,36 @@ test_that("posterior families group the posterior clones that share a family", {
   plain <- moire::summarize_shared_clones(without)
   expect_null(plain$families)
   expect_false("family" %in% names(plain$clones))
+})
+
+test_that("posterior groups hold co-family samples, with the share of their strains in the group", {
+  out <- moire::summarize_shared_clones(family_fit())
+  # S1-S4 are co-family at 3 of 5 steps; S5-S7 at every step, S7 through D,
+  # which it alone carries. Every sample has COI 3. Group 1 at steps 1-3
+  # holds one slot of S1, S2 and S4 and two of S3 (5 / 12); at steps 4 and
+  # 5 it is A's family, one slot of each of S1-S3 (1 / 3).
+  expect_identical(out$groups$group, 1:2)
+  expect_identical(out$groups$carriers, c(4L, 3L))
+  expect_equal(out$groups$post_present, c(1, 1))
+  expect_equal(out$groups$group_share, c((3 * 5 / 12 + 2 / 3) / 5, 1 / 3))
+  expect_identical(out$group_carriers$group, rep(1:2, c(4, 3)))
+  expect_identical(out$group_carriers$sample_id, paste0("S", 1:7))
+  expect_equal(out$group_carriers$post_carriage, c(1, 1, 1, 0.6, 1, 1, 1))
+
+  permuted <- family_fit(ids = permuted_clone_ids, family_ids = family_ids)
+  expect_identical(moire::summarize_shared_clones(permuted)$groups, out$groups)
+
+  # A monoclonal group holds all of its carriers' strains.
+  chain <- chain_of_clones(family_steps, 7)
+  chain$coi[5:7] <- lapply(5:7, function(i) rep(1L, 5))
+  mono <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE)
+  expect_equal(moire::summarize_shared_clones(mono)$groups$group_share[2], 1)
+
+  by_chain <- moire::summarize_shared_clones(family_fit(), merge_chains = FALSE)
+  expect_identical(by_chain$groups$chain, c(1L, 1L))
+  expect_null(moire::summarize_shared_clones(
+    fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
+  )$groups)
 })
 
 test_that("with several populations, posterior families take their carriers' population", {

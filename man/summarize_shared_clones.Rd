@@ -35,7 +35,8 @@ most \code{post_co_family} (or \code{post_co_carriage}) plus
 \code{step}, \code{shared_clones} (the number of shared clones) and
 \code{carriers} (the number of samples carrying one). With
 \code{clone_families = TRUE}, also \code{families}, the number of clone
-families holding two or more shared clones. Always per chain.}
+families holding two or more clones (under the star founder law,
+shared clones only). Always per chain.}
 \item{\code{clones}}{One row per posterior clone: \code{clone}, \code{carriers} (the
 number of carriers) and \code{post_present}, the share of steps at which
 the clone is present. With \code{clone_families = TRUE}, also \code{family},
@@ -57,6 +58,15 @@ A family's carriers are its clones' rows of \code{carriers}. With
 carriers' membership probabilities (as
 \code{\link[=summarize_population_membership]{summarize_population_membership()}} gives them), averaged over the
 carriers, favour, and \code{post_population}, that average.}
+\item{\code{groups}}{With \code{clone_families = TRUE} only. One row per
+posterior group: \code{group}, \code{carriers} (the number of samples in it),
+\code{post_present} (the share of steps at which it is present) and
+\code{group_share}, the posterior mean, over the steps at which it is
+present, of the share of its carriers' strains it holds.}
+\item{\code{group_carriers}}{With \code{clone_families = TRUE} only. One row per
+posterior group and carrier: \code{group}, \code{sample_id} and
+\code{post_carriage}, the posterior probability that the sample carries a
+clone of the group.}
 }
 With \code{merge_chains = FALSE}, every table but \code{steps} gains a \code{chain}
 column.
@@ -114,6 +124,18 @@ is a family of its own. Posterior families are numbered by their number
 of carriers, largest first. Check \code{\link[=check_fit]{check_fit()}} before reading them:
 when the family copying rate is low, families appear that the data do
 not support.
+
+Posterior groups are built as posterior clones are, from the co-family
+matrix in place of co-carriage and from each family's carriers in place
+of each clone's. Under the urn founder law a clone carried once can be in
+a family, so a posterior group can hold samples that share no clone with
+the others, which no posterior family does. A group's share at a step is
+the share of each carrier's strains (COI, or inoculations plus
+co-transmitting ones) in the group's clone slots, averaged over its
+carriers. Near 1 with monoclonal carriers reads as a small population;
+well below 1 as relatives inside polyclonal hosts. Strains outside clone
+slots are never in a group, so with \code{max_shared_clones} below a carrier's
+COI the share is at most their ratio.
 }
 \examples{
 \dontrun{

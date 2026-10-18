@@ -216,10 +216,10 @@ Exploratory (ADR-0015).
 
 | Field | Shape | Term | Notes |
 |---|---|---|---|
-| `clone_family` | list over steps of integer | **Clone family** | Element `c` is the family of the clone with id `c` at that step (the columns of `clone_founders`); families are numbered 1, 2, ... with no gaps. A clone carried by one sample is alone in a family of its own, numbered after the families of shared clones. |
+| `clone_family` | list over steps of integer | **Clone family** | Element `c` is the family of the clone with id `c` at that step (the columns of `clone_founders`); families are numbered 1, 2, ... with no gaps. Under the star a clone carried by one sample is alone in a family of its own, numbered after the families of shared clones; under the urn (ADR-0016, ticket 09) it can be in any family, and only clones that no family holds, during clone formation, are alone and numbered last. |
 | `family_copying_rate` | numeric over steps | **Family copying rate** (φ) | Under the star founder law only. |
 | `family_drift` | numeric over steps | Group drift (F), ADR-0016's proposed entry, one value for every family | Under the urn founder law only (`family_founder_law = "urn"`), in place of `family_copying_rate`. Name provisional: ADR-0016's ticket 12 settles the related-group names. |
-| `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n shared clones. |
+| `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n shared clones (under the urn, its n clones). |
 
 Family numbers are as arbitrary as clone ids. Family founders are summed
 out by the sampler, so they are not recorded; nor are the urn's group
@@ -227,11 +227,23 @@ tables, which are drawn each sweep from their conditional given the
 founders. `summarize_shared_clones()`
 reads `clone_family` with `carried_clones` into `post_co_family`, the
 co-family probability of each pair of samples, the number of families of
-two or more shared clones per step, and posterior families over the
-posterior clones (a `family` column on `clones` and a `families` table),
+two or more clones per step (shared clones only, under the star), and
+posterior families over the posterior clones (a `family` column on
+`clones` and a `families` table),
 all label-free; with `num_populations > 1` the `families` table takes a
 `population` from its carriers' rows of `population_membership`, after
-relabelling. `fit_series()` reads
+relabelling. It also reads them, with `coi` (plus `co_transmitting` under
+co-transmission), into posterior groups: sets of samples built from
+`post_co_family` and each family's carriers as posterior clones are from
+co-carriage, so under the urn a group can hold samples that share no
+clone. The `groups` table gives each group's carriers, `post_present` and
+`group_share`, ADR-0016's proposed **Group share** (v_G): at each step the
+group's family's slots in each carrier over the carrier's strain count,
+averaged over its carriers, then averaged over the steps at which the group
+is present. `group_carriers` lists each group's samples and their
+`post_carriage`. Strains outside clone slots are in no group, so with
+`max_shared_clones` below a carrier's COI the share is capped by their
+ratio. `fit_series()` reads
 `family_copying_rate` into the parameter table as a shared
 `family_copying_rate` row, which `check_fit()` checks for mixing and
 against its prior, and on which it flags the family summaries when φ's
