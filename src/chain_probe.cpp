@@ -216,14 +216,30 @@ class ChainProbe
         return res;
     }
 
+    /// log of the joint with clone group g in population k, its founders
+    /// as they are and the group tables summed out.
+    double fresh_group_given_founders(Chain::CloneGroup const &g, int k) const
+    {
+        Chain copy = c;
+        copy.urn_law.held = false;
+        for (const int i : g.samples)
+        {
+            copy.z[i] = k;
+        }
+        return fresh(std::move(copy));
+    }
+
     /// Largest error of the clone-group move's conditionals over
     /// populations against the joint with the founders summed out, over
     /// the groups small enough to enumerate. Groups are independent given
     /// the weights and tables, so each conditional is the one at the state
-    /// the pass leaves.
+    /// the pass leaves. Under the urn the move's conditional is the
+    /// population's given the founders it leaves, with the group tables
+    /// summed out, and every group is checked.
     double group_membership_error(int &checked)
     {
         constexpr int max_enumerated = 64;
+        const bool urn = c.params.clone_families and c.params.family_urn;
         c.update_clone_groups(1);
         const int num_populations = c.params.num_populations;
         std::vector<double> lw(num_populations);
@@ -239,14 +255,15 @@ class ChainProbe
                 size *= *std::max_element(c.genotyping_data.num_alleles.begin(),
                                           c.genotyping_data.num_alleles.end());
             }
-            if (probs.empty() or size > max_enumerated)
+            if (probs.empty() or (!urn and size > max_enumerated))
             {
                 continue;
             }
             ++checked;
             for (int k = 0; k < num_populations; ++k)
             {
-                lw[k] = fresh_group_marginal(group, k);
+                lw[k] = urn ? fresh_group_given_founders(group, k)
+                            : fresh_group_marginal(group, k);
             }
             const double mx = *std::max_element(lw.begin(), lw.end());
             double total = 0.0;
@@ -384,6 +401,34 @@ class ChainProbe
                         mismatch(families_ok and families_share_population()));
             e.add_fresh("family_clones",
                         mismatch(families_ok and c.family_clones == r.family_clones));
+            // Held group tables: one per family of two or more clones and
+            // locus, each summing to one, and none for another family.
+            if (c.params.family_urn and c.urn_law.held)
+            {
+                auto const &tables = c.urn_law.log_tables;
+                bool tables_ok = tables.size() >= c.family_clones.size();
+                double sum_err = 0.0;
+                for (std::size_t f = 0; tables_ok and f < tables.size(); ++f)
+                {
+                    const bool family =
+                        f < c.family_clones.size() and c.family_clones[f] >= 2;
+                    tables_ok = family ? tables[f].size() == c.genotyping_data.num_loci
+                                       : tables[f].empty();
+                    for (std::size_t l = 0; tables_ok and l < tables[f].size(); ++l)
+                    {
+                        tables_ok = static_cast<int>(tables[f][l].size()) ==
+                                    c.genotyping_data.num_alleles[l];
+                        double total = 0.0;
+                        for (const double v : tables[f][l])
+                        {
+                            total += std::exp(v);
+                        }
+                        sum_err = std::max(sum_err, std::abs(total - 1.0));
+                    }
+                }
+                e.add_fresh("group_tables",
+                            tables_ok ? sum_err : mismatch(false));
+            }
         }
         // The moves keep each population's members in no particular order.
         auto members = c.samples_by_population_;
@@ -415,12 +460,13 @@ class ChainProbe
 
     /// Fix the clone moves' scenario: each sample's COI, label and latent
     /// genotypes ([sample][locus], 0-based), and rho, gamma, eta, and with
-    /// families phi and xi.
+    /// families phi (the star's), F (the urn's) and xi.
     void set_clone_scenario(Rcpp::IntegerVector coi, Rcpp::IntegerVector z,
                             Rcpp::List latent, double rho, double gamma,
-                            double eta, double phi, double xi)
+                            double eta, double phi, double drift, double xi)
     {
         c.star_law.copying_rate = static_cast<float>(phi);
+        c.urn_law.drift = static_cast<float>(drift);
         c.family_joining_rate = static_cast<float>(xi);
         const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
         for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
@@ -544,7 +590,7 @@ class ChainProbe
     static std::vector<std::string> summary_names()
     {
         return {"clone_fill_rate", "clone_concentration", "founder_mismatch_rate",
-                "family_copying_rate", "family_joining_rate", "coi_rate",
+                "family_copying_rate", "family_drift", "family_joining_rate", "coi_rate",
                 "mean_coi", "filled_slots", "clones", "shared_clones",
                 "families_2plus", "clones_in_families_2plus",
                 "founders_at_allele_1", "near_duplicates"};
@@ -606,7 +652,8 @@ class ChainProbe
         return {c.clone_fill_rate,
                 c.clone_concentration,
                 c.founder_mismatch_rate,
-                families ? c.star_law.copying_rate : 0.0,
+                families and !c.params.family_urn ? c.star_law.copying_rate : 0.0,
+                families and c.params.family_urn ? c.urn_law.drift : 0.0,
                 families ? c.family_joining_rate : 0.0,
                 c.mean_coi[0],
                 coi / static_cast<double>(c.m.size()),
@@ -1390,11 +1437,14 @@ class ChainProbe::CloneStateEnumeration
     // clones with concentration delta(n) = (n - 1)(1 - xi) / xi (one
     // partition for n <= 1), and at each locus each family's
     // founders with the family founder G enumerated: sum_G p_G prod_c
-    // [phi 1(F_c = G) + (1 - phi) p_(F_c)]. A clone carried once has its
-    // founders from the table.
+    // [phi 1(F_c = G) + (1 - phi) p_(F_c)]; under the urn, with the group
+    // table summed out, the Dirichlet-multinomial with concentration
+    // theta = (1 - F) / F, and a family of one's founders from the table.
+    // A clone carried once has its founders from the table.
     double family_log_weight(State const &s) const
     {
         const double phi = c.star_law.copying_rate;
+        const double theta = (1.0 - c.urn_law.drift) / c.urn_law.drift;
         const double xi = c.family_joining_rate;
         const int n = static_cast<int>(s.family.size());
         const int num_families =
@@ -1437,6 +1487,34 @@ class ChainProbe::CloneStateEnumeration
             for (std::size_t l = 0; l < c.genotyping_data.num_loci; ++l)
             {
                 auto const &table = c.p[k][l];
+                if (c.params.family_urn)
+                {
+                    std::vector<int> counts(table.size(), 0);
+                    for (int b = 0; b < n; ++b)
+                    {
+                        if (s.family[b] == g)
+                        {
+                            ++counts[s.founders[b][l]];
+                        }
+                    }
+                    if (size == 1)
+                    {
+                        const int a = static_cast<int>(
+                            std::max_element(counts.begin(), counts.end()) -
+                            counts.begin());
+                        w += std::log(static_cast<double>(table[a]));
+                        continue;
+                    }
+                    double shape = 0.0;
+                    for (std::size_t a = 0; a < table.size(); ++a)
+                    {
+                        const double alpha = theta * table[a];
+                        shape += alpha;
+                        w += std::lgamma(alpha + counts[a]) - std::lgamma(alpha);
+                    }
+                    w += std::lgamma(shape) - std::lgamma(shape + size);
+                    continue;
+                }
                 double q = 0.0;
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
@@ -1488,14 +1566,17 @@ class ChainProbe::CloneStateEnumeration
 /// of its state's own order (see ChainProbe::set_chain_state). With
 /// `hold_families`, families are held as in clone formation: the posterior
 /// is clone sharing alone's, and the moves must keep it with every clone in
-/// no family.
+/// no family. Under the urn founder law (`family_founder_law = "urn"`),
+/// each family's founders take the Dirichlet-multinomial with the family
+/// drift F = `family_drift`: the group tables are summed out, as the clone moves
+/// sum them out.
 // [[Rcpp::export]]
 Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             Rcpp::IntegerVector z, Rcpp::List latent,
                             double rho, double gamma, double eta, int draws,
                             std::string move, double phi = 0.5,
                             double xi = 0.5, bool shuffle_ids = true,
-                            bool hold_families = false)
+                            bool hold_families = false, double family_drift = 0.5)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -1524,7 +1605,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     }
     Chain &c = mcmc.chains[0];
     ChainProbe probe(c);
-    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, phi, xi);
+    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, phi, family_drift, xi);
     if (hold_families)
     {
         c.hold_families();
@@ -1609,12 +1690,24 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
 /// the group's current population or founders, so each of `draws` runs of
 /// it is an exact draw, and the counts of the states it leaves are
 /// multinomial with the enumerated probabilities.
+///
+/// Under the urn founder law, with F = `family_drift`, the enumerated conditional
+/// has the group tables summed out, and the move, a Metropolis-Hastings
+/// step given the tables, depends on the state it starts from: each run
+/// starts from an exact draw of the population and founders, the families'
+/// group tables drawn from their conditional given those
+/// (Chain::update_group_tables), so that a move that keeps the joint
+/// leaves exact draws of the population and founders. `group_table` is
+/// the mean of the drawn group table of the first family of two or more
+/// clones at the first locus and allele, and `group_table_expected` the
+/// mean of its conditional mean, (theta p_a + n_a) / (theta + n), over the
+/// draws; `group_table_sd` the drawn values' standard deviation.
 // [[Rcpp::export]]
 Rcpp::List group_label_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                              Rcpp::IntegerVector z, Rcpp::List latent,
                              Rcpp::List carried, Rcpp::IntegerVector family,
                              Rcpp::List tables, double eta, double phi,
-                             int draws)
+                             int draws, double family_drift = 0.5)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -1630,7 +1723,7 @@ Rcpp::List group_label_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     Chain &c = mcmc.chains[0];
     ChainProbe probe(c);
     probe.set_clone_scenario(coi, z, latent, c.clone_fill_rate,
-                             c.clone_concentration, eta, phi,
+                             c.clone_concentration, eta, phi, family_drift,
                              c.family_joining_rate);
     for (int k = 0; k < params.num_populations; ++k)
     {
@@ -1693,6 +1786,8 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
     };
     std::vector<std::string> keys;
     std::vector<double> log_weight;
+    std::vector<int> population_of;
+    std::vector<std::vector<std::vector<int>>> founders_of;
     Chain copy = c;
     for (int k = 0; k < params.num_populations; ++k)
     {
@@ -1713,6 +1808,8 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
             }
             keys.push_back(key_of(copy));
             log_weight.push_back(ChainProbe::fresh(copy));
+            population_of.push_back(k);
+            founders_of.push_back(copy.clone_founders);
         }
     }
     const double mx = *std::max_element(log_weight.begin(), log_weight.end());
@@ -1733,8 +1830,63 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
     int outside = 0;
     double drift = 0.0;
     const int capped_before = c.clone_group_capped;
+    const int moves_before = c.clone_group_moves;
+    const bool urn = params.clone_families and params.family_urn;
+    std::vector<double> cumulative(prob.size());
+    std::partial_sum(prob.begin(), prob.end(), cumulative.begin());
+    int watched = -1;
+    for (int f = 0; urn and f < static_cast<int>(c.family_clones.size()); ++f)
+    {
+        if (c.family_clones[f] >= 2)
+        {
+            watched = f;
+            break;
+        }
+    }
+    double table_sum = 0.0;
+    double table_sq = 0.0;
+    double expected_sum = 0.0;
     for (int d = 0; d < draws; ++d)
     {
+        if (urn)
+        {
+            const double u = c.sampler.sample_unif() * cumulative.back();
+            const int q = std::min(
+                static_cast<int>(std::upper_bound(cumulative.begin(), cumulative.end(), u) -
+                                 cumulative.begin()),
+                static_cast<int>(keys.size()) - 1);
+            for (const int i : group.samples)
+            {
+                c.z[i] = population_of[q];
+            }
+            c.clone_founders = founders_of[q];
+            c.urn_law.held = false;
+            c.index_samples_by_population();
+            c.initialize_likelihood();
+            c.update_group_tables(d);
+            if (watched >= 0)
+            {
+                const int k = population_of[q];
+                const double theta = (1.0 - c.urn_law.drift) / c.urn_law.drift;
+                auto const &table = c.p[k][0];
+                const double total =
+                    std::accumulate(table.begin(), table.end(), 0.0);
+                int n = 0;
+                int n_first = 0;
+                for (int b = 0; b < num_clones; ++b)
+                {
+                    if (c.clone_family[b] == watched)
+                    {
+                        ++n;
+                        n_first += c.clone_founders[b][0] == 0;
+                    }
+                }
+                const double v = std::exp(c.urn_law.log_tables[watched][0][0]);
+                table_sum += v;
+                table_sq += v * v;
+                expected_sum += (theta * table[0] + n_first) / (theta * total + n);
+            }
+        }
         c.update_clone_groups(d);
         if (d % 500 == 0)
         {
@@ -1750,9 +1902,17 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
             ++counts[at->second];
         }
     }
+    const double mean = table_sum / draws;
     return Rcpp::List::create(
         Rcpp::Named("key") = keys, Rcpp::Named("prob") = prob,
         Rcpp::Named("count") = counts, Rcpp::Named("outside") = outside,
         Rcpp::Named("capped") = c.clone_group_capped - capped_before,
-        Rcpp::Named("drift") = drift);
+        Rcpp::Named("moves") = c.clone_group_moves - moves_before,
+        Rcpp::Named("drift") = drift,
+        Rcpp::Named("group_table") = watched >= 0 ? mean : NA_REAL,
+        Rcpp::Named("group_table_expected") =
+            watched >= 0 ? expected_sum / draws : NA_REAL,
+        Rcpp::Named("group_table_sd") =
+            watched >= 0 ? std::sqrt(std::max(0.0, table_sq / draws - mean * mean))
+                         : NA_REAL);
 }

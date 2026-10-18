@@ -30,7 +30,12 @@ expect_clean_state <- function(args) {
     if (isTRUE(args$num_populations > 1)) expect_true("clone_groups" %in% res$move)
   }
   if (isTRUE(args$clone_families)) {
-    expect_true(all(c("clone_families", "clone_split_merge", "family_copying",
+    founder_law_moves <- if (isTRUE(args$family_urn)) {
+      c("family_drift", "group_tables")
+    } else {
+      "family_copying"
+    }
+    expect_true(all(c("clone_families", "clone_split_merge", founder_law_moves,
                       "family_joining") %in% res$move))
   }
   expect_clean_moves(res)
@@ -76,6 +81,15 @@ configurations <- list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
     clone_families = TRUE, max_coi = 8, num_populations = 3,
     population_concentration = 1, population_coi = TRUE,
+    sample_ancestral = TRUE, hierarchical_drift = TRUE
+  ),
+  # Under the urn the group tables are state between the end of one sweep
+  # and the moves that sum them out in the next, and the probe checks that
+  # each family of two or more clones holds one, summing to one.
+  urn_families_populations = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, family_founder_law = "urn", max_coi = 8,
+    num_populations = 3, population_concentration = 1, population_coi = TRUE,
     sample_ancestral = TRUE, hierarchical_drift = TRUE
   ),
   # Drift piled against its bound, so the spare populations' tables are
