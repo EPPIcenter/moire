@@ -177,3 +177,63 @@ for (name in names(group_scenarios)) {
     expect_gt(group_probe_p_value(res), 1e-4)
   })
 }
+
+# Under the urn founder law the group-label move is a Metropolis-Hastings
+# step given the families' group tables (ADR-0016): the population proposed
+# from its conditional given the founders, the tables summed out, then the
+# tables and founders drawn under it. The probe's conditional sums the
+# tables out; each run starts from an exact draw of the population and
+# founders with the tables drawn from their conditional given those, so a
+# move that keeps the joint leaves exact draws. The drawn table's mean is
+# checked against its conditional mean, (theta p_a + n_a) / (theta + n).
+test_that("the group-label move keeps its conditional under the urn founder law", {
+  sc <- group_scenarios$family_group
+  args <- probe_args(group_probe_data(length(sc$coi)),
+    clone_sharing = TRUE, clone_families = TRUE, family_founder_law = "urn",
+    max_shared_clones = 2L, num_populations = 2L
+  )
+  draws <- 40000L
+  res <- moire:::group_label_probe(args,
+    coi = sc$coi, z = rep(0L, length(sc$coi)), latent = sc$latent,
+    carried = sc$carried, family = sc$family,
+    tables = list(
+      list(c(0.8, 0.2), c(0.6, 0.3, 0.1)), list(c(0.5, 0.5), c(0.2, 0.2, 0.6))
+    ),
+    eta = 0.1, phi = 0.7, draws = draws, family_drift = 0.6
+  )
+  by_population <- tapply(res$prob, sub(":.*", "", res$key), sum)
+  expect_gt(min(by_population), 0.2)
+  expect_gt(res$moves, draws / 10)
+  expect_identical(res$capped, 0L)
+  expect_identical(res$outside, 0L)
+  expect_lt(res$drift, 1e-3)
+  expect_gt(group_probe_p_value(res), 1e-4)
+  expect_lt(abs(res$group_table - res$group_table_expected),
+            4 * res$group_table_sd / sqrt(draws))
+})
+
+test_that("label moves score the joint density under the urn founder law", {
+  # With the group tables held, the label moves and the population
+  # split-merge score each family's founders given its group table; the
+  # group-label move's conditional is the population's given the founders.
+  moved <- 0
+  groups <- 0
+  for (data in list(probe_sim(4, FALSE, 0.8, TRUE), probe_sim(10, TRUE, 0.8, TRUE))) {
+    args <- probe_args(data, num_populations = 3, population_concentration = 1,
+                       clone_sharing = TRUE, clone_families = TRUE,
+                       family_founder_law = "urn", max_coi = 8)
+    res <- moire:::label_kernel_probe(args, sweeps = 30, split_merge_attempts = 200)
+    expect_lt(res$start_drift, 1e-3)
+    expect_lt(res$mh_ratio, 1e-3)
+    expect_lt(res$gibbs_membership, 1e-4)
+    expect_lt(res$group_membership, 1e-4)
+    expect_lt(res$after_groups, 1e-3)
+    expect_lt(res$after_split_merge, 1e-3)
+    expect_true(res$carriers_share_labels)
+    moved <- moved + res$mh_accepts + res$split_accepts + res$merge_accepts +
+      res$group_moves
+    groups <- groups + res$groups_checked
+  }
+  expect_gt(moved, 0)
+  expect_gt(groups, 0)
+})

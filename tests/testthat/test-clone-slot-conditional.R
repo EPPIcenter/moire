@@ -241,6 +241,70 @@ test_that("the clone split-merge keeps the clone posterior", {
   }
 })
 
+# Under the urn founder law (ADR-0016) a family's founders are draws from
+# its group table, Dirichlet(theta p) with theta = (1 - F) / F. The clone
+# moves sum the group tables out, so the enumeration scores each family's
+# founders by the Dirichlet-multinomial and a family of one's by the table.
+# F = 0.6 puts theta near 0.7, far from both the star's posterior and
+# independent founders. The split-merge's pairs, two alike pairs one locus
+# apart, put 15% of the posterior on families of two clones, where the
+# group table matters; the moves go red there (p below 1e-12) on the
+# predictive leaving out the family's founders. Then two populations.
+test_that("the clone moves keep the clone posterior under the urn founder law", {
+  set.seed(1)
+  data <- moire::simulate_data(
+    coi_rate = 1, num_samples = 4,
+    locus_freq_alphas = list(rep(1, 2), rep(1, 3)),
+    epsilon_pos = 0.01, epsilon_neg = 0.1
+  )
+  args <- probe_args(data,
+    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
+    family_founder_law = "urn"
+  )
+  draws <- c(
+    slots = 40000L, founders = 40000L, families = 40000L,
+    split_merge = 200000L, all = 40000L
+  )
+  for (move in names(draws)) {
+    res <- moire:::clone_slot_probe(args,
+      coi = rep(1L, 4), z = rep(0L, 4),
+      latent = list(list(0L, 1L), list(0L, 1L), list(0L, 2L), list(0L, 2L)),
+      rho = 0.9, gamma = 3, eta = 0.1, draws = draws[[move]], move = move,
+      xi = 0.6, family_drift = 0.6, shuffle_ids = move != "founders"
+    )
+    families <- sub(".*\\|", "", res$key)
+    expect_gt(sum(res$prob[grepl("\\+[^)]*\\+", families)]), 0.1)
+    expect_gt(res$moved, draws[[move]] / 10)
+    expect_lt(res$joint_spread, 1e-3)
+    expect_lt(res$drift, 1e-3)
+    expect_identical(res$outside, 0L)
+    expect_gt(slot_probe_p_value(res), 1e-4)
+  }
+
+  set.seed(1)
+  data <- moire::simulate_data(
+    coi_rate = 1, num_samples = 4,
+    locus_freq_alphas = list(rep(1, 2), rep(1, 3)),
+    epsilon_pos = 0.01, epsilon_neg = 0.1
+  )
+  data$is_missing[2, 4] <- TRUE
+  args <- probe_args(data,
+    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
+    num_populations = 2L, family_founder_law = "urn"
+  )
+  res <- moire:::clone_slot_probe(args,
+    coi = c(2L, 2L, 1L, 1L), z = c(0L, 0L, 1L, 1L),
+    latent = list(
+      list(0L, c(0L, 1L)), list(c(0L, 1L), 1L), list(1L, 2L), list(1L, 2L)
+    ),
+    rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = "all",
+    xi = 0.6, family_drift = 0.6
+  )
+  expect_lt(res$joint_spread, 1e-3)
+  expect_identical(res$outside, 0L)
+  expect_gt(slot_probe_p_value(res), 1e-4)
+})
+
 # Through clone formation families are held: every clone is in no family,
 # so the clone moves must keep clone sharing alone's posterior, which the
 # enumeration then scores (no family partitions, founders from the table).

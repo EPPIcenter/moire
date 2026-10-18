@@ -378,6 +378,31 @@ test_that("a clone-sharing fit records its clones, and its seed reproduces it", 
   expect_identical(again$chains, fit$chains)
 })
 
+test_that("an urn-family fit records the family drift F and its founder law", {
+  data <- clone_sim()
+  run <- function() {
+    moire::run_mcmc(data, clone_sharing = TRUE, clone_families = TRUE,
+                    family_founder_law = "urn", max_shared_clones = 2,
+                    burnin = 20, samples_per_chain = 10, verbose = FALSE,
+                    seed = 3L)
+  }
+  fit <- run()
+  expect_identical(fit$model$family_founder_law, "urn")
+  chain <- fit$chains[[1]]
+  expect_null(chain$family_copying_rate)
+  expect_length(chain$family_drift, 10)
+  expect_true(all(chain$family_drift > 0 & chain$family_drift < 0.9))
+  expect_length(chain$clone_family, 10)
+  expect_true("family_drift_accept" %in% names(chain$acceptance_rates[[1]]))
+  expect_true("family_drift_var" %in% names(chain$sampling_variances[[1]]))
+  expect_no_error(moire::summarize_fit(fit))
+
+  again <- run()
+  again$runtime <- fit$runtime
+  again$chains[[1]]$total_runtime <- fit$chains[[1]]$total_runtime
+  expect_identical(again$chains, fit$chains)
+})
+
 test_that("a clone-family fit records each clone's family, phi and xi", {
   data <- clone_sim()
   run <- function() {
@@ -387,7 +412,9 @@ test_that("a clone-family fit records each clone's family, phi and xi", {
   }
   fit <- run()
   expect_true(fit$model$clone_families)
+  expect_identical(fit$model$family_founder_law, "star")
   chain <- fit$chains[[1]]
+  expect_null(chain$family_drift)
   expect_length(chain$clone_family, 10)
   expect_length(chain$family_copying_rate, 10)
   expect_length(chain$family_joining_rate, 10)
@@ -758,6 +785,26 @@ test_that("without data the family moves sample their prior", {
   expect_equal(mean(with_mate[several]),
                mean((shared * chain$family_joining_rate)[several]),
                tolerance = 0.05)
+})
+
+test_that("without data the urn's family drift samples its prior", {
+  # F / 0.9 ~ Beta(3, 2) (mean 0.54, sd 0.9 * 0.2 = 0.18). Without data the
+  # founders are prior draws given F, so F keeps its prior too, through
+  # the group tables drawn each sweep and summed out by F's move.
+  data <- clone_sim(num_samples = 20)
+  missing <- matrix(TRUE, nrow = length(data$loci), ncol = 20)
+  fit <- moire::run_mcmc(
+    data, is_missing = missing, clone_sharing = TRUE, max_shared_clones = 1,
+    clone_fill_alpha = 4, clone_fill_beta = 1, clone_concentration_shape = 8,
+    clone_concentration_rate = 2, clone_families = TRUE,
+    family_founder_law = "urn", family_drift_alpha = 3, family_drift_beta = 2,
+    burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
+  )
+  chain <- fit$chains[[1]]
+  expect_null(chain$family_copying_rate)
+  expect_lt(max(chain$family_drift), 0.9)
+  expect_equal(mean(chain$family_drift), 0.54, tolerance = 0.05)
+  expect_equal(sd(chain$family_drift), 0.18, tolerance = 0.05)
 })
 
 test_that("the population split-merge keeps the posterior with shared clones", {

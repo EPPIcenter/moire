@@ -251,6 +251,67 @@ unit linked through carriers keeps the name **Family group** beside
 Built on branches off `related-groups`, one per ticket, each merged there
 when its gate passes. Results are recorded here, by ticket.
 
+## Results (ticket 04, 2026-10-17)
+
+On `rg-04-urn-families`: `family_founder_law = "urn"` (default `"star"`)
+with F / `family_drift_max` ~ Beta(2, 2) on [0, 0.9], recorded as
+`family_drift` (name provisional, ticket 12). Two departures from the
+implementation decisions above, both forced by the checks:
+
+- **q_G lives only inside the group-label move.** The move draws every
+  family's q_G from Dir(θ p_k + founder counts), takes its
+  Metropolis-Hastings step on (population, q_G, founders) given them, and
+  drops them; every other move sums q_G out (Dirichlet-multinomial, the
+  urn predictive). Drawing an auxiliary from its conditional, moving the
+  joint and discarding it keeps the marginal, so this is a valid kernel
+  whatever the other moves do. The first build held q_G from the end of
+  each sweep through the population table update and the population
+  split-merge, as decided above. Where p_a is near zero so is q_a (log q_a
+  down to −10¹²), and log Dir(q | θ p) then pins p_a: two populations
+  from random labels got 10 of 18 chains right and K = 8 held 19 of 24,
+  with recorded log posteriors of 10³ to 10¹³.
+- **Founders' Gibbs, the family Gibbs and slot entry sum q_G out** rather
+  than condition on it, as the clone split-merge and F's move do.
+
+Checks (scripts in `data-raw/shared_clone_checks/`; population checks by
+`population_checks.sh`):
+
+1. **Pass.** `families_off_identity.R --families` against ticket 03's
+   build: bit-identical with the star, six configurations.
+2. **Pass.** Probes, each red on a planted error: the clone-slot probe
+   (urn predictive ignoring the family, p ≈ 0); the group-label probe,
+   with q_G drawn inside the move from exact (population, founders)
+   draws, so q_G is conditioned on per move and summed out in the
+   enumerated target (ratio without the table proposal terms, p 10⁻¹⁹⁹;
+   reverse weight from the old founders, p 7·10⁻⁵; tables drawn without
+   founder counts, p ≈ 0; unnormalised tables, table mean off by > 4 se);
+   the state probe (tables left held after the move; F's Jacobian dropped
+   shows in the data-free prior, mean 0.606 against 0.54).
+3. **Pass.** Fresh against continued, 240 pairs: near-duplicate excess
+   +0.034 ± 0.018 (star on the same build +0.060 ± 0.026; ADR-0015's
+   +0.052 ± 0.034). Fresh urn fits hold fewer clones than continued ones
+   (shared clones −0.20 ± 0.05, clones −0.51 ± 0.09, fill −0.017 ±
+   0.004; star +0.022, +0.041, 0.000): burn-in, not the target, since
+   with three times the burn-in and samples (120 pairs) every difference
+   is within one se (shared −0.013 ± 0.056, clones +0.004 ± 0.097).
+4. **Pass.** No-families data at K = 1 (seeds 21 to 25, two chains each):
+   F's chain means 0.16 to 0.44, off the 0.9 cap; true mates co-carried in
+   ≥ 0.995 of steps; no posterior-majority family of two or more clones.
+5. **Pass, against the star on the same build and script.** Two
+   populations from random labels (data seeds 31 to 33): 17 of 18 chains
+   right (ARI ≥ 0.93), star 17 of 18, the same chain collapsing to one
+   population under both. One population at K = 8 (data seeds 21 to 23,
+   five fit seeds, 60 chains): 42 hold one population in ≥ 89% of steps,
+   star 44. The script reproduces neither of ADR-0015's star rates (18 of
+   18, 22 of 24) on this build; the comparison is like for like.
+6. **Pass.** `make test-slow` (with the suite) after merging
+   `related-groups`: 7649 passed, none skipped.
+
+For ticket 05: the data-free check needs an urn draw in the simulator
+(q_G ~ Dir(θ p), founders ~ q_G); `geweke_probe` already runs the urn. For
+ticket 06 and later: the urn's fresh fits need about three times the
+burn-in the star's do before clone counts settle.
+
 ## Results
 
 ### Ticket 02: route-invariant relatedness (2026-10-17)

@@ -401,4 +401,23 @@ float Sampler::sample_gamma(float shape, float scale)
     return gamma_distr(eng);
 }
 
+double Sampler::sample_log_gamma(double shape)
+{
+    // Below shape 1, Gamma(a) is Gamma(a + 1) U^(1 / a) (Marsaglia and Tsang
+    // 2000), taken in logs.
+    std::gamma_distribution<double> gamma(shape < 1.0 ? shape + 1.0 : shape, 1.0);
+    const double log_g = std::log(gamma(eng));
+    if (shape >= 1.0)
+    {
+        return log_g;
+    }
+    std::uniform_real_distribution<double> unif(0.0, 1.0);
+    double u = 0.0;
+    while (u == 0.0)
+    {
+        u = unif(eng);
+    }
+    return log_g + std::log(u) / shape;
+}
+
 float Sampler::sample_log_mh_acceptance() { return std::log(unif_distr(eng)); };

@@ -432,14 +432,16 @@ double Chain::family_hyper_log_prior() const
     }
     const double xi = family_joining_rate;
     res += family_partition_log_prior(clones, families, xi);
-    // phi / phi_max ~ Beta(a, b), so phi's density carries 1 / phi_max.
-    const double phi_max = params.family_copy_max;
-    const double u = star_law.copying_rate / phi_max;
-    const double a = params.family_copy_alpha;
-    const double b = params.family_copy_beta;
+    // phi / phi_max ~ Beta(a, b), so phi's density carries 1 / phi_max;
+    // under the urn, F / F_max in the same way.
+    const bool urn = params.family_urn;
+    const double rate_max = urn ? params.family_drift_max : params.family_copy_max;
+    const double u = (urn ? urn_law.drift : star_law.copying_rate) / rate_max;
+    const double a = urn ? params.family_drift_alpha : params.family_copy_alpha;
+    const double b = urn ? params.family_drift_beta : params.family_copy_beta;
     res += (a - 1.0) * std::log(u) + (b - 1.0) * std::log1p(-u) +
            std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b) -
-           std::log(phi_max);
+           std::log(rate_max);
     const double ja = params.family_join_alpha;
     const double jb = params.family_join_beta;
     res += (ja - 1.0) * std::log(xi) + (jb - 1.0) * std::log1p(-xi) +
@@ -1157,6 +1159,12 @@ void Chain::update_clone_groups(int iteration)
         return;
     }
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    // The urn's move conditions on the group tables, drawn from their
+    // conditional for it and summed out again after it.
+    if (params.family_urn)
+    {
+        update_group_tables(iteration);
+    }
     clone_groups_seen_ = find_clone_groups();
     clone_group_probs_.assign(clone_groups_seen_.size(), {});
     std::vector<float> probs;
@@ -1165,8 +1173,9 @@ void Chain::update_clone_groups(int iteration)
     {
         auto const &group = clone_groups_seen_[g];
         ++clone_group_attempts;
-        const int k_new = params.clone_families ? move_family_group(group, probs)
-                                                : move_clone_group(group, probs);
+        const int k_new = !params.clone_families ? move_clone_group(group, probs)
+                          : params.family_urn    ? move_urn_family_group(group, probs)
+                                                 : move_family_group(group, probs);
         if (k_new < 0)
         {
             ++clone_group_capped;
@@ -1201,6 +1210,7 @@ void Chain::update_clone_groups(int iteration)
     }
 
     index_samples_by_population();
+    urn_law.held = false;
     for (int l = 0; l < num_loci; ++l)
     {
         calculate_founder_prior(l);

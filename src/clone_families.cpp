@@ -60,6 +60,12 @@ void Chain::initialize_families()
                           (params.family_join_alpha + params.family_join_beta);
     family_copying_var = 1.0f;
     family_copying_accept = 0;
+    urn_law.drift = params.family_drift_max * params.family_drift_alpha /
+                    (params.family_drift_alpha + params.family_drift_beta);
+    urn_law.held = false;
+    urn_law.log_tables.clear();
+    family_drift_var = 1.0f;
+    family_drift_accept = 0;
     families_held_ = false;
     families_started_at_ = 0;
 }
@@ -327,6 +333,43 @@ void Chain::enter_family(int clone)
     join_family(clone, g);
 }
 
+void Chain::family_locus_founders(std::vector<int> const &clones, int locus)
+{
+    family_founders_.clear();
+    for (const int c : clones)
+    {
+        family_founders_.push_back(clone_founders[c][locus]);
+    }
+}
+
+void Chain::update_group_tables(int iteration)
+{
+    if (!params.family_urn)
+    {
+        return;
+    }
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    collect_family_members();
+    urn_law.log_tables.assign(family_members_.size(), {});
+    for (std::size_t f = 0; f < family_members_.size(); ++f)
+    {
+        auto const &members = family_members_[f];
+        if (members.size() < 2)
+        {
+            continue;
+        }
+        const int k = clone_population[members[0]];
+        auto &tables = urn_law.log_tables[f];
+        tables.resize(num_loci);
+        for (int l = 0; l < num_loci; ++l)
+        {
+            family_locus_founders(members, l);
+            urn_law.draw_table(sampler, p[k][l], family_founders_, tables[l]);
+        }
+    }
+    urn_law.held = true;
+}
+
 void Chain::update_clone_families(int iteration)
 {
     if (!families_active())
@@ -453,6 +496,56 @@ void Chain::update_family_copying(int iteration)
         }
     }
     adapt_logit_step(family_copying_var, family_copying_accept, iteration,
+                     families_started_at_);
+}
+
+void Chain::update_family_drift(int iteration)
+{
+    if (!families_active() or !params.family_urn)
+    {
+        return;
+    }
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    // A logit random walk on F / F_max, which has the Beta prior, floored
+    // as the populations' drifts are.
+    constexpr float min_family_drift = 1e-6f;
+    const float drift_max = params.family_drift_max;
+    const auto prop_adj = sampler.sample_constrained(
+        urn_law.drift / drift_max, family_drift_var, min_family_drift / drift_max,
+        max_fraction);
+    const float prev = urn_law.drift;
+    urn_law.drift = drift_max * std::get<0>(prop_adj);
+    // F enters only the founder prior and its own prior.
+    for (int l = 0; l < num_loci; ++l)
+    {
+        calculate_founder_prior(l);
+    }
+    calculate_clone_hyper_prior();
+    const double new_prior = calc_new_prior();
+    const bool reject = mh_reject(llik * temp + new_prior - get_posterior() +
+                                  std::get<1>(prop_adj));
+    if (reject)
+    {
+        urn_law.drift = prev;
+        calculate_clone_hyper_prior();
+    }
+    else
+    {
+        prior = new_prior;
+        ++family_drift_accept;
+    }
+    for (int l = 0; l < num_loci; ++l)
+    {
+        if (reject)
+        {
+            restore_founder_prior(l);
+        }
+        else
+        {
+            save_founder_prior(l);
+        }
+    }
+    adapt_logit_step(family_drift_var, family_drift_accept, iteration,
                      families_started_at_);
 }
 
@@ -732,4 +825,158 @@ int Chain::move_family_group(CloneGroup const &group, std::vector<float> &probs)
                                        scores[k_new][l], sampler, clone_founders);
     }
     return k_new;
+}
+
+void Chain::urn_population_log_weights(CloneGroup const &group,
+                                       FamilyGroupLayout const &layout,
+                                       std::vector<double> &out)
+{
+    const int num_populations = params.num_populations;
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    out.assign(num_populations, 0.0);
+    for (int k = 0; k < num_populations; ++k)
+    {
+        double w = 0.0;
+        for (const int i : group.samples)
+        {
+            w += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k) +
+                 temp * transmission_llik(i, p[k]);
+        }
+        for (int l = 0; l < num_loci; ++l)
+        {
+            for (auto const &members : layout.families)
+            {
+                family_locus_founders(members, l);
+                w += urn_law.collapsed_log_mass(p[k][l], family_founders_, nullptr);
+            }
+            for (std::size_t h = 0; h < layout.parts.size(); ++h)
+            {
+                for (std::size_t r = 0; r < layout.parts[h].clones.size(); ++r)
+                {
+                    if (layout.family_index[h][r] < 0)
+                    {
+                        const int c = layout.parts[h].clones[r];
+                        w += std::log(static_cast<double>(p[k][l][clone_founders[c][l]]));
+                    }
+                }
+            }
+        }
+        out[k] = w;
+    }
+    const double log_total = UtilFunctions::logSumExp(out.begin(), out.end());
+    for (double &w : out)
+    {
+        w -= log_total;
+    }
+}
+
+double Chain::urn_group_log_mass(CloneGroup const &group, FamilyGroupLayout const &layout,
+                                 std::vector<FamilyGroupClasses> const &classes, int k,
+                                 std::vector<FamilyGroupScore> &scores)
+{
+    double res = 0.0;
+    for (const int i : group.samples)
+    {
+        res += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k);
+    }
+    for (std::size_t l = 0; l < classes.size(); ++l)
+    {
+        score_family_group(layout, static_cast<int>(l), k, classes[l], scores[l]);
+        res += scores[l].total;
+    }
+    return res;
+}
+
+int Chain::move_urn_family_group(CloneGroup const &group, std::vector<float> &probs)
+{
+    const int num_populations = params.num_populations;
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const FamilyGroupLayout layout = family_group_layout(group);
+    std::vector<FamilyGroupClasses> classes(num_loci);
+    for (int l = 0; l < num_loci; ++l)
+    {
+        family_group_classes(layout, l, classes[l]);
+        if (!classes[l].fits)
+        {
+            return -1;
+        }
+    }
+    const int k = clone_population[group.clones[0]];
+    std::vector<FamilyGroupScore> scores(num_loci);
+    const double log_mass_from = urn_group_log_mass(group, layout, classes, k, scores);
+
+    // The population, proposed from its conditional given the founders.
+    std::vector<double> rho_from;
+    urn_population_log_weights(group, layout, rho_from);
+    for (int j = 0; j < num_populations; ++j)
+    {
+        z_log_weights_[j] = static_cast<float>(rho_from[j]);
+    }
+    const int j = sampler.sample_categorical_log(z_log_weights_, probs);
+
+    // The families' group tables under it, given the founders.
+    const int num_families = static_cast<int>(layout.families.size());
+    std::vector<std::vector<std::vector<double>>> tables_from(num_families);
+    double log_forward = 0.0;
+    for (int f = 0; f < num_families; ++f)
+    {
+        auto &tables = urn_law.log_tables[layout.family_ids[f]];
+        tables_from[f] = tables;
+        for (int l = 0; l < num_loci; ++l)
+        {
+            family_locus_founders(layout.families[f], l);
+            log_forward +=
+                urn_law.draw_table(sampler, p[j][l], family_founders_, tables[l]);
+        }
+    }
+
+    // The founders under it, given the tables.
+    std::vector<std::vector<int>> founders_from;
+    for (const int c : group.clones)
+    {
+        founders_from.push_back(clone_founders[c]);
+    }
+    const double log_mass_to = urn_group_log_mass(group, layout, classes, j, scores);
+    for (int l = 0; l < num_loci; ++l)
+    {
+        family_law().draw_family_group(layout, l, p[j][l], classes[l], scores[l],
+                                       sampler, clone_founders);
+    }
+
+    // The reverse: the population from its conditional given the new
+    // founders, the old tables from theirs under it.
+    std::vector<double> rho_to;
+    urn_population_log_weights(group, layout, rho_to);
+    double log_reverse = 0.0;
+    for (int f = 0; f < num_families; ++f)
+    {
+        for (int l = 0; l < num_loci; ++l)
+        {
+            family_locus_founders(layout.families[f], l);
+            log_reverse +=
+                urn_law.table_log_density(p[k][l], family_founders_, tables_from[f][l]);
+        }
+    }
+
+    const double log_ratio = log_mass_to - log_mass_from + log_reverse - log_forward +
+                             rho_to[k] - rho_from[j];
+    const bool reject = mh_reject(log_ratio);
+    if (reject)
+    {
+        for (int f = 0; f < num_families; ++f)
+        {
+            urn_law.log_tables[layout.family_ids[f]] = std::move(tables_from[f]);
+        }
+        for (std::size_t q = 0; q < group.clones.size(); ++q)
+        {
+            clone_founders[group.clones[q]] = founders_from[q];
+        }
+    }
+    auto const &rho = reject ? rho_from : rho_to;
+    probs.resize(num_populations);
+    for (int q = 0; q < num_populations; ++q)
+    {
+        probs[q] = static_cast<float>(std::exp(rho[q]));
+    }
+    return reject ? k : j;
 }

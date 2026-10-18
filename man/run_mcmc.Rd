@@ -79,9 +79,13 @@ run_mcmc(
   founder_mismatch_beta = NULL,
   clone_formation_fraction = 0.25,
   clone_families = FALSE,
+  family_founder_law = "star",
   family_copy_alpha = 4,
   family_copy_beta = 2,
   family_copy_max = 0.95,
+  family_drift_alpha = 2,
+  family_drift_beta = 2,
+  family_drift_max = 0.9,
   family_join_alpha = 1,
   family_join_beta = 1
 )
@@ -420,23 +424,42 @@ clone then starts alone in a family. \code{0} holds nothing. Only used with
 
 \item{clone_families}{Logical. Let shared clones form clone families:
 clones descended from one recent ancestor, such as recombinant siblings,
-whose founders copy the family's at most loci. Needs \code{clone_sharing = TRUE}. Exploratory. Adds \code{clone_family}, \code{family_copying_rate} and
-\code{family_joining_rate} to each chain; \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds
-the co-family probability of each pair of samples.}
+whose founders copy the family's at most loci. Needs \code{clone_sharing = TRUE}. Exploratory. Adds \code{clone_family}, \code{family_joining_rate}, and
+\code{family_copying_rate} or, under the urn founder law, \code{family_drift} to
+each chain; \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds the co-family probability
+of each pair of samples.}
+
+\item{family_founder_law}{\code{"star"} or \code{"urn"}: how a family's founders
+are drawn. Under \code{"star"} (ADR-0015) each founder copies a family
+founder with chance \eqn{\phi} at each locus. Under \code{"urn"} (ADR-0016)
+each founder is a draw from the family's group table, a Dirichlet draw
+around the population's frequencies with drift \eqn{F}. Exploratory.
+Only used with \code{clone_families = TRUE}.}
 
 \item{family_copy_alpha, family_copy_beta}{Positive numeric. Beta prior on
 \eqn{\phi / }\code{family_copy_max}, where the family copying rate
 \eqn{\phi} is the chance a clone's founder copies its family founder at
 a locus. The default, Beta(4, 2) with mean 2/3, says a family whose
 clones share no alleles is not a family. Only used with
-\code{clone_families = TRUE}.}
+\code{clone_families = TRUE} and \code{family_founder_law = "star"}.}
 
 \item{family_copy_max}{Number in \eqn{(0, 1]}. Largest family copying
 rate: the prior on \eqn{\phi} is rescaled onto \eqn{[0,}
 \code{family_copy_max}\eqn{]}. Clones that copy their family at nearly every
 locus are one clone, which the founder mismatch rate describes; the
 default 0.95 keeps families from standing in for clones. Only used with
-\code{clone_families = TRUE}.}
+\code{clone_families = TRUE} and \code{family_founder_law = "star"}.}
+
+\item{family_drift_alpha, family_drift_beta}{Positive numeric. Beta prior
+on \eqn{F / }\code{family_drift_max}, where the family drift \eqn{F} is the
+chance two founders of one family share an allele by descent at a
+locus. The default, Beta(2, 2), is centred on half the largest drift.
+Only used with \code{clone_families = TRUE} and \code{family_founder_law = "urn"}.}
+
+\item{family_drift_max}{Number in \eqn{(0, 1]}. Largest family drift:
+the prior on \eqn{F} is rescaled onto \eqn{[0,} \code{family_drift_max}
+\eqn{]}, so that families do not stand in for clones. Only used with
+\code{clone_families = TRUE} and \code{family_founder_law = "urn"}.}
 
 \item{family_join_alpha, family_join_beta}{Positive numeric. Beta prior on
 the family joining rate \eqn{\xi}, the chance that a shared clone

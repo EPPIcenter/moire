@@ -60,6 +60,7 @@ ran with:
 | `spatial` | logical | `spatial` |
 | `clone_sharing` | logical | `clone_sharing` |
 | `clone_families` | logical | `clone_families` (which needs `clone_sharing`) |
+| `family_founder_law` | `"star"`, `"urn"`; `NA` without clone families | `family_founder_law`: ADR-0015's star or ADR-0016's urn |
 | `thin` | integer | `thin`, at least 1 |
 | `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`) |
 
@@ -216,11 +217,14 @@ Exploratory (ADR-0015).
 | Field | Shape | Term | Notes |
 |---|---|---|---|
 | `clone_family` | list over steps of integer | **Clone family** | Element `c` is the family of the clone with id `c` at that step (the columns of `clone_founders`); families are numbered 1, 2, ... with no gaps. A clone carried by one sample is alone in a family of its own, numbered after the families of shared clones. |
-| `family_copying_rate` | numeric over steps | **Family copying rate** (φ) | |
+| `family_copying_rate` | numeric over steps | **Family copying rate** (φ) | Under the star founder law only. |
+| `family_drift` | numeric over steps | Group drift (F), ADR-0016's proposed entry, one value for every family | Under the urn founder law only (`family_founder_law = "urn"`), in place of `family_copying_rate`. Name provisional: ADR-0016's ticket 12 settles the related-group names. |
 | `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n shared clones. |
 
 Family numbers are as arbitrary as clone ids. Family founders are summed
-out by the sampler, so they are not recorded. `summarize_shared_clones()`
+out by the sampler, so they are not recorded; nor are the urn's group
+tables, which are drawn each sweep from their conditional given the
+founders. `summarize_shared_clones()`
 reads `clone_family` with `carried_clones` into `post_co_family`, the
 co-family probability of each pair of samples, the number of families of
 two or more shared clones per step, and posterior families over the
@@ -231,9 +235,12 @@ relabelling. `fit_series()` reads
 `family_copying_rate` into the parameter table as a shared
 `family_copying_rate` row, which `check_fit()` checks for mixing and
 against its prior, and on which it flags the family summaries when φ's
-interval reaches below `family_copying_min` (0.3). `acceptance_rates[[r]]`
-gains `family_copying_accept` and `sampling_variances[[r]]`
-`family_copying_var`, for φ's Metropolis step, and `clone_split_accept`,
+interval reaches below `family_copying_min` (0.3); under the urn it reads
+`family_drift` into a `family_drift` row instead, with no family flag.
+`acceptance_rates[[r]]` gains `family_copying_accept` and
+`sampling_variances[[r]]` `family_copying_var`, for φ's Metropolis step
+(under the urn `family_drift_accept` and `family_drift_var`, for F's), and
+`clone_split_accept`,
 `clone_split_attempt`, `clone_merge_accept` and `clone_merge_attempt` for
 the **Clone split-merge** (a merge two of whose carriers are one sample
 counts as attempted and not accepted).
@@ -324,7 +331,7 @@ burn-in included, not rates. None of them is read by R code.
 | `split_accept`, `split_attempt`, `split_blocked`, `merge_accept`, `merge_attempt` | integer (**split-merge move**) |
 | `label_accept`, `label_attempt` | integer (**Metropolized label move**) |
 | `clone_group_attempt`, `clone_group_capped` | integer; clone sharing with K > 1 only |
-| `family_copying_accept`, `clone_split_accept`, `clone_split_attempt`, `clone_merge_accept`, `clone_merge_attempt` | integer; clone families only (**Clone split-merge**) |
+| `family_copying_accept` (star) or `family_drift_accept` (urn), `clone_split_accept`, `clone_split_attempt`, `clone_merge_accept`, `clone_merge_attempt` | integer; clone families only (**Clone split-merge**) |
 | `spatial_accept` | integer, `c(w_accept, w_attempt, ell_accept, ell_attempt)`; spatial only |
 | `coi_spatial_accept` | integer, accept/attempt pairs for weights, length, scale, intercept; spatial only |
 
@@ -347,7 +354,7 @@ Ask `fit_model(fit)` (`R/fit_model.R`): `model$within_host`,
 `model$observation`, `model$num_populations` (or `population_count()`),
 `model$population_coi`, `model$learned_drift_prior`,
 `model$sampled_ancestor`, `model$spatial`, `model$clone_sharing`,
-`model$clone_families`,
+`model$clone_families`, `model$family_founder_law`,
 `model$thin`. Read option
 values from `fit$sampler_args`, never from `args`, which holds them
 unresolved; and do not test which fields a chain carries.

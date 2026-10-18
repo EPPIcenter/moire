@@ -96,6 +96,10 @@ resolve_model_shape <- function(args, data) {
   require_flag(args$spatial, "spatial")
   require_flag(args$clone_sharing, "clone_sharing")
   require_flag(args$clone_families, "clone_families")
+  if (!is.character(args$family_founder_law) || length(args$family_founder_law) != 1L ||
+    !args$family_founder_law %in% c("star", "urn")) {
+    stop("`family_founder_law` must be \"star\" or \"urn\"")
+  }
   args
 }
 
@@ -340,28 +344,52 @@ option_layers <- list(
   clone_families = list(
     used = function(model) model$clone_families,
     without = "`clone_families = TRUE`",
-    options = c(
-      "family_copy_alpha", "family_copy_beta", "family_copy_max",
-      "family_join_alpha", "family_join_beta"
-    ),
+    options = c("family_founder_law", "family_join_alpha", "family_join_beta"),
     resolve = function(args, data) {
-      for (nm in c(
-        "family_copy_alpha", "family_copy_beta",
-        "family_join_alpha", "family_join_beta"
-      )) {
+      for (nm in c("family_join_alpha", "family_join_beta")) {
         require_positive(args[[nm]], nm)
         args[[nm]] <- as.numeric(args[[nm]])
       }
-      copy_max <- args$family_copy_max
-      if (!is.numeric(copy_max) || length(copy_max) != 1L || is.na(copy_max) ||
-        copy_max <= 0 || copy_max > 1) {
-        stop("`family_copy_max` must be a single number in (0, 1]")
+      args$family_urn <- args$clone_families && args$family_founder_law == "urn"
+      args
+    }
+  ),
+  star_families = list(
+    used = function(model) identical(model$family_founder_law, "star"),
+    without = "`clone_families = TRUE` with `family_founder_law = \"star\"`",
+    options = c("family_copy_alpha", "family_copy_beta", "family_copy_max"),
+    resolve = function(args, data) {
+      for (nm in c("family_copy_alpha", "family_copy_beta")) {
+        require_positive(args[[nm]], nm)
+        args[[nm]] <- as.numeric(args[[nm]])
       }
-      args$family_copy_max <- as.numeric(copy_max)
+      args$family_copy_max <- require_upper_bound(args$family_copy_max, "family_copy_max")
+      args
+    }
+  ),
+  urn_families = list(
+    used = function(model) identical(model$family_founder_law, "urn"),
+    without = "`clone_families = TRUE` with `family_founder_law = \"urn\"`",
+    options = c("family_drift_alpha", "family_drift_beta", "family_drift_max"),
+    resolve = function(args, data) {
+      for (nm in c("family_drift_alpha", "family_drift_beta")) {
+        require_positive(args[[nm]], nm)
+        args[[nm]] <- as.numeric(args[[nm]])
+      }
+      args$family_drift_max <- require_upper_bound(args$family_drift_max, "family_drift_max")
       args
     }
   )
 )
+
+# A rate's upper bound: a single number in (0, 1].
+require_upper_bound <- function(value, name) {
+  if (!is.numeric(value) || length(value) != 1L || is.na(value) ||
+    value <= 0 || value > 1) {
+    stop("`", name, "` must be a single number in (0, 1]")
+  }
+  as.numeric(value)
+}
 
 # The founder mismatch rate's default prior is Beta(1, b), with b by model
 # (ADR-0015, third amendment). With clone families a shared clone is the

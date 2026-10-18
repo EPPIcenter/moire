@@ -330,8 +330,16 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         done("founder_mismatch");
         if (params.clone_families and !forming_clones(step))
         {
-            chain.update_family_copying(step);
-            done("family_copying");
+            if (params.family_urn)
+            {
+                chain.update_family_drift(step);
+                done("family_drift");
+            }
+            else
+            {
+                chain.update_family_copying(step);
+                done("family_copying");
+            }
             chain.update_family_joining(step);
             done("family_joining");
         }
@@ -622,7 +630,14 @@ void MCMC::sample(int step)
                 if (params.clone_families)
                 {
                     record_clone_families(chain);
-                    family_copying_store.push_back(chain.star_law.copying_rate);
+                    if (params.family_urn)
+                    {
+                        family_drift_store.push_back(chain.urn_law.drift);
+                    }
+                    else
+                    {
+                        family_copying_store.push_back(chain.star_law.copying_rate);
+                    }
                     family_joining_store.push_back(chain.family_joining_rate);
                 }
             }

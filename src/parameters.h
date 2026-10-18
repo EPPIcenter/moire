@@ -120,6 +120,14 @@ class Parameters
     float family_copy_max;
     float family_join_alpha;
     float family_join_beta;
+    // The urn founder law (ADR-0016) in place of the star: a family's group
+    // table at each locus is Dirichlet(theta p) with theta = (1 - F) / F,
+    // and its clones' founders are draws from it, where the family drift F
+    // / family_drift_max ~ Beta(family_drift_alpha, family_drift_beta).
+    bool family_urn;
+    float family_drift_alpha;
+    float family_drift_beta;
+    float family_drift_max;
 
     // Population structure
     int num_populations;

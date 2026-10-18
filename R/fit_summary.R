@@ -370,10 +370,12 @@ co_carriage_flags <- function(mcmc_results, rhat_max, uncertain_pairs) {
 
 # The family summaries, flagged when the family copying rate's posterior
 # interval reaches below `family_copying_min`: near phi = 0 grouping clones
-# costs nothing, so families appear that the data do not support.
+# costs nothing, so families appear that the data do not support. The
+# urn founder law has no such flag yet.
 family_flags <- function(mcmc_results, lower_quantile, upper_quantile,
                          family_copying_min) {
-  if (!isTRUE(fit_model(mcmc_results)$clone_families)) {
+  model <- fit_model(mcmc_results)
+  if (!isTRUE(model$clone_families) || identical(model$family_founder_law, "urn")) {
     return(empty_flags())
   }
   phi <- unlist(lapply(mcmc_results$chains, `[[`, "family_copying_rate"),
@@ -486,7 +488,14 @@ fit_series <- function(mcmc_results) {
         lapply(chains, `[[`, "founder_mismatch_rate"),
         prior = beta_prior(args$founder_mismatch_alpha, args$founder_mismatch_beta))
   }
-  if (isTRUE(model$clone_families)) {
+  if (identical(model$family_founder_law, "urn")) {
+    out <- add("family_drift", NA_integer_, NA_real_,
+        lapply(chains, `[[`, "family_drift"),
+        prior = function(p) {
+          args$family_drift_max *
+            stats::qbeta(p, args$family_drift_alpha, args$family_drift_beta)
+        })
+  } else if (isTRUE(model$clone_families)) {
     out <- add("family_copying_rate", NA_integer_, NA_real_,
         lapply(chains, `[[`, "family_copying_rate"),
         prior = function(p) {

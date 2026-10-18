@@ -18,7 +18,8 @@
 # Defaults: 6 Geweke chains of 40 pairs each (240 pairs), snapshots 200
 # sweeps apart after 5000 of burn-in, B 5000 sweeps recorded every 25, 6
 # cores. [length] multiplies A's burn-in, samples and thinning (default 1).
-# SEED_OFF in the environment shifts every seed (default 900). On
+# SEED_OFF in the environment shifts every seed (default 900), and
+# FAMILY_LAW=urn selects the urn founder law. On
 # 2026-10-13, before families waited for clones, 480 pairs gave near
 # duplicates +0.138 +/- 0.037, shared clones +0.090 +/- 0.022 and families
 # of two or more +0.038 +/- 0.010.
@@ -70,6 +71,13 @@ near_duplicates <- function(carried, founders, family) {
 
 set.seed(1)
 data0 <- simulate_observations(draw_truth())
+# FAMILY_LAW=urn in the environment runs both chains under ADR-0016's urn
+# founder law, at its default prior on the family drift F. data0 only
+# shapes the data, so the star's simulator draws it either way.
+if (Sys.getenv("FAMILY_LAW", "star") == "urn") {
+  prior[c("family_copy_alpha", "family_copy_beta", "family_copy_max")] <- NULL
+  prior$family_founder_law <- "urn"
+}
 args <- do.call(probe_args, c(
   list(data0, is_missing = data0$is_missing, clone_sharing = TRUE,
        clone_families = TRUE, allow_relatedness = FALSE, max_coi = max_coi,
