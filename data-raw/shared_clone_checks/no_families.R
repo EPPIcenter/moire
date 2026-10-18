@@ -11,8 +11,10 @@
 #   Rscript data-raw/shared_clone_checks/no_families.R <lib> <label> "<extra run_mcmc args>" [chains] [burnin] [samples] [out.rds]
 #
 # e.g. extra "num_populations = 8, initial_population_labels = 'none'" for
-# K = 8 from random labels. An extra `sim_seed = n` simulates other data of
-# the same design (default 21) instead of reaching run_mcmc.
+# K = 8 from random labels, or "family_founder_law = 'urn'" for ADR-0016's
+# urn, which reports the family drift F in place of phi. An extra
+# `sim_seed = n` simulates other data of the same design (default 21)
+# instead of reaching run_mcmc.
 a <- commandArgs(TRUE)
 library(moire, lib.loc = a[1])
 a <- a[-1]
@@ -55,10 +57,13 @@ for (k in seq_along(fit$chains)) {
     split <- sum(tapply(first, truth, function(x) length(unique(x[!is.na(x)])) >= 2), na.rm = TRUE)
     c(shared = length(shared), fam2 = nfam, split = split)
   }, numeric(3)))
-  phi <- if (fam_on) unlist(ch$family_copying_rate) else NA
+  # The star's phi, or the urn's family drift F.
+  urn <- identical(fit$model$family_founder_law, "urn")
+  phi <- if (!fam_on) NA else if (urn) unlist(ch$family_drift) else unlist(ch$family_copying_rate)
   eta <- unlist(ch$founder_mismatch_rate)
-  cat(sprintf("chain %d: shared %.1f (last %d), fam2+ %.2f (last %s), true split %.2f, phi %.3f [%.2f, %.2f], eta %.4f, logpost %.1f, llik %.1f\n",
+  cat(sprintf("chain %d: shared %.1f (last %d), fam2+ %.2f (last %s), true split %.2f, %s %.3f [%.2f, %.2f], eta %.4f, logpost %.1f, llik %.1f\n",
     k, mean(stats[, 1]), stats[nt, 1], mean(stats[, 2]), stats[nt, 2], mean(stats[, 3]),
+    if (urn) "F" else "phi",
     mean(phi), quantile(phi, .05, na.rm = TRUE), quantile(phi, .95, na.rm = TRUE),
     mean(eta), mean(ch$posterior_sample), mean(ch$llik_sample)))
 }

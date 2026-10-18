@@ -13,6 +13,10 @@
 # report gives each chain's mean log posterior over its draws, how often
 # the group-label move's class cap left a group in place, and the posterior
 # families of two or more clones with their populations.
+#
+# In the environment: DATA_SEED (default 31) and FIT_SEED (default 3) set
+# the seeds; FAMILY_LAW=urn fits the clone families under ADR-0016's urn
+# founder law; RUNS (e.g. "clone_families") keeps only the runs named.
 
 args <- commandArgs(trailingOnly = TRUE)
 lib <- if (length(args) >= 1 && nzchar(args[1])) args[1] else NULL
@@ -20,9 +24,13 @@ num_populations <- if (length(args) >= 2) as.integer(args[2]) else 2L
 burnin <- if (length(args) >= 3) as.integer(args[3]) else 300L
 samples <- if (length(args) >= 4) as.integer(args[4]) else 200L
 families <- length(args) >= 5 && as.logical(args[5])
+data_seed <- as.integer(Sys.getenv("DATA_SEED", "31"))
+fit_seed <- as.integer(Sys.getenv("FIT_SEED", "3"))
+family_law <- Sys.getenv("FAMILY_LAW", "star")
+keep_runs <- strsplit(Sys.getenv("RUNS", ""), ",")[[1]]
 library(moire, lib.loc = lib)
 
-set.seed(31)
+set.seed(data_seed)
 freqs <- simulate_f_model_freqs(
   num_loci = 20, num_alleles = 6, drift = 0.1, num_populations = 2
 )
@@ -57,16 +65,20 @@ group_cap <- function(fit) {
           capped, attempts, 100 * capped / max(attempts, 1))
 }
 
-runs <- list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE),
+runs <- list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE,
+                                    family_founder_law = family_law),
              clone_sharing = list(clone_sharing = TRUE))
 if (!families) {
   runs$none <- list(clone_sharing = FALSE)
 }
+if (length(keep_runs)) runs <- runs[intersect(names(runs), keep_runs)]
+cat(sprintf("data seed %d, fit seed %d, family founder law %s\n",
+            data_seed, fit_seed, family_law))
 for (name in names(runs)) {
   fit <- do.call(run_mcmc, c(list(
     sim, num_populations = num_populations,
     num_chains = 2, num_cores = 2, burnin = burnin,
-    samples_per_chain = samples, verbose = FALSE, seed = 3L
+    samples_per_chain = samples, verbose = FALSE, seed = fit_seed
   ), runs[[name]]))
   res <- t(vapply(fit$chains, function(chain) {
     labels <- moire:::label_matrix(chain)

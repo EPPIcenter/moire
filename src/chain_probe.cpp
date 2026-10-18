@@ -1568,8 +1568,8 @@ class ChainProbe::CloneStateEnumeration
 /// is clone sharing alone's, and the moves must keep it with every clone in
 /// no family. Under the urn founder law (`family_founder_law = "urn"`),
 /// each family's founders take the Dirichlet-multinomial with the family
-/// drift F = `family_drift`: the group tables are summed out, as the clone moves
-/// sum them out.
+/// drift F = `family_drift`: the group tables are summed out, as the clone
+/// moves sum them out.
 // [[Rcpp::export]]
 Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             Rcpp::IntegerVector z, Rcpp::List latent,
@@ -1691,9 +1691,10 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
 /// it is an exact draw, and the counts of the states it leaves are
 /// multinomial with the enumerated probabilities.
 ///
-/// Under the urn founder law, with F = `family_drift`, the enumerated conditional
-/// has the group tables summed out, and the move, a Metropolis-Hastings
-/// step given the tables, depends on the state it starts from: each run
+/// Under the urn founder law, with F = `family_drift`, the enumerated
+/// conditional has the group tables summed out, and the move, a
+/// Metropolis-Hastings step given the tables, depends on the state it
+/// starts from: each run
 /// starts from an exact draw of the population and founders, the families'
 /// group tables drawn from their conditional given those
 /// (Chain::update_group_tables), so that a move that keeps the joint
