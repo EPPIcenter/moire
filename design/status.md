@@ -38,9 +38,8 @@ feature changes state.
   (requires `num_populations = 1`). ADR-0012 (proposed).
   `src/spatial_field.cpp`, `R/spatial.R`.
 - Low-drift population prior, `max_drift` (default 0.99, uncapped): the
-  drift prior truncated to [1e-6, `max_drift`]. Related groups, ticket 10;
-  results in `history/related-groups-drift-cap.md`. Ticket 11 sets the
-  default.
+  drift prior truncated to [1e-6, `max_drift`]. ADR-0016, ticket 10's
+  results; ticket 11 sets the default.
 
 ## Exploratory: do not publish the numbers
 
