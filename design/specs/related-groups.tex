@@ -36,7 +36,10 @@ proposed replacement in which clone families and small populations become
 one layer, \emph{related groups}. The within-host model and the observation
 model are the same in both and are written once
 (Section~\ref{sec:shared}). Terms follow \texttt{GLOSSARY.md}; ``related
-group'', its drift $F_g$ and its coverage $v_g$ are new.
+group'', its drift $F_G$ and its coverage $v_G$ are new. The decision to
+build towards the proposal, and its stages, are ADR-0016
+(\texttt{design/adr/0016-related-groups.md}); the implementation decisions
+of 17 October are in Section~\ref{sec:decisions}.
 
 \section{Notation}
 
@@ -164,10 +167,11 @@ p(\cdot) ={}& \underbrace{\prod_l p(\panc_l) \prod_{k,l} p(p_{kl} \mid \panc_l, 
 
 \paragraph{Sampler devices that are not part of the model.} Clone formation
 holds the family layer for the first quarter of burn-in; family groups
-(families linked through shared carriers) change population as a whole;
-the uncommitted population--family exchange move proposes between a small
-population and a family inside a larger one. The last exists because the
-model has two homes for one structure (Section~\ref{sec:why}).
+(families linked through shared carriers) change population as a whole.
+A population--family exchange move, proposing between a small population
+and a family inside a larger one, was built and is parked on the branch
+\texttt{park/population-family-exchange}, not merged. It exists because
+the model has two homes for one structure (Section~\ref{sec:why}).
 
 \section{The proposed model: related groups}\label{sec:proposed}
 
@@ -198,7 +202,10 @@ F_G^{\max} &\approx (\phi^{\max})^2 \approx 0.9.
 \end{align*}
 The cap keeps a group from standing in for a clone (ADR-0015, ticket~04).
 A group, its clones and their carriers share one population, as family
-groups do now.
+groups do now. The first build has one drift for every group,
+$F_G = F$ with $F$ learned on $[0, F_G^{\max}]$; a drift per group under
+the hyperprior above follows only if groups of one data set need it
+(Section~\ref{sec:decisions}).
 
 \paragraph{Level 3: founders.} $f_{cl} \mid q_{G(c)l} \sim \Cat(q_{G(c)l})$.
 With $q_G$ summed out, and $n_{Gla}$ the number of clones of $G$ with
@@ -215,6 +222,9 @@ Sequentially, a P\'olya urn:
 \frac{\theta_G\, p_{kla} + n_{G,-c,la}}{\theta_G + n_G - 1}.
 \]
 A group of one clone gives $\Pr(f_{cl} = a) = p_{kla}$, ADR-0014's founder.
+Eq.~\eqref{eq:polya} is the model's founder law; the sampler does not use
+it in this summed-out form but holds $q_{Gl}$ as state, with founders
+independent given it (Section~\ref{sec:decisions}).
 
 \paragraph{Joint density.} The current one with the clone-family factor
 replaced,
@@ -239,8 +249,8 @@ Population drift & $F_k$ learned, any value in $(0,1)$ & $F_k$ learned, truncate
 Middle layer & clone family & related group \\
 Who joins & clones with $\ge 2$ carriers & every clone in a slot, one carrier or more \\
 Partition prior & $\Ewens(\delta(n))$, $\delta(n) = (n-1)(1-\xi)/\xi$ & same \\
-Middle-layer state & family founder $h_{Gl}$ (summed out) & group table $q_{Gl}$ (summed out) \\
-Relatedness parameter & one $\phi \in [0, 0.95]$ for all families & $F_G \in [0, 0.9]$ per group, learned hyperprior \\
+Middle-layer state & family founder $h_{Gl}$ (summed out) & group table $q_{Gl}$ (held as state) \\
+Relatedness parameter & one $\phi \in [0, 0.95]$ for all families & one $F \in [0, 0.9]$ for all groups first; $F_G$ per group, learned hyperprior, if needed \\
 Founder law & star, Eq.~\eqref{eq:star} & P\'olya urn, Eq.~\eqref{eq:polya} \\
 Alleles a group can share at a locus & one (the family founder) & any number \\
 Clone & founders, mismatch $\eta$ & same \\
@@ -352,6 +362,36 @@ Per group, with posterior intervals:
 Whether a group is an imported population or a sibship is read from
 $(F_G, v_G, |G|)$; it is not part of the state. On unlinked loci, depth is
 the only thing that separates the two.
+
+\section{Implementation decisions (17 October)}\label{sec:decisions}
+
+\begin{enumerate}
+\item \emph{The group table is explicit state.} Under the star, given the
+  family founder $h_{Gl}$ the clones' founders are independent, so the
+  population label move on a family group sums over $h_{Gl}$ and then
+  factorises over clones. Summed out, Eq.~\eqref{eq:polya} couples every
+  clone of a group, and the joint founder classes the label move would
+  enumerate outgrow its cap of 512. With $q_{Gl}$ held, founders are
+  independent given it again. $q_{Gl}$ moves by its exact conditional,
+  \[
+  q_{Gl} \mid \cdot \sim \Dir\bigl(\theta_G\, p_{k(G)l} + n_{Gl\cdot}\bigr);
+  \]
+  a population label move draws each group's $q_{Gl}$ under the target
+  population inside its proposal; the update of $p_k$ scores
+  $p(q_{Gl} \mid p_{kl}, F_G)$ in place of the founders' Dirichlet--multinomial.
+\item \emph{One shared drift first.} $F_G = F$ for every group, in place of
+  $\phi$. A drift per group, with births and deaths of $F_G$ as groups of
+  two form and dissolve, is built only if crosses of different sizes in one
+  data set recover drifts that differ beyond their intervals.
+\item \emph{Groups wait for clones.} Through clone formation no group moves
+  run and clones carried once stay outside groups, as families wait now
+  (ADR-0015, 15 October).
+\item \emph{Pieces sharing a carrier} are merged by a dedicated move only if
+  near-duplicate pieces of one clone remain in one group (ADR-0015's
+  fallback of 13 October).
+\item \emph{The exchange move stays parked}: under related groups the two
+  states it moves between are one.
+\end{enumerate}
 
 \section{Open choices}
 
