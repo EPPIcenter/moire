@@ -197,6 +197,75 @@ test_that("with several populations, posterior families take their carriers' pop
   expect_false("population" %in% names(moire::summarize_shared_clones(family_fit())$families))
 })
 
+# Fourteen samples over four steps at K = 3. Clones A (S1, S7) and B (S2,
+# S8) are one family at steps 1 and 2, as are C (S5, S9) and D (S6, S10).
+# S3 and S4 are in population 2 at steps 1 to 3; S5, S6, S9 and S10 are in
+# population 3 at steps 2 and 3. Everyone else is in population 1, the
+# main population at every step.
+related_fit <- function(labels = related_labels) {
+  apart <- list(clone(c(1, 7), c(1, 1), 1L), clone(c(2, 8), c(1, 1), 2L),
+                clone(c(5, 9), c(1, 1), 3L), clone(c(6, 10), c(1, 1), 4L))
+  together <- list(clone(c(1, 7), c(1, 1), 1L), clone(c(2, 8), c(1, 1), 1L),
+                   clone(c(5, 9), c(1, 1), 2L), clone(c(6, 10), c(1, 1), 2L))
+  chain <- chain_of_clones(list(together, together, apart, apart), 14)
+  chain$population_labels <- lapply(seq_len(14), function(i) labels[, i])
+  chain$population_membership <- lapply(seq_len(14), function(i) {
+    lapply(labels[, i], function(k) replace(numeric(3), k, 1))
+  })
+  chain$posterior_sample <- rep(0, 4)
+  fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
+           num_populations = 3L)
+}
+related_labels <- matrix(1L, 4, 14)
+related_labels[1:3, 3:4] <- 2L
+related_labels[2:3, c(5, 6, 9, 10)] <- 3L
+
+pair_row <- function(pairs, a, b) {
+  pairs[pairs$sample_1 == paste0("S", a) & pairs$sample_2 == paste0("S", b), ]
+}
+
+test_that("a pair is related when it shares a family or a population other than the main one", {
+  pairs <- moire::summarize_shared_clones(related_fit())$pairs
+
+  through_family <- pair_row(pairs, 1, 2)
+  expect_equal(through_family$post_co_family, 0.5)
+  expect_equal(through_family$post_co_population, 0)
+  expect_equal(through_family$post_related, 0.5)
+
+  through_population <- pair_row(pairs, 3, 4)
+  expect_equal(through_population$post_co_family, 0)
+  expect_equal(through_population$post_co_population, 0.75)
+  expect_equal(through_population$post_related, 0.75)
+
+  # Family at steps 1 and 2, population at steps 2 and 3.
+  through_both <- pair_row(pairs, 5, 6)
+  expect_equal(through_both$post_co_family, 0.5)
+  expect_equal(through_both$post_co_population, 0.5)
+  expect_equal(through_both$post_related, 0.75)
+
+  expect_equal(pair_row(pairs, 1, 3)$post_related, 0)
+  expect_equal(pair_row(pairs, 11, 12)$post_related, 0)
+
+  # Population labels are arbitrary: at step 2 the main population is 3.
+  relabelled <- related_labels
+  relabelled[2, ] <- c(3L, 2L, 1L)[related_labels[2, ]]
+  expect_identical(moire::summarize_shared_clones(related_fit(relabelled))$pairs, pairs)
+
+  # Two populations tied for the most samples are both main.
+  tied <- matrix(rep(rep(1:2, each = 7), 4), 4, 14, byrow = TRUE)
+  expect_true(all(moire::summarize_shared_clones(related_fit(tied))$pairs$post_co_population == 0))
+})
+
+test_that("with one population a pair is related through clones alone", {
+  pairs <- moire::summarize_shared_clones(family_fit())$pairs
+  expect_false("post_co_population" %in% names(pairs))
+  expect_identical(pairs$post_related, pairs$post_co_family)
+
+  without <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
+  pairs <- moire::summarize_shared_clones(without)$pairs
+  expect_identical(pairs$post_related, pairs$post_co_carriage)
+})
+
 test_that("posterior clones keep a sample that carries two clones in both", {
   fit <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
   out <- moire::summarize_shared_clones(fit)

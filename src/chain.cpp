@@ -2372,7 +2372,7 @@ float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
             for (std::size_t l = 0; l < tables.size(); ++l)
             {
                 res += static_cast<float>(family_locus_log_mass(
-                    tables[l], members, -1, static_cast<int>(l), nullptr));
+                    f, tables[l], members, -1, static_cast<int>(l), nullptr));
             }
         }
     }

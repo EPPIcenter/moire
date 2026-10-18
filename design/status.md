@@ -173,6 +173,15 @@ feature changes state.
   to 0.76; with clones only, no posterior-majority family in any chain,
   φ 0.45 to 0.65 (one chain 0.91). Frequency error below deduplicating by
   the true clones in all 20 fits.
+- Related groups (ADR-0016, proposed 2026-10-17; not built). A small
+  population and a clone family predict the same pairwise allele sharing
+  at F = φ², so which holds a related subset of samples is not identified
+  (Zambezi's 22- and 11-sample groups, split by chain); that it is
+  related is. First a pairwise summary of shared recent ancestry by any
+  route on the current model; then, staged and gated, clone families
+  become related groups (a Pólya urn over an explicit group table at one
+  shared drift, clones carried once allowed in), with populations held to
+  low drift. Model in `specs/related-groups.tex`; stages in ADR-0016.
 
 ## Parked
 
@@ -188,6 +197,9 @@ feature changes state.
   updates.
 - Parallel tempering with K > 1: relabel at swap time?
 - Full Namibia at K_max ≥ 20 (K_max = 8 saturated).
+- Population-family exchange move, on `park/population-family-exchange`
+  (`23f00aa`): under related groups the two states it moves between are
+  one (ADR-0016). Resumes if related groups are dropped.
 - Beta-binomial lineage count for the dispersion misfit (ADR-0012 open
   questions).
 - Performance left on the table: binomial-weight recurrence, the

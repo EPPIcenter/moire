@@ -319,6 +319,12 @@ _Avoid_: label likelihood, membership
 A population with at least one sample at a given step.
 _Avoid_: active cluster, non-empty component
 
+**Main population**:
+The occupied population with the most samples at a given step; populations
+tied for the most are all main. Two samples sharing any other population
+share recent ancestry by that route.
+_Avoid_: background population, largest cluster
+
 **Spare population**:
 A population occupied in too few steps for its parameters to be checked.
 _Avoid_: empty population (it may have members at some steps)
