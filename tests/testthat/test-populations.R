@@ -241,6 +241,22 @@ test_that("max_drift caps every population's drift", {
                "`max_drift` must be a single number in")
 })
 
+test_that("the learned drift prior under max_drift targets its hyperprior without data", {
+  # With the support truncated to [1e-6, 0.25] the mean's marginal stays
+  # Uniform only if its update carries the truncated normaliser; left out,
+  # the mean falls to about 0.16 (data-raw/shared_clone_checks/drift_cap_prior.R).
+  sim <- two_population_data(n_loci = 2, n_per_pop = 4)
+  missing <- matrix(TRUE, nrow = 2, ncol = 8)
+  res <- run_pops(sim$data, is_missing = missing, num_populations = 2, burnin = 500,
+                  samples_per_chain = 40000, hierarchical_drift = TRUE,
+                  split_merge_interval = 0, max_drift = 0.25)
+  chain <- res$chains[[1]]
+  expect_equal(mean(chain$population_drift_mean), 0.5, tolerance = 0.2)
+  expect_equal(mean(chain$population_drift_concentration), 20, tolerance = 0.1)
+  # The drift's marginal mean under this prior, by direct simulation: 0.184.
+  expect_equal(mean(unlist(chain$population_drift)), 0.184, tolerance = 0.15)
+})
+
 test_that("the hierarchical prior learns a shared drift", {
   # Four populations drifted equally (F = 0.3) from one ancestor, 8 loci.
   # The learned prior mean should land near 0.3 and each population's
