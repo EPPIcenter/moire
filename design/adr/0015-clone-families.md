@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: proposed; extended by ADR-0016 (proposed): clone families may become related groups, with a Pólya-urn founder law in place of the star
 date: 2026-10-12
 ---
 
@@ -326,6 +326,14 @@ Settled:
 - **Open:** mixing between "small population" and "clone carriers" for
   those groups. Parallel tempering or a move that turns one into the
   other would settle which the posterior prefers.
+  2026-10-17: such a move, the population-family exchange, was built and
+  is parked on `park/population-family-exchange` (`23f00aa`, on top of
+  `35c0793`), not merged. A small population at drift F and a family at
+  copying rate φ predict the same pairwise allele sharing at F = φ², so
+  which of the two holds a related group is not identified on its own
+  (ADR-0016). ADR-0016 proposes making them one state, a related group,
+  and reporting relatedness whichever layer holds it; the move resumes
+  this item only if related groups are dropped.
 
 Results with this build (2026-10-15, seeds as in the scripts):
 

@@ -279,12 +279,13 @@ void Chain::calculate_founder_prior(int locus)
         // Each family's founders with its family founders summed out; the
         // clones carried once, in no family, follow.
         collect_family_members();
-        for (auto const &members : family_members_)
+        for (int f = 0; f < static_cast<int>(family_members_.size()); ++f)
         {
+            auto const &members = family_members_[f];
             if (!members.empty())
             {
                 res += family_locus_log_mass(
-                    p[clone_population[members[0]]][locus], members, -1, locus,
+                    f, p[clone_population[members[0]]][locus], members, -1, locus,
                     nullptr);
             }
         }
@@ -433,7 +434,7 @@ double Chain::family_hyper_log_prior() const
     res += family_partition_log_prior(clones, families, xi);
     // phi / phi_max ~ Beta(a, b), so phi's density carries 1 / phi_max.
     const double phi_max = params.family_copy_max;
-    const double u = family_copying_rate / phi_max;
+    const double u = star_law.copying_rate / phi_max;
     const double a = params.family_copy_alpha;
     const double b = params.family_copy_beta;
     res += (a - 1.0) * std::log(u) + (b - 1.0) * std::log1p(-u) +
@@ -662,8 +663,9 @@ void Chain::update_founders(int iteration)
             if (in_family(c))
             {
                 // The founder's prior given its family's other founders.
-                family_locus_log_mass(table, family_members_[clone_family[c]],
-                                      c, l, &weights);
+                family_locus_log_mass(clone_family[c], table,
+                                      family_members_[clone_family[c]], c, l,
+                                      &weights);
                 for (double &w : weights)
                 {
                     w = std::log(w);

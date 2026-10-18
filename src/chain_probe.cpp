@@ -420,7 +420,7 @@ class ChainProbe
                             Rcpp::List latent, double rho, double gamma,
                             double eta, double phi, double xi)
     {
-        c.family_copying_rate = static_cast<float>(phi);
+        c.star_law.copying_rate = static_cast<float>(phi);
         c.family_joining_rate = static_cast<float>(xi);
         const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
         for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
@@ -606,7 +606,7 @@ class ChainProbe
         return {c.clone_fill_rate,
                 c.clone_concentration,
                 c.founder_mismatch_rate,
-                families ? c.family_copying_rate : 0.0,
+                families ? c.star_law.copying_rate : 0.0,
                 families ? c.family_joining_rate : 0.0,
                 c.mean_coi[0],
                 coi / static_cast<double>(c.m.size()),
@@ -1394,7 +1394,7 @@ class ChainProbe::CloneStateEnumeration
     // founders from the table.
     double family_log_weight(State const &s) const
     {
-        const double phi = c.family_copying_rate;
+        const double phi = c.star_law.copying_rate;
         const double xi = c.family_joining_rate;
         const int n = static_cast<int>(s.family.size());
         const int num_families =

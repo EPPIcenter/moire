@@ -622,7 +622,7 @@ void MCMC::sample(int step)
                 if (params.clone_families)
                 {
                     record_clone_families(chain);
-                    family_copying_store.push_back(chain.family_copying_rate);
+                    family_copying_store.push_back(chain.star_law.copying_rate);
                     family_joining_store.push_back(chain.family_joining_rate);
                 }
             }
