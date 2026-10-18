@@ -34,8 +34,8 @@ class MCMCProgressBar : public ProgressBar
     int max_ticks_ = 50;
     int burnin_;
     int sample_;
-    float llik_;
-    int hot_chain_;
+    float llik_ = 0.0f;
+    int hot_chain_ = 0;
     Timer<events> clock_;
     bool finalized_ = false;
     bool timer_flag_ = false;
