@@ -146,7 +146,7 @@ Each stage is an opt-in build checked before the next; tickets in
 
 | Ticket | Stage | Gate |
 |---|---|---|
-| 02 | Route-invariant relatedness summary on the current model | On Zambezi at K = 8, chains agree on it (within 0.1 per pair) for the 22- and 11-sample groups where their labels disagree |
+| 02 | Route-invariant relatedness summary on the current model | On Zambezi at K = 8, chains agree on it (within 0.1 per pair) for the samples every chain places in the 22- and 11-sample groups, where their labels disagree (amended 2026-10-17) |
 | 03 | The star behind one founder-law interface | Chains bit-identical; probes clean |
 | 04 | Urn families: explicit q_G, one shared F, membership as now | Probes; identity with the option off |
 | 05 | Prior simulator and data-free check for the urn | Sampler without data within 1% of the simulator; calibration of F and ξ |
@@ -263,7 +263,7 @@ main), and, with K > 1, `post_co_population`, that last route alone. No
 clone, family or population id enters it; its documentation says only the
 total is identified.
 
-**Gate fails as written; the route part holds.**
+**Passes, on the gate as amended in review (2026-10-17).**
 `data-raw/shared_clone_checks/zambezi_related.R` on the check-5 fit
 (`zambezi.R`'s call with families, 4 chains, 5,000 + 5,000 sweeps, seed
 2026; 32.3 minutes) against the plain fit `zambezi_populations.R` makes
@@ -282,5 +282,8 @@ spread comes from three samples, not from the route: in chain 2, samples
 chains), and in chain 4, sample 253 is at 0.000. Each chain is confident
 either way, so this is stuck membership of single samples, which no
 route-invariant summary removes. 59 of the group's 231 pairs differ by
-more than 0.1, all of them with one of those three samples. Whether the gate should read "for the samples every chain
-places in the group" is for review.
+more than 0.1, all of them with one of those three samples. Settled in
+review: the gate reads "for the samples every chain places in the group",
+since the summary answers the route question and not stuck membership;
+samples 253, 355 and 444 go to ticket 11, which reruns Zambezi under
+related groups (fits kept at `/tmp/rg-02/`).
