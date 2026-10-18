@@ -455,7 +455,6 @@ void Chain::update_clone_slots(int iteration)
     {
         return;
     }
-    forget_group_tables();
     const std::size_t num_loci = genotyping_data.num_loci;
     const double log_rho = std::log(static_cast<double>(clone_fill_rate));
     const double log_not_rho = std::log1p(-static_cast<double>(clone_fill_rate));
@@ -628,7 +627,6 @@ void Chain::update_founders(int iteration)
     {
         return;
     }
-    forget_group_tables();
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     const int num_clones = static_cast<int>(clone_founders.size());
     std::vector<std::vector<int>> holders(num_clones);
@@ -1161,8 +1159,9 @@ void Chain::update_clone_groups(int iteration)
         return;
     }
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    // The urn's move conditions on the group tables.
-    if (params.family_urn and !urn_law.held)
+    // The urn's move conditions on the group tables, drawn from their
+    // conditional for it and summed out again after it.
+    if (params.family_urn)
     {
         update_group_tables(iteration);
     }
@@ -1211,6 +1210,7 @@ void Chain::update_clone_groups(int iteration)
     }
 
     index_samples_by_population();
+    urn_law.held = false;
     for (int l = 0; l < num_loci; ++l)
     {
         calculate_founder_prior(l);

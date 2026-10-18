@@ -73,7 +73,6 @@ void Chain::initialize_families()
 void Chain::hold_families()
 {
     families_held_ = true;
-    urn_law.held = false;
     std::fill(clone_family.begin(), clone_family.end(), -1);
     count_family_clones();
     rescore_families();
@@ -82,7 +81,6 @@ void Chain::hold_families()
 void Chain::start_families(int iteration)
 {
     families_held_ = false;
-    urn_law.held = false;
     families_started_at_ = iteration;
     // Each shared clone alone: its founders keep the table prior they had
     // while held, so the founder prior is unchanged and the family Gibbs
@@ -335,16 +333,6 @@ void Chain::enter_family(int clone)
     join_family(clone, g);
 }
 
-void Chain::forget_group_tables()
-{
-    if (!params.family_urn or !urn_law.held)
-    {
-        return;
-    }
-    urn_law.held = false;
-    rescore_families();
-}
-
 void Chain::family_locus_founders(std::vector<int> const &clones, int locus)
 {
     family_founders_.clear();
@@ -380,7 +368,6 @@ void Chain::update_group_tables(int iteration)
         }
     }
     urn_law.held = true;
-    rescore_families();
 }
 
 void Chain::update_clone_families(int iteration)
@@ -389,7 +376,6 @@ void Chain::update_clone_families(int iteration)
     {
         return;
     }
-    forget_group_tables();
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     collect_family_members();
     index_family_populations();
@@ -519,7 +505,6 @@ void Chain::update_family_drift(int iteration)
     {
         return;
     }
-    forget_group_tables();
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     // A logit random walk on F / F_max, which has the Beta prior, floored
     // as the populations' drifts are.

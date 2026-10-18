@@ -31,7 +31,7 @@ expect_clean_state <- function(args) {
   }
   if (isTRUE(args$clone_families)) {
     founder_law_moves <- if (isTRUE(args$family_urn)) {
-      c("family_drift", "group_tables")
+      "family_drift"
     } else {
       "family_copying"
     }

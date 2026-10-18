@@ -401,33 +401,10 @@ class ChainProbe
                         mismatch(families_ok and families_share_population()));
             e.add_fresh("family_clones",
                         mismatch(families_ok and c.family_clones == r.family_clones));
-            // Held group tables: one per family of two or more clones and
-            // locus, each summing to one, and none for another family.
-            if (c.params.family_urn and c.urn_law.held)
+            // The group tables live only inside the group-label move.
+            if (c.params.family_urn)
             {
-                auto const &tables = c.urn_law.log_tables;
-                bool tables_ok = tables.size() >= c.family_clones.size();
-                double sum_err = 0.0;
-                for (std::size_t f = 0; tables_ok and f < tables.size(); ++f)
-                {
-                    const bool family =
-                        f < c.family_clones.size() and c.family_clones[f] >= 2;
-                    tables_ok = family ? tables[f].size() == c.genotyping_data.num_loci
-                                       : tables[f].empty();
-                    for (std::size_t l = 0; tables_ok and l < tables[f].size(); ++l)
-                    {
-                        tables_ok = static_cast<int>(tables[f][l].size()) ==
-                                    c.genotyping_data.num_alleles[l];
-                        double total = 0.0;
-                        for (const double v : tables[f][l])
-                        {
-                            total += std::exp(v);
-                        }
-                        sum_err = std::max(sum_err, std::abs(total - 1.0));
-                    }
-                }
-                e.add_fresh("group_tables",
-                            tables_ok ? sum_err : mismatch(false));
+                e.add_fresh("group_tables", mismatch(!c.urn_law.held));
             }
         }
         // The moves keep each population's members in no particular order.
@@ -1692,13 +1669,12 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
 /// multinomial with the enumerated probabilities.
 ///
 /// Under the urn founder law, with F = `family_drift`, the enumerated
-/// conditional has the group tables summed out, and the move, a
-/// Metropolis-Hastings step given the tables, depends on the state it
-/// starts from: each run
-/// starts from an exact draw of the population and founders, the families'
-/// group tables drawn from their conditional given those
-/// (Chain::update_group_tables), so that a move that keeps the joint
-/// leaves exact draws of the population and founders. `group_table` is
+/// conditional has the group tables summed out, and the move, which draws
+/// the tables from their conditional (Chain::update_group_tables) and then
+/// takes a Metropolis-Hastings step given them, depends on the state it
+/// starts from: each run starts from an exact draw of the population and
+/// founders, so that a move that keeps the joint leaves exact draws of the
+/// population and founders. `group_table` is
 /// the mean of the drawn group table of the first family of two or more
 /// clones at the first locus and allele, and `group_table_expected` the
 /// mean of its conditional mean, (theta p_a + n_a) / (theta + n), over the

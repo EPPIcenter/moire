@@ -179,13 +179,12 @@ class StarFounderLaw final : public FamilyFounderLaw
 /// p_(F_c), ADR-0014's founder prior, and a family of one has no group
 /// table.
 ///
-/// The group tables are state while `held`: the chain draws them from
-/// their exact conditional, Dirichlet(theta p + counts), and the founder
-/// prior, the population table update, the population split-merge and the
-/// group-label move then condition on them. The moves that change families
-/// or founders, and F's, sum them out (the chain stops holding them first),
-/// and the chain draws them again before anything conditions on them: a
-/// partially collapsed Gibbs sampler (van Dyk and Park 2008).
+/// Every move but the group-label move sums the group tables out. That move
+/// holds them: the chain draws them from their exact conditional,
+/// Dirichlet(theta p + counts), takes its Metropolis-Hastings steps given
+/// them, and stops holding them after it. Holding them across the update
+/// of p freezes it: where p_a is near zero so is q_a, and log Dirichlet(q |
+/// theta p) then pins p_a.
 ///
 /// In the group-label move, given its families' group tables a family
 /// group's founders factorise over its parts as under the star given the

@@ -535,10 +535,6 @@ class Chain
         }
         return star_law;
     }
-    /// Under the urn, stop holding the group tables, so that the founder
-    /// prior sums them out; the moves that change families, founders or F
-    /// begin with it. Nothing draws from the sampler.
-    void forget_group_tables();
     /// Under the urn, the founders of each family of two or more clones at
     /// each locus, into family_founders_.
     void family_locus_founders(std::vector<int> const &clones, int locus);
@@ -902,7 +898,9 @@ class Chain
     /// family_drift_max, with the group tables summed out.
     void update_family_drift(int iteration);
     /// Under the urn, each family's group tables drawn from their exact
-    /// conditional, Dirichlet(theta p + founder counts), and held.
+    /// conditional, Dirichlet(theta p + founder counts), and held for the
+    /// group-label move, which alone reads them; update_clone_groups sums
+    /// them out again after it. The cached founder prior is not rescored.
     void update_group_tables(int iteration);
     /// Slice sampling of xi on the logit scale against the partition's
     /// prior, which is all xi enters.

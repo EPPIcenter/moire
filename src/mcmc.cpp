@@ -342,13 +342,6 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
             }
             chain.update_family_joining(step);
             done("family_joining");
-            // The moves above sum the group tables out; the next sweep's
-            // update of p and group-label move read them.
-            if (params.family_urn)
-            {
-                chain.update_group_tables(step);
-                done("group_tables");
-            }
         }
     }
 }
