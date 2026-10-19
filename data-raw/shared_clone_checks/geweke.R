@@ -23,6 +23,19 @@
 # slowly in these chains, and 6 chains give a rough standard error.
 # FAMILY_LAW=urn runs the sampler and the simulator under ADR-0016's urn
 # (family_calibration.R's setting takes it), F in place of phi.
+#
+# By default every chain starts from the initialiser on one data set and
+# burns in, which sets COI above the observed allele counts; nothing in
+# these chains pulls the COI rate back, and it stays high for longer than
+# the run (ADR-0016, ticket 13). START=exact starts each chain at its own
+# simulator draw, the data drawn from it, without burn-in or adaptation, so
+# the chain's draws follow the prior from the first sweep however slowly it
+# mixes: use it to read the COI rate and the clone counts. SKIP, a
+# comma-separated list of the move names sweep passes its hook ("m",
+# "samples", "latent_genotypes", "clone_slots" and so on, in src/mcmc.cpp),
+# leaves those moves out, to find which one biases the joint; leave out
+# only moves whose variables another move also updates. CORES caps the
+# chains run at once (default all).
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -33,6 +46,7 @@ prior_draws <- if (length(a) >= 5) as.integer(a[5]) else 20000L
 out <- if (length(a) >= 6) a[6] else NA
 burn <- 2000L
 thin <- 10L
+skip <- strsplit(Sys.getenv("SKIP", ""), ",")[[1]]
 
 # family_calibration.R's setting, prior and simulator, without running it.
 source_calibration_setting <- function(lib) {
@@ -58,6 +72,7 @@ truth_summaries <- function(truth) {
   carriers <- tabulate(unlist(truth$carried), max(c(0L, ids)))
   family <- if (families) truth$family else rep(NA_integer_, length(carriers))
   sizes <- table(family[ids])
+  in_2plus <- !is.na(family[ids]) & sizes[as.character(family[ids])] >= 2
   shared <- ids[carriers[ids] >= 2]
   # The probe counts pairs of clones in one family, which under the urn
   # holds clones carried once too.
@@ -79,29 +94,62 @@ truth_summaries <- function(truth) {
     filled_slots = sum(lengths(truth$carried)), clones = length(ids),
     shared_clones = length(shared), families_2plus = sum(sizes >= 2),
     clones_in_families_2plus = sum(sizes[sizes >= 2]),
+    once_in_families_2plus = sum(in_2plus & carriers[ids] == 1L, na.rm = TRUE),
     founders_at_allele_1 = sum(truth$founders[, ids] == 1L),
     near_duplicates = near)
 }
 
 set.seed(1)
 draws <- t(vapply(seq_len(prior_draws), function(i) truth_summaries(draw_truth()),
-                  numeric(14)))
+                  numeric(15)))
 
-data <- simulate_observations(draw_truth())
 sampler_prior <- if (families) prior else prior[!grepl("^family_", names(prior))]
-args <- do.call(probe_args, c(
-  list(data, is_missing = data$is_missing, clone_sharing = TRUE,
-       clone_families = families, allow_relatedness = FALSE, max_coi = max_coi,
-       burnin = burn, samples_per_chain = sweeps, thin = thin),
-  sampler_prior
-))
+chain_args <- function(data, burnin) {
+  do.call(probe_args, c(
+    list(data, is_missing = data$is_missing, clone_sharing = TRUE,
+         clone_families = families, allow_relatedness = FALSE, max_coi = max_coi,
+         burnin = burnin, samples_per_chain = sweeps, thin = thin),
+    sampler_prior
+  ))
+}
+# A simulator draw as geweke_probe's `start` (0-based).
+start_state <- function(truth, data) {
+  num_clones <- ncol(truth$founders)
+  family <- if (families) truth$family else rep(NA_integer_, num_clones)
+  list(coi = truth$coi, eps_neg = truth$eps_neg, eps_pos = truth$eps_pos,
+       latent = lapply(seq_len(num_samples), function(i) {
+         lapply(attr(data, "latent"), function(l) as.integer(l[[i]] - 1L))
+       }),
+       carried = lapply(truth$carried, function(x) as.integer(x - 1L)),
+       founders = matrix(as.integer(truth$founders - 1L), num_loci, num_clones),
+       family = as.integer(ifelse(is.na(family), -1L, family - 1L)),
+       freqs = truth$freqs, coi_rate = truth$lambda, rho = truth$rho,
+       gamma = truth$gamma, eta = truth$eta,
+       family_rate = if (!families) 0 else if (urn) truth$drift else truth$phi,
+       xi = if (families) truth$xi else 0.5)
+}
+exact_start <- Sys.getenv("START", "") == "exact"
+data <- simulate_observations(draw_truth())
+args <- chain_args(data, burn)
 started <- Sys.time()
 runs <- parallel::mclapply(seq_len(chains), function(k) {
-  args$seed <- as.integer(Sys.getenv("SEED_OFF", "100")) + k
-  moire:::geweke_probe(args, burn, sweeps, thin)$summaries
-}, mc.cores = chains)
-cat(sprintf("%d chains x %d sweeps (families %s), %.1f minutes\n", chains, sweeps,
-            families, as.numeric(difftime(Sys.time(), started, units = "mins"))))
+  seed <- as.integer(Sys.getenv("SEED_OFF", "100")) + k
+  if (!exact_start) {
+    args$seed <- seed
+    return(moire:::geweke_probe(args, burn, sweeps, thin, skip = skip)$summaries)
+  }
+  set.seed(seed)
+  truth <- draw_truth()
+  data <- simulate_observations(truth)
+  args <- chain_args(data, 1L)
+  args$seed <- seed
+  moire:::geweke_probe(args, 0L, sweeps, thin, skip = skip,
+                       start = start_state(truth, data))$summaries
+}, mc.cores = as.integer(Sys.getenv("CORES", chains)))
+cat(sprintf("%d chains x %d sweeps (families %s, %s start, skipping %s), %.1f minutes\n",
+            chains, sweeps, families, if (exact_start) "exact" else "initialised",
+            if (length(skip)) paste(skip, collapse = ", ") else "nothing",
+            as.numeric(difftime(Sys.time(), started, units = "mins"))))
 
 chain_means <- t(vapply(runs, colMeans, numeric(ncol(runs[[1]]))))
 quantities <- colnames(draws)
