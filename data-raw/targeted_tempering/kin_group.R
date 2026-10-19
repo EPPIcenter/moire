@@ -130,10 +130,19 @@ by_chain <- t(vapply(fit$chains, function(chain) {
   table(factor(s, states)) / steps
 }, numeric(length(states))))
 colnames(by_chain) <- states
+# Switches between the three named states over the recorded steps, "other"
+# steps dropped.
+switches <- vapply(fit$chains, function(chain) {
+  steps <- length(chain$population_labels[[1]])
+  s <- vapply(seq_len(steps), function(t) kin_group_state(chain, t), "")
+  s <- s[s != "other"]
+  sum(s[-1] != s[-length(s)])
+}, numeric(1))
 
 cat(sprintf("\nKin group (%s of %d): %d samples of %d; %s, %d chains, %d + %d sweeps, %.1f minutes\n",
             kind, offspring, length(kin), num_samples, mode, num_chains, burnin, samples, minutes))
 print(round(by_chain, 2))
+cat("Switches between states per chain:", switches, "\n")
 swaps <- NULL
 if (mode == "targeted") {
   swaps <- t(vapply(fit$chains, function(chain) {
@@ -149,5 +158,5 @@ if (mode == "targeted") {
     sprintf("%d (%d)", length(s), sum(s %in% kin))
   }, ""))
 }
-saveRDS(list(fit = fit, kin = kin, by_chain = by_chain, swaps = swaps,
+saveRDS(list(fit = fit, kin = kin, by_chain = by_chain, switches = switches, swaps = swaps,
              minutes = minutes), out)
