@@ -13,16 +13,14 @@
 #   Rscript data-raw/shared_clone_checks/geweke.R <lib> [chains] [sweeps] [families] [prior_draws] [out.rds]
 #
 # Defaults: 6 chains of 20000 sweeps after 2000 of burn-in, thinned by 10;
-# families TRUE; 20000 simulator draws. On 2026-10-13, 8 chains of 200000
-# sweeps with families matched the prior on every summary, |z| < 1.3.
+# families TRUE (related groups, group drift F); 20000 simulator draws.
 # With [families] FALSE the sampler runs clone sharing alone; the simulator
-# still copies family founders, which leaves each founder a table draw at
-# the margin, so the means the test compares are unchanged. SEED_OFF in the
-# environment shifts the chains' seeds (default 100), so that runs saved to
-# [out.rds] can be pooled: the COI rate, and with it the clone counts, mix
-# slowly in these chains, and 6 chains give a rough standard error.
-# FAMILY_LAW=urn runs the sampler and the simulator under ADR-0016's urn
-# (family_calibration.R's setting takes it), F in place of phi.
+# still draws group founders from group tables, which leaves each founder a
+# table draw at the margin, so the means the test compares are unchanged.
+# SEED_OFF in the environment shifts the chains' seeds (default 100), so
+# that runs saved to [out.rds] can be pooled: the COI rate, and with it the
+# clone counts, mix slowly in these chains, and 6 chains give a rough
+# standard error.
 #
 # By default every chain starts from the initialiser on one data set and
 # burns in, which sets COI above the observed allele counts; nothing in
@@ -74,21 +72,18 @@ truth_summaries <- function(truth) {
   sizes <- table(family[ids])
   in_2plus <- !is.na(family[ids]) & sizes[as.character(family[ids])] >= 2
   shared <- ids[carriers[ids] >= 2]
-  # The probe counts pairs of clones in one family, which under the urn
-  # holds clones carried once too.
-  in_family <- if (urn) ids else shared
+  # The probe counts pairs of clones in one group, clones carried once too.
   near <- 0
-  if (families && length(in_family) >= 2) {
-    pairs <- utils::combn(in_family, 2)
+  if (families && length(ids) >= 2) {
+    pairs <- utils::combn(ids, 2)
     same <- family[pairs[1, ]] == family[pairs[2, ]]
     differ <- colSums(truth$founders[, pairs[1, ], drop = FALSE] !=
                         truth$founders[, pairs[2, ], drop = FALSE])
     near <- sum(same & differ <= 1)
   }
-  rate <- if (!families) 0 else if (urn) truth$drift else truth$phi
   c(clone_fill_rate = truth$rho, clone_concentration = truth$gamma,
     founder_mismatch_rate = truth$eta,
-    stats::setNames(rate, if (urn) "family_drift" else "family_copying_rate"),
+    group_drift = if (families) truth$drift else 0,
     family_joining_rate = if (families) truth$xi else 0,
     coi_rate = truth$lambda, mean_coi = mean(truth$coi),
     filled_slots = sum(lengths(truth$carried)), clones = length(ids),
@@ -103,7 +98,7 @@ set.seed(1)
 draws <- t(vapply(seq_len(prior_draws), function(i) truth_summaries(draw_truth()),
                   numeric(15)))
 
-sampler_prior <- if (families) prior else prior[!grepl("^family_", names(prior))]
+sampler_prior <- if (families) prior else prior[!grepl("^(family|group)_", names(prior))]
 chain_args <- function(data, burnin) {
   do.call(probe_args, c(
     list(data, is_missing = data$is_missing, clone_sharing = TRUE,
@@ -125,7 +120,7 @@ start_state <- function(truth, data) {
        family = as.integer(ifelse(is.na(family), -1L, family - 1L)),
        freqs = truth$freqs, coi_rate = truth$lambda, rho = truth$rho,
        gamma = truth$gamma, eta = truth$eta,
-       family_rate = if (!families) 0 else if (urn) truth$drift else truth$phi,
+       group_drift = if (families) truth$drift else 0,
        xi = if (families) truth$xi else 0.5)
 }
 exact_start <- Sys.getenv("START", "") == "exact"

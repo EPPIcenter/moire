@@ -1,4 +1,4 @@
-# A short Zambezi fit at K = 8 under the urn (ADR-0016, ticket 09): how
+# A short Zambezi fit at K = 8 with related groups (ADR-0016, ticket 09): how
 # often the group-label move leaves a family group in place because a
 # locus has more than 512 joint founder classes (`clone_group_capped`), now
 # that clones carried once join families and family groups grow. Also
@@ -7,9 +7,10 @@
 #
 #   Rscript data-raw/shared_clone_checks/zambezi_group_cap.R <lib> <fit.rds> [chains] [burnin] [samples]
 #
-# Defaults: 4 chains, 1,500 burn-in sweeps (three times a short star run's
-# 500) and 500 samples, thinned by 5. The fit is saved to <fit.rds>, and
-# read from there if it exists.
+# Defaults: 4 chains, 1,500 burn-in sweeps (three times a short run's 500,
+# as fresh clone-family fits settle about three times slower) and 500
+# samples, thinned by 5. The fit is saved to <fit.rds>, and read from there
+# if it exists.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -28,13 +29,13 @@ if (file.exists(fit_path)) {
 } else {
   fit <- run_mcmc(
     data, num_populations = 8, clone_sharing = TRUE, clone_families = TRUE,
-    family_founder_law = "urn", num_chains = num_chains, num_cores = num_chains,
+    num_chains = num_chains, num_cores = num_chains,
     burnin = burnin, samples_per_chain = samples, thin = 5,
     seed = 2026L, verbose = TRUE
   )
   saveRDS(fit, fit_path)
 }
-cat(sprintf("\nZambezi K = 8, urn: %d samples, %d chains, %d + %d sweeps, %.1f minutes\n",
+cat(sprintf("\nZambezi K = 8, related groups: %d samples, %d chains, %d + %d sweeps, %.1f minutes\n",
             length(data$sample_ids), length(fit$chains), burnin, samples,
             as.numeric(fit$runtime, units = "mins")))
 

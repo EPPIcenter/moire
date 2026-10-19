@@ -1,7 +1,6 @@
 # ADR-0016, ticket 06: ADR-0015's check 6 (relatedness simulated by
-# meiosis) with crosses of 3, 6, 11 and 20 offspring, fitted under one
-# founder law per run (FAMILY_LAW=star or urn) so the two laws see the same
-# data. 30 loci of 8 alleles, COI rate 1.5, each clone carried by 2 to 5
+# meiosis) with crosses of 3, 6, 11 and 20 offspring, fitted with related
+# groups. 30 loci of 8 alleles, COI rate 1.5, each clone carried by 2 to 5
 # hosts. Scenarios:
 #
 #   cross3   120 samples: 4 crosses of 3 offspring, plus 3 unrelated clones
@@ -14,21 +13,22 @@
 # Every data set is fitted at K = 1 with clone sharing and clone families at
 # default priors, once per fit seed, and (unless DEDUP=0) once without clone
 # sharing on one carrier per true clone ("dedup", the frequency reference).
-# The urn runs BURNIN_FACTOR (default 3) times the given burn-in, since its
-# fresh fits settle about three times slower (ADR-0016, ticket 04). Run from
-# the package root:
+# Clone-family fits run BURNIN_FACTOR (default 3) times the given burn-in,
+# since fresh fits settle about three times slower (ADR-0016, ticket 04);
+# dedup fits run the given burn-in. Run from the package root:
 #
-#   FAMILY_LAW=urn Rscript data-raw/shared_clone_checks/cross_recovery.R <lib> <scenario> [chains] [burnin] [samples] [data_seeds] [fit_seeds] [cores] [out.rds]
+#   [BURNIN_FACTOR=3] [DEDUP=1] Rscript data-raw/shared_clone_checks/cross_recovery.R <lib> <scenario> [chains] [burnin] [samples] [data_seeds] [fit_seeds] [cores] [out.rds]
 #
 # [data_seeds] and [fit_seeds] are R expressions (defaults 24:28 and
 # c(11, 31)); [cores] is mclapply's mc.cores over fits, each fit running its
-# chains in turn. Summarise and compare the laws with
-# cross_recovery_summary.R.
+# chains in turn. Summarise with cross_recovery_summary.R.
 #
-# Per chain: clone and family ARI (pairs above one half, as
-# meiosis_recovery.R), the shared drift (phi under the star, F under the
-# urn) with its 90% interval, xi, posterior-majority families of two or
-# more clones, and per cross: recall (mean co-family probability over pairs
+# Per fit: the allele-frequency error (mean absolute error of the median
+# frequencies) against each clone counted once (strain_freqs) and against
+# the population's frequencies. Per chain: clone and family ARI (pairs
+# above one half, as meiosis_recovery.R), the group drift F with its 90%
+# interval, xi, posterior-majority families of two or more clones, and per
+# cross: recall (mean co-family probability over pairs
 # of carriers of different offspring of the cross), false links (mean
 # co-family probability between the cross's carriers and other clones'
 # carriers), and a group drift F_G for the cross: at each step the family
@@ -47,9 +47,7 @@ data_seeds <- if (length(args) >= 6) eval(parse(text = args[6])) else 24:28
 fit_seeds <- if (length(args) >= 7) eval(parse(text = args[7])) else c(11L, 31L)
 cores <- if (length(args) >= 8) as.integer(args[8]) else 4L
 out_file <- if (length(args) >= 9) args[9] else NULL
-law <- Sys.getenv("FAMILY_LAW", "star")
-stopifnot(law %in% c("star", "urn"))
-burnin_factor <- as.numeric(Sys.getenv("BURNIN_FACTOR", if (law == "urn") "3" else "1"))
+burnin_factor <- as.numeric(Sys.getenv("BURNIN_FACTOR", "3"))
 fit_burnin <- as.integer(round(burnin * burnin_factor))
 dedup_fits <- Sys.getenv("DEDUP", "1") != "0"
 library(moire, lib.loc = lib)
@@ -168,7 +166,7 @@ score_chains <- function(fit, sim) {
   per_chain <- lapply(seq_along(fit$chains), function(k) {
     chain <- fit$chains[k]
     ch <- chain[[1]]
-    drift <- if (law == "urn") ch$family_drift else ch$family_copying_rate
+    drift <- ch$group_drift
     steps <- seq_along(drift)
     carried_at <- function(t) lapply(ch$carried_clones, `[[`, t)
     per_step <- vapply(steps, function(t) {
@@ -234,8 +232,8 @@ jobs <- expand.grid(data_seed = data_seeds, fit = "clone_families", fit_seed = f
 if (dedup_fits) {
   jobs <- rbind(jobs, data.frame(data_seed = data_seeds, fit = "dedup", fit_seed = fit_seeds[1]))
 }
-cat(sprintf("== %s under the %s: %d fits, %d chains, %d + %d sweeps, %d cores\n",
-            scenario, law, nrow(jobs), num_chains, fit_burnin, samples, cores))
+cat(sprintf("== %s: %d fits, %d chains, %d + %d sweeps, %d cores\n",
+            scenario, nrow(jobs), num_chains, fit_burnin, samples, cores))
 started <- Sys.time()
 results <- parallel::mclapply(seq_len(nrow(jobs)), function(j) {
   job <- jobs[j, ]
@@ -246,13 +244,12 @@ results <- parallel::mclapply(seq_len(nrow(jobs)), function(j) {
   fit <- run_mcmc(
     data, num_populations = 1, clone_sharing = families_on,
     clone_families = families_on,
-    family_founder_law = if (families_on) law else "star",
     num_chains = num_chains, num_cores = 1,
     burnin = if (families_on) fit_burnin else burnin,
     samples_per_chain = samples, verbose = FALSE, seed = job$fit_seed
   )
   scores <- if (families_on) score_chains(fit, sim)
-  out <- list(job = job, law = law, burnin = if (families_on) fit_burnin else burnin,
+  out <- list(job = job, burnin = if (families_on) fit_burnin else burnin,
               minutes = as.numeric(difftime(Sys.time(), t0, units = "mins")),
               error_strains = frequency_error(fit, sim$strain_freqs),
               error_population = frequency_error(fit, sim$allele_freqs),
@@ -266,18 +263,18 @@ if (any(failed)) {
   print(results[failed])
   stop("some fits failed")
 }
-cat(sprintf("== %s under the %s: %.1f min\n", scenario, law,
+cat(sprintf("== %s: %.1f min\n", scenario,
             as.numeric(difftime(Sys.time(), started, units = "mins"))))
 
 tag <- function(r, df) {
   if (is.null(df)) return(NULL)
-  data.frame(scenario = scenario, law = law, data_seed = r$job$data_seed,
+  data.frame(scenario = scenario, data_seed = r$job$data_seed,
              fit_seed = r$job$fit_seed, df)
 }
 chains <- do.call(rbind, lapply(results, function(r) tag(r, r$chains)))
 crosses <- do.call(rbind, lapply(results, function(r) tag(r, r$crosses)))
 errors <- do.call(rbind, lapply(results, function(r) {
-  data.frame(scenario = scenario, law = law, data_seed = r$job$data_seed, fit = r$job$fit,
+  data.frame(scenario = scenario, data_seed = r$job$data_seed, fit = r$job$fit,
              fit_seed = r$job$fit_seed, burnin = r$burnin, minutes = r$minutes,
              error_strains = r$error_strains, error_population = r$error_population)
 }))
@@ -291,6 +288,6 @@ if (!is.null(crosses)) print(crosses, digits = 3)
 print(errors, digits = 3)
 if (!is.null(out_file)) {
   saveRDS(list(chains = chains, crosses = crosses, errors = errors, truth = truth,
-               settings = list(scenario = scenario, law = law, chains = num_chains,
+               settings = list(scenario = scenario, chains = num_chains,
                                burnin = fit_burnin, samples = samples)), out_file)
 }

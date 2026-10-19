@@ -240,10 +240,13 @@ the prior when its scale is known. Ignored when \code{num_populations = 1}.}
 \item{max_population_drift}{Numeric in \eqn{(10^{-6}, 0.99]}. Upper
 bound on each population's drift: the drift prior, fixed or learned, is
 truncated to \eqn{[10^{-6}}, \code{max_population_drift}\eqn{]} with its
-normalising constant. A low bound (0.15 to 0.35) holds populations to between-population drift, so
-that a population means broad structure and a group of related
-infections cannot form one. The default of 0.99 leaves the drift
-unconstrained. Ignored when \code{num_populations = 1}.}
+normalising constant. A low bound (0.15 to 0.35) holds populations to
+between-population drift, so that a population means broad structure.
+On its own it does not stop a group of related infections forming a
+population at the bound; with \code{clone_families = TRUE} it moves some
+chains to hold such a group as a related group instead (ADR-0016). The
+default of 0.99 leaves the drift unconstrained. Ignored when
+\code{num_populations = 1}.}
 
 \item{split_merge_interval}{Non-negative integer. Attempt one split-merge
 move on the population labels every this many sweeps; 0 disables the

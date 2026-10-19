@@ -3,7 +3,7 @@
 # model's clone fit (zambezi.R with families, the star) and the plain fit
 # (no clone sharing, zambezi_populations.R's), and reports, for each urn fit:
 #
-# - convergence: log posterior, shared drift F, families and the plain
+# - convergence: log posterior, group drift F, families and the plain
 #   groups' route by chain and stretch of the run;
 # - the group-label move's cap (`clone_group_capped`) by chain;
 # - each plain population other than the main one, mapped onto the urn
@@ -229,7 +229,7 @@ for (label in names(urn_files)) {
     h <- length(post) %/% 2
     steps <- s$steps[s$steps$chain == r, ]
     hs <- nrow(steps) %/% 2
-    f <- chain$family_drift
+    f <- chain$group_drift
     hf <- length(f) %/% 2
     cat(sprintf("  chain %d: %.0f | %.0f, %.0f; F %.2f, %.2f; families %.1f, %.1f; shared %.1f, %.1f\n",
                 r, mean(utils::tail(burn, length(burn) %/% 5)), mean(post[seq_len(h)]),
@@ -237,9 +237,9 @@ for (label in names(urn_files)) {
                 mean(steps$families[seq_len(hs)]), mean(steps$families[-seq_len(hs)]),
                 mean(steps$shared_clones[seq_len(hs)]), mean(steps$shared_clones[-seq_len(hs)])))
   }
-  cat("\nShared drift F by chain: mean (90%)\n")
+  cat("\nGroup drift F by chain: mean (90%)\n")
   for (r in seq_along(fit$chains)) {
-    f <- fit$chains[[r]]$family_drift
+    f <- fit$chains[[r]]$group_drift
     cat(sprintf("  chain %d: %.2f (%.2f to %.2f)\n", r, mean(f), stats::quantile(f, 0.05), stats::quantile(f, 0.95)))
   }
 

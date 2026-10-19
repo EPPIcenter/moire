@@ -2,8 +2,8 @@
 # prior: family_calibration.R's setting and simulator (30 samples, 10 loci
 # of 5 alleles, every parameter from the prior), where co_family_calibration.R
 # uses the recovery design and a simulator whose clones are not the fit's
-# slot process. Under FAMILY_LAW=urn every clone, carried once included, is
-# in the family process (ADR-0016, ticket 09). Every pair of samples is
+# slot process. Every clone, carried once included, is in a related group
+# (ADR-0016). Every pair of samples is
 # binned, since a selection that reads the truth (true carriers, pairs that
 # share no true clone) is not calibrated even for an exact sampler; clones
 # carried once are checked through posterior means of two counts against
@@ -14,8 +14,8 @@
 #   Rscript data-raw/shared_clone_checks/co_family_exact.R <lib> [replicates] [cores] [out.rds]
 #
 # [replicates] a count (default 400) or a range such as 401:800. Fits run
-# family_calibration.R's length, the urn's at three times the burn-in
-# (BURNIN_FACTOR overrides it).
+# family_calibration.R's length at three times the burn-in (BURNIN_FACTOR
+# overrides the factor).
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -57,13 +57,9 @@ replicate_pairs <- function(rep) {
                                     samples_per_chain = samples, thin = thin))
   chain <- fit$chains[[1]]
   co_family <- moire:::co_carriage_matrix(list(chain), num_samples, by_family = TRUE)
-  # The truth as the fit records a step: every clone in a family, a clone
-  # in none (under the star, carried once) alone in one of its own.
-  family <- truth$family
-  alone <- is.na(family)
-  family[alone] <- max(c(0L, family), na.rm = TRUE) + seq_len(sum(alone))
+  # The truth as the fit records a step.
   truth_chain <- list(carried_clones = lapply(truth$carried, list),
-                      clone_family = list(family))
+                      clone_family = list(truth$family))
   steps <- seq_along(chain$clone_fill_rate)
   counts <- function(ch, t) {
     by_family <- moire:::step_co_carriage(ch, t, num_samples, TRUE)
@@ -82,7 +78,7 @@ replicate_pairs <- function(rep) {
   list(
     pairs = data.frame(seed = rep, related = moire:::step_co_carriage(
       truth_chain, 1L, num_samples, TRUE)[pairs], co_family = co_family[pairs]),
-    counts = c(seed = rep, drift = if (urn) truth$drift else truth$phi,
+    counts = c(seed = rep, drift = truth$drift,
                true = true_counts, post = posterior)
   )
 }
@@ -120,7 +116,7 @@ res <- Filter(Negate(is.null), res)
 pairs <- do.call(rbind, lapply(res, `[[`, "pairs"))
 counts <- do.call(rbind, lapply(res, `[[`, "counts"))
 cat(sprintf("%s: %d replicates, %d pairs, %.1f minutes, %g burn-in sweeps\n",
-            if (urn) "urn" else "star", nrow(counts), nrow(pairs),
+            "groups", nrow(counts), nrow(pairs),
             as.numeric(difftime(Sys.time(), started, units = "mins")),
             burnin * burnin_factor))
 # Every pair of samples: the selection uses no part of the truth, so a

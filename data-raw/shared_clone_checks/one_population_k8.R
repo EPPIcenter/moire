@@ -7,15 +7,14 @@
 #
 # `lib` is a library holding the moire build to check (default: the
 # installed one). With `families` TRUE (ADR-0015, ticket 04) the shared
-# clones form clone families (phi = 0.6); without, they do not. Either way
-# the fits are with clone families and with clone sharing alone, and
-# without real families also without clone sharing. The report gives each
+# clones form related groups (group drift F = 0.36); without, they do not.
+# Either way the fits are with clone families and with clone sharing alone,
+# and without real families also without clone sharing. The report gives each
 # chain's mean log posterior over its draws and how often the group-label
 # move's class cap left a group in place.
 #
 # In the environment: DATA_SEED (default 21) and FIT_SEED (default 5) set
-# the seeds; FAMILY_LAW=urn fits the clone families under ADR-0016's urn
-# founder law; RUNS (e.g. "clone_families") keeps only the runs named;
+# the seeds; RUNS (e.g. "clone_families") keeps only the runs named;
 # CORES (default the chains) caps the cores.
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -26,7 +25,6 @@ samples <- if (length(args) >= 4) as.integer(args[4]) else 300L
 families <- length(args) >= 5 && as.logical(args[5])
 data_seed <- as.integer(Sys.getenv("DATA_SEED", "21"))
 fit_seed <- as.integer(Sys.getenv("FIT_SEED", "5"))
-family_law <- Sys.getenv("FAMILY_LAW", "star")
 keep_runs <- strsplit(Sys.getenv("RUNS", ""), ",")[[1]]
 cores <- as.integer(Sys.getenv("CORES", num_chains))
 library(moire, lib.loc = lib)
@@ -37,13 +35,13 @@ sim <- simulate_data(
   locus_freq_alphas = replicate(30, rep(1, 8), simplify = FALSE),
   epsilon_pos = 0.005, epsilon_neg = 0.1,
   clone_sharing_fraction = 0.6, clone_concentration = 8,
-  clone_families = families, family_copying_rate = 0.6
+  clone_families = families, group_drift = 0.36
 )
 cat(sprintf("%d samples, %d carriers of %d shared clones\n",
             length(sim$sample_ids), sum(!is.na(sim$sample_clone)),
             ncol(sim$clone_founders)))
 if (families) {
-  cat(sprintf("%d clone families, %d of two or more clones\n",
+  cat(sprintf("%d related groups, %d of two or more clones\n",
               length(unique(sim$clone_family)),
               sum(table(sim$clone_family) >= 2)))
 }
@@ -68,15 +66,13 @@ group_cap <- function(fit) {
           capped, attempts, 100 * capped / max(attempts, 1))
 }
 
-runs <- list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE,
-                                    family_founder_law = family_law),
+runs <- list(clone_families = list(clone_sharing = TRUE, clone_families = TRUE),
              clone_sharing = list(clone_sharing = TRUE))
 if (!families) {
   runs$none <- list(clone_sharing = FALSE)
 }
 if (length(keep_runs)) runs <- runs[intersect(names(runs), keep_runs)]
-cat(sprintf("data seed %d, fit seed %d, family founder law %s\n",
-            data_seed, fit_seed, family_law))
+cat(sprintf("data seed %d, fit seed %d\n", data_seed, fit_seed))
 for (name in names(runs)) {
   started <- Sys.time()
   fit <- do.call(run_mcmc, c(list(
