@@ -8,9 +8,9 @@
 # family_calibration.R's length. Both sample the same posterior, so A
 # minus B averages 0 over pairs on every summary unless the fresh fit has
 # not left its start: shared clones, clones, the clone fill rate, families
-# of two or more clones, and near duplicates (pairs of shared clones of one
-# family whose founders differ at one locus or none, the pieces of one
-# clone a family can hold). Reports the mean difference and its standard
+# of two or more clones, and near duplicates (pairs of clones of one family
+# whose founders differ at one locus or none, the pieces of one clone a
+# family can hold; under the star only shared clones are in families). Reports the mean difference and its standard
 # error over pairs. Run from the package root:
 #
 #   Rscript data-raw/shared_clone_checks/fresh_vs_continued.R <lib> [chains] [pairs_per_chain] [cores] [out.rds] [length]
@@ -55,14 +55,13 @@ source_calibration_setting <- function(lib) {
 source_calibration_setting(lib)
 source("tests/testthat/helper-probe.R")
 
-# Pairs of shared clones of one family whose founders differ at one locus
-# or none, at one recorded step of a fit.
+# Pairs of clones of one family whose founders differ at one locus or none,
+# at one recorded step of a fit. A clone in no family (under the star, one
+# carried once) is recorded alone in a family of its own.
 near_duplicates <- function(carried, founders, family) {
   ids <- sort(unique(unlist(carried)))
-  carriers <- tabulate(unlist(carried), max(c(0L, ids)))
-  shared <- ids[carriers[ids] >= 2]
-  if (length(shared) < 2) return(0)
-  pairs <- utils::combn(shared, 2)
+  if (length(ids) < 2) return(0)
+  pairs <- utils::combn(ids, 2)
   same <- family[pairs[1, ]] == family[pairs[2, ]]
   differ <- colSums(founders[, pairs[1, ], drop = FALSE] !=
                       founders[, pairs[2, ], drop = FALSE])

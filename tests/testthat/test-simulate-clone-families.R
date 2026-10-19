@@ -155,6 +155,43 @@ test_that("family sizes fix the families in order of the clones' first carrier",
   }
 })
 
+test_that("under the urn, clones carried once can join families", {
+  sim <- function(once) {
+    set.seed(36)
+    moire::simulate_data(
+      coi_rate = 1, num_samples = 60, epsilon_pos = 0.01, epsilon_neg = 0.1,
+      allele_freqs = family_freqs(),
+      clone_sharing_fraction = 0.8, clone_concentration = 6,
+      clone_families = TRUE, family_founder_law = "urn",
+      family_joining_rate = 0.99, family_clones_carried_once = once
+    )
+  }
+  off <- sim(FALSE)
+  on <- sim(TRUE)
+  # The same seating: every sample in clone sharing now carries a clone,
+  # and the shared clones have the same carriers.
+  carriers <- function(s) unname(split(seq_along(s$sample_clone), s$sample_clone))
+  sizes <- tabulate(on$sample_clone)
+  expect_gt(sum(sizes == 1L), 0L)
+  expect_identical(Filter(function(x) length(x) >= 2L, carriers(on)), carriers(off))
+  expect_identical(which(!is.na(on$sample_clone)),
+                   which(!is.na(off$sample_clone) | !is.na(on$sample_clone)))
+  expect_length(on$clone_family, length(sizes))
+  expect_identical(ncol(on$clone_founders), length(sizes))
+  # Near joining rate 1 clones carried once share families with others.
+  family_sizes <- tabulate(on$clone_family)
+  expect_true(any(sizes == 1L & family_sizes[on$clone_family] >= 2L))
+
+  expect_error(
+    moire::simulate_data(
+      coi_rate = 1, num_samples = 4, epsilon_pos = 0.01, epsilon_neg = 0.1,
+      allele_freqs = family_freqs(), clone_sharing_fraction = 1,
+      clone_families = TRUE, family_clones_carried_once = TRUE
+    ),
+    "urn"
+  )
+})
+
 test_that("combine_simulated_data keeps clone families, numbered across datasets", {
   set.seed(33)
   sim <- function(n, prefix, families) {

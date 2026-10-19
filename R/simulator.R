@@ -414,6 +414,13 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  fill families of these sizes in turn, and every clone after them is
 #'  alone in a family of its own. A draw with fewer shared clones than
 #'  `sum(family_sizes)` is an error. The default `NULL` draws the families.
+#' @param family_clones_carried_once Under the urn only: whether a sample
+#'  alone at its clone carries a clone of its own, which joins the families
+#'  with the shared clones (in order of first carrier, as `family_sizes`
+#'  counts them), as [run_mcmc()]'s urn puts every clone in a family. Its
+#'  founders are drawn from its family's tables like any clone's, so its
+#'  carrier is a relative that shares no clone. The default `FALSE` leaves
+#'  such samples without a clone, as the star has them.
 #' @param family_joining_rate Family joining rate \eqn{\xi} in \eqn{(0, 1]}:
 #'  the probability that a shared clone belongs to the family of another,
 #'  whatever the number of shared clones. The default 0.5 is the mean of
@@ -435,7 +442,8 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  `sample_ids`, `loci`, and `is_missing`, along with the simulated truth
 #'  (`allele_freqs`, `sample_cois`, `sample_relatedness`, `true_genotypes`)
 #'  and the `input` arguments. The truth includes `sample_clone`, the shared
-#'  clone each sample carries (`NA` for none), `sample_second_clone`, the
+#'  clone each sample carries (`NA` for none; with
+#'  `family_clones_carried_once`, also clones carried once), `sample_second_clone`, the
 #'  second shared clone a sample carries (`NA` for none), and
 #'  `clone_founders`, an
 #'  integer matrix with one row per locus and one column per shared clone
@@ -489,6 +497,7 @@ simulate_data <- function(coi_rate = NULL,
                           family_founder_law = "star",
                           family_drift = 0.5,
                           family_sizes = NULL,
+                          family_clones_carried_once = FALSE,
                           strains = NULL,
                           mean_coi = NULL) {
   coi_rate <- deprecated_coi_rate(coi_rate, mean_coi)
@@ -508,7 +517,8 @@ simulate_data <- function(coi_rate = NULL,
                           second_clone_fraction)
   check_clone_family_args(clone_families, family_joining_rate,
                           family_copying_rate, clone_sharing_fraction,
-                          family_founder_law, family_drift, family_sizes)
+                          family_founder_law, family_drift, family_sizes,
+                          family_clones_carried_once)
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
     allele_freq_names <- paste0("L", 1:length(locus_freq_alphas))
@@ -555,7 +565,7 @@ simulate_data <- function(coi_rate = NULL,
       list(joining_rate = family_joining_rate,
            copying_rate = family_copying_rate,
            founder_law = family_founder_law, drift = family_drift,
-           sizes = family_sizes)
+           sizes = family_sizes, carried_once = family_clones_carried_once)
     }
   )
   clones$sample_second_clone <- simulate_second_clones(
@@ -697,9 +707,18 @@ check_clone_family_args <- function(clone_families, family_joining_rate,
                                     family_copying_rate,
                                     clone_sharing_fraction,
                                     family_founder_law = "star",
-                                    family_drift = 0.5, family_sizes = NULL) {
+                                    family_drift = 0.5, family_sizes = NULL,
+                                    family_clones_carried_once = FALSE) {
   if (!isTRUE(clone_families) && !isFALSE(clone_families)) {
     stop("`clone_families` must be TRUE or FALSE")
+  }
+  if (!isTRUE(family_clones_carried_once) && !isFALSE(family_clones_carried_once)) {
+    stop("`family_clones_carried_once` must be TRUE or FALSE")
+  }
+  if (family_clones_carried_once &&
+      !(clone_families && identical(family_founder_law, "urn"))) {
+    stop("`family_clones_carried_once` needs clone families under the urn ",
+         "founder law")
   }
   if (length(family_joining_rate) != 1L || is.na(family_joining_rate) ||
       family_joining_rate <= 0 || family_joining_rate > 1) {
@@ -766,7 +785,9 @@ carried_founders <- function(founders, founder_mismatch_rate) {
 # Which shared clone each sample carries, and each clone's founders. Samples
 # in clone sharing are seated by a Chinese restaurant process; a sample
 # alone at its table shares its strain with no one, so carries no shared
-# clone. Clones are numbered in order of their first carrier.
+# clone, unless `families$carried_once`, when it carries a clone of its own
+# that joins the families with the shared clones. Clones are numbered in
+# order of their first carrier.
 simulate_shared_clones <- function(num_samples, allele_freqs,
                                    clone_sharing_fraction,
                                    clone_concentration, founder_tilt,
@@ -787,7 +808,7 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
   }
   in_sharing <- which(runif(num_samples) < clone_sharing_fraction)
   table <- seat_chinese_restaurant(length(in_sharing), clone_concentration)
-  shared <- tabulate(table, max(c(0L, table))) > 1L
+  shared <- tabulate(table, max(c(0L, table))) > (if (isTRUE(families$carried_once)) 0L else 1L)
   if (sum(families$sizes) > sum(shared)) {
     stop(sprintf("`family_sizes` needs %d shared clones; this draw has %d",
                  sum(families$sizes), sum(shared)))

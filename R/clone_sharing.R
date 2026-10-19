@@ -50,6 +50,18 @@
 #'  when the family copying rate is low, families appear that the data do
 #'  not support.
 #'
+#'  Posterior groups are built as posterior clones are, from the co-family
+#'  matrix in place of co-carriage and from each family's carriers in place
+#'  of each clone's. Under the urn founder law a clone carried once can be in
+#'  a family, so a posterior group can hold samples that share no clone with
+#'  the others, which no posterior family does. A group's share at a step is
+#'  the share of each carrier's strains (COI, or inoculations plus
+#'  co-transmitting ones) in the group's clone slots, averaged over its
+#'  carriers. Near 1 with monoclonal carriers reads as a small population;
+#'  well below 1 as relatives inside polyclonal hosts. Strains outside clone
+#'  slots are never in a group, so with `max_shared_clones` below a carrier's
+#'  COI the share is at most their ratio.
+#'
 #' @export
 #'
 #' @param mcmc_results Result of calling [run_mcmc()] with
@@ -77,7 +89,8 @@
 #'      `step`, `shared_clones` (the number of shared clones) and
 #'      `carriers` (the number of samples carrying one). With
 #'      `clone_families = TRUE`, also `families`, the number of clone
-#'      families holding two or more shared clones. Always per chain.}
+#'      families holding two or more clones (under the star founder law,
+#'      shared clones only). Always per chain.}
 #'    \item{`clones`}{One row per posterior clone: `clone`, `carriers` (the
 #'      number of carriers) and `post_present`, the share of steps at which
 #'      the clone is present. With `clone_families = TRUE`, also `family`,
@@ -99,6 +112,15 @@
 #'      carriers' membership probabilities (as
 #'      [summarize_population_membership()] gives them), averaged over the
 #'      carriers, favour, and `post_population`, that average.}
+#'    \item{`groups`}{With `clone_families = TRUE` only. One row per
+#'      posterior group: `group`, `carriers` (the number of samples in it),
+#'      `post_present` (the share of steps at which it is present) and
+#'      `group_share`, the posterior mean, over the steps at which it is
+#'      present, of the share of its carriers' strains it holds.}
+#'    \item{`group_carriers`}{With `clone_families = TRUE` only. One row per
+#'      posterior group and carrier: `group`, `sample_id` and
+#'      `post_carriage`, the posterior probability that the sample carries a
+#'      clone of the group.}
 #'  }
 #'  With `merge_chains = FALSE`, every table but `steps` gains a `chain`
 #'  column.
@@ -155,7 +177,7 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
   }
   posterior <- lapply(seq_along(groups), function(g) {
     out <- posterior_clones(groups[[g]], ids, mcmc_results$args$data$loci,
-                            threshold, families)
+                            threshold, families, fit_model(mcmc_results))
     if (!merge_chains) {
       out <- lapply(out, function(df) {
         df$chain <- rep(g, nrow(df))
@@ -170,6 +192,8 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
               founders = bind("founders"))
   if (families) {
     out$families <- bind("families")
+    out$groups <- bind("groups")
+    out$group_carriers <- bind("group_carriers")
     if (population_count(mcmc_results) > 1) {
       out$families <- family_populations(
         out, summarize_population_membership(mcmc_results, merge_chains)
@@ -273,47 +297,17 @@ step_co_population <- function(labels) {
 # the same clone in more than `threshold` of the steps are one clone. A sample carries a posterior clone at the share of steps at
 # which it carries the clone matched to it.
 posterior_clones <- function(chains, ids, locus_names, threshold,
-                             families = FALSE) {
-  linked <- co_carriage_matrix(chains, length(ids)) > threshold
-  diag(linked) <- FALSE
+                             families = FALSE, model = NULL) {
   steps <- chain_steps(chains)
   carriers <- lapply(seq_len(nrow(steps)), function(s) {
     step_carriers(chains[[steps[s, 1]]], steps[s, 2])
   })
-  match_cores <- function(cores) {
-    matrix(unlist(lapply(carriers, function(step) {
-      vapply(cores, function(core) {
-        overlap <- vapply(step, function(c) sum(core %in% c), integer(1))
-        hit <- which(overlap > length(core) / 2)
-        if (length(hit)) hit[[1]] else NA_integer_
-      }, integer(1))
-    })), nrow = nrow(steps), byrow = TRUE)
-  }
-
-  cores <- maximal_cliques(linked)
-  repeat {
-    matched <- match_cores(cores)
-    same <- outer(seq_along(cores), seq_along(cores), Vectorize(function(a, b) {
-      a < b && sum(matched[, a] == matched[, b], na.rm = TRUE) > threshold * nrow(steps)
-    }))
-    if (!any(same)) break
-    pair <- which(same, arr.ind = TRUE)[1, ]
-    cores[[pair[1]]] <- sort(union(cores[[pair[1]]], cores[[pair[2]]]))
-    cores <- cores[-pair[2]]
-  }
-
-  carriage <- vapply(seq_along(cores), function(k) {
-    held <- vapply(seq_along(carriers), function(s) {
-      clone <- matched[s, k]
-      if (is.na(clone)) logical(length(ids)) else seq_along(ids) %in% carriers[[s]][[clone]]
-    }, logical(length(ids)))
-    rowMeans(matrix(held, nrow = length(ids)))
-  }, numeric(length(ids)))
-  carriage <- matrix(carriage, nrow = length(ids))
+  sets <- posterior_sets(co_carriage_matrix(chains, length(ids)), carriers,
+                         length(ids), threshold)
+  keep <- sets$keep
+  matched <- sets$matched
+  carriage <- sets$carriage
   carrying <- carriage > threshold
-  keep <- which(colSums(carrying) >= 2L)
-  first <- vapply(keep, function(k) which(carrying[, k])[1], integer(1))
-  keep <- keep[order(-colSums(carrying)[keep], first)]
 
   clones <- data.frame(
     clone = seq_along(keep),
@@ -353,8 +347,116 @@ posterior_clones <- function(chains, ids, locus_names, threshold,
     )
     out$clones$family <- family$family
     out$families <- family$families
+    groups <- posterior_groups(chains, steps, ids, threshold, model)
+    out$groups <- groups$groups
+    out$group_carriers <- groups$group_carriers
   }
   out
+}
+
+# Posterior sets of samples from `pair_share`, the share of steps at which
+# each pair is in one set, and `carriers`, the sets at each step (a list over
+# steps of lists of sample indices). Pairs above `threshold` are linked, each
+# maximal clique of linked samples is a core, a core is matched at each step
+# to the set holding more than half of it, and cores matched to one set in
+# more than `threshold` of the steps are merged. Returns `matched` (steps x
+# cores, the matched set or NA), `carriage` (samples x cores, the share of
+# steps at which the sample is in the matched set) and `keep`, the cores with
+# two or more members above `threshold`, largest first.
+posterior_sets <- function(pair_share, carriers, n, threshold) {
+  linked <- pair_share > threshold
+  diag(linked) <- FALSE
+  n_steps <- length(carriers)
+  match_cores <- function(cores) {
+    matrix(unlist(lapply(carriers, function(step) {
+      vapply(cores, function(core) {
+        overlap <- vapply(step, function(c) sum(core %in% c), integer(1))
+        hit <- which(overlap > length(core) / 2)
+        if (length(hit)) hit[[1]] else NA_integer_
+      }, integer(1))
+    })), nrow = n_steps, byrow = TRUE)
+  }
+
+  cores <- maximal_cliques(linked)
+  repeat {
+    matched <- match_cores(cores)
+    same <- outer(seq_along(cores), seq_along(cores), Vectorize(function(a, b) {
+      a < b && sum(matched[, a] == matched[, b], na.rm = TRUE) > threshold * n_steps
+    }))
+    if (!any(same)) break
+    pair <- which(same, arr.ind = TRUE)[1, ]
+    cores[[pair[1]]] <- sort(union(cores[[pair[1]]], cores[[pair[2]]]))
+    cores <- cores[-pair[2]]
+  }
+
+  carriage <- vapply(seq_along(cores), function(k) {
+    held <- vapply(seq_along(carriers), function(s) {
+      set <- matched[s, k]
+      if (is.na(set)) logical(n) else seq_len(n) %in% carriers[[s]][[set]]
+    }, logical(n))
+    rowMeans(matrix(held, nrow = n))
+  }, numeric(n))
+  carriage <- matrix(carriage, nrow = n)
+  carrying <- carriage > threshold
+  keep <- which(colSums(carrying) >= 2L)
+  first <- vapply(keep, function(k) which(carrying[, k])[1], integer(1))
+  keep <- keep[order(-colSums(carrying)[keep], first)]
+  list(matched = matched, carriage = carriage, keep = keep)
+}
+
+# Posterior groups: posterior_sets() over the co-family matrix, with each
+# family's carriers at each step as the sets. A group's share at a step is
+# the mean over the matched family's carriers of the share of their strains
+# (strain_count()) in its slots; `group_share` is its mean over the steps at
+# which the group is present.
+posterior_groups <- function(chains, steps, ids, threshold, model) {
+  n <- length(ids)
+  strains <- lapply(chains, function(chain) {
+    vapply(seq_len(n), function(i) as.numeric(strain_count(chain, i, model)),
+           numeric(length(chain$carried_clones[[1]])))
+  })
+  slots <- vector("list", nrow(steps))
+  carriers <- vector("list", nrow(steps))
+  for (s in seq_len(nrow(steps))) {
+    chain <- chains[[steps[s, 1]]]
+    family <- chain$clone_family[[steps[s, 2]]]
+    held <- lapply(chain$carried_clones, function(clones) family[clones[[steps[s, 2]]]])
+    slots[[s]] <- held
+    by_family <- unlist(held)
+    carriers[[s]] <- lapply(split(rep(seq_len(n), lengths(held)),
+                                  factor(by_family, seq_len(max(c(0L, by_family))))),
+                            unique)
+  }
+  sets <- posterior_sets(co_carriage_matrix(chains, n, by_family = TRUE),
+                         carriers, n, threshold)
+  keep <- sets$keep
+  carrying <- sets$carriage > threshold
+  share <- vapply(keep, function(k) {
+    at <- which(!is.na(sets$matched[, k]))
+    mean(vapply(at, function(s) {
+      f <- sets$matched[s, k]
+      who <- carriers[[s]][[f]]
+      in_group <- vapply(slots[[s]][who], function(held) sum(held == f), integer(1))
+      mean(in_group / strains[[steps[s, 1]]][steps[s, 2], who])
+    }, numeric(1)))
+  }, numeric(1))
+  rows <- lapply(seq_along(keep), function(g) {
+    who <- which(carrying[, keep[g]])
+    data.frame(group = rep(g, length(who)), sample_id = ids[who],
+               post_carriage = sets$carriage[who, keep[g]], stringsAsFactors = FALSE)
+  })
+  list(
+    groups = data.frame(
+      group = seq_along(keep),
+      carriers = as.integer(colSums(carrying)[keep]),
+      post_present = colMeans(!is.na(sets$matched[, keep, drop = FALSE])),
+      group_share = share
+    ),
+    group_carriers = do.call(rbind, c(list(data.frame(
+      group = integer(0), sample_id = character(0), post_carriage = numeric(0),
+      stringsAsFactors = FALSE
+    )), rows))
+  )
 }
 
 # Posterior families from the posterior clones, given `matched`, the clone
@@ -444,11 +546,11 @@ shared_at_step <- function(chain, t) {
   carriers[lengths(carriers) >= 2L]
 }
 
-# The number of families at step `t` of `chain` holding two or more shared
-# clones.
+# The number of families at step `t` of `chain` holding two or more clones.
+# Under the star a clone carried once is alone in its own family.
 families_at_step <- function(chain, t) {
-  carriers <- lapply(step_carriers(chain, t), unique)
-  family <- chain$clone_family[[t]][lengths(carriers) >= 2L]
+  carriers <- step_carriers(chain, t)
+  family <- chain$clone_family[[t]][lengths(carriers) >= 1L]
   sum(tabulate(family) >= 2L)
 }
 

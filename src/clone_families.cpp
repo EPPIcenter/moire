@@ -4,11 +4,15 @@
 // Chinese restaurant process with family concentration delta(n) =
 // (n - 1)(1 - xi) / xi, so that a clone joins another's family with the
 // family joining rate xi whatever n; delta changes with n, so a move that
-// changes n scores the whole partition (family_partition_log_prior). A
-// clone carried once is in no family (clone_family -1) and has ADR-0014's founder prior, the
-// same as a clone alone in its family. A clone enters the family process
-// when a second sample takes it, in the slot move, which then draws its
-// family, and leaves it when it drops to one carrier. Through clone
+// changes n scores the whole partition (family_partition_log_prior). Under
+// the star a clone carried once is in no family (clone_family -1) and has
+// ADR-0014's founder prior, the same as a clone alone in its family; it
+// enters the family process when a second sample takes it, in the slot
+// move, which then draws its family, and leaves it when it drops to one
+// carrier. Under the urn every clone with a carrier is in the process
+// (ADR-0016), so a group can hold relatives that share no clone: the slot
+// move's new clone draws its family, and a clone leaves when it loses its
+// last carrier (clone_joins_families). Through clone
 // formation families are held (hold_families): every clone is in no
 // family, so the chain is clone sharing alone, where a duplicate piece of a
 // clone costs its founders' full prior and is merged away rather than kept
@@ -36,6 +40,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 #include "mcmc_utils.h"
@@ -82,13 +87,13 @@ void Chain::start_families(int iteration)
 {
     families_held_ = false;
     families_started_at_ = iteration;
-    // Each shared clone alone: its founders keep the table prior they had
-    // while held, so the founder prior is unchanged and the family Gibbs
-    // step, which runs next in the sweep, draws the families from their
-    // conditional. No draws are spent.
+    // Each clone of the family process alone: its founders keep the table
+    // prior they had while held, so the founder prior is unchanged and the
+    // family Gibbs step, which runs next in the sweep, draws the families
+    // from their conditional. No draws are spent.
     for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
     {
-        if (clone_is_shared(c))
+        if (clone_joins_families(c))
         {
             join_family(c, free_family_id());
         }
@@ -179,11 +184,11 @@ void Chain::count_family_clones()
     {
         return;
     }
-    // A clone carried once or not at all is in no family, nor is any while
+    // A clone outside the family process is in no family, nor is any while
     // families are held.
     for (std::size_t c = 0; c < clone_family.size(); ++c)
     {
-        if (families_held_ or !clone_is_shared(static_cast<int>(c)))
+        if (families_held_ or !clone_joins_families(static_cast<int>(c)))
         {
             clone_family[c] = -1;
         }
@@ -331,6 +336,151 @@ void Chain::enter_family(int clone)
         g = free_family_id();
     }
     join_family(clone, g);
+}
+
+double Chain::new_clone_family_log_weights(int population)
+{
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const double theta = urn_law.theta();
+    // At each locus, the urn's predictive of a family of n clones of which
+    // n_a have founder a is (theta p_a + n_a) / (theta T + n), T the table's
+    // total, so the founder summed against the carrier's row x is
+    // (theta sum_a p_a e^(x_a) + sum_c e^(x_(F_c))) / (theta T + n): one
+    // term per clone, not per allele.
+    new_clone_rows_.resize(num_loci);
+    new_clone_peak_.resize(num_loci);
+    new_clone_mass_.resize(num_loci);
+    new_clone_total_.resize(num_loci);
+    for (int l = 0; l < num_loci; ++l)
+    {
+        auto const &table = p[population][l];
+        auto &rows = new_clone_rows_[l];
+        rows.resize(table.size());
+        double peak = -std::numeric_limits<double>::infinity();
+        for (std::size_t a = 0; a < table.size(); ++a)
+        {
+            rows[a] = temp * clone_with_[l][a];
+            peak = std::max(peak, rows[a]);
+        }
+        double mass = 0.0;
+        double total = 0.0;
+        for (std::size_t a = 0; a < table.size(); ++a)
+        {
+            rows[a] -= peak;
+            mass += table[a] * std::exp(rows[a]);
+            total += table[a];
+        }
+        new_clone_peak_[l] = peak;
+        new_clone_mass_[l] = mass;
+        new_clone_total_[l] = total;
+    }
+
+    // Each family of the population, by its clones' rows.
+    new_family_options_.clear();
+    std::vector<int> index(family_clones.size(), -1);
+    std::vector<int> sizes;
+    std::vector<std::vector<double>> rows_of;
+    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    {
+        if (!in_family(c) or clone_population[c] != population)
+        {
+            continue;
+        }
+        const int g = clone_family[c];
+        if (index[g] < 0)
+        {
+            index[g] = static_cast<int>(new_family_options_.size());
+            new_family_options_.push_back(g);
+            sizes.push_back(0);
+            rows_of.emplace_back(num_loci, 0.0);
+        }
+        ++sizes[index[g]];
+        for (int l = 0; l < num_loci; ++l)
+        {
+            rows_of[index[g]][l] += std::exp(new_clone_rows_[l][clone_founders[c][l]]);
+        }
+    }
+
+    // The clone takes the family process from n to n + 1 clones, as in
+    // family_entry_log_weights.
+    int clones = 0;
+    int families = 0;
+    for (const int n_g : family_clones)
+    {
+        clones += n_g;
+        families += n_g > 0;
+    }
+    const double xi = family_joining_rate;
+    const double before = family_partition_log_prior(clones, families, xi);
+    const double log_join = family_partition_log_prior(clones + 1, families, xi) - before;
+    const double log_new = family_partition_log_prior(clones + 1, families + 1, xi) - before;
+    std::vector<double> weights;
+    for (std::size_t o = 0; o < new_family_options_.size(); ++o)
+    {
+        double w = std::log(static_cast<double>(sizes[o])) + log_join;
+        for (int l = 0; l < num_loci; ++l)
+        {
+            w += new_clone_peak_[l] +
+                 std::log(theta * new_clone_mass_[l] + rows_of[o][l]) -
+                 std::log(theta * new_clone_total_[l] + sizes[o]);
+        }
+        weights.push_back(w);
+    }
+    double w = log_new;
+    for (int l = 0; l < num_loci; ++l)
+    {
+        w += new_clone_peak_[l] + std::log(new_clone_mass_[l]);
+    }
+    new_family_options_.push_back(-1);
+    weights.push_back(w);
+    new_family_weights_.assign(weights.begin(), weights.end());
+    return UtilFunctions::logSumExp(weights.begin(), weights.end());
+}
+
+int Chain::new_clone_in_family(int population)
+{
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const double theta = urn_law.theta();
+    int g = new_family_options_[sampler.sample_categorical_log(new_family_weights_,
+                                                               clone_probs_)];
+    const int id = claim_clone_id(population);
+    // The founders from the family's predictive, (theta p_a + n_a), or the
+    // table, times the carrier's row (normalised by the draw).
+    std::vector<std::vector<int>> counts(num_loci);
+    for (int l = 0; l < num_loci; ++l)
+    {
+        counts[l].assign(p[population][l].size(), 0);
+    }
+    for (int c = 0; g >= 0 and c < static_cast<int>(clone_family.size()); ++c)
+    {
+        if (c != id and in_family(c) and clone_family[c] == g)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                ++counts[l][clone_founders[c][l]];
+            }
+        }
+    }
+    for (int l = 0; l < num_loci; ++l)
+    {
+        auto const &table = p[population][l];
+        clone_log_weights_.resize(table.size());
+        for (std::size_t a = 0; a < table.size(); ++a)
+        {
+            const double prior =
+                g >= 0 ? theta * table[a] + counts[l][a] : static_cast<double>(table[a]);
+            clone_log_weights_[a] =
+                static_cast<float>(std::log(prior) + new_clone_rows_[l][a]);
+        }
+        clone_founders[id][l] =
+            sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
+    }
+    if (g < 0)
+    {
+        g = free_family_id();
+    }
+    join_family(id, g);
+    return id;
 }
 
 void Chain::family_locus_founders(std::vector<int> const &clones, int locus)
