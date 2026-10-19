@@ -14,7 +14,9 @@ probe_sim <- function(loci, all_missing, clone_sharing_fraction = 0,
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     co_transmission_fraction = 0.4, co_transmission_duplication = 1 / 3,
     clone_sharing_fraction = clone_sharing_fraction, clone_concentration = 2,
-    clone_families = clone_families, family_copying_rate = 0.7
+    # At a group drift of 0.5 a group's clones are so alike on these loci
+    # that the chain forms none within the probe's 30 sweeps.
+    clone_families = clone_families, group_drift = 0.2
   )
   if (all_missing) {
     sim$is_missing[] <- TRUE
@@ -84,9 +86,11 @@ test_that("label moves score the joint density with shared clones", {
 })
 
 test_that("label moves score the joint density with clone families", {
-  # A family's clones share a population too, so carriers move with their
-  # family group, whose Gibbs conditional sums out the founders and the
-  # family founders under each table.
+  # A related group's clones share a population too, so carriers move with
+  # their linked group. The group-label move draws its group tables, then
+  # takes a Metropolis-Hastings step given them; its conditional is the
+  # population's given the founders, the tables summed out. The label moves
+  # and the population split-merge sum the tables out.
   moved <- 0
   groups <- 0
   for (data in list(probe_sim(4, FALSE, 0.8, TRUE), probe_sim(10, TRUE, 0.8, TRUE))) {
@@ -139,17 +143,6 @@ group_scenarios <- list(
     families = FALSE, coi = c(2L, 1L, 1L),
     latent = list(list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L)),
     carried = list(c(0L, 1L), 1L, 0L), family = c(0L, 1L)
-  ),
-  # One family group of three clones: shared clones 0 (the first two
-  # samples) and 1 (the last two) form a family, and clone 2, carried once
-  # by the first sample, is in no family (-1) but in the group through its
-  # carrier.
-  family_group = list(
-    families = TRUE, coi = c(2L, 1L, 1L, 1L),
-    latent = list(
-      list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L), list(1L, 1L)
-    ),
-    carried = list(c(0L, 2L), 0L, 1L, 1L), family = c(0L, 0L, -1L)
   )
 )
 
@@ -157,8 +150,7 @@ for (name in names(group_scenarios)) {
   test_that(paste("the group-label move draws from its exact conditional:", name), {
     sc <- group_scenarios[[name]]
     args <- probe_args(group_probe_data(length(sc$coi)),
-      clone_sharing = TRUE, clone_families = sc$families,
-      max_shared_clones = 2L, num_populations = 2L
+      clone_sharing = TRUE, max_shared_clones = 2L, num_populations = 2L
     )
     res <- moire:::group_label_probe(args,
       coi = sc$coi, z = rep(0L, length(sc$coi)), latent = sc$latent,
@@ -166,7 +158,7 @@ for (name in names(group_scenarios)) {
       tables = list(
         list(c(0.8, 0.2), c(0.6, 0.3, 0.1)), list(c(0.5, 0.5), c(0.2, 0.2, 0.6))
       ),
-      eta = 0.1, phi = 0.7, draws = 40000L
+      eta = 0.1, draws = 40000L
     )
     # Both populations carry weight, or the check would be trivial.
     by_population <- tapply(res$prob, sub(":.*", "", res$key), sum)
@@ -178,20 +170,29 @@ for (name in names(group_scenarios)) {
   })
 }
 
-# Under the urn founder law the group-label move is a Metropolis-Hastings
-# step given the families' group tables (ADR-0016): the population proposed
-# from its conditional given the founders, the tables summed out, then the
-# tables and founders drawn under it. The probe's conditional sums the
-# tables out; each run starts from an exact draw of the population and
-# founders with the tables drawn from their conditional given those, so a
-# move that keeps the joint leaves exact draws. The drawn table's mean is
-# checked against its conditional mean, (theta p_a + n_a) / (theta + n).
-# Under the urn every clone is in a family: clone 2, carried once by the
-# first sample, alone in one, and clone 3, carried once by the fifth
-# sample, in the family of clones 0 and 1, so that the fifth sample, which
-# shares no clone, is in the group through its family.
-test_that("the group-label move keeps its conditional under the urn founder law", {
-  sc <- list(
+# With clone families the group-label move is a Metropolis-Hastings step
+# given the families' group tables (ADR-0016): the population proposed from
+# its conditional given the founders, the tables summed out, then the tables
+# and founders drawn under it. The probe's conditional sums the tables out;
+# each run starts from an exact draw of the population and founders with
+# the tables drawn from their conditional given those, so a move that keeps
+# the joint leaves exact draws. The drawn table's mean is checked against
+# its conditional mean, (theta p_a + n_a) / (theta + n). Every clone is in
+# a family. In the first scenario shared clones 0 (the first two samples)
+# and 1 (the last two) form a family, and clone 2, carried once by the
+# first sample, is alone in one, in the group through its carrier. In the
+# second, clone 3, carried once by a fifth sample, is in the family of
+# clones 0 and 1, so that the fifth sample, which shares no clone, is in
+# the group through its family.
+family_scenarios <- list(
+  family_group = list(
+    coi = c(2L, 1L, 1L, 1L),
+    latent = list(
+      list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L), list(1L, 1L)
+    ),
+    carried = list(c(0L, 2L), 0L, 1L, 1L), family = c(0L, 0L, 1L)
+  ),
+  joined_by_a_clone_carried_once = list(
     coi = c(2L, 1L, 1L, 1L, 1L),
     latent = list(
       list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L), list(1L, 1L),
@@ -199,52 +200,32 @@ test_that("the group-label move keeps its conditional under the urn founder law"
     ),
     carried = list(c(0L, 2L), 0L, 1L, 1L, 3L), family = c(0L, 0L, 1L, 0L)
   )
-  args <- probe_args(group_probe_data(length(sc$coi)),
-    clone_sharing = TRUE, clone_families = TRUE, family_founder_law = "urn",
-    max_shared_clones = 2L, num_populations = 2L
-  )
-  draws <- 40000L
-  res <- moire:::group_label_probe(args,
-    coi = sc$coi, z = rep(0L, length(sc$coi)), latent = sc$latent,
-    carried = sc$carried, family = sc$family,
-    tables = list(
-      list(c(0.8, 0.2), c(0.6, 0.3, 0.1)), list(c(0.5, 0.5), c(0.2, 0.2, 0.6))
-    ),
-    eta = 0.1, phi = 0.7, draws = draws, family_drift = 0.6
-  )
-  by_population <- tapply(res$prob, sub(":.*", "", res$key), sum)
-  expect_gt(min(by_population), 0.2)
-  expect_gt(res$moves, draws / 10)
-  expect_identical(res$capped, 0L)
-  expect_identical(res$outside, 0L)
-  expect_lt(res$drift, 1e-3)
-  expect_gt(group_probe_p_value(res), 1e-4)
-  expect_lt(abs(res$group_table - res$group_table_expected),
-            4 * res$group_table_sd / sqrt(draws))
-})
+)
 
-test_that("label moves score the joint density under the urn founder law", {
-  # With the group tables held, the label moves and the population
-  # split-merge score each family's founders given its group table; the
-  # group-label move's conditional is the population's given the founders.
-  moved <- 0
-  groups <- 0
-  for (data in list(probe_sim(4, FALSE, 0.8, TRUE), probe_sim(10, TRUE, 0.8, TRUE))) {
-    args <- probe_args(data, num_populations = 3, population_concentration = 1,
-                       clone_sharing = TRUE, clone_families = TRUE,
-                       family_founder_law = "urn", max_coi = 8)
-    res <- moire:::label_kernel_probe(args, sweeps = 30, split_merge_attempts = 200)
-    expect_lt(res$start_drift, 1e-3)
-    expect_lt(res$mh_ratio, 1e-3)
-    expect_lt(res$gibbs_membership, 1e-4)
-    expect_lt(res$group_membership, 1e-4)
-    expect_lt(res$after_groups, 1e-3)
-    expect_lt(res$after_split_merge, 1e-3)
-    expect_true(res$carriers_share_labels)
-    moved <- moved + res$mh_accepts + res$split_accepts + res$merge_accepts +
-      res$group_moves
-    groups <- groups + res$groups_checked
-  }
-  expect_gt(moved, 0)
-  expect_gt(groups, 0)
-})
+for (name in names(family_scenarios)) {
+  test_that(paste("the group-label move keeps its conditional with clone families:", name), {
+    sc <- family_scenarios[[name]]
+    args <- probe_args(group_probe_data(length(sc$coi)),
+      clone_sharing = TRUE, clone_families = TRUE,
+      max_shared_clones = 2L, num_populations = 2L
+    )
+    draws <- 40000L
+    res <- moire:::group_label_probe(args,
+      coi = sc$coi, z = rep(0L, length(sc$coi)), latent = sc$latent,
+      carried = sc$carried, family = sc$family,
+      tables = list(
+        list(c(0.8, 0.2), c(0.6, 0.3, 0.1)), list(c(0.5, 0.5), c(0.2, 0.2, 0.6))
+      ),
+      eta = 0.1, draws = draws, group_drift = 0.6
+    )
+    by_population <- tapply(res$prob, sub(":.*", "", res$key), sum)
+    expect_gt(min(by_population), 0.2)
+    expect_gt(res$moves, draws / 10)
+    expect_identical(res$capped, 0L)
+    expect_identical(res$outside, 0L)
+    expect_lt(res$drift, 1e-3)
+    expect_gt(group_probe_p_value(res), 1e-4)
+    expect_lt(abs(res$group_table - res$group_table_expected),
+              4 * res$group_table_sd / sqrt(draws))
+  })
+}

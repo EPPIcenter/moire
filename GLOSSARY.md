@@ -207,9 +207,9 @@ as a whole.
 _Avoid_: component, cluster
 
 **Clone formation**:
-The first `clone_formation_fraction` of burn-in, during which no shared
-clone is in a clone family and the family moves wait, so that shared
-clones form before families can hold their pieces. Until 2026-10-15 it
+The first `clone_formation_fraction` of burn-in, during which no clone is
+in a related group and the group moves wait, so that shared clones form
+before groups can hold their pieces. Until 2026-10-15 it
 also held the population labels, mixing weights and split-merge still.
 _Avoid_: warm-up, clone burn-in
 
@@ -220,10 +220,37 @@ clone's most frequent founders. Shared-clone ids switch between steps;
 posterior clones do not depend on them.
 _Avoid_: consensus clone (too near **Founder**'s _consensus allele_), cluster
 
+**Related group**:
+Clones whose founders are drawn from one group table, with their carriers:
+a sibship, or a small imported population, inside one population. Any
+clone with a carrier can be in one, so a group can hold relatives that
+share no clone. What `clone_families = TRUE` fits (ADR-0016).
+_Avoid_: small population, cluster
+
 **Clone family**:
-Shared clones (two or more carriers each) descended from one recent
-ancestor, whose founders copy the family's at most loci.
+The option's and the code's name for a **Related group**
+(`clone_families`, `clone_family`, family ids). Until ADR-0016 it meant
+ADR-0015's star family, whose clones copied one family founder per locus.
 _Avoid_: lineage, clade, cluster
+
+**Group table** (\(q_G\)):
+A related group's frequencies over the alleles at one locus, drawn towards
+its population's frequencies. Summed out of every move but the group-label
+move, which draws it for its step.
+_Avoid_: family founder (the star's single allele)
+
+**Group drift** (\(F\)):
+How far a related group's table sits from its population's frequencies, on
+the same scale as **Drift**: the chance two founders of one group share an
+allele by descent at a locus. One value for every group.
+_Avoid_: family copying rate (\(\phi\), the star's), family drift,
+relatedness (within a sample)
+
+**Group share** (\(v_G\)):
+The share of its carriers' strains that a related group holds, averaged over
+its carriers. Near 1 with monoclonal carriers reads as a small population;
+well below 1 as a group inside polyclonal hosts. Fit field `group_share`.
+_Avoid_: coverage (that is sequencing depth), prevalence
 
 **Clone split-merge**:
 One Metropolis-Hastings step that combines two shared clones of one
@@ -233,37 +260,38 @@ with the clones' families and founders. The population-level move is the
 _Avoid_: clone merge (one direction only)
 
 **Posterior family**:
-A clone family as `summarize_shared_clones()` reports it: posterior clones
-that are clones of one family at most recorded steps. Family numbers switch
-between steps; posterior families do not depend on them.
+A related group's posterior clones as `summarize_shared_clones()` reports
+them: posterior clones that are clones of one group at most recorded steps.
+Group numbers switch between steps; posterior families do not depend on
+them.
 _Avoid_: consensus family, cluster
 
-**Family founder**:
-A clone family's allele at one locus, which each of its clones' founders
-copies or not.
-_Avoid_: ancestral allele (that is the ancestral frequencies')
-
-**Family copying rate** (\(\phi\)):
-The probability that a clone's founder copies its family founder at a locus.
-_Avoid_: family relatedness, IBD
+**Posterior group**:
+A related group as `summarize_shared_clones()` reports it: samples that
+carry clones of one group together at most recorded steps, with its group
+share. Unlike a posterior family it holds carriers of clones carried once.
+_Avoid_: consensus group, cluster
 
 **Family joining rate** (\(\xi\)):
-The probability that a shared clone belongs to the family of another shared
+The probability that a clone belongs to the related group of another
 clone, whatever their number.
 _Avoid_: relatedness rate, sibling rate
 
 **Family concentration** (\(\delta\)):
-The Chinese restaurant process's concentration over the \(n\) shared clones,
-\((n - 1)(1 - \xi) / \xi\), set by the family joining rate.
+The Chinese restaurant process's concentration over the \(n\) clones in
+related groups, \((n - 1)(1 - \xi) / \xi\), set by the family joining
+rate.
 _Avoid_: family alpha
 
-**Family group**:
-The shared clones linked through samples that carry more than one of them
-or through a clone family, together with their carriers. A family shares
-one population with its clones and carriers, so with clone families a
-family group, not a clone group, changes population as a whole.
-_Avoid_: component, cluster, related group (ADR-0016's modelled group, not a
-sampler unit)
+**Linked group**:
+The related groups and shared clones linked through samples that carry
+clones of more than one, together with their carriers: what the
+group-label move moves between populations as a whole. A group shares one
+population with its clones and carriers, so with related groups a linked
+group, not a clone group, changes population as a whole. The code calls it
+a family group (`FamilyGroupLayout`).
+_Avoid_: family group (before ADR-0016), component, cluster, related group
+(the modelled group, not the sampler unit)
 
 ### Populations
 

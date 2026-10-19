@@ -168,9 +168,9 @@ test_that("only the pairs with co-carriage nearest one half are checked", {
   expect_error(quiet_check(fit, uncertain_pairs = -1), "`uncertain_pairs`")
 })
 
-# One chain of a clone-family fit with no shared clones, whose family
-# copying rate alternates around `phi`.
-family_fit <- function(phi, n = 200) {
+# One chain of a clone-family fit with no shared clones, whose group drift
+# alternates around `drift`.
+family_fit <- function(drift, n = 200) {
   fake_fit(list(chain_of(
     n,
     coi = list(steps(n, 2)),
@@ -180,35 +180,21 @@ family_fit <- function(phi, n = 200) {
     clone_concentration = rep(c(1.9, 2.1), n / 2),
     founder_mismatch_rate = rep(c(0.019, 0.021), n / 2),
     clone_family = rep(list(integer(0)), n),
-    family_copying_rate = rep(phi + c(-0.01, 0.01), n / 2),
+    group_drift = rep(drift + c(-0.01, 0.01), n / 2),
     family_joining_rate = rep(c(0.45, 0.55), n / 2)
   )), clone_sharing = TRUE, clone_families = TRUE)
 }
 
-test_that("the family copying rate joins the parameter table", {
-  params <- summarize_fit(family_fit(0.75))$parameters
+test_that("the group drift joins the parameter table, checked against its prior", {
+  params <- summarize_fit(family_fit(0.6))$parameters
   expect_identical(params$parameter, c(
     "mean_coi", "clone_fill_rate", "clone_concentration",
-    "founder_mismatch_rate", "family_copying_rate"
+    "founder_mismatch_rate", "group_drift"
   ))
-  phi <- params[params$parameter == "family_copying_rate", ]
-  expect_equal(phi$post_mean, 0.75)
-  expect_true(is.na(phi$population))
-})
-
-test_that("the check flags the family summaries when phi reaches below 0.3", {
-  low <- quiet_check(family_fit(0.05))
-  flagged <- low[low$parameter == "family_copying_rate", ]
-  expect_true(any(grepl("below 0.3: families are not supported", flagged$reason)))
-
-  high <- quiet_check(family_fit(0.75))
-  expect_false(any(grepl("families are not supported", high$reason)))
-  expect_false(any(high$parameter == "family_copying_rate"))
-
-  # The cut-off is an argument.
-  stricter <- quiet_check(family_fit(0.75), family_copying_min = 0.8)
-  expect_true(any(grepl("below 0.8: families are not supported", stricter$reason)))
-  expect_error(quiet_check(family_fit(0.75), family_copying_min = NA), "`family_copying_min`")
+  drift <- params[params$parameter == "group_drift", ]
+  expect_equal(drift$post_mean, 0.6)
+  expect_true(is.na(drift$population))
+  expect_false(any(quiet_check(family_fit(0.6))$parameter == "group_drift"))
 })
 
 test_that("a clone concentration that stays on its Gamma prior is flagged", {

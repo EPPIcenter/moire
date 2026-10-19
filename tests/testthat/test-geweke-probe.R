@@ -19,13 +19,13 @@ test_that("the Geweke probe records summaries, data and continued chains", {
                               keep_data = TRUE, continue_sweeps = 4L,
                               continue_thin = 2L)
   s <- res$summaries
-  expect_identical(dim(s), c(3L, 16L))
+  expect_identical(dim(s), c(3L, 15L))
   expect_true(all(c("clone_fill_rate", "shared_clones", "families_2plus",
-                    "near_duplicates", "family_drift") %in% colnames(s)))
+                    "near_duplicates", "group_drift") %in% colnames(s)))
   expect_true(all(is.finite(s)))
   expect_true(all(s[, "clone_fill_rate"] > 0 & s[, "clone_fill_rate"] < 1))
   expect_true(all(s[, "shared_clones"] <= s[, "clones"]))
-  expect_true(all(s[, "clones_in_families_2plus"] <= s[, "shared_clones"]))
+  expect_true(all(s[, "clones_in_families_2plus"] <= s[, "clones"]))
 
   expect_length(res$data, 3L)
   barcodes <- res$data[[1]]
@@ -36,7 +36,7 @@ test_that("the Geweke probe records summaries, data and continued chains", {
   expect_identical(barcodes[[1]][[2]], as.integer(data$data[[1]][[2]]))
 
   expect_length(res$continued, 3L)
-  expect_identical(dim(res$continued[[1]]), c(2L, 16L))
+  expect_identical(dim(res$continued[[1]]), c(2L, 15L))
   expect_true(all(is.finite(res$continued[[1]])))
 
   # Without clone families the family summaries stay at 0.
@@ -44,7 +44,7 @@ test_that("the Geweke probe records summaries, data and continued chains", {
     probe_args(data, clone_sharing = TRUE, max_coi = 6, burnin = 8),
     burn = 2L, sweeps = 2L, thin = 1L
   )$summaries
-  expect_true(all(alone[, c("family_copying_rate", "families_2plus",
+  expect_true(all(alone[, c("group_drift", "families_2plus",
                             "near_duplicates")] == 0))
   expect_length(moire:::geweke_probe(
     probe_args(data, clone_sharing = TRUE, max_coi = 6, burnin = 8),

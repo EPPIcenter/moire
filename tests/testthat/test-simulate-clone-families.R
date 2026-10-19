@@ -14,8 +14,7 @@ test_that("with clone families off, simulate_data draws what it drew before", {
     allele_freqs = family_freqs(),
     clone_sharing_fraction = 0.8, clone_concentration = 2,
     founder_mismatch_rate = 0.1, second_clone_fraction = 0.3,
-    clone_families = FALSE, family_joining_rate = 0.3,
-    family_copying_rate = 0.5
+    clone_families = FALSE, family_joining_rate = 0.3, group_drift = 0.4
   )
   expect_equal(
     sim$sample_clone,
@@ -31,28 +30,25 @@ test_that("with clone families off, simulate_data draws what it drew before", {
       "0101", "0001", "0101", "1011")
   )
   expect_equal(runif(1), 0.355480108642951, tolerance = 1e-12)
-  # No families: every clone's family is NA, and there are no family founders.
+  # No families: every clone's family is NA, and there are no group tables.
   expect_identical(sim$clone_family, rep(NA_integer_, 2))
-  expect_equal(dim(sim$family_founders), c(3L, 0L))
-  expect_identical(rownames(sim$family_founders), sim$loci)
+  expect_length(sim$group_tables, 3L)
+  expect_equal(dim(sim$group_tables[[1]]), c(3L, 0L))
 })
 
 test_that("at a joining rate of 1 every clone is in one family", {
   # The concentration (C - 1)(1 - xi) / xi is 0 at xi = 1: the first clone
   # opens the only family and every other joins it.
   expect_identical(moire:::seat_chinese_restaurant(4L, 0), rep(1L, 4))
-  for (law in c("star", "urn")) {
-    set.seed(41)
-    sim <- moire::simulate_data(
-      coi_rate = 1, num_samples = 40, epsilon_pos = 0.01, epsilon_neg = 0.1,
-      allele_freqs = family_freqs(),
-      clone_sharing_fraction = 1, clone_concentration = 4,
-      clone_families = TRUE, family_joining_rate = 1,
-      family_founder_law = law
-    )
-    expect_gt(length(sim$clone_family), 1L)
-    expect_true(all(sim$clone_family == 1L))
-  }
+  set.seed(41)
+  sim <- moire::simulate_data(
+    coi_rate = 1, num_samples = 40, epsilon_pos = 0.01, epsilon_neg = 0.1,
+    allele_freqs = family_freqs(),
+    clone_sharing_fraction = 1, clone_concentration = 4,
+    clone_families = TRUE, family_joining_rate = 1
+  )
+  expect_gt(length(sim$clone_family), 1L)
+  expect_true(all(sim$clone_family == 1L))
 })
 
 test_that("clone families seat a clone with another's family at the joining rate", {
@@ -74,7 +70,7 @@ test_that("clone families seat a clone with another's family at the joining rate
     sizes <- tabulate(sim$clone_family)
     expect_length(sim$clone_family, num_clones)
     expect_true(all(sizes >= 1L))
-    expect_equal(ncol(sim$family_founders), length(sizes))
+    expect_equal(ncol(sim$group_tables[[1]]), length(sizes))
     delta <- (num_clones - 1) * (1 - xi) / xi
     c(clones = num_clones,
       families = length(sizes),
@@ -91,34 +87,7 @@ test_that("clone families seat a clone with another's family at the joining rate
                tolerance = 0.05)
 })
 
-test_that("clone founders copy their family founder at the family copying rate", {
-  # Twenty equally common alleles: a clone's founder matches its family
-  # founder when it copies it (rate phi) or when a fresh draw lands on it
-  # (1 in 20), so at phi + (1 - phi) / 20.
-  freqs <- lapply(1:200, function(l) {
-    stats::setNames(rep(1 / 20, 20), paste0("L", l, "_", 1:20))
-  })
-  names(freqs) <- paste0("L", 1:200)
-  match_rate <- function(phi) {
-    sim <- moire::simulate_data(
-      coi_rate = 1, num_samples = 40, epsilon_pos = 0.01, epsilon_neg = 0.1,
-      allele_freqs = freqs,
-      clone_sharing_fraction = 1, clone_concentration = 4,
-      clone_families = TRUE, family_joining_rate = 0.5,
-      family_copying_rate = phi
-    )
-    expect_equal(dim(sim$family_founders), c(200L, max(sim$clone_family)))
-    expect_identical(rownames(sim$family_founders), sim$loci)
-    mean(sim$clone_founders == sim$family_founders[, sim$clone_family])
-  }
-  set.seed(32)
-  expect_identical(match_rate(1), 1)
-  # 200 loci times several clones: standard error below 0.02.
-  expect_equal(match_rate(0.6), 0.6 + 0.4 / 20, tolerance = 0.06 / 0.62)
-  expect_lt(match_rate(0), 0.12)
-})
-
-test_that("urn founders share alleles at the family drift", {
+test_that("founders share alleles at the group drift", {
   # Twenty equally common alleles, w_a = 1 / 20. Founders drawn from
   # q ~ Dir(theta w), theta = (1 - F) / F: two of one family agree with
   # probability sum_a w_a (theta w_a + 1) / (theta + 1) = F + (1 - F) / 20,
@@ -132,13 +101,11 @@ test_that("urn founders share alleles at the family drift", {
       coi_rate = 1, num_samples = 150, epsilon_pos = 0.01, epsilon_neg = 0.1,
       allele_freqs = freqs,
       clone_sharing_fraction = 1, clone_concentration = 10,
-      clone_families = TRUE, family_founder_law = "urn",
-      family_drift = drift, family_sizes = c(3, 3, 3, 3)
+      clone_families = TRUE, group_drift = drift, family_sizes = c(3, 3, 3, 3)
     )
-    expect_null(sim$family_founders)
-    expect_length(sim$family_tables, 200)
-    expect_equal(dim(sim$family_tables[[1]]), c(20L, max(sim$clone_family)))
-    expect_equal(unname(colSums(sim$family_tables[[7]])),
+    expect_length(sim$group_tables, 200)
+    expect_equal(dim(sim$group_tables[[1]]), c(20L, max(sim$clone_family)))
+    expect_equal(unname(colSums(sim$group_tables[[7]])),
                  rep(1, max(sim$clone_family)))
     trios <- lapply(1:4, function(g) sim$clone_founders[, sim$clone_family == g])
     c(pair = mean(unlist(lapply(trios, function(f) {
@@ -158,30 +125,28 @@ test_that("urn founders share alleles at the family drift", {
 })
 
 test_that("family sizes fix the families in order of the clones' first carrier", {
-  for (law in c("star", "urn")) {
-    set.seed(35)
-    sim <- moire::simulate_data(
-      coi_rate = 1, num_samples = 60, epsilon_pos = 0.01, epsilon_neg = 0.1,
-      allele_freqs = family_freqs(),
-      clone_sharing_fraction = 1, clone_concentration = 6,
-      clone_families = TRUE, family_founder_law = law, family_sizes = c(2, 4)
-    )
-    num_clones <- ncol(sim$clone_founders)
-    expect_gt(num_clones, 6L)
-    expect_identical(sim$clone_family,
-                     c(1L, 1L, 2L, 2L, 2L, 2L, 2L + seq_len(num_clones - 6L)))
-  }
+  set.seed(35)
+  sim <- moire::simulate_data(
+    coi_rate = 1, num_samples = 60, epsilon_pos = 0.01, epsilon_neg = 0.1,
+    allele_freqs = family_freqs(),
+    clone_sharing_fraction = 1, clone_concentration = 6,
+    clone_families = TRUE, family_sizes = c(2, 4)
+  )
+  num_clones <- ncol(sim$clone_founders)
+  expect_gt(num_clones, 6L)
+  expect_identical(sim$clone_family,
+                   c(1L, 1L, 2L, 2L, 2L, 2L, 2L + seq_len(num_clones - 6L)))
 })
 
-test_that("under the urn, clones carried once can join families", {
+test_that("clones carried once can join families", {
   sim <- function(once) {
     set.seed(36)
     moire::simulate_data(
       coi_rate = 1, num_samples = 60, epsilon_pos = 0.01, epsilon_neg = 0.1,
       allele_freqs = family_freqs(),
       clone_sharing_fraction = 0.8, clone_concentration = 6,
-      clone_families = TRUE, family_founder_law = "urn",
-      family_joining_rate = 0.99, family_clones_carried_once = once
+      clone_families = TRUE, family_joining_rate = 0.99,
+      family_clones_carried_once = once
     )
   }
   off <- sim(FALSE)
@@ -204,9 +169,9 @@ test_that("under the urn, clones carried once can join families", {
     moire::simulate_data(
       coi_rate = 1, num_samples = 4, epsilon_pos = 0.01, epsilon_neg = 0.1,
       allele_freqs = family_freqs(), clone_sharing_fraction = 1,
-      clone_families = TRUE, family_clones_carried_once = TRUE
+      clone_families = FALSE, family_clones_carried_once = TRUE
     ),
-    "urn"
+    "clone_families = TRUE"
   )
 })
 
@@ -223,9 +188,9 @@ test_that("combine_simulated_data keeps clone families, numbered across datasets
   a <- sim(30, "A", TRUE)
   off <- sim(30, "N", FALSE)
   b <- sim(30, "B", TRUE)
-  families_a <- ncol(a$family_founders)
+  families_a <- ncol(a$group_tables[[1]])
   expect_gt(families_a, 0L)
-  expect_gt(ncol(b$family_founders), 0L)
+  expect_gt(ncol(b$group_tables[[1]]), 0L)
   expect_gt(ncol(off$clone_founders), 0L)
 
   ab <- moire::combine_simulated_data(a, off, b)
@@ -234,18 +199,18 @@ test_that("combine_simulated_data keeps clone families, numbered across datasets
     c(a$clone_family, off$clone_family, b$clone_family + families_a)
   )
   expect_identical(
-    unname(ab$family_founders),
-    unname(cbind(a$family_founders, b$family_founders))
+    unname(ab$group_tables[[2]]),
+    unname(cbind(a$group_tables[[2]], b$group_tables[[2]]))
   )
-  expect_identical(rownames(ab$family_founders), ab$loci)
-  # A clone of the last dataset still points at its own family's founders.
+  expect_identical(names(ab$group_tables), ab$loci)
+  # A clone of the last dataset still points at its own group's tables.
   in_a <- seq_along(a$clone_family)
   in_b <- length(a$clone_family) + length(off$clone_family) +
     seq_along(b$clone_family)
   expect_identical(unname(ab$clone_founders[, in_a]),
                    unname(a$clone_founders))
-  expect_identical(unname(ab$family_founders[, ab$clone_family[in_b]]),
-                   unname(b$family_founders[, b$clone_family]))
+  expect_identical(unname(ab$group_tables[[1]][, ab$clone_family[in_b]]),
+                   unname(b$group_tables[[1]][, b$clone_family]))
 })
 
 test_that("clone families reject bad arguments and need clone sharing", {
@@ -263,17 +228,11 @@ test_that("clone families reject bad arguments and need clone sharing", {
              family_joining_rate = 0),
     "family_joining_rate"
   )
-  expect_error(
-    simulate(clone_sharing_fraction = 0.5, clone_families = TRUE,
-             family_copying_rate = 1.1),
-    "family_copying_rate"
-  )
   on <- function(...) {
     simulate(clone_sharing_fraction = 1, clone_families = TRUE, ...)
   }
-  expect_error(on(family_founder_law = "tree"), "family_founder_law")
-  expect_error(on(family_founder_law = "urn", family_drift = -0.1),
-               "family_drift")
+  expect_error(on(group_drift = -0.1), "group_drift")
+  expect_error(on(family_founder_law = "urn"), "unused argument")
   expect_error(on(family_sizes = c(2, 0)), "family_sizes")
   expect_error(on(family_sizes = 50), "shared clones")
 })
