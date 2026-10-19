@@ -1221,7 +1221,7 @@ the star and the urn (`group_label_probe`), the COI and latent moves
 probes: `tempered_target_probe` (m given e and e's marginal; (J, B); psi's
 target; errors below 1e-6), `swap_probe` (two rungs at 1 and 0.3, each
 started from exact draws of its clone posterior and swapped once: each
-rung's states stay exact draws, accepted in about a third of rounds), and
+rung's states stay exact draws, accepted in 38% of rounds), and
 `tempered_choice_probe` (the rule for S). Planted errors, one move reading
 the chain temperature where it should read the sample's: the slot move,
 the founders, the latent move, both group-label moves and the swap on the
