@@ -98,46 +98,12 @@ fit <- do.call(run_mcmc, c(list(
 ), tempering))
 minutes <- as.numeric(Sys.time() - start, units = "mins")
 
-# The kin group's state at one recorded step: "group" when one family holds
-# clones carried by at least half the carriers and they are in the main
-# population (the one with most samples); "group in a population" when
-# such a family is in another; "population" when at least half the
-# carriers share another population and no family holds half of them;
-# else "other".
-kin_group_state <- function(chain, t) {
-  z <- vapply(chain$population_labels, function(v) v[t], 1L)
-  main <- as.integer(names(which.max(table(z))))
-  family <- chain$clone_family[[t]]
-  held <- lapply(kin, function(i) {
-    f <- family[chain$carried_clones[[i]][[t]] + 1]
-    unique(f[!is.na(f) & f >= 0])
-  })
-  counts <- table(unlist(held))
-  top_family <- if (length(counts)) max(counts) else 0
-  k <- as.integer(names(which.max(table(z[kin]))))
-  if (top_family >= length(kin) / 2) {
-    if (k == main) "group" else "group in a population"
-  } else if (k != main && sum(z[kin] == k) >= length(kin) / 2) {
-    "population"
-  } else {
-    "other"
-  }
-}
-states <- c("group", "group in a population", "population", "other")
-by_chain <- t(vapply(fit$chains, function(chain) {
-  steps <- length(chain$population_labels[[1]])
-  s <- vapply(seq_len(steps), function(t) kin_group_state(chain, t), "")
-  table(factor(s, states)) / steps
-}, numeric(length(states))))
-colnames(by_chain) <- states
-# Switches between the three named states over the recorded steps, "other"
-# steps dropped.
-switches <- vapply(fit$chains, function(chain) {
-  steps <- length(chain$population_labels[[1]])
-  s <- vapply(seq_len(steps), function(t) kin_group_state(chain, t), "")
-  s <- s[s != "other"]
-  sum(s[-1] != s[-length(s)])
-}, numeric(1))
+# The kin group's state per recorded step, by chain (kin_group_state.R).
+script_dir <- dirname(sub("--file=", "", grep("--file=", commandArgs(FALSE), value = TRUE)))
+source(file.path(Sys.getenv("KIN_STATE_DIR", script_dir), "kin_group_state.R"))
+summary <- kin_group_summary(fit, kin)
+by_chain <- summary$by_chain
+switches <- summary$switches
 
 cat(sprintf("\nKin group (%s of %d): %d samples of %d; %s, %d chains, %d + %d sweeps, %.1f minutes\n",
             kind, offspring, length(kin), num_samples, mode, num_chains, burnin, samples, minutes))

@@ -1238,11 +1238,11 @@ variables, not the labels. On `kin_group.R`'s data (below), with S the
 nats. Its latent genotypes, COI and observation terms over 26 loci loosen
 at once, so the rungs needed grow with |S| × loci, as ADR-0014 found for
 global tempering, with S in place of every sample. On Zambezi, S by the
-rule (from ticket 11's fits' per-sample likelihoods) is 146 to 208
-samples at a minimum group of 5 (about 20 groups of five or more
-carriers per chain), 96 to 131 at 10 and 41 to 82 at 20, with sd(ℓ_S) at
-β = 1 of 53 to 85, 38 to 72 and 29 to 65 nats against 185 for the whole
-likelihood: about 4.5 nats per sample. The default minimum is 10.
+rule at the end of ticket 11's K = 8 fits (`data_llik` per sample) is 134
+to 150 samples at a minimum group of 5 (8 to 13 groups of five or more
+carriers per chain), 94 to 124 at 10 and 64 to 86 at 20, with sd(ℓ_S) at
+β = 1 of 47 to 76, 42 to 69 and 32 to 53 nats against 182 to 192 for the
+whole likelihood. The default minimum is 10.
 
 **Simulation** (`data-raw/targeted_tempering/kin_group.R`: 200 samples,
 26 loci of 8 alleles, COI rate 1.5, K = 8, urn, 4 chains, 2,000 + 1,000
@@ -1256,15 +1256,46 @@ the 200 records:
 
 | Run | Chain 1 | Chain 2 | Chain 3 | Chain 4 | Swap acceptance per pair | Minutes |
 |---|---|---|---|---|---|---|
-| Untempered, seed 7100 | population 1.00 (0 switches) | group 0.56, other 0.44 (0) | population 1.00 (0) | population 1.00 (0) | | 3.3 |
-| Targeted, 8 rungs 1 to 0.3, seed 9100 | group 0.82, population 0.12 (1) | population 0.99 (4) | population 1.00 (0) | population 1.00 (0) | 0 to 0.005 | 21.9 |
-| Targeted, 8 rungs 1 to 0.9, seed 9200 | group 0.28, population 0.72 (75) | population 1.00 (0) | group 0.49, population 0.34 (78) | group 0.22, population 0.41 (52) | 0.30 to 0.44 | 21.2 |
+| Untempered, seed 7100 | population (0 switches) | group (0) | population (0) | population (0) | | 3.3 |
+| Targeted, 8 rungs 1 to 0.3, seed 9100 | group 0.88, population 0.11 (3) | population (0) | population (0) | population (0) | 0 to 0.005 | 21.9 |
+| Targeted, 8 rungs 1 to 0.9, seed 9200 | group 0.28, population 0.72 (75) | population (0) | group 0.65, population 0.34 (93) | group 0.60, population 0.41 (81) | 0.30 to 0.44 | 21.2 |
 
-S was 23 to 26 samples (10 or 11 of the planted ones). A ladder to 0.3
-does not swap at all. A ladder to 0.9, at steps of 0.01 to 0.03, swaps
-at 0.3 to 0.44 on every pair, and the cold chain then moves between
-population and group 50 to 80 times in three chains of four, where no
-untempered chain moves; one chain stays a population throughout. Over
-the twelve tempered chains the cold chains still disagree on the shares,
-so 2,000 + 1,000 sweeps at this ladder do not yet give the posterior's
-weights.
+(`kin_group_state.R`: "group" when one family holds clones of at least
+half the planted samples in the main population, "population" when half
+of them share another; `kin_group_resummarise.R` recomputes it from the
+saved fits.) S was 23 to 26 samples (10 or 11 of the planted ones). A
+ladder to 0.3 does not swap at all. A ladder to 0.9, at steps of 0.01 to
+0.03, swaps at 0.3 to 0.44 on every pair, and the cold chain then moves
+between population and group 75 to 93 times over 200 records in three
+chains of four, where no untempered chain moves; one chain stays a
+population throughout. The three that move agree roughly (group 0.28 to
+0.65); with the fourth, 2,000 + 1,000 sweeps at this ladder do not yet
+give the posterior's weights.
+
+**Zambezi** (K = 8, urn, `zambezi_groups_fit.R` with `PT_RUNGS`, 3,000 +
+2,000 sweeps thinned by 5, 4 chains, 4 cores; fresh chain seeds, seed +
+(i − 1) × 8; states per recorded step by `zambezi_switches.R`, which
+reproduces ticket 11's per-chain states on its fits with 0 to 22
+switches per chain).
+
+*S given: the plain 22- and 11-sample groups (33 samples,
+`zambezi_kin_ids.R`), 8 rungs 1 to 0.9, cap 0.15, seed 5026.* 248
+minutes, of which about 100 paused (the machine at load 40 to 180;
+ticket 11's untempered fits took 30 for twice the sweeps). Adapted
+ladders 1, 0.98 to 0.99, 0.96 to 0.98, 0.94 to 0.95, ... 0.9; swap
+acceptance 0.19 to 0.46 on every pair. By chain (share of recorded
+steps; switches between states over 400 records):
+
+| Group | Chain 1 | Chain 2 | Chain 3 | Chain 4 |
+|---|---|---|---|---|
+| 22 | group 0.96 (32) | group 0.40, population 0.60 (131) | population 0.66, group in a population 0.34 (168) | population 0.99 (6) |
+| 11 | population 0.76, group in a population 0.24 (124) | population 0.74, group in a population 0.20, group 0.06 (147) | group in a population 0.66, population 0.34 (170) | population 0.81, group in a population 0.18 (107) |
+
+Ticket 11's untempered chains at the same cap (seeds 2026 and 3026) are
+each in one state for each group (0 to 22 switches). Here every chain
+moves for the 11-sample group, between population and group inside a
+population, and all four agree it is not a group of the main population
+(where untempered it was in four chains of eight). For the 22-sample
+group, chain 2 crosses between group and population 131 times, but the
+chains still disagree: chain 1 holds it as a group 96% of the time and
+chain 4 as a population 99%.
