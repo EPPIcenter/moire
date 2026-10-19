@@ -869,3 +869,286 @@ nothing left out.
 Not changed, for review: `update_p` ends a locus's repetitions after a
 proposal below 1e-12 (`sub_threshold_flag`), a stopping rule that depends on
 the state. Not measured; at that threshold it should be negligible.
+
+### Ticket 11: Zambezi with related groups (2026-10-19)
+
+**At K = 1, go. At K = 8, no-go as built.** At K = 1 every chain holds
+the plain fit's 22- and 11-sample groups as related groups, agrees on
+samples 253, 355 and 444, and agrees on the main population's
+frequencies three times more closely than the current model's chains.
+At K = 8 the chains still disagree on where these groups go, with or
+without the population drift cap. The cap at 0.15 moves more chains to a
+group in the main population, but over eight chains the 22-sample group
+still ends in three different states. The recommendation, for the user
+to decide, is under "Reading".
+
+**Runs.** `data-raw/shared_clone_checks/zambezi_groups_fit.R` makes each
+urn fit as `zambezi.R` makes the check-5 fit: Zambezi (457 samples),
+clone sharing with families, `family_founder_law = "urn"` (clones carried
+once in groups, one shared F), 4 chains, 5,000 + 5,000 sweeps thinned by
+5, 4 cores. Seed 2026 is `zambezi.R`'s; the K = 8 fits were rerun at seed
+3026 for four more fresh chains (chain seeds are `seed + i − 1`, so seed
+2027 would have repeated three of them). `zambezi_groups.R` reads them
+beside the current model's fits and prints every table below except the
+log posterior split (`/tmp/rg-11/off.txt`, `cap_k1.txt`,
+`cap_seed3026.txt`, `off_seed3026.txt`).
+
+| Fit | Model | Minutes (4 cores) |
+|---|---|---|
+| Current, K = 8 (`/tmp/rg-02/zambezi_clone_k8.rds`, ticket 02) | star families, `zambezi.R`'s call, 5,000 + 5,000, seed 2026 | 32.3 |
+| Plain, K = 8 (`/tmp/rg-02/zambezi_plain_k8.rds`) | no clone sharing, 2,000 + 500, seed 1 | about 3 |
+| Urn, K = 8, uncapped (`max_population_drift = 0.99`), seeds 2026 and 3026 | related groups | 29.3, 27.8 |
+| Urn, K = 8, `max_population_drift = 0.15`, seeds 2026 and 3026 | related groups | 30.4, 29.6 |
+| Urn, K = 1, seed 2026 | related groups | 27.0 |
+| Early read (`/tmp/rg-09/zambezi-urn.rds`, ticket 09) | related groups, K = 8, 1,500 + 500, seed 2026 | 5.3 |
+
+Other jobs shared the machine (load average 5 to 120), so the times
+compare only roughly: at equal sweeps the urn costs no more than the
+star here. Ticket 04's three times the burn-in was not used; see
+"Convergence".
+
+**The plain groups.** Reference: chain 1 of the plain fit, populations of
+284, 45, 38, 26, 24, 22, 11 and 7 samples. Each plain group's state by
+chain: *population*, its samples share a population other than the main
+one and no group (with the population's posterior mean drift); *group*, a
+related group of the main population (carriers and `group_share`);
+*group in a population*, a group inside a population other than the main
+one (that population's drift, size where it holds more than the group).
+
+22-sample group:
+
+| Fit | Chain 1 | Chain 2 | Chain 3 | Chain 4 |
+|---|---|---|---|---|
+| Current | population | population | group (star family) | population |
+| Uncapped, 2026 | population (F 0.24) | population (0.23) | group of 18 (share 0.50) | population (0.22) |
+| Uncapped, 3026 | group of 20 in a population of 39 (0.11) | population of 17 (0.24), 5 elsewhere | group of 20 in a population of 45 (0.09) | population (0.25) |
+| Cap 0.15, 2026 | population (0.15) | population (0.15) | group of 23 (0.58) | population (0.15) |
+| Cap 0.15, 3026 | group of 22 in a population of 39 (0.10) | group of 23 (0.58) | group of 22 in a population of 46 (0.08) | group of 24 (0.61) |
+| K = 1 | group of 24 (0.58) | group of 24 (0.55) | group of 24 (0.57) | group of 24 (0.59) |
+
+11-sample group:
+
+| Fit | Chain 1 | Chain 2 | Chain 3 | Chain 4 |
+|---|---|---|---|---|
+| Current | population | group (star family) | population | group in a population |
+| Uncapped, 2026 | population (0.26) | population (0.25) | population (0.23) | group in a population (0.13) |
+| Uncapped, 3026 | group in a population (0.09) | group of 12 (0.30) | group in the population of 45 (0.09) | population (0.26) |
+| Cap 0.15, 2026 | group of 12 (0.31) | group of 12 (0.33) | population (0.15) | group in a population (0.12) |
+| Cap 0.15, 3026 | group of 12 (0.33) | group of 12 (0.32) | group in the population of 46 (0.08) | population (0.14) |
+| K = 1 | group of 12 (0.33) | group of 12 (0.35) | group of 12 (0.35) | group of 12 (0.34) |
+
+Over the eight K = 8 chains of each setting:
+
+| | Group | Group in a population | Population |
+|---|---|---|---|
+| 22-sample group, uncapped | 1 | 2 | 5 |
+| 22-sample group, cap 0.15 | 3 | 2 | 3 |
+| 11-sample group, uncapped | 1 | 3 | 4 |
+| 11-sample group, cap 0.15 | 4 | 2 | 2 |
+
+The populations of 39 to 46 at drift 0.08 to 0.11 that hold a group
+inside them join the 22-sample group with parts of the plain 26- and
+45-sample populations (seed 3026, chain 1) or with the 11- and 7-sample
+groups and 8 main-population samples (chain 3): broad low-drift
+structure, with each kin group a group inside it. Chain seeds pair the
+two settings: the two chains of seed 3026 in that state are in it
+uncapped and capped, and its other two move from population to group
+under the cap; seed 2026's chains are in the same state for the
+22-sample group under both. In every fit and chain the 11 samples are
+related among themselves in every step and the 22 at 0.63 to 1.00 (the
+lower figures where samples 253, 355 or 444 are out); only the layer
+differs. At K = 1 the 22-sample group's 24 carriers are its 22 samples
+and one sample each of the plain 45- and 26-sample populations, and the
+11-sample group's 12 are its 11 and one main-population sample.
+
+**The early read's groups are not these.** Ticket 09's short fit (and
+every later fit) has a 23-carrier group in every chain (share 0.37 to
+0.41) and a 16-carrier group (0.32). By membership overlap the 23 are 23
+of the plain 24-sample group, the clone carriers the current model
+already absorbs (ADR-0015: one family carried by 23 of them), and the 16
+are 14 of the plain 26-sample group and 2 of the main population. The
+22- and 11-sample groups were in the early read where the seed-2026 rows
+put them, and the full runs at that seed end chain by chain where it
+did.
+
+**Samples 253, 355 and 444.** Mean `post_related` to the rest of the
+plain 22-sample group, chains 1 to 4:
+
+| Sample | Current | Uncapped, 2026 | Uncapped, 3026 | Cap 0.15, 2026 | Cap 0.15, 3026 | K = 1 |
+|---|---|---|---|---|---|---|
+| 253 | 1.00, 0.91, 1.00, 0.00 | 1.00, 1.00, 0.40, 0.00 | 1.00, 0.19, 1.00, 0.00 | 1.00, 0.00, 1.00, 0.00 | 1.00 in each | 1.00 in each |
+| 355 | 1.00, 0.05, 1.00, 0.95 | 1.00, 1.00, 0.40, 0.95 | 1.00, 0.76, 1.00, 0.95 | 1.00, 0.95, 1.00, 0.95 | 1.00 in each | 1.00 in each |
+| 444 | 1.00, 0.05, 1.00, 0.95 | 1.00, 1.00, 0.87, 0.95 | 1.00, 0.19, 1.00, 0.95 | 1.00, 0.95, 1.00, 0.95 | 1.00 in each | 1.00 in each |
+
+Where every chain holds the 22-sample group as a group (K = 1, and the
+capped seed-3026 fit), every chain holds all three in it. Where a chain
+holds it as a population, sample 253 (and in some chains 355 and 444) is
+in or out by chain, as under the current model.
+
+**ADR-0015 check 5** (`zambezi_populations.R`'s rule: every plain
+population made of carriers absorbed in every chain): **pass** at K = 1
+(no population to keep them), at the 0.15 cap (both seeds) and uncapped
+at seed 3026; **fail** uncapped at seed 2026, where chain 3 keeps the
+plain 24-sample carrier group as a population of 23 at F 0.12 with its
+21-carrier group inside it. The 22- and 11-sample groups count as made
+of carriers only in chains that hold them as groups, where their samples
+carry clones of two or more carriers, so check 5 never fails on them.
+
+**The route-invariant summary against the current model's**
+(`post_related` averaged over a fit's chains, related at ≥ 0.5; 104,196
+pairs):
+
+| Urn fit | Related under both | Urn only | Current only | Pairs whose chains spread > 0.1: urn / current |
+|---|---|---|---|---|
+| Uncapped, 2026 | 1,043 | 20 | 41 | 1,136 / 383 |
+| Uncapped, 3026 | 1,040 | 26 | 44 | 2,070 / 383 |
+| Cap 0.15, 2026 | 1,043 | 37 | 41 | 440 / 383 |
+| Cap 0.15, 3026 | 1,046 | 64 | 38 | 1,806 / 383 |
+| K = 1 | 1,082 | 130 | 2 | 121 / 383 |
+
+The models call the same core of related pairs. The urn at K = 1 adds
+130 (median `post_related` 0.84 against the current model's 0.15), almost
+all of them groups taking in one or two samples of a neighbouring plain
+population, and its chains disagree on a third as many pairs as the
+current model's. At K = 8 the urn's chains disagree on more pairs than
+the current model's, most of them from the broad populations: a
+population of 39 to 46 makes 740 to 1,035 pairs related in the chains
+that hold it and not in the others.
+
+**Main population allele frequencies** (per step the occupied population
+with the most samples; mean absolute difference over every locus and
+allele, mean over pairs of chains):
+
+| Pair | Uncapped, 2026 | Uncapped, 3026 | Cap 0.15, 2026 | Cap 0.15, 3026 | K = 1 |
+|---|---|---|---|---|---|
+| Urn chains with each other | 0.0023 | 0.0024 | 0.0020 | 0.0022 | 0.0007 |
+| Urn against current | 0.0022 | 0.0022 | 0.0021 | 0.0022 | 0.0026 |
+| Urn against plain | 0.0076 | 0.0078 | 0.0080 | 0.0078 | 0.0081 |
+
+The current model's chains differ by 0.0021 among themselves and by
+0.0078 from the plain fit. At K = 8 the urn's main population is the
+current model's to within the chains' own disagreement, capped or not. At
+K = 1 the chains agree three times more closely; the shift against the
+current model is about the current model's chain-to-chain spread.
+
+**Uncapped against 0.15.** The cap moves the 22-sample group from a
+population to a group of the main population in two of eight chains
+(both at seed 3026), and the 11-sample group into one in three (two from
+a population, one from a group inside a population); no chain moves the
+other way. Chains holding a kin group inside a broad low-drift population
+are unchanged by it, since such a population is already below 0.15.
+What it costs the other populations: the small populations sit at the
+cap (0.11 to 0.15, from 0.09 to 0.26 uncapped), the main population grows
+(seed 2026: 410 to 416 samples uncapped, 410 to 438 capped), check 5
+passes at both seeds, and the main population's frequencies do not move.
+The plain 45 and 38 stay absorbed. Ticket 10 found on simulated data
+that 0.15 starts to merge real populations (one chain in 18); Zambezi
+has no populations the data separate at that drift to show it.
+
+**Convergence.** At K = 1 the chains agree on everything: log posterior
+within 45 of one another, F 0.60 to 0.62, the same groups of five or more
+carriers with group shares within 0.04. 5,000 burn-in sweeps were
+enough. At K = 8 every chain's likelihood is flat from about sweep 3,000,
+and each plain group's state is the same in both halves of sampling in
+every chain of every fit. The early read, with a burn-in of 1,500
+sweeps, reached the state of each seed-2026 chain. So the disagreement is
+not a short burn-in: each chain settles early into one state per group
+and stays. Ticket 04's three-times burn-in is for clone counts, which
+settle here (shared clones and families agree between halves); it would
+not move a chain between states, and was not run.
+
+*The log posterior gap.* Chains of one fit differ in recorded log
+posterior by up to 2,600 (uncapped, seed 2026: −7,350, −7,570, −9,000,
+−9,960 for chains 2, 1, 4, 3). `prior_decomposition.R`, which now takes
+the urn, splits it (all 1,000 recorded steps;
+`/tmp/rg-11/prior_decomposition.txt`). The per-sample terms are within 9
+of one another across chains, and almost all of the gap is the allele
+tables' Dirichlet density: occupied populations' (6,210 to 8,540) and
+empty ones' redrawn from the prior every sweep (4,630 to 7,180). Within
+one chain the recorded prior has a standard deviation of 1,600 to 2,400,
+as large as the gap. As ADR-0015 found, that density rewards pinned
+tables and does not compare posterior mass. The terms that are
+probabilities (likelihood, founders, clone and family partitions,
+weights) separate the chains by up to 370:
+
+| Fit, chain | 22 / 11 held as | Likelihood | Founders + partitions + weights | Sum | Clones |
+|---|---|---|---|---|---|
+| Uncapped 2026, 2 | population / population (and populations of 6 and 5) | −16,743 | −6,652 | −23,395 | 142 |
+| Uncapped 2026, 1 | population / population | −16,864 | −6,675 | −23,539 | 142 |
+| Uncapped 2026, 4 | population / group in a population (and a population of 17 at F 0.13) | −16,837 | −6,819 | −23,656 | 148 |
+| Uncapped 2026, 3 | group / population (and the plain 24 as a population at F 0.12) | −16,747 | −7,021 | −23,768 | 147 |
+| Cap 2026, 4 | population / group in a population | −16,811 | −6,853 | −23,664 | 151 |
+| Cap 2026, 1 | population / group | −16,875 | −6,807 | −23,682 | 145 |
+| Cap 2026, 2 | population / group | −16,907 | −6,891 | −23,798 | 143 |
+| Cap 2026, 3 | group / population | −16,805 | −7,026 | −23,831 | 151 |
+| Cap 3026, 3 | both groups in a population of 46 | −16,945 | −6,767 | −23,712 | 145 |
+| Cap 3026, 1 | group in a population of 39 / group | −16,929 | −6,804 | −23,733 | 143 |
+| Cap 3026, 2 | group / group | −16,732 | −7,109 | −23,841 | 154 |
+| Cap 3026, 4 | group / population | −16,710 | −7,153 | −23,863 | 156 |
+
+Among the capped chains, those holding the 22-sample group as a group of
+the main population have the best likelihood (−16,710, −16,732, and
+−16,805 against −16,811 to −16,945), and they hold 5 to 13 more clones,
+whose founders and partition terms cost more than the likelihood gains.
+These sums are densities over states with different numbers of clones,
+not posterior masses, so they do not say which state the posterior
+prefers. That a fit's chains sit 150 to 370 apart on them, top to bottom, and
+never cross says the sampler does not mix between the states.
+
+*More chains.* The second seed is the more-chains test: eight fresh
+chains per setting in place of four. It did not bring agreement. It
+showed a third state (a kin group inside a broad low-drift population)
+that seed 2026 did not reach, and it changed the read of the cap: from
+seed 2026 alone the cap changed nothing for the 22-sample group, and over
+eight chains it moves two of five from population to group. More chains
+estimate how often a start falls into each state; they do not turn that
+into the posterior's weights, since no chain moves between states.
+
+**The group-label cap** (`clone_group_capped`, group visits left in place
+because a locus has more than 512 joint founder classes), by chain:
+uncapped seed 2026 0.52%, 0.36%, 1.43%, 1.43%; seed 3026 0.20%, 0.79%,
+0.23%, 1.85%; capped seed 2026 0.29%, 1.25%, 1.60%, 1.53%; seed 3026
+0.98%, 1.36%, 0.16%, 1.71%; early read 0.51%, 0.28%, 1.31%, 1.30%. At
+K = 1 the move does not run (no other population to move a group to). The
+four chains holding the 22-sample group as a group of the main
+population are at 1.36% to 1.71%; the others range from 0.16% to 1.85%.
+There is no sign it decides which state a chain takes: that is settled within the early
+read's 2,000 sweeps, and the cap leaves at most 1.9% of visits in place.
+
+**Founder mismatch rate.** η by chain: urn 0.013 to 0.018 (K = 8) and
+0.018 (K = 1), against the star's 0.022 to 0.025 on the same data (prior
+mean 0.02). Ticket 13's urn lean (+1.5% at z +2.2) does not show here.
+
+**Reading (recommendation; the decision is the user's).** The gate asked
+whether the 22- and 11-sample groups come out as related groups in every
+chain. At K = 1 they do, and every other item improves on the current
+model: samples 253, 355 and 444 settle, chains disagree on a third as
+many pairs and on the main population's frequencies a third as much, and
+check 5 passes. At K = 8 they do not, capped at 0.15 or not. Related
+groups give these samples another home beside the two the current model
+had, and the cap pushes some chains towards it, but populations stay
+available (at the cap, or broad and below it with the kin group inside),
+and with no move between a population of related samples and a group, a
+chain keeps whichever it found first. Ticket 10 found the same of the
+cap alone: "the cap can only decide where such a group goes once groups
+offer it another home". Offering the home is not enough when no move
+takes the samples to it.
+
+Recommended: **go for related groups as the clone-family model** (the urn
+with clones carried once, on to ticket 12). At K = 1 it does what this
+ADR set out to do, and at K = 8 it is no worse than the star on any item
+here but chain spread on pairs. **No-go on the claim that related groups
+resolve ADR-0015's open item at K > 1** as built, with or without the
+low-drift cap (keep `max_population_drift` an option at its default). For
+K > 1 the options are: (a) fit structure like Zambezi's at K = 1 and read
+kin groups as groups, keeping K > 1 for broad structure the data separate
+at low drift; (b) a move that turns a population of related samples into
+a group of the main population and back, the parked exchange move's job,
+which under related groups has a target state; (c) parallel tempering
+across the states. None was tried here. (b) is the one that would let
+the posterior, not the start, choose.
+
+Scripts: `data-raw/shared_clone_checks/zambezi_groups_fit.R` (the fits;
+chains and seed optional), `zambezi_groups.R` (the tables but the log
+posterior split), `prior_decomposition.R` (now under the urn too). Fits
+and outputs in `/tmp/rg-11/`.

@@ -5,7 +5,9 @@
 # Chain::calc_new_prior; the per-sample terms (COI, error rates,
 # relatedness, the clone slot term) and the mean COI hyperprior are not
 # recomputed and are left in `rest`, the recorded prior less the others.
-# Run from the package root:
+# Under the urn founder law (ADR-0016) the founders are scored with the group
+# table summed out and every clone with a carrier is in the family
+# partition. Run from the package root:
 #
 #   Rscript data-raw/shared_clone_checks/prior_decomposition.R <lib> <steps> <fit.rds> [<fit.rds> ...]
 #
@@ -22,8 +24,18 @@ ldirichlet <- function(x, alpha) {
   sum((alpha - 1) * log(x) - lgamma(alpha)) + lgamma(sum(alpha))
 }
 lbeta_density <- function(x, a, b) stats::dbeta(x, a, b, log = TRUE)
-# Matches Chain::min_drift and max_population_drift.
-drift_bounds <- c(1e-6, 0.99)
+# Chain::min_drift; the upper bound is the fit's max_population_drift.
+min_drift <- 1e-6
+
+# Under the urn, the founders of one family's clones at a locus with the
+# group table summed out: the Dirichlet-multinomial at theta = (1 - F) / F.
+urn_mass <- function(table, founders, drift) {
+  theta <- (1 - drift) / drift
+  counts <- tabulate(founders, length(table))
+  alpha <- theta * table
+  lgamma(theta) - lgamma(theta + length(founders)) +
+    sum(lgamma(alpha + counts) - lgamma(alpha))
+}
 
 # Chain::family_locus_log_mass: the founders of one family's clones at a
 # locus, with the family founder summed out.
@@ -60,7 +72,7 @@ one_step <- function(ch, args, s) {
         ldirichlet(ch$allele_freqs[[k]][[l]][[s]], args$ancestral_offset + theta * anc)
     }
   }
-  mass <- stats::pbeta(drift_bounds[2], da, db) - stats::pbeta(drift_bounds[1], da, db)
+  mass <- stats::pbeta(if (is.null(args$max_population_drift)) 0.99 else args$max_population_drift, da, db) - stats::pbeta(min_drift, da, db)
   drift_term <- lbeta_density(drift, da, db) - log(max(mass, 1e-30))
   occupied <- sizes > 0
 
@@ -76,21 +88,26 @@ one_step <- function(ch, args, s) {
     }
   }
   family <- ch$clone_family[[s]]
-  phi <- ch$family_copying_rate[s]
+  urn <- identical(args$family_founder_law, "urn")
+  phi <- if (urn) ch$family_drift[s] else ch$family_copying_rate[s]
   xi <- ch$family_joining_rate[s]
   founder_term <- 0
   for (g in unique(family)) {
     members <- which(family == g)
     for (l in seq_len(L)) {
-      founder_term <- founder_term +
-        family_mass(ch$allele_freqs[[pop[members[1]]]][[l]][[s]], founders[l, members], phi)
+      table <- ch$allele_freqs[[pop[members[1]]]][[l]][[s]]
+      founder_term <- founder_term + if (urn) {
+        urn_mass(table, founders[l, members], phi)
+      } else {
+        family_mass(table, founders[l, members], phi)
+      }
     }
   }
   gamma <- ch$clone_concentration[s]
   rho <- ch$clone_fill_rate[s]
   eta <- ch$founder_mismatch_rate[s]
   ewens <- sum(lgamma(carriers)) + C * log(gamma) + lgamma(gamma) - lgamma(gamma + sum(carriers))
-  shared <- family[carriers >= 2]
+  shared <- family[carriers >= if (urn) 1 else 2]
   n <- length(shared)
   fam_sizes <- tabulate(shared)
   fam_sizes <- fam_sizes[fam_sizes > 0]
@@ -100,8 +117,13 @@ one_step <- function(ch, args, s) {
   hyper <- lbeta_density(rho, args$clone_fill_alpha, args$clone_fill_beta) +
     stats::dgamma(gamma, args$clone_concentration_shape, args$clone_concentration_rate, log = TRUE) +
     lbeta_density(eta, args$founder_mismatch_alpha, args$founder_mismatch_beta) +
-    lbeta_density(phi / args$family_copy_max, args$family_copy_alpha, args$family_copy_beta) -
-    log(args$family_copy_max) +
+    if (urn) {
+      lbeta_density(phi / args$family_drift_max, args$family_drift_alpha, args$family_drift_beta) -
+        log(args$family_drift_max)
+    } else {
+      lbeta_density(phi / args$family_copy_max, args$family_copy_alpha, args$family_copy_beta) -
+        log(args$family_copy_max)
+    } +
     lbeta_density(xi, args$family_join_alpha, args$family_join_beta)
   terms <- c(
     tables_occupied = sum(table_by_pop[occupied]),
