@@ -9,7 +9,7 @@ sweep_state_probe <- function(args, sweeps) {
     .Call(`_moire_sweep_state_probe`, args, sweeps)
 }
 
-geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L, skip = characterVector(), start = NULL) {
+geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L, skip = as.character( c()), start = NULL) {
     .Call(`_moire_geweke_probe`, args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin, skip, start)
 }
 

@@ -997,7 +997,7 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
                         bool keep_data = false, int continue_sweeps = 0,
                         int continue_thin = 1,
-                        Rcpp::CharacterVector skip = Rcpp::CharacterVector(),
+                        Rcpp::CharacterVector skip = Rcpp::CharacterVector::create(),
                         Rcpp::Nullable<Rcpp::List> start = R_NilValue)
 {
     Parameters params(args);
