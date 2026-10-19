@@ -619,7 +619,7 @@ run_mcmc <-
            targeted_tempering = FALSE,
            tempered_samples = NULL,
            tempering_freeze_fraction = 0.4,
-           tempering_min_group = 5L,
+           tempering_min_group = 10L,
            max_initialization_tries = 10000,
            max_runtime = Inf,
            seed = NULL,

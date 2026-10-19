@@ -33,6 +33,10 @@ run_mcmc(
   adapt_temp = TRUE,
   pre_adapt_steps = 25,
   temp_adapt_steps = 25,
+  targeted_tempering = FALSE,
+  tempered_samples = NULL,
+  tempering_freeze_fraction = 0.4,
+  tempering_min_group = 10L,
   max_initialization_tries = 10000,
   max_runtime = Inf,
   seed = NULL,
@@ -184,6 +188,29 @@ parallel tempering temperatures. Only used if \code{adapt_temp} is TRUE.}
 
 \item{temp_adapt_steps}{Number of steps to take between temperature
 adaptation steps. Only used if \code{adapt_temp} is TRUE.}
+
+\item{targeted_tempering}{Logical. With \code{TRUE}, a tempered chain raises
+only the likelihood of the tempered samples to its temperature, and the
+rest's stays at 1, so the ladder needs as many rungs as those samples
+ask for rather than the whole data set (ADR-0016, ticket 14). The
+tempered samples are \code{tempered_samples} if given; otherwise they are
+chosen from the chain at temperature 1 after \code{tempering_freeze_fraction}
+of burn-in and frozen: the samples outside the main population (the one
+with most members) and every carrier of a related group (a clone family,
+or without families a shared clone) of at least \code{tempering_min_group}
+carriers. Until then every chain samples the posterior. The chain at
+temperature 1 samples the posterior throughout. Needs \code{pt_chains} > 1
+to have an effect.}
+
+\item{tempered_samples}{Sample IDs to temper, fixed from the start; turns
+on \code{targeted_tempering}.}
+
+\item{tempering_freeze_fraction}{Number in \eqn{[0, 1]}. Share of burn-in
+after which the tempered samples are chosen. Choose it after clone
+formation (\code{clone_formation_fraction}), when related groups exist.}
+
+\item{tempering_min_group}{Smallest related group, in carriers, whose
+carriers are tempered.}
 
 \item{max_initialization_tries}{Number of times to try to initialize the
 chain before giving up}
