@@ -9,8 +9,8 @@ sweep_state_probe <- function(args, sweeps) {
     .Call(`_moire_sweep_state_probe`, args, sweeps)
 }
 
-geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L) {
-    .Call(`_moire_geweke_probe`, args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin)
+geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L, skip = characterVector(), start = NULL) {
+    .Call(`_moire_geweke_probe`, args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin, skip, start)
 }
 
 sweep_timing_probe <- function(args, warmup, sweeps) {
@@ -23,6 +23,10 @@ clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move,
 
 group_label_probe <- function(args, coi, z, latent, carried, family, tables, eta, phi, draws, family_drift = 0.5) {
     .Call(`_moire_group_label_probe`, args, coi, z, latent, carried, family, tables, eta, phi, draws, family_drift)
+}
+
+coi_slot_probe <- function(args, z, rho, gamma, eta, draws, moves, phi = 0.5, xi = 0.5, family_drift = 0.5, coi_rate = 0.0) {
+    .Call(`_moire_coi_slot_probe`, args, z, rho, gamma, eta, draws, moves, phi, xi, family_drift, coi_rate)
 }
 
 lineage_law <- function(model, par) {

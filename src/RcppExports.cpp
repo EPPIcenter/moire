@@ -36,8 +36,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // geweke_probe
-Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, bool keep_data, int continue_sweeps, int continue_thin);
-RcppExport SEXP _moire_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP keep_dataSEXP, SEXP continue_sweepsSEXP, SEXP continue_thinSEXP) {
+Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, bool keep_data, int continue_sweeps, int continue_thin, Rcpp::CharacterVector skip, Rcpp::Nullable<Rcpp::List> start);
+RcppExport SEXP _moire_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP keep_dataSEXP, SEXP continue_sweepsSEXP, SEXP continue_thinSEXP, SEXP skipSEXP, SEXP startSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -48,7 +48,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< bool >::type keep_data(keep_dataSEXP);
     Rcpp::traits::input_parameter< int >::type continue_sweeps(continue_sweepsSEXP);
     Rcpp::traits::input_parameter< int >::type continue_thin(continue_thinSEXP);
-    rcpp_result_gen = Rcpp::wrap(geweke_probe(args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin));
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type skip(skipSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type start(startSEXP);
+    rcpp_result_gen = Rcpp::wrap(geweke_probe(args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin, skip, start));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -107,6 +109,27 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
     Rcpp::traits::input_parameter< double >::type family_drift(family_driftSEXP);
     rcpp_result_gen = Rcpp::wrap(group_label_probe(args, coi, z, latent, carried, family, tables, eta, phi, draws, family_drift));
+    return rcpp_result_gen;
+END_RCPP
+}
+// coi_slot_probe
+Rcpp::List coi_slot_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho, double gamma, double eta, int draws, std::vector<std::string> moves, double phi, double xi, double family_drift, double coi_rate);
+RcppExport SEXP _moire_coi_slot_probe(SEXP argsSEXP, SEXP zSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP movesSEXP, SEXP phiSEXP, SEXP xiSEXP, SEXP family_driftSEXP, SEXP coi_rateSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
+    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
+    Rcpp::traits::input_parameter< std::vector<std::string> >::type moves(movesSEXP);
+    Rcpp::traits::input_parameter< double >::type phi(phiSEXP);
+    Rcpp::traits::input_parameter< double >::type xi(xiSEXP);
+    Rcpp::traits::input_parameter< double >::type family_drift(family_driftSEXP);
+    Rcpp::traits::input_parameter< double >::type coi_rate(coi_rateSEXP);
+    rcpp_result_gen = Rcpp::wrap(coi_slot_probe(args, z, rho, gamma, eta, draws, moves, phi, xi, family_drift, coi_rate));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -273,10 +296,11 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
     {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 2},
-    {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 7},
+    {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 9},
     {"_moire_sweep_timing_probe", (DL_FUNC) &_moire_sweep_timing_probe, 3},
     {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 14},
     {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 11},
+    {"_moire_coi_slot_probe", (DL_FUNC) &_moire_coi_slot_probe, 11},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},

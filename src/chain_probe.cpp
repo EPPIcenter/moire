@@ -10,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -563,6 +564,127 @@ class ChainProbe
         return loci;
     }
 
+    /// Put a clone state in the chain (each clone's carriers and founders,
+    /// and with families each clone's family, -1 for none) and rescore
+    /// every term; see CloneStateEnumeration::set_chain_state for the ids.
+    static void put_clone_state(Chain &c,
+                                std::vector<std::vector<int>> const &carriers,
+                                std::vector<std::vector<int>> const &founders,
+                                std::vector<int> const &family, bool shuffle_ids)
+    {
+        const int num_clones = static_cast<int>(carriers.size());
+        std::vector<int> id(num_clones);
+        std::iota(id.begin(), id.end(), 0);
+        if (shuffle_ids)
+        {
+            c.sampler.shuffle_vec(id);
+        }
+        c.carried_clones.assign(c.z.size(), {});
+        c.clone_founders.assign(num_clones, {});
+        for (int b = 0; b < num_clones; ++b)
+        {
+            c.clone_founders[id[b]] = founders[b];
+            for (const int i : carriers[b])
+            {
+                c.carried_clones[i].push_back(id[b]);
+            }
+        }
+        if (c.params.clone_families)
+        {
+            // Family ids are as arbitrary as clone ids.
+            const int num_families =
+                family.empty()
+                    ? 0
+                    : *std::max_element(family.begin(), family.end()) + 1;
+            std::vector<int> family_id(num_families);
+            std::iota(family_id.begin(), family_id.end(), 0);
+            if (shuffle_ids)
+            {
+                c.sampler.shuffle_vec(family_id);
+            }
+            // With families held a state has none.
+            c.clone_family.assign(num_clones, -1);
+            c.family_clones.assign(num_families, 0);
+            for (int b = 0; b < num_clones and !family.empty(); ++b)
+            {
+                c.clone_family[id[b]] =
+                    family[b] < 0 ? -1 : family_id[family[b]];
+            }
+        }
+        if (shuffle_ids)
+        {
+            for (auto &held : c.carried_clones)
+            {
+                c.sampler.shuffle_vec(held);
+            }
+        }
+        c.initialize_likelihood();
+    }
+
+    /// Put a draw of a prior simulator's state in the chain, at K = 1 and
+    /// rescored (see geweke_probe for `start`'s fields).
+    void put_start_state(Rcpp::List start)
+    {
+        const int num_samples = static_cast<int>(c.z.size());
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        Rcpp::IntegerVector coi = start["coi"];
+        Rcpp::List latent = start["latent"];
+        Rcpp::List carried = start["carried"];
+        Rcpp::IntegerMatrix founders = start["founders"];
+        Rcpp::IntegerVector family = start["family"];
+        Rcpp::List freqs = start["freqs"];
+        Rcpp::NumericVector eps_neg = start["eps_neg"];
+        Rcpp::NumericVector eps_pos = start["eps_pos"];
+        for (int i = 0; i < num_samples; ++i)
+        {
+            c.m[i] = coi[i];
+            c.eps_neg[i] = static_cast<float>(eps_neg[i]);
+            c.eps_pos[i] = static_cast<float>(eps_pos[i]);
+            Rcpp::List by_locus = latent[i];
+            for (int l = 0; l < num_loci; ++l)
+            {
+                Rcpp::IntegerVector alleles = by_locus[l];
+                c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
+                c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+            }
+        }
+        for (int l = 0; l < num_loci; ++l)
+        {
+            Rcpp::NumericVector table = freqs[l];
+            c.p[0][l].assign(table.begin(), table.end());
+        }
+        c.mean_coi.assign(c.mean_coi.size(), static_cast<float>(Rcpp::as<double>(start["coi_rate"])));
+        c.clone_fill_rate = static_cast<float>(Rcpp::as<double>(start["rho"]));
+        c.clone_concentration = static_cast<float>(Rcpp::as<double>(start["gamma"]));
+        c.founder_mismatch_rate = static_cast<float>(Rcpp::as<double>(start["eta"]));
+        if (c.params.clone_families)
+        {
+            const float rate = static_cast<float>(Rcpp::as<double>(start["family_rate"]));
+            (c.params.family_urn ? c.urn_law.drift : c.star_law.copying_rate) = rate;
+            c.family_joining_rate = static_cast<float>(Rcpp::as<double>(start["xi"]));
+        }
+        const int num_clones = founders.ncol();
+        std::vector<std::vector<int>> carriers(num_clones);
+        for (int i = 0; i < num_samples; ++i)
+        {
+            for (const int k : Rcpp::IntegerVector(carried[i]))
+            {
+                carriers[k].push_back(i);
+            }
+        }
+        std::vector<std::vector<int>> clone_founders(num_clones,
+                                                     std::vector<int>(num_loci));
+        for (int k = 0; k < num_clones; ++k)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                clone_founders[k][l] = founders(l, k);
+            }
+        }
+        std::vector<int> clone_family(family.begin(), family.end());
+        put_clone_state(c, carriers, clone_founders, clone_family, true);
+    }
+
     /// Label-free summaries of the state, as geweke_probe records them.
     static std::vector<std::string> summary_names()
     {
@@ -570,7 +692,8 @@ class ChainProbe
                 "family_copying_rate", "family_drift", "family_joining_rate", "coi_rate",
                 "mean_coi", "filled_slots", "clones", "shared_clones",
                 "families_2plus", "clones_in_families_2plus",
-                "founders_at_allele_1", "near_duplicates"};
+                "once_in_families_2plus", "founders_at_allele_1",
+                "near_duplicates"};
     }
     std::vector<double> summaries() const
     {
@@ -597,6 +720,15 @@ class ChainProbe
                 ++families_2plus;
                 in_families_2plus += n_g;
             }
+        }
+        // Clones carried once in families of two or more, as
+        // co_family_exact.R counts them.
+        int once_in_families_2plus = 0;
+        for (std::size_t k = 0; families and k < c.clone_family.size(); ++k)
+        {
+            once_in_families_2plus +=
+                c.clone_carriers[k] == 1 and c.in_family(static_cast<int>(k)) and
+                c.family_clones[c.clone_family[k]] >= 2;
         }
         // Pairs of shared clones of one family whose founders differ at
         // one locus or none: the pieces of one clone a family can hold.
@@ -639,6 +771,7 @@ class ChainProbe
                 static_cast<double>(shared_clones()),
                 static_cast<double>(families_2plus),
                 static_cast<double>(in_families_2plus),
+                static_cast<double>(once_in_families_2plus),
                 static_cast<double>(at_first),
                 static_cast<double>(near_duplicates)};
     }
@@ -647,6 +780,10 @@ class ChainProbe
     /// one group; see group_label_probe.
     Rcpp::List group_label_draws(Rcpp::List carried, Rcpp::IntegerVector family,
                                  int draws);
+
+    /// The moves against the exact joint of COI, latent genotypes and the
+    /// clone state; see coi_slot_probe.
+    Rcpp::List coi_state_draws(int draws, std::vector<std::string> const &moves);
 
     Chain &c;
 
@@ -842,11 +979,26 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 /// summaries every `continue_thin` sweeps are an element of `continued`.
 /// The Geweke chain resumes from where the continuation stopped, which is
 /// still a step of the joint. Sweeps are counted as run_mcmc counts them,
-/// so clone formation and adaptation follow the arguments' burn-in.
+/// so clone formation and adaptation follow the arguments' burn-in. The
+/// moves named in `skip` (MCMC::skipped_moves) are left out of every sweep.
+///
+/// The chain starts where run_mcmc's initialisation puts it, unless `start`
+/// gives the state of a prior simulator's draw whose data `args` holds:
+/// `coi`, `eps_neg` and `eps_pos` per sample; `latent`, [sample][locus] of
+/// 0-based alleles; `carried`, [sample] of 0-based clone ids; `founders`, a
+/// loci x clones matrix of 0-based alleles; `family`, 0-based per clone
+/// (-1 for none); `freqs`, [locus] (K = 1); and `coi_rate`, `rho`,
+/// `gamma`, `eta`, with clone families `family_rate` (phi, or F under the
+/// urn) and `xi`. The chain is then a draw of the joint from its first
+/// sweep, so its summaries follow the prior from the start however slowly
+/// it mixes. Run it with no burn-in in `args`, so that no move adapts and
+/// families are not held.
 // [[Rcpp::export]]
 Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
                         bool keep_data = false, int continue_sweeps = 0,
-                        int continue_thin = 1)
+                        int continue_thin = 1,
+                        Rcpp::CharacterVector skip = Rcpp::CharacterVector(),
+                        Rcpp::Nullable<Rcpp::List> start = R_NilValue)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -863,7 +1015,17 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
     {
         Rcpp::stop("initialization failed");
     }
+    mcmc.skipped_moves = Rcpp::as<std::vector<std::string>>(skip);
     ChainProbe probe(mcmc.chains[0]);
+    if (start.isNotNull())
+    {
+        if (params.num_populations != 1 or params.allow_relatedness or
+            params.co_transmission or !params.clone_sharing)
+        {
+            Rcpp::stop("`start` takes clone sharing at K = 1 with independent strains");
+        }
+        probe.put_start_state(Rcpp::List(start));
+    }
     const auto names = ChainProbe::summary_names();
     const int num_columns = static_cast<int>(names.size());
     const auto as_matrix = [&](std::vector<std::vector<double>> const &rows) {
@@ -1103,53 +1265,7 @@ class ChainProbe::CloneStateEnumeration
     /// order.
     void set_chain_state(State const &s, bool shuffle_ids = true)
     {
-        const int num_clones = static_cast<int>(s.carriers.size());
-        std::vector<int> id(num_clones);
-        std::iota(id.begin(), id.end(), 0);
-        if (shuffle_ids)
-        {
-            c.sampler.shuffle_vec(id);
-        }
-        c.carried_clones.assign(c.z.size(), {});
-        c.clone_founders.assign(num_clones, {});
-        for (int b = 0; b < num_clones; ++b)
-        {
-            c.clone_founders[id[b]] = s.founders[b];
-            for (const int i : s.carriers[b])
-            {
-                c.carried_clones[i].push_back(id[b]);
-            }
-        }
-        if (c.params.clone_families)
-        {
-            // Family ids are as arbitrary as clone ids.
-            const int num_families =
-                s.family.empty()
-                    ? 0
-                    : *std::max_element(s.family.begin(), s.family.end()) + 1;
-            std::vector<int> family_id(num_families);
-            std::iota(family_id.begin(), family_id.end(), 0);
-            if (shuffle_ids)
-            {
-                c.sampler.shuffle_vec(family_id);
-            }
-            // With families held a state has none.
-            c.clone_family.assign(num_clones, -1);
-            c.family_clones.assign(num_families, 0);
-            for (int b = 0; b < num_clones and !s.family.empty(); ++b)
-            {
-                c.clone_family[id[b]] =
-                    s.family[b] < 0 ? -1 : family_id[s.family[b]];
-            }
-        }
-        if (shuffle_ids)
-        {
-            for (auto &held : c.carried_clones)
-            {
-                c.sampler.shuffle_vec(held);
-            }
-        }
-        c.initialize_likelihood();
+        put_clone_state(c, s.carriers, s.founders, s.family, shuffle_ids);
     }
 
     /// log of the number of permutations of identical clones (same
@@ -1894,4 +2010,306 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
         Rcpp::Named("group_table_sd") =
             watched >= 0 ? std::sqrt(std::max(0.0, table_sq / draws - mean * mean))
                          : NA_REAL);
+}
+
+Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const &moves)
+{
+    using Enumeration = CloneStateEnumeration;
+    const int num_samples = static_cast<int>(c.z.size());
+    const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+    const auto runs = [&](const char *move) {
+        return std::find(moves.begin(), moves.end(), move) != moves.end();
+    };
+    // What each sample can take: a COI and, at each observed locus, a
+    // latent genotype of 1 to COI alleles (a missing locus keeps its own).
+    struct SampleState
+    {
+        int coi;
+        std::vector<std::vector<int>> latent;
+    };
+    std::vector<std::vector<SampleState>> options(num_samples);
+    for (int i = 0; i < num_samples; ++i)
+    {
+        for (int m = 1; m <= c.params.max_coi; ++m)
+        {
+            std::vector<std::vector<std::vector<int>>> per_locus(num_loci);
+            for (int l = 0; l < num_loci; ++l)
+            {
+                if (c.genotyping_data.is_missing(l, i))
+                {
+                    per_locus[l].push_back(c.latent_genotypes_new[l][i]);
+                    continue;
+                }
+                const int num_alleles = c.genotyping_data.num_alleles[l];
+                for (int mask = 1; mask < (1 << num_alleles); ++mask)
+                {
+                    std::vector<int> latent;
+                    for (int a = 0; a < num_alleles; ++a)
+                    {
+                        if (mask & (1 << a))
+                        {
+                            latent.push_back(a);
+                        }
+                    }
+                    if (static_cast<int>(latent.size()) <= m)
+                    {
+                        per_locus[l].push_back(latent);
+                    }
+                }
+            }
+            std::vector<int> at(num_loci, 0);
+            while (true)
+            {
+                SampleState s{m, {}};
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    s.latent.push_back(per_locus[l][at[l]]);
+                }
+                options[i].push_back(s);
+                int l = 0;
+                while (l < num_loci and ++at[l] == static_cast<int>(per_locus[l].size()))
+                {
+                    at[l++] = 0;
+                }
+                if (l == num_loci)
+                {
+                    break;
+                }
+            }
+        }
+    }
+    const auto set_samples = [&](std::vector<int> const &pick) {
+        for (int i = 0; i < num_samples; ++i)
+        {
+            auto const &s = options[i][pick[i]];
+            c.m[i] = s.coi;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                c.latent_genotypes_new[l][i] = s.latent[l];
+                c.latent_genotypes_old[l][i] = s.latent[l];
+            }
+        }
+    };
+    const auto sample_key = [&]() {
+        std::string res;
+        for (int i = 0; i < num_samples; ++i)
+        {
+            res += "m" + std::to_string(c.m[i]);
+            for (int l = 0; l < num_loci; ++l)
+            {
+                auto latent = c.latent_genotypes_new[l][i];
+                std::sort(latent.begin(), latent.end());
+                res += "/";
+                for (const int a : latent)
+                {
+                    res += std::to_string(a);
+                }
+            }
+            res += " ";
+        }
+        return res + "# ";
+    };
+
+    // Every (COI, latent genotypes) of every sample, and under each the
+    // clone states enumerated as clone_slot_probe does: the joint is the
+    // clone enumeration's weight (slots, Chinese restaurant processes,
+    // founders, transmission terms) times each sample's COI prior and
+    // observation terms.
+    std::vector<std::string> keys;
+    std::vector<double> log_weight;
+    std::vector<std::vector<int>> picks;
+    std::vector<Enumeration::State> clone_states;
+    std::unique_ptr<Enumeration> setter;
+    std::vector<int> pick(num_samples, 0);
+    while (true)
+    {
+        set_samples(pick);
+        double base = 0.0;
+        for (int i = 0; i < num_samples; ++i)
+        {
+            base += c.sampler.get_coi_log_prior(c.m[i], c.coi_mean(i));
+            for (int l = 0; l < num_loci; ++l)
+            {
+                if (!c.genotyping_data.is_missing(l, i))
+                {
+                    base += c.temp * c.obs_log_likelihood(i, l, c.latent_genotypes_new[l][i]);
+                }
+            }
+        }
+        auto exact = std::make_unique<Enumeration>(c);
+        const std::string prefix = sample_key();
+        for (std::size_t q = 0; q < exact->keys.size(); ++q)
+        {
+            keys.push_back(prefix + exact->keys[q]);
+            log_weight.push_back(base + exact->log_marginal[q]);
+            picks.push_back(pick);
+            clone_states.push_back(exact->states[q]);
+        }
+        setter = std::move(exact);
+        int i = 0;
+        while (i < num_samples and ++pick[i] == static_cast<int>(options[i].size()))
+        {
+            pick[i++] = 0;
+        }
+        if (i == num_samples)
+        {
+            break;
+        }
+    }
+    const int num_keys = static_cast<int>(keys.size());
+    const double peak = *std::max_element(log_weight.begin(), log_weight.end());
+    std::vector<double> prob(num_keys);
+    double total = 0.0;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        prob[q] = std::exp(log_weight[q] - peak);
+        total += prob[q];
+    }
+    for (auto &p : prob)
+    {
+        p /= total;
+    }
+    const auto put = [&](int q, bool shuffle_ids) {
+        set_samples(picks[q]);
+        setter->set_chain_state(clone_states[q], shuffle_ids);
+    };
+
+    // The sampler's joint against the enumeration, over the states that
+    // carry 1e-6 of the mass or more.
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -lo;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        if (prob[q] < 1e-6)
+        {
+            continue;
+        }
+        put(q, false);
+        const double d = fresh(c) - Enumeration::log_automorphisms(clone_states[q]) -
+                         log_weight[q];
+        lo = std::min(lo, d);
+        hi = std::max(hi, d);
+    }
+
+    std::vector<double> cumulative(num_keys);
+    std::partial_sum(prob.begin(), prob.end(), cumulative.begin());
+    std::map<std::string, int> index;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        index[keys[q]] = q;
+    }
+    std::vector<int> counts(num_keys, 0);
+    int outside = 0;
+    int moved = 0;
+    double drift = 0.0;
+    for (int d = 0; d < draws; ++d)
+    {
+        const double u = sample_unif() * cumulative.back();
+        const int q = std::min(
+            static_cast<int>(std::upper_bound(cumulative.begin(), cumulative.end(), u) -
+                             cumulative.begin()),
+            num_keys - 1);
+        put(q, true);
+        if (runs("latent"))
+        {
+            c.update_latent_genotypes(d);
+        }
+        if (runs("m"))
+        {
+            c.update_m(d);
+        }
+        run_clone_moves(runs("slots"), runs("families"), runs("split_merge"),
+                        runs("founders"), d);
+        if (d % 500 == 0)
+        {
+            drift = std::max(drift, drift_from_fresh());
+        }
+        const std::string left = sample_key() + Enumeration::key_of(setter->chain_state());
+        moved += left != keys[q];
+        const auto at = index.find(left);
+        if (at == index.end())
+        {
+            ++outside;
+        }
+        else
+        {
+            ++counts[at->second];
+        }
+    }
+    return Rcpp::List::create(
+        Rcpp::Named("key") = keys, Rcpp::Named("prob") = prob,
+        Rcpp::Named("count") = counts, Rcpp::Named("outside") = outside,
+        Rcpp::Named("moved") = moved, Rcpp::Named("joint_spread") = hi - lo,
+        Rcpp::Named("drift") = drift);
+}
+
+/// The COI and latent-genotype moves with the clone moves, against the
+/// exact joint of every sample's COI, its latent genotypes and the clone
+/// state, on a tiny chain built from run_mcmc's argument list with its
+/// labels as given, rho, gamma and eta (and phi, the family drift F and
+/// xi with clone families) as given, the COI rate as given when positive,
+/// and the tables and error rates as initialised. COI runs from 1 to the arguments' max_coi and each
+/// observed latent genotype over every set of 1 to COI alleles; under each,
+/// the clone state is enumerated as clone_slot_probe enumerates it, and
+/// the joint adds the COI prior and the observation terms. `moves` names
+/// what runs once on each of `draws` exact draws, in the sweep's order:
+/// "latent" (update_latent_genotypes), "m" (update_m), then "slots",
+/// "families", "split_merge", "founders". The counts of the states left
+/// are multinomial with the enumerated probabilities when the moves keep
+/// the joint. update_samples moves the error rates too, which the
+/// enumeration holds fixed, so it is not offered.
+// [[Rcpp::export]]
+Rcpp::List coi_slot_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho,
+                          double gamma, double eta, int draws,
+                          std::vector<std::string> moves, double phi = 0.5,
+                          double xi = 0.5, double family_drift = 0.5,
+                          double coi_rate = 0.0)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (!params.clone_sharing)
+    {
+        Rcpp::stop("the probe needs clone_sharing = TRUE");
+    }
+    for (auto const &move : moves)
+    {
+        if (move != "latent" and move != "m" and move != "slots" and
+            move != "families" and move != "split_merge" and move != "founders")
+        {
+            Rcpp::stop("unknown move \"" + move + "\"");
+        }
+        if ((move == "families" or move == "split_merge") and !params.clone_families)
+        {
+            Rcpp::stop("the family moves need clone_families = TRUE");
+        }
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    Chain &c = mcmc.chains[0];
+    ChainProbe probe(c);
+    const int num_samples = static_cast<int>(c.z.size());
+    Rcpp::IntegerVector coi(num_samples, 1);
+    Rcpp::List latent(num_samples);
+    for (int i = 0; i < num_samples; ++i)
+    {
+        Rcpp::List by_locus(genotyping_data.num_loci);
+        for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+        {
+            by_locus[l] = Rcpp::wrap(c.latent_genotypes_new[l][i]);
+        }
+        latent[i] = by_locus;
+    }
+    for (int i = 0; i < num_samples; ++i)
+    {
+        coi[i] = c.m[i];
+    }
+    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, phi, family_drift, xi);
+    if (coi_rate > 0.0)
+    {
+        c.mean_coi.assign(c.mean_coi.size(), static_cast<float>(coi_rate));
+    }
+    return probe.coi_state_draws(draws, moves);
 }
