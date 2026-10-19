@@ -737,7 +737,7 @@ later commits that change only R scripts and tests):
    alone at its clone carries a clone carried once; the fit fills slots at
    ρ), and a relative carried once differs from a background strain only
    through its founders and η, so its posterior leans on the prior.
-   The selection explains it: these pairs are chosen by the truth (true
+   Most of it is the selection: these pairs are chosen by the truth (true
    carriers, sharing no true clone), and a posterior is not calibrated
    given part of the state it is uncertain about. A sample whose strain the
    fit cannot tell from a background strain is, given that it truly carries
@@ -775,3 +775,12 @@ later commits that change only R scripts and tests):
    512-class cap (ticket 04: 0.07%) and 0.37% of its two-population visits
    (0.11%). At three times the burn-in (1,500 and 900 sweeps): 54 of 60
    and 18 of 18 (lowest ARI 0.902); the cap left 0.18% and 0.05% in place.
+9. **The cap binds more on Zambezi.** `zambezi_group_cap.R`: the urn at
+   K = 8, 4 chains, 1,500 + 500 sweeps, seed 1, 5.3 minutes. The cap left
+   0.51%, 0.28%, 1.31% and 1.30% of each chain's group visits in place.
+   Every chain holds 24 to 28 families of two or more clones per step (the
+   median), and the posterior groups of five or more carriers agree across
+   chains: one of 23 carriers in every chain (group share 0.38 to 0.40),
+   one of 16 (0.32), one of 12 to 15 (0.45 to 0.48), then groups of 5 to
+   11; chain 3 also holds one of 19 (0.56). This is a short fit for the cap
+   count, not ticket 11's run.
