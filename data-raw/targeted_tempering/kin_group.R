@@ -1,9 +1,11 @@
 # ADR-0016, ticket 14: a planted kin group that the model can hold as a
 # population or as a related group, at K = 8, untempered against targeted
-# tempering. Data (simulate_meiotic_data): one cross of OFFSPRING offspring
-# (default 11), each a clone carried by two hosts, among NUM_SAMPLES
-# (default 200) samples of one population, 26 loci of 8 alleles, COI rate
-# 1.5. Fits: urn families, clone sharing, K = 8, as zambezi_groups_fit.R
+# tempering. Data, NUM_SAMPLES (default 200) samples on 26 loci of 8
+# alleles, COI rate 1.5: with KIN=cross (simulate_meiotic_data) one cross
+# of OFFSPRING offspring (default 11), each a clone carried by two hosts,
+# in one population; with KIN=population a small population at drift
+# KIN_DRIFT (see below). A cross of 11, 20 or 30 was a group in every
+# untempered chain, so KIN=population is the check. Fits: urn families, clone sharing, K = 8, as zambezi_groups_fit.R
 # fits Zambezi. Run from the package root:
 #
 #   Rscript data-raw/targeted_tempering/kin_group.R <lib> <out.rds> <mode> [chains] [burnin] [samples] [rungs] [seed] [data_seed] [cores] [min_temp]
@@ -39,13 +41,46 @@ freqs <- lapply(seq_len(26), function(l) {
   stats::setNames(p, paste0("L", l, "_", seq_len(8)))
 })
 names(freqs) <- paste0("L", seq_len(26))
-sim <- simulate_meiotic_data(
-  num_samples = num_samples, allele_freqs = freqs, coi_rate = 1.5,
-  num_crosses = 1, offspring_per_cross = offspring, unrelated_clones = 0,
-  clone_carriers = c(2, 2), epsilon_pos = 0.005, epsilon_neg = 0.1
-)
-# The cross's carriers: every sample carrying one of its clones.
-kin <- which(!is.na(sim$sample_clone))
+kind <- Sys.getenv("KIN", "cross")
+if (kind == "cross") {
+  sim <- simulate_meiotic_data(
+    num_samples = num_samples, allele_freqs = freqs, coi_rate = 1.5,
+    num_crosses = 1, offspring_per_cross = offspring, unrelated_clones = 0,
+    clone_carriers = c(2, 2), epsilon_pos = 0.005, epsilon_neg = 0.1
+  )
+  # The cross's carriers: every sample carrying one of its clones.
+  kin <- which(!is.na(sim$sample_clone))
+} else {
+  # A small population: KIN_SIZE (default 22) samples whose strains are
+  # drawn from a table at drift KIN_DRIFT (default 0.25) about the main
+  # population's, after the main population's samples, which share clones
+  # (fraction 0.3, concentration 10); with KIN_CLONES its samples share
+  # clones too (that fraction, concentration 3).
+  kin_size <- as.integer(Sys.getenv("KIN_SIZE", "22"))
+  kin_drift <- as.numeric(Sys.getenv("KIN_DRIFT", "0.25"))
+  theta <- (1 - kin_drift) / kin_drift
+  kin_freqs <- lapply(freqs, function(p) {
+    q <- as.numeric(rdirichlet(1, pmax(theta * p, 1e-3)))
+    stats::setNames(q, names(p))
+  })
+  main <- simulate_data(
+    coi_rate = 1.5, num_samples = num_samples - kin_size, allele_freqs = freqs,
+    epsilon_pos = 0.005, epsilon_neg = 0.1,
+    clone_sharing_fraction = 0.3, clone_concentration = 10
+  )
+  small <- simulate_data(
+    coi_rate = 1.5, num_samples = kin_size, allele_freqs = kin_freqs,
+    epsilon_pos = 0.005, epsilon_neg = 0.1,
+    clone_sharing_fraction = as.numeric(Sys.getenv("KIN_CLONES", "0")),
+    clone_concentration = 3
+  )
+  sim <- main
+  sim$data <- Map(function(a, b) c(a, b), main$data, small$data)
+  sim$sample_ids <- paste0("S", seq_len(num_samples))
+  sim$is_missing <- cbind(main$is_missing, small$is_missing)
+  kin <- (num_samples - kin_size + 1):num_samples
+  offspring <- kin_size
+}
 
 tempering <- if (mode == "targeted") {
   list(pt_chains = exp(seq(0, log(min_temp), length.out = rungs)),
@@ -96,8 +131,8 @@ by_chain <- t(vapply(fit$chains, function(chain) {
 }, numeric(length(states))))
 colnames(by_chain) <- states
 
-cat(sprintf("\nKin group: cross of %d offspring, %d carriers of %d samples; %s, %d chains, %d + %d sweeps, %.1f minutes\n",
-            offspring, length(kin), num_samples, mode, num_chains, burnin, samples, minutes))
+cat(sprintf("\nKin group (%s of %d): %d samples of %d; %s, %d chains, %d + %d sweeps, %.1f minutes\n",
+            kind, offspring, length(kin), num_samples, mode, num_chains, burnin, samples, minutes))
 print(round(by_chain, 2))
 swaps <- NULL
 if (mode == "targeted") {
