@@ -362,3 +362,51 @@ test_that("with families held, the clone moves keep clone sharing alone's poster
   expect_identical(res$outside, 0L)
   expect_gt(slot_probe_p_value(res), 1e-4)
 })
+
+# With COI and latent genotypes free (coi_slot_probe): COI from 1 to 3 and
+# every latent genotype it admits are enumerated with the clone state, so
+# the joint carries the COI prior, the slots COI makes (one at COI 1, two
+# above), the founder-aware transmission terms and the observation terms.
+# The COI move and the latent-genotype move run alone, and with the clone
+# moves under make test-slow. Goes red (p below 1e-16 on the COI move alone,
+# 1e-10 with all moves) on the COI move leaving the slot term at the old
+# COI, and (p below 1e-250) on the latent move dropping its proposal ratio.
+test_that("the COI and latent-genotype moves keep the joint with the clone state", {
+  set.seed(1)
+  data <- moire::simulate_data(
+    coi_rate = 1.5, num_samples = 2, locus_freq_alphas = list(rep(1, 2)),
+    epsilon_pos = 0.05, epsilon_neg = 0.1
+  )
+  all_moves <- c("latent", "m", "slots", "families", "split_merge", "founders")
+  for (law in c("none", "star", "urn")) {
+    families <- law != "none"
+    args <- probe_args(data,
+      clone_sharing = TRUE, clone_families = families,
+      family_founder_law = if (families) law else "star",
+      max_shared_clones = 2L, max_coi = 3L
+    )
+    move_sets <- list("m", "latent")
+    if (identical(Sys.getenv("MOIRE_SLOW_TESTS"), "true")) {
+      move_sets <- c(move_sets,
+                     list(if (families) all_moves else all_moves[c(1:3, 6)]))
+    }
+    for (moves in move_sets) {
+      res <- moire:::coi_slot_probe(args,
+        z = c(0L, 0L), rho = 0.6, gamma = 1.5, eta = 0.1,
+        draws = if (length(moves) > 1) 200000L else 100000L, moves = moves,
+        xi = 0.6, family_drift = 0.4, coi_rate = 2
+      )
+      coi <- vapply(strsplit(res$key, " "), function(k) {
+        sum(as.integer(sub("^m(\\d).*", "\\1", k[1:2])))
+      }, numeric(1))
+      # Every pair of COIs is reachable, and most of the mass has one above 1.
+      expect_true(all(2:6 %in% coi))
+      expect_gt(sum(res$prob[coi > 2]), 0.4)
+      expect_lt(res$joint_spread, 1e-3)
+      expect_lt(res$drift, 1e-3)
+      expect_identical(res$outside, 0L)
+      expect_gt(res$moved, 5000L)
+      expect_gt(slot_probe_p_value(res), 1e-4)
+    }
+  }
+})

@@ -892,13 +892,18 @@ draw_family_tables <- function(allele_freqs, n, founder_tilt, drift) {
 
 # The table each of `n` customers takes when seated in turn by a Chinese
 # restaurant process with this concentration, tables numbered in order of
-# their first customer.
+# their first customer. At concentration 0 the first customer opens the only
+# table without a draw, so draws at positive concentrations are unchanged.
 seat_chinese_restaurant <- function(n, concentration) {
   table <- integer(n)
   num_tables <- 0L
   for (j in seq_len(n)) {
     sizes <- tabulate(table[seq_len(j - 1L)], num_tables)
-    seat <- sample.int(num_tables + 1L, 1L, prob = c(sizes, concentration))
+    seat <- if (num_tables == 0L && concentration == 0) {
+      1L
+    } else {
+      sample.int(num_tables + 1L, 1L, prob = c(sizes, concentration))
+    }
     num_tables <- max(num_tables, seat)
     table[j] <- seat
   }

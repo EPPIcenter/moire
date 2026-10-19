@@ -6,6 +6,7 @@
 
 #include <Rcpp.h>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -211,7 +212,12 @@ void MCMC::within_host_moves(Chain &chain, int step, const MoveHook &after_move)
     // hyperparameters after that. Running omega and psi in between drew
     // (J, B) from a stale conditional whenever lambda was accepted, which
     // tilted the joint toward high B and biased omega upward.
-    const auto done = [&](const char *move) {
+    const auto run = [&](const char *move, auto &&update) {
+        if (is_skipped(move))
+        {
+            return;
+        }
+        update();
         if (after_move)
         {
             after_move(move);
@@ -219,29 +225,28 @@ void MCMC::within_host_moves(Chain &chain, int step, const MoveHook &after_move)
     };
     if (params.co_transmission)
     {
-        chain.update_jb(step);
-        done("jb");
-        chain.update_mean_coi(step);
-        done("mean_coi");
-        chain.update_omega(step);
-        done("omega");
-        chain.update_psi(step);
-        done("psi");
+        run("jb", [&] { chain.update_jb(step); });
+        run("mean_coi", [&] { chain.update_mean_coi(step); });
+        run("omega", [&] { chain.update_omega(step); });
+        run("psi", [&] { chain.update_psi(step); });
         return;
     }
     if (params.allow_relatedness)
     {
-        chain.update_eff_coi(step);
-        done("eff_coi");
+        run("eff_coi", [&] { chain.update_eff_coi(step); });
     }
-    chain.update_mean_coi(step);
-    done("mean_coi");
+    run("mean_coi", [&] { chain.update_mean_coi(step); });
 }
 
 void MCMC::sweep(Chain &chain, int step, bool split_merge,
                  const MoveHook &after_move)
 {
-    const auto done = [&](const char *move) {
+    const auto run = [&](const char *move, auto &&update) {
+        if (is_skipped(move))
+        {
+            return;
+        }
+        update();
         if (after_move)
         {
             after_move(move);
@@ -254,96 +259,77 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
     {
         if (forming_clones(step))
         {
-            chain.hold_families();
-            done("hold_families");
+            run("hold_families", [&] { chain.hold_families(); });
         }
         else
         {
-            chain.start_families(step);
-            done("start_families");
+            run("start_families", [&] { chain.start_families(step); });
         }
     }
-    chain.update_eps_neg(step);
-    done("eps_neg");
-    chain.update_eps_pos(step);
-    done("eps_pos");
-    chain.update_kappa(step);
-    done("kappa");
-    chain.update_p(step);
-    done("p");
-    chain.update_drift(step);
-    done("drift");
-    chain.update_drift_hyper(step);
-    done("drift_hyper");
-    chain.update_p_anc(step);
-    done("p_anc");
+    run("eps_neg", [&] { chain.update_eps_neg(step); });
+    run("eps_pos", [&] { chain.update_eps_pos(step); });
+    run("kappa", [&] { chain.update_kappa(step); });
+    run("p", [&] { chain.update_p(step); });
+    run("drift", [&] { chain.update_drift(step); });
+    run("drift_hyper", [&] { chain.update_drift_hyper(step); });
+    run("p_anc", [&] { chain.update_p_anc(step); });
     // The labels run through clone formation too: held at their random
     // start, they let the populations converge on the same mixed
     // frequencies, and freed, one drained into the other (ADR-0015,
     // 2026-10-15).
-    chain.update_z(step);
-    done("z");
+    run("z", [&] { chain.update_z(step); });
     if (params.clone_sharing and params.num_populations > 1)
     {
-        chain.update_clone_groups(step);
-        done("clone_groups");
+        run("clone_groups", [&] { chain.update_clone_groups(step); });
     }
-    chain.update_pi(step);
-    done("pi");
+    run("pi", [&] { chain.update_pi(step); });
     if (split_merge)
     {
-        chain.update_split_merge(step);
-        done("split_merge");
+        run("split_merge", [&] { chain.update_split_merge(step); });
     }
-    chain.update_latent_genotypes(step);
-    done("latent_genotypes");
-    chain.update_m(step);
-    done("m");
+    run("latent_genotypes", [&] { chain.update_latent_genotypes(step); });
+    run("m", [&] { chain.update_m(step); });
     within_host_moves(chain, step, after_move);
-    chain.update_samples(step);
-    done("samples");
+    run("samples", [&] { chain.update_samples(step); });
     // Outside the eff-COI and mean-COI pair, whose cached terms read the
     // founders.
     if (params.clone_sharing)
     {
-        chain.update_clone_slots(step);
-        done("clone_slots");
+        run("clone_slots", [&] { chain.update_clone_slots(step); });
         if (params.clone_families)
         {
             if (!forming_clones(step))
             {
-                chain.update_clone_families(step);
-                done("clone_families");
+                run("clone_families", [&] { chain.update_clone_families(step); });
             }
             // It merges the pieces a clone formed in; with families held,
             // it places the clones it makes in no family.
-            chain.update_clone_split_merge(step);
-            done("clone_split_merge");
+            run("clone_split_merge", [&] { chain.update_clone_split_merge(step); });
         }
-        chain.update_founders(step);
-        done("founders");
-        chain.update_clone_fill(step);
-        done("clone_fill");
-        chain.update_clone_concentration(step);
-        done("clone_concentration");
-        chain.update_founder_mismatch(step);
-        done("founder_mismatch");
+        run("founders", [&] { chain.update_founders(step); });
+        run("clone_fill", [&] { chain.update_clone_fill(step); });
+        run("clone_concentration", [&] { chain.update_clone_concentration(step); });
+        run("founder_mismatch", [&] { chain.update_founder_mismatch(step); });
         if (params.clone_families and !forming_clones(step))
         {
             if (params.family_urn)
             {
-                chain.update_family_drift(step);
-                done("family_drift");
+                run("family_drift", [&] { chain.update_family_drift(step); });
             }
             else
             {
-                chain.update_family_copying(step);
-                done("family_copying");
+                run("family_copying", [&] { chain.update_family_copying(step); });
             }
-            chain.update_family_joining(step);
-            done("family_joining");
+            run("family_joining", [&] { chain.update_family_joining(step); });
         }
     }
+}
+
+bool MCMC::is_skipped(const char *move) const
+{
+    return !skipped_moves.empty() and
+           std::find(skipped_moves.begin(), skipped_moves.end(), move) !=
+               skipped_moves.end();
 }
 
 bool MCMC::split_merge_due(int step) const

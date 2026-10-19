@@ -32,6 +32,14 @@ learns something the next one would otherwise relearn.
   counts doubled) went unseen without data and showed at 8 standard errors
   on three loci, comparing split-merge on and off over paired seeds.
   ADR-0015, ticket 13.
+- Start Geweke chains at prior draws (`geweke.R START=exact`). Started
+  from the initialiser, they keep its high COI for longer than a run of
+  200,000 sweeps, and the lean looked like a biased move. ADR-0016,
+  ticket 13.
+- A calibration's paired difference measures only the truth's draw when
+  the data barely inform the quantity: check the posterior mean's slope on
+  the truth, and the truth's mean against the prior's, before reading it as
+  a bias. ADR-0016, ticket 13.
 
 ## Numerics
 

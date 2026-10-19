@@ -127,6 +127,12 @@ class MCMC
                const MoveHook &after_move = nullptr);
     void within_host_moves(Chain &chain, int step,
                            const MoveHook &after_move = nullptr);
+    // Moves, by the names sweep gives the hook, that sweep leaves out. Only
+    // the Geweke probe sets it, to find which move biases the joint; a
+    // move whose variables another move also updates can be left out
+    // without changing the target.
+    std::vector<std::string> skipped_moves{};
+    bool is_skipped(const char *move) const;
     bool split_merge_due(int step) const;
     // Whether `step` is in clone formation (Parameters), when clone
     // families are held.

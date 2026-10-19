@@ -37,6 +37,24 @@ test_that("with clone families off, simulate_data draws what it drew before", {
   expect_identical(rownames(sim$family_founders), sim$loci)
 })
 
+test_that("at a joining rate of 1 every clone is in one family", {
+  # The concentration (C - 1)(1 - xi) / xi is 0 at xi = 1: the first clone
+  # opens the only family and every other joins it.
+  expect_identical(moire:::seat_chinese_restaurant(4L, 0), rep(1L, 4))
+  for (law in c("star", "urn")) {
+    set.seed(41)
+    sim <- moire::simulate_data(
+      coi_rate = 1, num_samples = 40, epsilon_pos = 0.01, epsilon_neg = 0.1,
+      allele_freqs = family_freqs(),
+      clone_sharing_fraction = 1, clone_concentration = 4,
+      clone_families = TRUE, family_joining_rate = 1,
+      family_founder_law = law
+    )
+    expect_gt(length(sim$clone_family), 1L)
+    expect_true(all(sim$clone_family == 1L))
+  }
+})
+
 test_that("clone families seat a clone with another's family at the joining rate", {
   # At C clones the concentration is delta = (C - 1)(1 - xi) / xi. The Ewens
   # formula gives sum_i delta / (delta + i) families, i = 0, ..., C - 1,

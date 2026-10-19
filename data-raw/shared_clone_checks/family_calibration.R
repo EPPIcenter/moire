@@ -242,25 +242,31 @@ draw_truth <- function() {
        eps_neg = stats::rbeta(num_samples, prior$eps_neg_alpha, prior$eps_neg_beta))
 }
 
+# The data, with each sample's latent genotype at each locus (1-based
+# alleles, [locus][sample]) as the attribute "latent".
 simulate_observations <- function(truth) {
+  latent <- vector("list", num_loci)
   data <- lapply(seq_len(num_loci), function(l) {
     p <- truth$freqs[[l]]
+    latent[[l]] <<- vector("list", num_samples)
     lapply(seq_len(num_samples), function(i) {
       present <- truth$founders[l, truth$carried[[i]]]
       present <- present[stats::runif(length(present)) >= truth$eta]
       fresh <- sample.int(num_alleles, truth$coi[i] - length(present),
                           replace = TRUE, prob = p)
-      latent <- seq_len(num_alleles) %in% c(present, fresh)
+      is_latent <- seq_len(num_alleles) %in% c(present, fresh)
+      latent[[l]][[i]] <<- which(is_latent)
       fn <- truth$eps_neg[i] * max_eps / num_alleles
       fp <- truth$eps_pos[i] * max_eps / num_alleles
-      called <- ifelse(latent, stats::runif(num_alleles) >= fn,
+      called <- ifelse(is_latent, stats::runif(num_alleles) >= fn,
                        stats::runif(num_alleles) < fp)
       as.integer(called)
     })
   })
-  list(data = data, sample_ids = paste0("S", seq_len(num_samples)),
-       loci = paste0("L", seq_len(num_loci)),
-       is_missing = matrix(FALSE, num_loci, num_samples))
+  structure(list(data = data, sample_ids = paste0("S", seq_len(num_samples)),
+                 loci = paste0("L", seq_len(num_loci)),
+                 is_missing = matrix(FALSE, num_loci, num_samples)),
+            latent = latent)
 }
 
 # Label-free functions of the clone state at one step: `carried` is a list

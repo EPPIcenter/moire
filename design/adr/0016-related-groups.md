@@ -787,3 +787,85 @@ later commits that change only R scripts and tests):
    one of 16 (0.32), one of 12 to 15 (0.45 to 0.48), then groups of 5 to
    11; chain 3 also holds one of 19 (0.56). This is a short fit for the cap
    count, not ticket 11's run.
+
+### Ticket 13: the COI and clone lean (2026-10-18)
+
+No move is biased. Ticket 09's Geweke lean (check 4) comes from where its
+chains start, and `co_family_exact.R`'s lean on clones carried once in
+families comes from its replicates' truth. No sampler code changed, and the
+default model's chains are unchanged: the sweep now sends each move through
+one hook so the probe can leave moves out, which is bit-identical with
+nothing left out.
+
+- **The COI move and the latent-genotype move are exact with clone
+  sharing.** `coi_slot_probe` (`src/chain_probe.cpp`) enumerates COI with
+  the latent genotypes and the clone state: 2 samples, one locus, COI from
+  1 to 3, two slots, with the COI prior, the slot prior, the founder-aware
+  transmission terms and the observation terms. Exact draws go through the
+  COI move, the latent move, or those with the clone moves. On a locus of 3
+  alleles at 200,000 draws, the COI rate at the chain's start (148,153
+  states under the urn): under the urn, the COI move p 0.20, latent 0.81, both 0.88, with the slot
+  and founder moves 0.82, all moves 0.41; under the star 0.037, 0.22, 0.72,
+  0.81, 0.98; without families similar. Three samples at COI up to 2 under
+  the urn, rate 2.5 (21 million states): COI move 0.49, latent 0.24. The
+  test (`test-clone-slot-conditional.R`, a locus of 2 alleles, rate 2) goes
+  red on the COI move leaving the slot term at the old COI (p below 1e-16)
+  and on the latent move dropping its proposal ratio (p below 1e-250).
+- **The Geweke lean is the chains' start.** `geweke.R` starts every chain
+  from the initialiser on one data set (its truth has a COI rate of 2.10
+  under the urn, 2.02 under the star) and burns in; the initialiser sets
+  COI above each sample's observed allele count. In these chains the data
+  are drawn from the chain's own latent genotypes, so nothing pulls COI
+  back, and the COI rate's autocorrelation stays above 0.05 for 50,000
+  sweeps. Ticket 09's 32 urn chains start at a COI rate of 3.09 and fall
+  over the run (by eighths: 2.93, 2.64, 2.30, 2.25, 2.07, 2.05, 2.20,
+  2.25; prior 1.84). `START=exact` starts each chain at its own simulator
+  draw and the data drawn from it, without burn-in or adaptation. Chains
+  of 50,000 sweeps, 18 to 23 minutes per 64 on 4 cores; under the urn two
+  batches of 64 (`SEED_OFF` 100 and 200) pooled, under the star one:
+
+  | summary | urn, 128 chains: prior, chains, z | star, 64 chains: prior, chains, z |
+  |---|---|---|
+  | COI rate | 1.829, 1.860 ± 0.064, +0.49 | 1.833, 1.837 ± 0.096, +0.04 |
+  | mean COI | 2.204, 2.234 ± 0.056, +0.54 | 2.208, 2.217 ± 0.086, +0.10 |
+  | clones | 5.094, 5.040 ± 0.021, −1.81 | 5.110, 5.099 ± 0.029, −0.33 |
+  | shared clones | 2.916, 2.894 ± 0.017, −1.03 | 2.948, 2.946 ± 0.024, −0.09 |
+  | carried once in families of 2+ | 1.084, 1.070 ± 0.003, −1.30 | 0 (star) |
+
+  Under the star every summary is within |z| 1.75. Under the urn the
+  founder mismatch rate η is at z +2.16 (1.5% high; +2.66 in the first
+  batch, +0.85 in the second), the rest within 1.81. The COI rate's
+  chain-mean standard error in one batch of 64 (0.09) is that of ticket
+  09's 32 chains of 200,000 sweeps (0.10), whose lean was 0.50. Planted
+  errors: the latent move dropping its proposal ratio is red at once (COI
+  rate z −27, η z −149, 32 chains of 20,000 sweeps); a stale slot term in
+  both COI moves is not (every |z| below 2.2), since the slot move
+  recomputes the term every sweep and the shift is below what the COI
+  rate's standard error resolves. The exact probe covers it.
+- **The co-family lean is the replicates' truth.** The data hardly
+  inform the count of clones carried once in families of two or more: over
+  ticket 09's 1,000 replicates the posterior mean's slope on the truth is
+  0.02, and the posterior mean is 1.091, the prior's 1.084 (z +0.5). The
+  replicates' truth is 0.956, 3.1 standard errors below the prior mean: the
+  same draw at the next 3,000 seeds gives 1.086 ± 0.026 and the 6,000 after
+  1.059 ± 0.018. With the posterior at the prior, the paired difference
+  measures the truth's draw. On fresh replicates (1,001 to 2,000,
+  `FAMILY_LAW=urn`, 3x burn-in, 58 minutes on 4 cores) the count is 1.092
+  against a truth of 1.103 (−0.011 ± 0.045), and relatives that share no
+  clone 18.52 against 17.46 (+1.07 ± 0.74). Over both runs (2,000
+  replicates) the posterior is 1.092 against the prior's 1.084; the paired
+  difference is +0.062 ± 0.030, all of it from the first run's truth. In
+  the pooled bins, the lowest misses as before (0.0082 predicted, 0.0117
+  related, 0.0103 to 0.0134), and 0.1 to 0.3 is just above its interval
+  (0.168 predicted, 0.158 related, 0.150 to 0.166); every other bin is
+  inside. The fresh run alone puts 0.02 to 0.1 and 0.1 to 0.3 outside too
+  (0.053 against 0.048, upper 0.052; 0.168 against 0.151, upper 0.162),
+  where ticket 09's run had them inside: the mid-low bins overcall slightly
+  under the urn, a calibration question for a later ticket.
+- `seat_chinese_restaurant()` seats every customer at one table at
+  concentration 0, so `simulate_data()` takes a family joining rate of 1;
+  draws at other rates are unchanged.
+
+Not changed, for review: `update_p` ends a locus's repetitions after a
+proposal below 1e-12 (`sub_threshold_flag`), a stopping rule that depends on
+the state. Not measured; at that threshold it should be negligible.
