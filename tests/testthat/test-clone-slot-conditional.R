@@ -109,8 +109,10 @@ test_that("the clone moves keep the clone posterior with clone families", {
 # different clone pairwise, putting weight on three shared clones. Under
 # the star this went red (p about 1e-22) on a clone's entry weighted at a
 # fixed delta(n + 1), and on the family step using delta(n + 1) for
-# delta(n).
+# delta(n). The new clone's Ewens ratio is in make test through the
+# carried-once scenario below, so this runs under make test-slow.
 test_that("the clone moves keep the clone posterior as shared clones enter the family process", {
+  skip_unless_slow()
   set.seed(1)
   data <- moire::simulate_data(
     coi_rate = 1, num_samples = 3, locus_freq_alphas = list(rep(1, 3)),
@@ -161,13 +163,16 @@ test_that("the clone moves keep the clone posterior whatever the clone ids", {
   }
 })
 
-# With two populations a family's clones share one too. Four samples: the
-# first two in one population with two slots each, so that two shared
-# clones there can form one family or two, and the last two in the other,
-# whose shared clone forms a family there. A clone entering the family
-# process may not join the other population's family. Goes red on the slot
-# or family move offering a family of the other population. "all" includes
-# the clone split-merge, which may merge only clones of one population.
+# With two populations a group's clones share one too. Four samples of one
+# strain, two in each population (8,281 states): a new clone may not join
+# the other population's group, nor may the family step move a clone there.
+# Goes red on the slot move offering a group of the other population (p
+# 2e-5, and 10,437 draws outside the support; "all" 8e-46) and on the
+# family step doing so (p 9e-142). "all" includes the clone split-merge,
+# which may merge only clones of one population. Under make test-slow, the
+# first two samples hold two slots each, so that two shared clones there
+# can form one group or two (756,028 states, about four minutes to
+# enumerate, for the same planted errors red at p 1e-5 and 2e-122).
 test_that("the clone moves keep the clone posterior with clone families in two populations", {
   set.seed(1)
   data <- moire::simulate_data(
@@ -176,16 +181,25 @@ test_that("the clone moves keep the clone posterior with clone families in two p
     epsilon_pos = 0.01, epsilon_neg = 0.1
   )
   data$is_missing[2, 4] <- TRUE
-  for (move in c("slots", "families", "all")) {
-    args <- probe_args(data,
-      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
-      num_populations = 2L
-    )
-    res <- moire:::clone_slot_probe(args,
-      coi = c(2L, 2L, 1L, 1L), z = c(0L, 0L, 1L, 1L),
+  args <- probe_args(data,
+    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
+    num_populations = 2L
+  )
+  scenarios <- list(list(
+    coi = c(1L, 1L, 1L, 1L),
+    latent = list(list(0L, 1L), list(0L, 1L), list(1L, 2L), list(1L, 2L))
+  ))
+  if (identical(Sys.getenv("MOIRE_SLOW_TESTS"), "true")) {
+    scenarios <- c(scenarios, list(list(
+      coi = c(2L, 2L, 1L, 1L),
       latent = list(
         list(0L, c(0L, 1L)), list(c(0L, 1L), 1L), list(1L, 2L), list(1L, 2L)
-      ),
+      )
+    )))
+  }
+  for (sc in scenarios) for (move in c("slots", "families", "all")) {
+    res <- moire:::clone_slot_probe(args,
+      coi = sc$coi, z = c(0L, 0L, 1L, 1L), latent = sc$latent,
       rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = move,
       xi = 0.6
     )
@@ -199,23 +213,30 @@ test_that("the clone moves keep the clone posterior with clone families in two p
 
 # The clone split-merge where its proposals matter: samples of one strain
 # each, so that clones of three or more carriers, whose splits allocate
-# carriers, hold much of the mass (five alike samples, one apart), and two
+# carriers, hold much of the mass (alike samples and one apart), and two
 # alike pairs one locus apart, so that two clones of two carriers in one
-# family, whose merge's reverse places one piece given the other, do. The
-# probe goes red on the split leaving out its allocation's probability, on
-# the merge leaving out the anchors' probability after it, and on the
-# merge's reverse placing the second piece without the first in its family.
+# family, whose merge's reverse places one piece given the other, do. With
+# clones carried once in groups the enumeration grows fast, so make test
+# runs three alike samples (32,131 states), red (p about 0) on the split
+# leaving out its allocation's probability and on the merge leaving out
+# the anchors' probability after it. make test-slow adds four alike
+# (772,819 states) and the pairs, red under the star on the merge's
+# reverse placing the second piece without the first in its family; the
+# carried-once scenario below runs the split-merge on the pairs in make
+# test.
 test_that("the clone split-merge keeps the clone posterior", {
-  scenarios <- list(
-    alike = list(
-      draws = 40000L,
-      latent = c(rep(list(list(0L, 1L)), 4), list(list(1L, 1L)))
-    ),
-    pairs = list(
-      draws = 200000L,
-      latent = list(list(0L, 1L), list(0L, 1L), list(0L, 2L), list(0L, 2L))
-    )
-  )
+  slow <- identical(Sys.getenv("MOIRE_SLOW_TESTS"), "true")
+  alike <- function(n) c(rep(list(list(0L, 1L)), n), list(list(1L, 1L)))
+  scenarios <- list(three_alike = list(draws = 40000L, latent = alike(3)))
+  if (slow) {
+    scenarios <- c(scenarios, list(
+      four_alike = list(draws = 40000L, latent = alike(4)),
+      pairs = list(
+        draws = 200000L,
+        latent = list(list(0L, 1L), list(0L, 1L), list(0L, 2L), list(0L, 2L))
+      )
+    ))
+  }
   for (sc in scenarios) {
     n <- length(sc$latent)
     set.seed(1)
@@ -244,10 +265,10 @@ test_that("the clone split-merge keeps the clone posterior", {
 # with theta = (1 - F) / F (ADR-0016). The clone moves sum the group tables
 # out, so the enumeration scores each family's founders by the
 # Dirichlet-multinomial and a family of one's by the table. F = 0.6 puts
-# theta near 0.7, far from independent founders. The split-merge's pairs, two alike pairs one locus
-# apart, put 15% of the posterior on families of two clones, where the
-# group table matters; the moves go red there (p below 1e-12) on the
-# predictive leaving out the family's founders. Then two populations.
+# theta near 0.7, far from independent founders. The split-merge's pairs,
+# two alike pairs one locus apart, put 15% of the posterior on families of
+# two clones, where the group table matters; the moves go red there (p
+# below 1e-12) on the predictive leaving out the family's founders.
 #
 # Every clone is in the family process, so a group can hold
 # clones carried once, relatives that share no clone: here 64% of the
@@ -290,29 +311,6 @@ test_that("the clone moves keep the clone posterior with clones carried once in 
     expect_identical(res$outside, 0L)
     expect_gt(slot_probe_p_value(res), 1e-4)
   }
-
-  set.seed(1)
-  data <- moire::simulate_data(
-    coi_rate = 1, num_samples = 4,
-    locus_freq_alphas = list(rep(1, 2), rep(1, 3)),
-    epsilon_pos = 0.01, epsilon_neg = 0.1
-  )
-  data$is_missing[2, 4] <- TRUE
-  args <- probe_args(data,
-    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
-    num_populations = 2L
-  )
-  res <- moire:::clone_slot_probe(args,
-    coi = c(2L, 2L, 1L, 1L), z = c(0L, 0L, 1L, 1L),
-    latent = list(
-      list(0L, c(0L, 1L)), list(c(0L, 1L), 1L), list(1L, 2L), list(1L, 2L)
-    ),
-    rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = "all",
-    xi = 0.6, group_drift = 0.6
-  )
-  expect_lt(res$joint_spread, 1e-3)
-  expect_identical(res$outside, 0L)
-  expect_gt(slot_probe_p_value(res), 1e-4)
 })
 
 # Through clone formation families are held: every clone is in no family,
