@@ -35,11 +35,12 @@ class ChainProbe
         return copy;
     }
 
-    /// llik * temp + prior with every term recomputed.
+    /// The tempered likelihood (each sample's at its temperature) plus the
+    /// prior, with every term recomputed.
     static double fresh(Chain copy)
     {
         const Chain r = rescored(std::move(copy));
-        return r.llik * r.temp + r.prior;
+        return r.accepted_tempered_llik() + r.prior;
     }
 
     double fresh_current() const { return fresh(c); }
@@ -65,7 +66,7 @@ class ChainProbe
     /// The running totals the moves maintain, against the fresh joint.
     double drift_from_fresh() const
     {
-        return std::abs(c.llik * c.temp + c.prior - fresh_current());
+        return std::abs(c.accepted_tempered_llik() + c.prior - fresh_current());
     }
 
     /// Largest error of the Metropolized label move's log ratio over every
@@ -1474,7 +1475,7 @@ class ChainProbe::CloneStateEnumeration
                             founders.push_back(s.founders[b][l]);
                         }
                     }
-                    w += c.temp * c.calc_transmission_process(
+                    w += c.sample_temp(i) * c.calc_transmission_process(
                                       c.latent_genotypes_new[l][i],
                                       c.p[c.z[i]][l], c.sample_law(i), founders);
                 }
@@ -2132,7 +2133,8 @@ Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const
             {
                 if (!c.genotyping_data.is_missing(l, i))
                 {
-                    base += c.temp * c.obs_log_likelihood(i, l, c.latent_genotypes_new[l][i]);
+                    base += c.sample_temp(i) *
+                            c.obs_log_likelihood(i, l, c.latent_genotypes_new[l][i]);
                 }
             }
         }

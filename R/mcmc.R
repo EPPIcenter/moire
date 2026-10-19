@@ -72,6 +72,25 @@
 #' parallel tempering temperatures. Only used if `adapt_temp` is TRUE.
 #' @param temp_adapt_steps Number of steps to take between temperature
 #' adaptation steps. Only used if `adapt_temp` is TRUE.
+#' @param targeted_tempering Logical. With `TRUE`, a tempered chain raises
+#'  only the likelihood of the tempered samples to its temperature, and the
+#'  rest's stays at 1, so the ladder needs as many rungs as those samples
+#'  ask for rather than the whole data set (ADR-0016, ticket 14). The
+#'  tempered samples are `tempered_samples` if given; otherwise they are
+#'  chosen from the chain at temperature 1 after `tempering_freeze_fraction`
+#'  of burn-in and frozen: the samples outside the main population (the one
+#'  with most members) and every carrier of a related group (a clone family,
+#'  or without families a shared clone) of at least `tempering_min_group`
+#'  carriers. Until then every chain samples the posterior. The chain at
+#'  temperature 1 samples the posterior throughout. Needs `pt_chains` > 1
+#'  to have an effect.
+#' @param tempered_samples Sample IDs to temper, fixed from the start; turns
+#'  on `targeted_tempering`.
+#' @param tempering_freeze_fraction Number in \eqn{[0, 1]}. Share of burn-in
+#'  after which the tempered samples are chosen. Choose it after clone
+#'  formation (`clone_formation_fraction`), when related groups exist.
+#' @param tempering_min_group Smallest related group, in carriers, whose
+#'  carriers are tempered.
 #' @param max_initialization_tries Number of times to try to initialize the
 #' chain before giving up
 #' @param seed Integer seed. `NULL` draws from the current R RNG a value that
@@ -597,6 +616,10 @@ run_mcmc <-
            adapt_temp = TRUE,
            pre_adapt_steps = 25,
            temp_adapt_steps = 25,
+           targeted_tempering = FALSE,
+           tempered_samples = NULL,
+           tempering_freeze_fraction = 0.4,
+           tempering_min_group = 5L,
            max_initialization_tries = 10000,
            max_runtime = Inf,
            seed = NULL,
@@ -698,6 +721,9 @@ run_mcmc <-
         lapply(chain$lam_coi, ztp_mean)
       } else {
         ztp_mean(chain$lam_coi)
+      }
+      if (!is.null(chain$tempered_samples)) {
+        chain$tempered_samples <- mcmc_args$sample_ids[chain$tempered_samples]
       }
       chain
     }

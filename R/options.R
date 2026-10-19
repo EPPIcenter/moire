@@ -367,6 +367,36 @@ option_layers <- list(
       args
     }
   ),
+  targeted_tempering = list(
+    used = function(model) model$targeted_tempering,
+    without = "`targeted_tempering = TRUE` or `tempered_samples`",
+    options = c("tempering_freeze_fraction", "tempering_min_group"),
+    resolve = function(args, data) {
+      require_flag(args$targeted_tempering, "targeted_tempering")
+      ids <- args$tempered_samples
+      if (!is.null(ids)) {
+        idx <- match(as.character(ids), as.character(args$sample_ids))
+        if (!length(idx) || anyNA(idx) || anyDuplicated(idx)) {
+          stop("`tempered_samples` must be distinct sample IDs of the data")
+        }
+        args$targeted_tempering <- TRUE
+        args$tempered_samples <- as.integer(idx)
+      }
+      fraction <- args$tempering_freeze_fraction
+      if (!is.numeric(fraction) || length(fraction) != 1L || is.na(fraction) ||
+        fraction < 0 || fraction > 1) {
+        stop("`tempering_freeze_fraction` must be a single number in [0, 1]")
+      }
+      args$tempering_freeze_fraction <- as.numeric(fraction)
+      min_group <- suppressWarnings(as.integer(args$tempering_min_group))
+      if (length(min_group) != 1L || is.na(min_group) || min_group < 1L ||
+        min_group != args$tempering_min_group) {
+        stop("`tempering_min_group` must be a single positive integer")
+      }
+      args$tempering_min_group <- min_group
+      args
+    }
+  ),
   urn_families = list(
     used = function(model) identical(model$family_founder_law, "urn"),
     without = "`clone_families = TRUE` with `family_founder_law = \"urn\"`",
