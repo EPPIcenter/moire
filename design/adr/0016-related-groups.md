@@ -765,7 +765,10 @@ later commits that change only R scripts and tests):
    0.84); clones carried once in families of two or more 1.09 against 0.96
    (+0.135 ± 0.040). The fit does not miss relatives carried once on its
    own prior; it holds slightly more of them than the truth, the direction
-   of ticket 05's shared-clone lean and of check 4.
+   of ticket 05's shared-clone lean and of check 4. It is not burn-in:
+   replicates 1 to 300 again at nine times the burn-in (18,000 sweeps, 35
+   minutes) move it by +0.001 ± 0.010 (paired with the same replicates at
+   3x), and every bin, the lowest included, is inside at that size.
 8. **Pass.** Population checks (`population_checks.sh`, the urn, 1x burn-in
    as ticket 04 ran them, read by the same parser, which gives ticket 04's
    counts on its logs): one population at K = 8, 48 of 60 chains at one
