@@ -118,6 +118,16 @@ results below.
     results). It carries on into ticket 09; the star stays the default
     until ticket 12 sets it. If Zambezi says no-go at ticket 11, the urn
     can still ship as an opt-in founder law.
+  - **Split verdict at ticket 11** (2026-10-19). Go at K = 1: the urn with
+    clones carried once in groups becomes the clone-family model (ticket
+    12). No-go on related groups resolving ADR-0015's open item at K > 1
+    as built: at K = 8 each chain settles on one of three homes for a kin
+    group and keeps it, as the current model's chains do. That is a mixing
+    barrier among a few dozen samples, so it goes to **targeted parallel
+    tempering** (ticket 14): only those samples' likelihood is heated, so
+    the ladder grows with them rather than with the whole data set. Global
+    tempering is not tried; it needs many rungs at small temperature steps
+    on data this size.
   - **One shared drift F first.** Every group draws from its table at one
     learned F on [0, 0.9], in place of φ. A drift per group, F_G under a
     learned hyperprior, comes only if crosses of different sizes in one
@@ -166,6 +176,8 @@ Each stage is an opt-in build checked before the next; tickets in
 | 10 | Low-drift population prior (option, default off) | Population checks at F_P^max of 0.15, 0.25, 0.35 |
 | 11 | Zambezi with related groups | Go or no-go: whether the 22- and 11-sample groups come out as groups, in every chain |
 | 12 | Readiness checks; the default founder law | ADR-0015's checks 1 to 6 rerun under related groups |
+| 13 | The COI and clone-count lean | Geweke and exact co-family calibration within 2 se |
+| 14 | Targeted parallel tempering | On Zambezi at K = 8, chains agree on where the 22- and 11-sample groups go |
 
 ## Open, for review
 
