@@ -51,7 +51,7 @@ population the table is that mean, plus the co-transmission rows when
 that model was fit. A clone-sharing fit adds the clone fill rate,
 clone concentration and founder mismatch rate, each shared; the shared
 clones themselves are in \code{\link[=summarize_shared_clones]{summarize_shared_clones()}}. A clone-family fit
-adds the family copying rate, shared; the families are in
+adds the group drift, shared; the related groups are in
 \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} too.
 }
 \examples{

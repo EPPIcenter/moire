@@ -24,7 +24,7 @@
 #'  that model was fit. A clone-sharing fit adds the clone fill rate,
 #'  clone concentration and founder mismatch rate, each shared; the shared
 #'  clones themselves are in [summarize_shared_clones()]. A clone-family fit
-#'  adds the family copying rate, shared; the families are in
+#'  adds the group drift, shared; the related groups are in
 #'  [summarize_shared_clones()] too.
 #'
 #' @param mcmc_results Result of calling [run_mcmc()].
@@ -71,8 +71,8 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #'
 #'  The prior check applies to the duplication probability, to each
 #'  population's co-transmission fraction, to the clone fill rate,
-#'  clone concentration and founder mismatch rate, and to the family
-#'  copying rate, using the priors stored
+#'  clone concentration and founder mismatch rate, and to the group
+#'  drift, using the priors stored
 #'  on the fit. Drift, that fraction, extra lineages per inoculation, and a
 #'  per-population mean COI are skipped when the population was occupied in
 #'  fewer than `min_occupancy` of the retained steps. Mixing weights are
@@ -87,13 +87,6 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #'  carry one shared clone) exceeds `rhat_max` across chains. Such a pair's
 #'  co-carriage is an average of chains that disagree. The flag's
 #'  `sample_id` is the pair's first sample and `reason` names the second.
-#'
-#'  With clone families, the family summaries (co-family and the posterior
-#'  families of [summarize_shared_clones()]) are flagged, on the
-#'  `family_copying_rate` row, when the family copying rate's posterior
-#'  interval reaches below `family_copying_min`. Where clones share few
-#'  alleles with their family, grouping them costs little, and families
-#'  appear that the data do not support (ADR-0015).
 #'
 #' @param mcmc_results Result of calling [run_mcmc()].
 #' @param ess_min Flag a sample's effective COI, or a parameter, whose effective
@@ -111,9 +104,6 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #'  those with co-carriage nearest one half, to check for mixing. Pairs the
 #'  chains place firmly together or apart carry little information on
 #'  mixing, and checking every pair would flag some by chance alone.
-#' @param family_copying_min With clone families, flag the family summaries
-#'  when the lower end of the family copying rate's posterior interval is
-#'  below this.
 #'
 #' @return A data frame with one row per flagged sample or parameter and
 #'  per reason: `sample_id`, `parameter`, `population`, and `reason`. Empty
@@ -128,17 +118,15 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 check_fit <- function(mcmc_results, ess_min = 50, rhat_max = 1.01,
                        prior_mass = 0.5, min_occupancy = 0.5,
                        lower_quantile = 0.025, upper_quantile = 0.975,
-                       uncertain_pairs = 10, family_copying_min = 0.3) {
+                       uncertain_pairs = 10) {
   check_fit_args(ess_min, rhat_max, prior_mass, min_occupancy,
-                 lower_quantile, upper_quantile, uncertain_pairs,
-                 family_copying_min)
+                 lower_quantile, upper_quantile, uncertain_pairs)
   mcmc_results <- align_fit(mcmc_results)
   flags <- rbind(
     sample_flags(mcmc_results, ess_min, rhat_max),
     parameter_flags(mcmc_results, ess_min, rhat_max, prior_mass,
                     min_occupancy, lower_quantile, upper_quantile),
-    co_carriage_flags(mcmc_results, rhat_max, uncertain_pairs),
-    family_flags(mcmc_results, lower_quantile, upper_quantile, family_copying_min)
+    co_carriage_flags(mcmc_results, rhat_max, uncertain_pairs)
   )
   rownames(flags) <- NULL
   if (nrow(flags) == 0) {
@@ -180,8 +168,7 @@ align_fit <- function(mcmc_results) {
 }
 
 check_fit_args <- function(ess_min, rhat_max, prior_mass, min_occupancy,
-                            lower_quantile, upper_quantile, uncertain_pairs,
-                            family_copying_min) {
+                            lower_quantile, upper_quantile, uncertain_pairs) {
   one_number <- function(x, name) {
     if (length(x) != 1L || !is.finite(x)) {
       stop("`", name, "` must be a single finite number")
@@ -194,7 +181,6 @@ check_fit_args <- function(ess_min, rhat_max, prior_mass, min_occupancy,
   one_number(lower_quantile, "lower_quantile")
   one_number(upper_quantile, "upper_quantile")
   one_number(uncertain_pairs, "uncertain_pairs")
-  one_number(family_copying_min, "family_copying_min")
   if (uncertain_pairs < 0 || uncertain_pairs != round(uncertain_pairs)) {
     stop("`uncertain_pairs` must be a non-negative whole number")
   }
@@ -368,30 +354,6 @@ co_carriage_flags <- function(mcmc_results, rhat_max, uncertain_pairs) {
   rows
 }
 
-# The family summaries, flagged when the family copying rate's posterior
-# interval reaches below `family_copying_min`: near phi = 0 grouping clones
-# costs nothing, so families appear that the data do not support. The
-# urn founder law has no such flag yet.
-family_flags <- function(mcmc_results, lower_quantile, upper_quantile,
-                         family_copying_min) {
-  model <- fit_model(mcmc_results)
-  if (!isTRUE(model$clone_families) || identical(model$family_founder_law, "urn")) {
-    return(empty_flags())
-  }
-  phi <- unlist(lapply(mcmc_results$chains, `[[`, "family_copying_rate"),
-                use.names = FALSE)
-  qs <- draw_quantiles(phi, lower_quantile, upper_quantile)
-  if (!is.finite(qs[1]) || qs[1] >= family_copying_min) {
-    return(empty_flags())
-  }
-  flag_row(NA_character_, "family_copying_rate", NA_integer_, sprintf(
-    paste0("posterior interval [%.3g, %.3g] reaches below %g: families are not ",
-           "supported by the data, so co-family and posterior families may ",
-           "hold spurious families"),
-    qs[1], qs[3], family_copying_min
-  ))
-}
-
 # Fraction of retained steps, pooled over chains, in which population k
 # has at least one member.
 occupancy_fraction <- function(chains, k) {
@@ -488,20 +450,13 @@ fit_series <- function(mcmc_results) {
         lapply(chains, `[[`, "founder_mismatch_rate"),
         prior = beta_prior(args$founder_mismatch_alpha, args$founder_mismatch_beta))
   }
-  if (identical(model$family_founder_law, "urn")) {
-    out <- add("family_drift", NA_integer_, NA_real_,
-        lapply(chains, `[[`, "family_drift"),
+  if (isTRUE(model$clone_families)) {
+    out <- add("group_drift", NA_integer_, NA_real_,
+        lapply(chains, `[[`, "group_drift"),
         prior = function(p) {
-          args$family_drift_max *
-            stats::qbeta(p, args$family_drift_alpha, args$family_drift_beta)
-        })
-  } else if (isTRUE(model$clone_families)) {
-    out <- add("family_copying_rate", NA_integer_, NA_real_,
-        lapply(chains, `[[`, "family_copying_rate"),
-        prior = function(p) {
-          # phi / family_copy_max has the Beta prior.
-          args$family_copy_max *
-            stats::qbeta(p, args$family_copy_alpha, args$family_copy_beta)
+          # F / group_drift_max has the Beta prior.
+          args$group_drift_max *
+            stats::qbeta(p, args$group_drift_alpha, args$group_drift_beta)
         })
   }
   out

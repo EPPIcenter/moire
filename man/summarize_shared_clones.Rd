@@ -34,9 +34,9 @@ most \code{post_co_family} (or \code{post_co_carriage}) plus
 \item{\code{steps}}{One row per recorded step of each chain: \code{chain},
 \code{step}, \code{shared_clones} (the number of shared clones) and
 \code{carriers} (the number of samples carrying one). With
-\code{clone_families = TRUE}, also \code{families}, the number of clone
-families holding two or more clones (under the star founder law,
-shared clones only). Always per chain.}
+\code{clone_families = TRUE}, also \code{families}, the number of related
+groups holding two or more clones, carried once or more. Always per
+chain.}
 \item{\code{clones}}{One row per posterior clone: \code{clone}, \code{carriers} (the
 number of carriers) and \code{post_present}, the share of steps at which
 the clone is present. With \code{clone_families = TRUE}, also \code{family},
@@ -82,23 +82,22 @@ shared clone there; their co-carriage probability is the share of
 recorded steps at which they do.
 
 With clone families, two samples are co-family at a step when a clone
-one carries and a clone the other carries are in one family there, or
-are one clone. Family numbers are as arbitrary as clone ids.
+one carries and a clone the other carries are in one related group
+there, or are one clone. Group numbers are as arbitrary as clone ids.
 
 A shared clone has two or more carriers. The sampler can seat a clone in
 one sample only; such a clone is not counted here.
 
 Two samples are related at a step when they share recent ancestry by any
-route: they carry one shared clone, carry clones of one family, or, with
+route: they carry one shared clone, carry clones of one group, or, with
 \code{num_populations > 1}, share a population other than the main one. The
 main population is the occupied population with the most samples at that
 step; populations tied for the most are all main. Their probability of
 being related is the share of recorded steps at which they are.
 
-Only that total is identified. A small population of drift \eqn{F} and a
-clone family at copying rate \eqn{\phi} predict the same allele sharing
-between two samples at \eqn{F = \phi^2}, so a related set of samples can
-sit in either layer, and chains that agree it is related can disagree on
+Only that total is identified. A small population and a related group
+at the same drift predict the same allele sharing between two samples,
+so a related set of samples can sit in either layer, and chains that agree it is related can disagree on
 which (ADR-0016). Read \code{post_related} across chains and fits; read
 \code{post_co_family} and \code{post_co_population} as how one chain split it.
 
@@ -121,15 +120,13 @@ and are clones of one family (or one clone). A posterior family is a set
 of posterior clones linked to one another directly or through others,
 so every posterior clone is in exactly one; a clone linked to no other
 is a family of its own. Posterior families are numbered by their number
-of carriers, largest first. Check \code{\link[=check_fit]{check_fit()}} before reading them:
-when the family copying rate is low, families appear that the data do
-not support.
+of carriers, largest first.
 
 Posterior groups are built as posterior clones are, from the co-family
 matrix in place of co-carriage and from each family's carriers in place
-of each clone's. Under the urn founder law a clone carried once can be in
-a family, so a posterior group can hold samples that share no clone with
-the others, which no posterior family does. A group's share at a step is
+of each clone's. A clone carried once can be in a group, so a posterior
+group can hold samples that share no clone with the others, which no
+posterior family does. A group's share at a step is
 the share of each carrier's strains (COI, or inoculations plus
 co-transmitting ones) in the group's clone slots, averaged over its
 carriers. Near 1 with monoclonal carriers reads as a small population;

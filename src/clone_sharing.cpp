@@ -35,7 +35,7 @@ namespace
 {
 constexpr double neg_inf = -std::numeric_limits<double>::infinity();
 
-// Burn-in adaptation of the founder mismatch rate's and the family copying
+// Burn-in adaptation of the founder mismatch rate's and the group drift's
 // rate's random-walk steps (Robbins-Monro), with the values the sampler's other random walks use.
 // Iterations before adapting starts, so that the acceptance rate is not read
 // from a handful of proposals.
@@ -432,13 +432,11 @@ double Chain::family_hyper_log_prior() const
     }
     const double xi = family_joining_rate;
     res += family_partition_log_prior(clones, families, xi);
-    // phi / phi_max ~ Beta(a, b), so phi's density carries 1 / phi_max;
-    // under the urn, F / F_max in the same way.
-    const bool urn = params.family_urn;
-    const double rate_max = urn ? params.family_drift_max : params.family_copy_max;
-    const double u = (urn ? urn_law.drift : star_law.copying_rate) / rate_max;
-    const double a = urn ? params.family_drift_alpha : params.family_copy_alpha;
-    const double b = urn ? params.family_drift_beta : params.family_copy_beta;
+    // F / F_max ~ Beta(a, b), so F's density carries 1 / F_max.
+    const double rate_max = params.group_drift_max;
+    const double u = urn_law.drift / rate_max;
+    const double a = params.group_drift_alpha;
+    const double b = params.group_drift_beta;
     res += (a - 1.0) * std::log(u) + (b - 1.0) * std::log1p(-u) +
            std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b) -
            std::log(rate_max);
@@ -464,14 +462,6 @@ void Chain::update_clone_slots(int iteration)
     auto indices = std::vector<int>(genotyping_data.num_samples);
     std::iota(indices.begin(), indices.end(), 0);
     sampler.shuffle_vec(indices);
-    // The founders, tables and phi have moved since the last slot move,
-    // and the labels.
-    std::fill(family_pred_stale_.begin(), family_pred_stale_.end(), 1);
-    index_family_populations();
-    for (std::size_t c = 0; c < clone_founders.size(); ++c)
-    {
-        clear_family_entry_sums(static_cast<int>(c));
-    }
     slot_log_tables_.resize(p.size());
     for (std::size_t k = 0; k < p.size(); ++k)
     {
@@ -506,9 +496,8 @@ void Chain::update_clone_slots(int iteration)
             {
                 carried.erase(std::find(carried.begin(), carried.end(), held));
                 --clone_carriers[held];
-                // A clone that leaves the family process (under the star
-                // when left with one carrier, under the urn with none)
-                // leaves its family, and its founders take the table again.
+                // A clone that leaves the family process (left with no
+                // carrier) leaves its family.
                 if (in_family(held) and !clone_joins_families(held))
                 {
                     leave_family(held);
@@ -544,22 +533,18 @@ void Chain::update_clone_slots(int iteration)
                 {
                     lik += clone_with_[l][clone_founders[c][l]];
                 }
-                // Under the star a clone carried once enters the family
-                // process with a second carrier: summed over the families
-                // it could join. While families are held it joins none.
-                const double family = families_active() and !in_family(c)
-                                          ? family_entry_log_weights(c)
-                                          : 0.0;
+                // With families active the clone is in a family already
+                // (clone_joins_families), so taking it changes no family.
                 clone_choices_.push_back(c);
                 clone_log_weights_.push_back(static_cast<float>(
                     log_rho + std::log(static_cast<double>(clone_carriers[c])) -
-                    log_seat + temp * lik + family));
+                    log_seat + temp * lik));
             }
             // A new clone in the sample's population, its founders summed
-            // against that population's table. Under the star, carried once,
-            // it is in no family; under the urn it enters the family
-            // process, summed over the families it could join.
-            const bool new_in_family = families_active() and params.family_urn;
+            // against that population's table. With families active it
+            // enters the family process, summed over the families it could
+            // join.
+            const bool new_in_family = families_active();
             double new_lik = 0.0;
             if (new_in_family)
             {
@@ -590,14 +575,8 @@ void Chain::update_clone_slots(int iteration)
                 // founders, so it is a change even then.
                 chosen = new_in_family ? new_clone_in_family(pop)
                                        : new_clone_from_tables(pop);
-                clear_family_entry_sums(chosen);
                 clones_changed = true;
                 changed = true;
-            }
-            else if (chosen >= 0 and families_active() and !in_family(chosen))
-            {
-                enter_family(chosen);
-                clones_changed = true;
             }
             if (chosen >= 0)
             {
@@ -1168,12 +1147,9 @@ void Chain::update_clone_groups(int iteration)
         return;
     }
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    // The urn's move conditions on the group tables, drawn from their
+    // The move conditions on the group tables, drawn from their
     // conditional for it and summed out again after it.
-    if (params.family_urn)
-    {
-        update_group_tables(iteration);
-    }
+    update_group_tables(iteration);
     clone_groups_seen_ = find_clone_groups();
     clone_group_probs_.assign(clone_groups_seen_.size(), {});
     std::vector<float> probs;
@@ -1182,9 +1158,8 @@ void Chain::update_clone_groups(int iteration)
     {
         auto const &group = clone_groups_seen_[g];
         ++clone_group_attempts;
-        const int k_new = !params.clone_families ? move_clone_group(group, probs)
-                          : params.family_urn    ? move_urn_family_group(group, probs)
-                                                 : move_family_group(group, probs);
+        const int k_new = params.clone_families ? move_urn_family_group(group, probs)
+                                                : move_clone_group(group, probs);
         if (k_new < 0)
         {
             ++clone_group_capped;

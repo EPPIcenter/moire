@@ -169,14 +169,7 @@ Rcpp::List run_mcmc(Rcpp::List args)
         }
         if (params.clone_families)
         {
-            if (params.family_urn)
-            {
-                rates.add("family_drift_accept", chain.family_drift_accept);
-            }
-            else
-            {
-                rates.add("family_copying_accept", chain.family_copying_accept);
-            }
+            rates.add("group_drift_accept", chain.group_drift_accept);
             rates.add("clone_split_accept", chain.clone_split_accept);
             rates.add("clone_split_attempt", chain.clone_split_attempt);
             rates.add("clone_merge_accept", chain.clone_merge_accept);
@@ -198,14 +191,7 @@ Rcpp::List run_mcmc(Rcpp::List args)
         }
         if (params.clone_families)
         {
-            if (params.family_urn)
-            {
-                variances.add("family_drift_var", chain.family_drift_var);
-            }
-            else
-            {
-                variances.add("family_copying_var", chain.family_copying_var);
-            }
+            variances.add("group_drift_var", chain.group_drift_var);
         }
         sampling_variances.push_back(variances.list());
     }
@@ -289,14 +275,7 @@ Rcpp::List run_mcmc(Rcpp::List args)
     if (params.clone_families)
     {
         res.add("clone_family", mcmc.clone_family_store);
-        if (params.family_urn)
-        {
-            res.add("family_drift", mcmc.family_drift_store);
-        }
-        else
-        {
-            res.add("family_copying_rate", mcmc.family_copying_store);
-        }
+        res.add("group_drift", mcmc.group_drift_store);
         res.add("family_joining_rate", mcmc.family_joining_store);
     }
     res.add("latent_genotypes", mcmc.latent_genotypes_store);

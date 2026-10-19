@@ -17,16 +17,16 @@ sweep_timing_probe <- function(args, warmup, sweeps) {
     .Call(`_moire_sweep_timing_probe`, args, warmup, sweeps)
 }
 
-clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move, phi = 0.5, xi = 0.5, shuffle_ids = TRUE, hold_families = FALSE, family_drift = 0.5) {
-    .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, phi, xi, shuffle_ids, hold_families, family_drift)
+clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move, xi = 0.5, shuffle_ids = TRUE, hold_families = FALSE, group_drift = 0.5) {
+    .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, xi, shuffle_ids, hold_families, group_drift)
 }
 
-group_label_probe <- function(args, coi, z, latent, carried, family, tables, eta, phi, draws, family_drift = 0.5) {
-    .Call(`_moire_group_label_probe`, args, coi, z, latent, carried, family, tables, eta, phi, draws, family_drift)
+group_label_probe <- function(args, coi, z, latent, carried, family, tables, eta, draws, group_drift = 0.5) {
+    .Call(`_moire_group_label_probe`, args, coi, z, latent, carried, family, tables, eta, draws, group_drift)
 }
 
-coi_slot_probe <- function(args, z, rho, gamma, eta, draws, moves, phi = 0.5, xi = 0.5, family_drift = 0.5, coi_rate = 0.0) {
-    .Call(`_moire_coi_slot_probe`, args, z, rho, gamma, eta, draws, moves, phi, xi, family_drift, coi_rate)
+coi_slot_probe <- function(args, z, rho, gamma, eta, draws, moves, xi = 0.5, group_drift = 0.5, coi_rate = 0.0) {
+    .Call(`_moire_coi_slot_probe`, args, z, rho, gamma, eta, draws, moves, xi, group_drift, coi_rate)
 }
 
 lineage_law <- function(model, par) {

@@ -20,11 +20,6 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     spatial = isTRUE(mcmc_args$spatial),
     clone_sharing = isTRUE(mcmc_args$clone_sharing),
     clone_families = isTRUE(mcmc_args$clone_families),
-    family_founder_law = if (isTRUE(mcmc_args$clone_families)) {
-      mcmc_args$family_founder_law
-    } else {
-      NA_character_
-    },
     thin = max(1L, as.integer(mcmc_args$thin)),
     label_gibbs_interval = gibbs_interval_used(chains)
   )

@@ -387,13 +387,9 @@ class Chain
     /// Whether a clone has two or more carriers.
     bool clone_is_shared(int clone) const { return clone_carriers[clone] > 1; }
     /// Whether a clone is in the family process once families have started
-    /// (in_family): under the star a shared clone (ADR-0015), under the urn
-    /// any clone with a carrier, so that a group can hold relatives that
-    /// share no clone (ADR-0016).
-    bool clone_joins_families(int clone) const
-    {
-        return clone_carriers[clone] > (params.family_urn ? 0 : 1);
-    }
+    /// (in_family): any clone with a carrier, so that a related group can
+    /// hold relatives that share no clone (ADR-0016).
+    bool clone_joins_families(int clone) const { return clone_carriers[clone] > 0; }
     /// Number of shared clones sample i carries; 0 without clone sharing.
     int carried_count(int sample) const
     {
@@ -450,17 +446,16 @@ class Chain
     /// gamma, from the carrier counts.
     void calculate_clone_hyper_prior();
     /// With families, the partition's prior (family_partition_log_prior)
-    /// and the priors on phi and xi, from family_clones.
+    /// and the priors on F and xi, from family_clones.
     double family_hyper_log_prior() const;
-    /// The family concentration at n shared clones in the family process,
-    /// delta(n) = (n - 1)(1 - xi) / xi: a shared clone joins another's
-    /// family with probability xi whatever n (ADR-0015, the family joining
-    /// rate).
+    /// The group concentration at n clones in the family process,
+    /// delta(n) = (n - 1)(1 - xi) / xi: a clone joins another's family with
+    /// probability xi whatever n (ADR-0015, the family joining rate).
     double family_concentration_at(int n, double xi) const
     {
         return (n - 1) * (1.0 - xi) / xi;
     }
-    /// The log Ewens probability of a partition of n shared clones into
+    /// The log Ewens probability of a partition of n clones into
     /// `families` families at delta(n), less the sum over families of
     /// log Gamma(size), which the callers add or difference out. 0 for
     /// n <= 1, which has one partition. Every move that scores families
@@ -511,7 +506,7 @@ class Chain
     /// The founder and hyper priors rescored after families are held or
     /// started.
     void rescore_families();
-    /// Whether shared clones are in the family process now.
+    /// Whether clones are in the family process now.
     bool families_active() const
     {
         return params.clone_families and !families_held_;
@@ -523,30 +518,15 @@ class Chain
         return params.clone_families and clone_family[clone] >= 0;
     }
     bool families_held_{false};
-    /// The sweep at which families started, from which phi's step adapts.
+    /// The sweep at which families started, from which F's step adapts.
     int families_started_at_{0};
-    /// The founder law every family term goes through: ADR-0015's star, or
-    /// with params.family_urn ADR-0016's urn.
-    FamilyFounderLaw &family_law()
-    {
-        if (params.family_urn)
-        {
-            return urn_law;
-        }
-        return star_law;
-    }
-    FamilyFounderLaw const &family_law() const
-    {
-        if (params.family_urn)
-        {
-            return urn_law;
-        }
-        return star_law;
-    }
-    /// Under the urn, the founders of each family of two or more clones at
+    /// The founder law every family term goes through (ADR-0016's urn).
+    UrnFounderLaw &family_law() { return urn_law; }
+    UrnFounderLaw const &family_law() const { return urn_law; }
+    /// The founders of each family of two or more clones at
     /// each locus, into family_founders_.
     void family_locus_founders(std::vector<int> const &clones, int locus);
-    /// The group-label move on a family group under the urn: the
+    /// The group-label move on a family group: the
     /// population proposed from its conditional given the founders, the
     /// group tables summed out; the families' group tables drawn under it
     /// from their conditional given the founders, then the founders from
@@ -592,11 +572,6 @@ class Chain
     void score_family_group(FamilyGroupLayout const &layout, int locus, int k,
                             FamilyGroupClasses const &classes,
                             FamilyGroupScore &out);
-    /// Gibbs step on a family group's population with its founders summed
-    /// out, then its founders drawn under the population chosen, which is
-    /// returned (-1, and nothing drawn, when a locus has too many classes).
-    /// Its conditional over populations goes into `probs`.
-    int move_family_group(CloneGroup const &group, std::vector<float> &probs);
     /// The clones of each family id, from clone_family, into family_members_.
     void collect_family_members();
     std::vector<std::vector<int>> family_members_{};
@@ -605,42 +580,13 @@ class Chain
     /// Clone c leaves its family, or joins family g.
     void leave_family(int clone);
     void join_family(int clone, int family);
-    /// Recount family_clones from clone_family over shared clones, putting
-    /// clones carried once or not at all, and every clone while families
-    /// are held, in no family (-1).
+    /// Recount family_clones from clone_family, putting clones carried by
+    /// no sample, and every clone while families are held, in no family
+    /// (-1).
     void count_family_clones();
-    /// The log of each family's predictive over the table, at each locus
-    /// for the slot move: family_log_lift_[family][locus][allele] =
-    /// log pred(allele) - log p(allele). Reads the family's founders,
-    /// the tables and phi, none of which the slot move changes; recomputed
-    /// when a family's membership changes (family_pred_stale_).
-    std::vector<std::vector<std::vector<double>>> family_log_lift_{};
-    std::vector<char> family_pred_stale_{};
-    void refresh_family_pred(int family);
-    /// Each clone's founders summed under each family's log lift,
-    /// family_entry_sum_[clone][family], valid while
-    /// family_entry_stamp_[clone][family] equals family_lift_stamp_[family]:
-    /// a refresh takes a fresh stamp, and the slot move clears a clone's
-    /// sums when it starts and when the clone takes new founders.
-    std::vector<std::vector<double>> family_entry_sum_{};
-    std::vector<std::vector<long long>> family_entry_stamp_{};
-    std::vector<long long> family_lift_stamp_{};
-    long long family_lift_refreshes_ = 0;
-    void clear_family_entry_sums(int clone);
-    /// A clone carried once entering the family process, as a second
-    /// carrier takes it in the slot move: the log weight of each family of
-    /// its population it could join (its Ewens term, and the family's
-    /// predictive over the table at the clone's founders), then of a new
-    /// family, into family_entry_weights_, the family ids (-1 for new) into
-    /// family_options_. Returns their log sum, the factor by which taking
-    /// the clone changes the joint through its family.
-    double family_entry_log_weights(int clone);
-    /// Draw the family of a clone entering the family process from those
-    /// weights, and join it.
-    void enter_family(int clone);
-    std::vector<float> family_entry_weights_{};
+    /// The family Gibbs step's options for one clone (-1 for a new family).
     std::vector<int> family_options_{};
-    /// Under the urn, the slot move's new clone, which enters the family
+    /// The slot move's new clone, which enters the family
     /// process carried once (clone_joins_families): the log weight of each
     /// family of `population` it could join (its Ewens term, and its
     /// founders summed against the urn's predictive and clone_with_) and of
@@ -712,8 +658,8 @@ class Chain
     /// The family and founders of a clone outside the family process
     /// (clone_family -1), from their joint conditional given every other
     /// clone and `tx`, its carriers' summed tempered transmission terms
-    /// ([locus][allele]): a shared clone over the families of population k
-    /// and a new one, a clone carried once in none. Draws them and joins
+    /// ([locus][allele]): over the families of population k and a new one,
+    /// or in none while families are held. Draws them and joins
     /// the family when `draw`, else scores `family` and the clone's
     /// founders. Returns their log probability.
     double place_clone(int clone, int k, CarrierRows const &tx, int family,
@@ -723,7 +669,7 @@ class Chain
     bool accept_clone_proposal(std::vector<int> const &carriers,
                                CloneState saved, double log_q_ratio);
     /// Robbins-Monro adaptation in burn-in of a logit random walk's step,
-    /// shared by the founder mismatch rate and the family copying rate:
+    /// shared by the founder mismatch rate and the group drift:
     /// `accepted` counts acceptances since sweep `first`, when the move
     /// began to run.
     void adapt_logit_step(float &var, int accepted, int iteration,
@@ -746,7 +692,7 @@ class Chain
     /// every clone is in no family, so the founder prior and the clone
     /// moves are clone sharing alone's, and the family moves do not run
     /// (MCMC::sweep holds them through clone formation). Holding moves
-    /// every clone out of its family; starting puts each shared clone
+    /// every clone out of its family; starting puts each clone with a carrier
     /// alone in a family of its own, a state of the family process whose
     /// founder prior is the held state's, so that only the family
     /// partition's term changes. Both rescore the founder and hyper priors.
@@ -897,36 +843,28 @@ class Chain
     /// carrier's transmission terms.
     void update_founder_mismatch(int iteration);
 
-    // Clone families (ADR-0015); empty unless params.clone_families. The
-    // family of each clone id (-1 for a free id, a clone carried once, or
-    // any clone while families are held) and the number of shared clones in each family id. A family's founders are summed out,
+    // Related groups (ADR-0016), which the code calls families; empty unless
+    // params.clone_families. The family of each clone id (-1 for a free id,
+    // or any clone while families are held) and the number of clones in
+    // each family id. A family's founders are summed out,
     // so they are not state: founder_prior_new holds, per locus, the sum
     // over families of family_locus_log_mass.
     std::vector<int> clone_family{};
     std::vector<int> family_clones{};
-    // The star founder law, which holds the family copying rate phi; the
-    // family joining rate xi, and the logit-scale step and acceptances of
-    // phi's move.
-    StarFounderLaw star_law{};
-    // The urn founder law (with params.family_urn), which holds the family
-    // drift F and the group tables, and the logit-scale step and
-    // acceptances of F's move.
+    // The founder law, which holds the group drift F and the group tables;
+    // the logit-scale step and acceptances of F's move, and the group
+    // joining rate xi.
     UrnFounderLaw urn_law{};
-    float family_drift_var{1.0f};
-    int family_drift_accept{0};
+    float group_drift_var{1.0f};
+    int group_drift_accept{0};
     float family_joining_rate{0.0f};
-    float family_copying_var{1.0f};
-    int family_copying_accept{0};
-    /// Gibbs step on each shared clone's family, over every family of its
-    /// population and a new one, the family founders summed out.
+    /// Gibbs step on each clone's family, over every family of its
+    /// population and a new one, the group tables summed out.
     void update_clone_families(int iteration);
-    /// Metropolis step on phi, a logit random walk; it changes only the
-    /// founder prior.
-    void update_family_copying(int iteration);
-    /// Under the urn, Metropolis step on F, a logit random walk on F /
-    /// family_drift_max, with the group tables summed out.
-    void update_family_drift(int iteration);
-    /// Under the urn, each family's group tables drawn from their exact
+    /// Metropolis step on F, a logit random walk on F / group_drift_max,
+    /// with the group tables summed out.
+    void update_group_drift(int iteration);
+    /// Each family's group tables drawn from their exact
     /// conditional, Dirichlet(theta p + founder counts), and held for the
     /// group-label move, which alone reads them; update_clone_groups sums
     /// them out again after it. The cached founder prior is not rescored.
@@ -934,7 +872,7 @@ class Chain
     /// Slice sampling of xi on the logit scale against the partition's
     /// prior, which is all xi enters.
     void update_family_joining(int iteration);
-    /// The log of xi's conditional at logit(xi) = x, given n shared clones
+    /// The log of xi's conditional at logit(xi) = x, given n clones
     /// in `families` families, with the Jacobian of the logit.
     double family_joining_log_target(double x, int n, int families) const;
     /// Clone split-merge, in clone_split_merge.cpp: Metropolis-Hastings
