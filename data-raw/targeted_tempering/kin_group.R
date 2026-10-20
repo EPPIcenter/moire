@@ -83,6 +83,14 @@ if (kind == "cross") {
   offspring <- kin_size
 }
 
+# Ticket 16: GROUP_EXCHANGE=TRUE in the environment turns the
+# population-group exchange on (group_exchange); unset, the option is not
+# passed, so builds without it run too.
+exchange <- if (nzchar(Sys.getenv("GROUP_EXCHANGE"))) {
+  list(group_exchange = as.logical(Sys.getenv("GROUP_EXCHANGE")))
+} else {
+  list()
+}
 tempering <- if (mode == "targeted") {
   list(pt_chains = exp(seq(0, log(min_temp), length.out = rungs)),
        targeted_tempering = TRUE,
@@ -96,7 +104,7 @@ fit <- do.call(run_mcmc, c(list(
   num_chains = num_chains, num_cores = cores,
   burnin = burnin, samples_per_chain = samples, thin = 5,
   seed = seed, verbose = TRUE
-), tempering))
+), tempering, exchange))
 minutes <- as.numeric(Sys.time() - start, units = "mins")
 
 # The kin group's state per recorded step, by chain (kin_group_state.R).
