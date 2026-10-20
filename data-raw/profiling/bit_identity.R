@@ -5,7 +5,8 @@
 # process, and compares the chains with identical(). At K = 3 the label
 # schedule is fixed (label_gibbs_interval = 1) as well as automatic: the
 # automatic schedule counts transmission evaluations as its cost, so a
-# change that makes fewer of them can move it.
+# change that makes fewer of them can move it. A build with the
+# population-group exchange runs with it off (group_exchange = FALSE).
 # Run from the package root:
 #
 #   Rscript data-raw/profiling/bit_identity.R <lib_before> <lib_after>
@@ -30,6 +31,11 @@ run_configurations <- function(lib, out) {
     verbose = FALSE, burnin = 60, samples_per_chain = 40, pt_chains = 3,
     thin = 2, seed = 7L, clone_sharing = TRUE, max_shared_clones = 2
   )
+  # The population-group exchange off, in a build that has it: off, chains
+  # match a build without it.
+  if ("group_exchange" %in% names(formals(run_mcmc))) {
+    base$group_exchange <- FALSE
+  }
   k3 <- list(num_populations = 3, population_concentration = 1)
   fixed <- list(label_gibbs_interval = 1L)
   # Targeted rungs near 1, so that swaps are accepted after S is frozen and

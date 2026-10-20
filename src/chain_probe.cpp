@@ -740,8 +740,8 @@ class ChainProbe
         c.initialize_likelihood();
     }
 
-    /// Put a draw of a prior simulator's state in the chain, at K = 1 and
-    /// rescored (see geweke_probe for `start`'s fields).
+    /// Put a draw of a prior simulator's state in the chain, rescored (see
+    /// geweke_probe for `start`'s fields).
     void put_start_state(Rcpp::List start)
     {
         const int num_samples = static_cast<int>(c.z.size());
@@ -767,10 +767,41 @@ class ChainProbe
                 c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
             }
         }
-        for (int l = 0; l < num_loci; ++l)
+        if (c.params.num_populations == 1)
         {
-            Rcpp::NumericVector table = freqs[l];
-            c.p[0][l].assign(table.begin(), table.end());
+            for (int l = 0; l < num_loci; ++l)
+            {
+                Rcpp::NumericVector table = freqs[l];
+                c.p[0][l].assign(table.begin(), table.end());
+            }
+        }
+        else
+        {
+            // Labels, weights, drifts, the ancestral table and each
+            // population's tables.
+            Rcpp::IntegerVector z = start["z"];
+            Rcpp::NumericVector pi = start["pi"];
+            Rcpp::NumericVector drift = start["drift"];
+            Rcpp::List p_anc = start["p_anc"];
+            Rcpp::List tables = start["tables"];
+            c.z.assign(z.begin(), z.end());
+            c.pi.assign(pi.begin(), pi.end());
+            for (int k = 0; k < c.params.num_populations; ++k)
+            {
+                c.drift[k] = static_cast<float>(drift[k]);
+                Rcpp::List by_locus = tables[k];
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    Rcpp::NumericVector table = by_locus[l];
+                    c.p[k][l].assign(table.begin(), table.end());
+                }
+            }
+            for (int l = 0; l < num_loci; ++l)
+            {
+                Rcpp::NumericVector table = p_anc[l];
+                c.p_anc[l].assign(table.begin(), table.end());
+            }
+            c.index_samples_by_population();
         }
         c.mean_coi.assign(c.mean_coi.size(), static_cast<float>(Rcpp::as<double>(start["coi_rate"])));
         c.clone_fill_rate = static_cast<float>(Rcpp::as<double>(start["rho"]));
@@ -811,7 +842,7 @@ class ChainProbe
                 "mean_coi", "filled_slots", "clones", "shared_clones",
                 "families_2plus", "clones_in_families_2plus",
                 "once_in_families_2plus", "founders_at_allele_1",
-                "near_duplicates"};
+                "near_duplicates", "occupied_populations", "largest_population"};
     }
     std::vector<double> summaries() const
     {
@@ -871,6 +902,13 @@ class ChainProbe
                 near_duplicates += differ <= 1;
             }
         }
+        int occupied = 0;
+        int largest = 0;
+        for (auto const &members : c.samples_by_population_)
+        {
+            occupied += !members.empty();
+            largest = std::max(largest, static_cast<int>(members.size()));
+        }
         double coi = 0.0;
         for (const int m : c.m)
         {
@@ -890,7 +928,9 @@ class ChainProbe
                 static_cast<double>(in_families_2plus),
                 static_cast<double>(once_in_families_2plus),
                 static_cast<double>(at_first),
-                static_cast<double>(near_duplicates)};
+                static_cast<double>(near_duplicates),
+                static_cast<double>(occupied),
+                static_cast<double>(largest)};
     }
 
     /// The group-label move's draws against the enumerated conditional of
@@ -1115,8 +1155,10 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 /// `coi`, `eps_neg` and `eps_pos` per sample; `latent`, [sample][locus] of
 /// 0-based alleles; `carried`, [sample] of 0-based clone ids; `founders`, a
 /// loci x clones matrix of 0-based alleles; `family`, 0-based per clone
-/// (-1 for none); `freqs`, [locus] (K = 1); and `coi_rate`, `rho`,
-/// `gamma`, `eta`, with clone families `group_drift` (F) and `xi`. The chain is then a draw of the joint from its first
+/// (-1 for none); `freqs`, [locus] (K = 1), or at K > 1 `z` (0-based),
+/// `pi`, `drift` per population, `p_anc` [locus] and `tables`
+/// [population][locus]; and `coi_rate`, `rho`, `gamma`, `eta`, with clone
+/// families `group_drift` (F) and `xi`. The chain is then a draw of the joint from its first
 /// sweep, so its summaries follow the prior from the start however slowly
 /// it mixes. Run it with no burn-in in `args`, so that no move adapts and
 /// families are not held.
@@ -1146,10 +1188,14 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
     ChainProbe probe(mcmc.chains[0]);
     if (start.isNotNull())
     {
-        if (params.num_populations != 1 or params.allow_relatedness or
-            params.co_transmission or !params.clone_sharing)
+        if (params.allow_relatedness or params.co_transmission or
+            !params.clone_sharing or
+            (params.num_populations > 1 and
+             (params.hierarchical_drift or params.population_coi)))
         {
-            Rcpp::stop("`start` takes clone sharing at K = 1 with independent strains");
+            Rcpp::stop(
+                "`start` takes clone sharing with independent strains, and at K > 1 a "
+                "fixed drift prior and one mean COI");
         }
         probe.put_start_state(Rcpp::List(start));
     }

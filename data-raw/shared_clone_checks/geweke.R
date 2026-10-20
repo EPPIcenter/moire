@@ -34,6 +34,17 @@
 # leaves those moves out, to find which one biases the joint; leave out
 # only moves whose variables another move also updates. CORES caps the
 # chains run at once (default all).
+#
+# NUM_POPULATIONS in the environment (default 1) runs the test at K > 1
+# with the population-group exchange on (ADR-0016, ticket 16; SKIP=
+# group_exchange leaves it out): mixing weights pi ~ Dir(1), labels from
+# them, drifts from a fixed Beta(1, 9), the ancestral table flat and
+# sampled, each population's table Dir(theta_k p_anc). A clone's carriers
+# and a group's clones share one population, a restriction on the product
+# of the label, slot, clone and group terms, so the simulator draws those
+# together and rejects a draw that breaks it, as it rejects a repeated
+# clone; the drifts, tables, F and founders are drawn after. Summaries add
+# the occupied populations and the largest one's size. Use START=exact.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -64,6 +75,101 @@ source_calibration_setting <- function(lib) {
 source_calibration_setting(lib)
 source("tests/testthat/helper-probe.R")
 
+num_populations <- as.integer(Sys.getenv("NUM_POPULATIONS", "1"))
+population_prior <- list(
+  population_concentration = 1, drift_alpha = 1, drift_beta = 9,
+  hierarchical_drift = FALSE, ancestral_offset = 0, sample_ancestral = TRUE
+)
+if (num_populations > 1) {
+  # The K = 1 simulator, draw_truth(), with the population layer.
+  draw_truth <- function() {
+    k <- num_populations
+    repeat {
+      lambda <- stats::rgamma(1, prior$mean_coi_shape, scale = prior$mean_coi_scale)
+      coi <- rztpois(num_samples, lambda)
+      rho <- stats::rbeta(1, prior$clone_fill_alpha, prior$clone_fill_beta)
+      gamma <- stats::rgamma(1, prior$clone_concentration_shape,
+                             rate = prior$clone_concentration_rate)
+      eta <- stats::rbeta(1, prior$founder_mismatch_alpha, prior$founder_mismatch_beta)
+      filled <- stats::rbinom(num_samples, pmin(coi, prior$max_shared_clones), rho)
+      seats <- crp(sum(filled), gamma)
+      carried <- split(seats, factor(rep(seq_len(num_samples), filled),
+                                     levels = seq_len(num_samples)))
+      pi <- rdirichlet(rep(population_prior$population_concentration, k))
+      z <- sample.int(k, num_samples, replace = TRUE, prob = pi)
+      xi <- stats::rbeta(1, prior$family_join_alpha, prior$family_join_beta)
+      num_clones <- max(c(0L, seats))
+      family <- if (num_clones <= 1) seq_len(num_clones) else
+        crp(num_clones, (num_clones - 1) * (1 - xi) / xi)
+      if (any(vapply(carried, anyDuplicated, integer(1)) > 0)) next
+      clone_pop <- integer(num_clones)
+      for (i in seq_len(num_samples)) clone_pop[carried[[i]]] <- z[i]
+      one_population <- vapply(seq_len(num_samples), function(i) {
+        all(clone_pop[carried[[i]]] == z[i])
+      }, logical(1))
+      groups_whole <- vapply(split(clone_pop, family), function(x) {
+        length(unique(x)) <= 1
+      }, logical(1))
+      if (all(one_population) && all(groups_whole)) break
+    }
+    drift <- prior$group_drift_max *
+      stats::rbeta(1, prior$group_drift_alpha, prior$group_drift_beta)
+    p_anc <- lapply(seq_len(num_loci), function(l) rdirichlet(rep(1, num_alleles)))
+    population_drift <- vapply(seq_len(k), function(j) {
+      stats::rbeta(1, population_prior$drift_alpha, population_prior$drift_beta)
+    }, numeric(1))
+    tables <- lapply(population_drift, function(f) {
+      lapply(p_anc, function(pa) {
+        rdirichlet(population_prior$ancestral_offset + (1 - f) / f * pa)
+      })
+    })
+    num_families <- max(c(0L, family))
+    sizes <- tabulate(family, num_families)
+    founders <- matrix(0L, num_loci, num_clones)
+    for (l in seq_len(num_loci)) {
+      for (cl in seq_len(num_clones)) {
+        founders[l, cl] <- sample.int(num_alleles, 1L,
+                                      prob = tables[[clone_pop[cl]]][[l]])
+      }
+      for (g in which(sizes >= 2)) {
+        members <- which(family == g)
+        p <- tables[[clone_pop[members[1]]]][[l]]
+        q <- rdirichlet((1 - drift) / drift * p)
+        founders[l, members] <- sample.int(num_alleles, length(members),
+                                           replace = TRUE, prob = q)
+      }
+    }
+    list(lambda = lambda, coi = coi, rho = rho, gamma = gamma, eta = eta,
+         drift = drift, xi = xi, family = family,
+         carried = lapply(carried, as.integer), z = z, pi = pi,
+         population_drift = population_drift, p_anc = p_anc, tables = tables,
+         freqs = tables[[1]], founders = founders,
+         eps_pos = stats::rbeta(num_samples, prior$eps_pos_alpha, prior$eps_pos_beta),
+         eps_neg = stats::rbeta(num_samples, prior$eps_neg_alpha, prior$eps_neg_beta))
+  }
+  # simulate_observations() draws fresh strains from truth$freqs; here from
+  # each sample's population's table.
+  simulate_observations_k1 <- simulate_observations
+  simulate_observations <- function(truth) {
+    by_population <- lapply(seq_len(num_populations), function(j) {
+      t <- truth
+      t$freqs <- truth$tables[[j]]
+      simulate_observations_k1(t)
+    })
+    data <- by_population[[1]]
+    latent <- attr(data, "latent")
+    for (l in seq_len(num_loci)) {
+      for (i in seq_len(num_samples)) {
+        own <- by_population[[truth$z[i]]]
+        data$data[[l]][[i]] <- own$data[[l]][[i]]
+        latent[[l]][[i]] <- attr(own, "latent")[[l]][[i]]
+      }
+    }
+    attr(data, "latent") <- latent
+    data
+  }
+}
+
 # The probe's summaries (ChainProbe::summaries) of a simulator draw.
 truth_summaries <- function(truth) {
   ids <- sort(unique(unlist(truth$carried)))
@@ -91,12 +197,14 @@ truth_summaries <- function(truth) {
     clones_in_families_2plus = sum(sizes[sizes >= 2]),
     once_in_families_2plus = sum(in_2plus & carriers[ids] == 1L, na.rm = TRUE),
     founders_at_allele_1 = sum(truth$founders[, ids] == 1L),
-    near_duplicates = near)
+    near_duplicates = near,
+    occupied_populations = if (is.null(truth$z)) 1 else length(unique(truth$z)),
+    largest_population = if (is.null(truth$z)) num_samples else max(table(truth$z)))
 }
 
 set.seed(1)
 draws <- t(vapply(seq_len(prior_draws), function(i) truth_summaries(draw_truth()),
-                  numeric(15)))
+                  numeric(17)))
 
 sampler_prior <- if (families) prior else prior[!grepl("^(family|group)_", names(prior))]
 chain_args <- function(data, burnin) {
@@ -104,7 +212,11 @@ chain_args <- function(data, burnin) {
     list(data, is_missing = data$is_missing, clone_sharing = TRUE,
          clone_families = families, allow_relatedness = FALSE, max_coi = max_coi,
          burnin = burnin, samples_per_chain = sweeps, thin = thin),
-    sampler_prior
+    sampler_prior,
+    if (num_populations > 1) {
+      c(list(num_populations = num_populations, group_exchange = families),
+        population_prior)
+    }
   ))
 }
 # A simulator draw as geweke_probe's `start` (0-based).
@@ -121,7 +233,10 @@ start_state <- function(truth, data) {
        freqs = truth$freqs, coi_rate = truth$lambda, rho = truth$rho,
        gamma = truth$gamma, eta = truth$eta,
        group_drift = if (families) truth$drift else 0,
-       xi = if (families) truth$xi else 0.5)
+       xi = if (families) truth$xi else 0.5,
+       z = if (is.null(truth$z)) NULL else as.integer(truth$z - 1L),
+       pi = truth$pi, drift = truth$population_drift, p_anc = truth$p_anc,
+       tables = truth$tables)
 }
 exact_start <- Sys.getenv("START", "") == "exact"
 data <- simulate_observations(draw_truth())
@@ -141,8 +256,9 @@ runs <- parallel::mclapply(seq_len(chains), function(k) {
   moire:::geweke_probe(args, 0L, sweeps, thin, skip = skip,
                        start = start_state(truth, data))$summaries
 }, mc.cores = as.integer(Sys.getenv("CORES", chains)))
-cat(sprintf("%d chains x %d sweeps (families %s, %s start, skipping %s), %.1f minutes\n",
-            chains, sweeps, families, if (exact_start) "exact" else "initialised",
+cat(sprintf("%d chains x %d sweeps (K = %d, families %s, %s start, skipping %s), %.1f minutes\n",
+            chains, sweeps, num_populations, families,
+            if (exact_start) "exact" else "initialised",
             if (length(skip)) paste(skip, collapse = ", ") else "nothing",
             as.numeric(difftime(Sys.time(), started, units = "mins"))))
 
