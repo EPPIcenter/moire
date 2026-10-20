@@ -255,7 +255,9 @@ runs <- parallel::mclapply(seq_len(chains), function(k) {
   args$seed <- seed
   moire:::geweke_probe(args, 0L, sweeps, thin, skip = skip,
                        start = start_state(truth, data))$summaries
-}, mc.cores = as.integer(Sys.getenv("CORES", chains)))
+  # Chains from exact starts differ in cost, so they are handed out one at
+  # a time rather than in blocks per core.
+}, mc.cores = as.integer(Sys.getenv("CORES", chains)), mc.preschedule = FALSE)
 cat(sprintf("%d chains x %d sweeps (K = %d, families %s, %s start, skipping %s), %.1f minutes\n",
             chains, sweeps, num_populations, families,
             if (exact_start) "exact" else "initialised",
