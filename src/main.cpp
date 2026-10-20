@@ -301,6 +301,10 @@ Rcpp::List run_mcmc(Rcpp::List args)
         }
         res.add("tempered_samples", tempered);
         res.add("tempering_frozen_at", mcmc.tempering_frozen_at);
+        if (params.tempering_transmission)
+        {
+            res.add("data_tx_llik", mcmc.data_tx_llik_store);
+        }
     }
     res.add("acceptance_rates", acceptance_rates);
     res.add("sampling_variances", sampling_variances);

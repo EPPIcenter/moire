@@ -320,12 +320,15 @@ replica at temperature 1 is marked hot at construction; accepted swaps at the
 cold pair (`MCMC::swap_chains`) and `MCMC::adapt_temp` move the flag.
 
 With targeted tempering (ADR-0016, ticket 14) a replica at temperature β
-raises only the **tempered samples'** likelihood to β, and swaps read only
-theirs (`Chain::swap_llik`). Two more fields, absent without it:
+raises only the **tempered samples'** likelihood to β, or with
+`tempering_terms = "transmission"` (ticket 15) only their transmission
+terms, and swaps read only that (`Chain::swap_llik`). Two more fields,
+absent without it, and a third with transmission tempering:
 
 | Field | Shape | Notes |
 |---|---|---|
 | `tempered_samples` | sample IDs | The tempered samples S, in sample order: `tempered_samples` as given, or chosen from the replica at temperature 1 (`Chain::choose_tempered_samples`) and then frozen. Empty if burn-in ended first. |
+| `data_tx_llik` | list over samples of numeric over steps | With `tempering_terms = "transmission"`: each sample's transmission log likelihood summed over loci, the part of `data_llik` a tempered chain heats; summed over S it is the swap's energy ℓ_T,S (ADR-0016, ticket 15). |
 | `tempering_frozen_at` | integer | Burn-in sweep (0-based) from which S held: 0 when given, `floor(tempering_freeze_fraction * burnin)` when chosen, −1 if never. Before it every replica sampled the posterior and every swap was accepted; `swap_barriers` restart there. |
 
 ### Diagnostics

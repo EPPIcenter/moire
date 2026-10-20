@@ -1470,6 +1470,9 @@ class Chain
     float get_prior();
     float get_posterior();
     float get_llik(int sample);
+    /// Sample i's transmission log likelihood summed over loci; kept only
+    /// with transmission tempering.
+    double get_tx_llik(int sample) const;
     float get_prior(int sample);
     float get_posterior(int sample);
 

@@ -3776,6 +3776,17 @@ float Chain::get_llik(int sample) {
         return llik;
     #endif
 }
+double Chain::get_tx_llik(int sample) const
+{
+    const std::size_t row_idx = sample * genotyping_data.num_loci;
+    double res = 0.0;
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        res += genotyping_tx_new[row_idx + l];
+    }
+    return res;
+}
+
 float Chain::get_prior(int sample) { 
     float prior = 0.0f;
     if (params.allow_relatedness) {

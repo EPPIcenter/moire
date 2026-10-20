@@ -15,7 +15,8 @@
 # defaults (TEMPERING_MIN_GROUP overrides tempering_min_group), or with
 # TEMPERED_IDS the sample IDs in that file, one per line
 # (data-raw/targeted_tempering/zambezi_kin_ids.R writes the plain 22 and
-# 11). Chain seeds are then seed + (i - 1) * PT_RUNGS.
+# 11). Chain seeds are then seed + (i - 1) * PT_RUNGS. Ticket 15:
+# TEMPERING_TERMS sets tempering_terms ("likelihood" or "transmission").
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -41,6 +42,9 @@ if (rungs > 1) {
                     targeted_tempering = TRUE)
   if (nzchar(Sys.getenv("TEMPERED_IDS"))) {
     tempering$tempered_samples <- readLines(Sys.getenv("TEMPERED_IDS"))
+  }
+  if (nzchar(Sys.getenv("TEMPERING_TERMS"))) {
+    tempering$tempering_terms <- Sys.getenv("TEMPERING_TERMS")
   }
   if (nzchar(Sys.getenv("TEMPERING_MIN_GROUP"))) {
     tempering$tempering_min_group <- as.integer(Sys.getenv("TEMPERING_MIN_GROUP"))

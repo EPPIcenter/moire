@@ -11,7 +11,8 @@
 #   Rscript data-raw/targeted_tempering/kin_group.R <lib> <out.rds> <mode> [chains] [burnin] [samples] [rungs] [seed] [data_seed] [cores] [min_temp]
 #
 # <mode> is "untempered" or "targeted" (pt_chains = [rungs] from 1 to
-# [min_temp], geometric, adapted; targeted_tempering at its defaults).
+# [min_temp], geometric, adapted; targeted_tempering at its defaults, its
+# tempering_terms from TEMPERING_TERMS, "likelihood" by default).
 # Defaults: 4 chains, 2,000 + 1,000 sweeps thinned by 5, 6 rungs, seed
 # 7100, data seed 1, 4 cores, min_temp 0.3. Prints, per chain, the share of
 # recorded steps the cross's carriers spend in each state (see
@@ -84,14 +85,14 @@ if (kind == "cross") {
 
 tempering <- if (mode == "targeted") {
   list(pt_chains = exp(seq(0, log(min_temp), length.out = rungs)),
-       targeted_tempering = TRUE)
+       targeted_tempering = TRUE,
+       tempering_terms = Sys.getenv("TEMPERING_TERMS", "likelihood"))
 } else {
   list()
 }
 start <- Sys.time()
 fit <- do.call(run_mcmc, c(list(
   sim, num_populations = 8, clone_sharing = TRUE, clone_families = TRUE,
-  family_founder_law = "urn",
   num_chains = num_chains, num_cores = cores,
   burnin = burnin, samples_per_chain = samples, thin = 5,
   seed = seed, verbose = TRUE
