@@ -1545,7 +1545,30 @@ planted 11 (one chain per β, 1,000 + 1,000 sweeps):
 ℓ_T,S falls 81 nats from β = 1 to 0.95, as ℓ_S did under ticket 14 (82):
 the observation part stays at −18 to −45 nats, so it was not what took
 the heat. With the observations at 1 the latents stay pinned, and what
-loosens is the tempered samples' own transmission: TODO(diagnostics).
+loosens is the tempered samples' own transmission. Which part: `energy.R`
+also prints S's mean COI, the share of S in its modal population and the
+share of S carrying a clone, averaged over steps (same data and seed, one
+chain per β, 2026-10-20):
+
+| β | 1 | 0.95 | 0.9 | 0.8 |
+|---|---|---|---|---|
+| transmission mode: ℓ_T,S | −229 | −310 | −310 | −400 |
+| carrying a clone | 1.00 | 0.65 | 0.82 | 0.11 |
+| mean COI | 2.24 | 2.51 | 2.42 | 2.55 |
+| likelihood mode: ℓ_S | −248 | −330 | −346 | −370 |
+| carrying a clone | 1.00 | 0.65 | 0.82 | 0.63 |
+| mean COI | 2.24 | 2.50 | 2.42 | 2.53 |
+
+In both modes all 11 sit in one population at every β (the share in the
+modal population is 1). What changes is clone carriage: at β = 1 every
+tempered sample carries a shared clone; at 0.95 a third of them drop it
+for a strain of their own and the mean COI rises by a quarter. A strain
+drawn from the population's table explains a sample's latent genotype
+worse than its clone's founders do, and that is the 80-nat fall. So the
+heat goes into whether a sample carries its clone, not into which home
+its group has, and that degree of freedom is a transmission one:
+heating only transmission cannot make the rungs cheaper. One chain per β,
+so the middle values are noisy (0.82 at 0.9 against 0.65 at 0.95).
 
 **Simulation** (`kin_group.R`, KIN=population 11 at drift 0.35 sharing
 clones, 8 rungs, 2,000 + 1,000 sweeps thinned by 5, 4 chains; the planted
@@ -1642,7 +1665,8 @@ one between the two homes: a chain can sit in one home for 12,000
 sweeps (chain 2, the 22-sample group) with every swap pair accepting,
 and the tempered rungs reach only β = 0.95 to 0.9, too little heat to
 free it, though why chain 2 stays is not established. Transmission mode
-does not let the ladder go deeper: on the simulation it swaps slightly
+does not let the ladder go deeper, since the heat goes into the tempered
+samples' clone carriage (above), itself a transmission term: on the simulation it swaps slightly
 better far down a ladder, not enough to move the cold chain, and on
 Zambezi both modes ran 1 to 0.95.
 
