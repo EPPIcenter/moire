@@ -36,11 +36,32 @@ class ChainProbe
     }
 
     /// The tempered likelihood (each sample's at its temperature) plus the
-    /// prior, with every term recomputed.
+    /// prior, with every term recomputed. The likelihood is summed here
+    /// term by term, each transmission part at its sample's temperature and
+    /// each observation part at it too, or at 1 with transmission
+    /// tempering, so that it does not lean on the totals the moves keep.
     static double fresh(Chain copy)
     {
-        const Chain r = rescored(std::move(copy));
-        return r.accepted_tempered_llik() + r.prior;
+        Chain r = rescored(std::move(copy));
+        const bool obs_cold = r.transmission_tempered();
+        double llik = 0.0;
+        for (int i = 0; i < static_cast<int>(r.genotyping_data.num_samples); ++i)
+        {
+            const double w = r.sample_temp(i);
+            for (int l = 0; l < static_cast<int>(r.genotyping_data.num_loci); ++l)
+            {
+                if (r.genotyping_data.is_missing(l, i))
+                {
+                    continue;
+                }
+                const double tx =
+                    r.sample_transmission(i, l, r.frequency_table(i, l));
+                const double obs =
+                    r.obs_log_likelihood(i, l, r.latent_genotypes_new[l][i]);
+                llik += w * tx + (obs_cold ? 1.0 : w) * obs;
+            }
+        }
+        return llik + r.prior;
     }
 
     double fresh_current() const { return fresh(c); }
@@ -340,6 +361,7 @@ class ChainProbe
             e.add_saved(field, diff(saved, live));
         };
         both("genotyping_llik", c.genotyping_llik_new, c.genotyping_llik_old, r.genotyping_llik_new);
+        both("genotyping_tx", c.genotyping_tx_new, c.genotyping_tx_old, r.genotyping_tx_new);
         both("eps_neg_prior", c.eps_neg_prior_new, c.eps_neg_prior_old, r.eps_neg_prior_new);
         both("eps_pos_prior", c.eps_pos_prior_new, c.eps_pos_prior_old, r.eps_pos_prior_new);
         both("kappa_prior", c.kappa_prior_new, c.kappa_prior_old, r.kappa_prior_new);
@@ -433,6 +455,9 @@ class ChainProbe
 
     /// The exact posterior over the clone state, defined below.
     class CloneStateEnumeration;
+    /// The exact joint of COI, latent genotypes and the clone state,
+    /// defined below.
+    class CoiStateEnumeration;
 
     /// Fix the clone moves' scenario: each sample's COI, label and latent
     /// genotypes ([sample][locus], 0-based), and rho, gamma, eta, and with
@@ -1990,14 +2015,168 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
                          : NA_REAL);
 }
 
-Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const &moves)
+/// The exact joint of every sample's COI, its latent genotypes and the
+/// clone state on a tiny chain (see coi_slot_probe), at the chain's
+/// temperature and tempered samples.
+class ChainProbe::CoiStateEnumeration
 {
+   public:
     using Enumeration = CloneStateEnumeration;
-    const int num_samples = static_cast<int>(c.z.size());
-    const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
-    const auto runs = [&](const char *move) {
-        return std::find(moves.begin(), moves.end(), move) != moves.end();
-    };
+
+    explicit CoiStateEnumeration(Chain &chain)
+        : c(chain),
+          num_samples(static_cast<int>(chain.z.size())),
+          num_loci(static_cast<int>(chain.genotyping_data.num_loci))
+    {
+        options.resize(num_samples);
+        for (int i = 0; i < num_samples; ++i)
+        {
+            for (int m = 1; m <= c.params.max_coi; ++m)
+            {
+                std::vector<std::vector<std::vector<int>>> per_locus(num_loci);
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    if (c.genotyping_data.is_missing(l, i))
+                    {
+                        per_locus[l].push_back(c.latent_genotypes_new[l][i]);
+                        continue;
+                    }
+                    const int num_alleles = c.genotyping_data.num_alleles[l];
+                    for (int mask = 1; mask < (1 << num_alleles); ++mask)
+                    {
+                        std::vector<int> latent;
+                        for (int a = 0; a < num_alleles; ++a)
+                        {
+                            if (mask & (1 << a))
+                            {
+                                latent.push_back(a);
+                            }
+                        }
+                        if (static_cast<int>(latent.size()) <= m)
+                        {
+                            per_locus[l].push_back(latent);
+                        }
+                    }
+                }
+                std::vector<int> at(num_loci, 0);
+                while (true)
+                {
+                    SampleState s{m, {}};
+                    for (int l = 0; l < num_loci; ++l)
+                    {
+                        s.latent.push_back(per_locus[l][at[l]]);
+                    }
+                    options[i].push_back(s);
+                    int l = 0;
+                    while (l < num_loci and ++at[l] == static_cast<int>(per_locus[l].size()))
+                    {
+                        at[l++] = 0;
+                    }
+                    if (l == num_loci)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        // Every (COI, latent genotypes) of every sample, and under each the
+        // clone states enumerated as clone_slot_probe does: the joint is the
+        // clone enumeration's weight (slots, Chinese restaurant processes,
+        // founders, transmission terms) times each sample's COI prior and
+        // observation terms.
+        std::vector<int> pick(num_samples, 0);
+        while (true)
+        {
+            set_samples(pick);
+            double base = 0.0;
+            for (int i = 0; i < num_samples; ++i)
+            {
+                base += c.sampler.get_coi_log_prior(c.m[i], c.coi_mean(i));
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    if (!c.genotyping_data.is_missing(l, i))
+                    {
+                        // Observation terms are heated with the sample's
+                        // likelihood, or stay at 1 with transmission tempering.
+                        base += (c.transmission_tempered() ? 1.0 : c.sample_temp(i)) *
+                                c.obs_log_likelihood(i, l, c.latent_genotypes_new[l][i]);
+                    }
+                }
+            }
+            auto exact = std::make_unique<Enumeration>(c);
+            const std::string prefix = sample_key();
+            for (std::size_t q = 0; q < exact->keys.size(); ++q)
+            {
+                keys.push_back(prefix + exact->keys[q]);
+                log_weight.push_back(base + exact->log_marginal[q]);
+                picks.push_back(pick);
+                clone_states.push_back(exact->states[q]);
+            }
+            setter = std::move(exact);
+            int i = 0;
+            while (i < num_samples and ++pick[i] == static_cast<int>(options[i].size()))
+            {
+                pick[i++] = 0;
+            }
+            if (i == num_samples)
+            {
+                break;
+            }
+        }
+        const int num_keys = static_cast<int>(keys.size());
+        const double peak = *std::max_element(log_weight.begin(), log_weight.end());
+        prob.resize(num_keys);
+        double total = 0.0;
+        for (int q = 0; q < num_keys; ++q)
+        {
+            prob[q] = std::exp(log_weight[q] - peak);
+            total += prob[q];
+        }
+        for (auto &p : prob)
+        {
+            p /= total;
+        }
+        cumulative.resize(num_keys);
+        std::partial_sum(prob.begin(), prob.end(), cumulative.begin());
+        for (int q = 0; q < num_keys; ++q)
+        {
+            index[keys[q]] = q;
+        }
+    }
+
+    /// Put state q in the chain.
+    void put(int q, bool shuffle_ids)
+    {
+        set_samples(picks[q]);
+        setter->set_chain_state(clone_states[q], shuffle_ids);
+    }
+    /// The state a uniform draw u in [0, 1) picks.
+    int pick_state(double u) const
+    {
+        return std::min(
+            static_cast<int>(std::upper_bound(cumulative.begin(), cumulative.end(),
+                                              u * cumulative.back()) -
+                             cumulative.begin()),
+            static_cast<int>(keys.size()) - 1);
+    }
+    /// The key of the chain's state.
+    std::string key() const
+    {
+        return sample_key() + Enumeration::key_of(setter->chain_state());
+    }
+    /// The index of the chain's state, -1 outside the enumeration.
+    int index_of_chain_state() const
+    {
+        const auto at = index.find(key());
+        return at == index.end() ? -1 : at->second;
+    }
+
+    std::vector<std::string> keys;
+    std::vector<double> log_weight;
+    std::vector<double> prob;
+    std::vector<Enumeration::State> clone_states;
+
+   private:
     // What each sample can take: a COI and, at each observed locus, a
     // latent genotype of 1 to COI alleles (a missing locus keeps its own).
     struct SampleState
@@ -2005,58 +2184,9 @@ Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const
         int coi;
         std::vector<std::vector<int>> latent;
     };
-    std::vector<std::vector<SampleState>> options(num_samples);
-    for (int i = 0; i < num_samples; ++i)
+
+    void set_samples(std::vector<int> const &pick)
     {
-        for (int m = 1; m <= c.params.max_coi; ++m)
-        {
-            std::vector<std::vector<std::vector<int>>> per_locus(num_loci);
-            for (int l = 0; l < num_loci; ++l)
-            {
-                if (c.genotyping_data.is_missing(l, i))
-                {
-                    per_locus[l].push_back(c.latent_genotypes_new[l][i]);
-                    continue;
-                }
-                const int num_alleles = c.genotyping_data.num_alleles[l];
-                for (int mask = 1; mask < (1 << num_alleles); ++mask)
-                {
-                    std::vector<int> latent;
-                    for (int a = 0; a < num_alleles; ++a)
-                    {
-                        if (mask & (1 << a))
-                        {
-                            latent.push_back(a);
-                        }
-                    }
-                    if (static_cast<int>(latent.size()) <= m)
-                    {
-                        per_locus[l].push_back(latent);
-                    }
-                }
-            }
-            std::vector<int> at(num_loci, 0);
-            while (true)
-            {
-                SampleState s{m, {}};
-                for (int l = 0; l < num_loci; ++l)
-                {
-                    s.latent.push_back(per_locus[l][at[l]]);
-                }
-                options[i].push_back(s);
-                int l = 0;
-                while (l < num_loci and ++at[l] == static_cast<int>(per_locus[l].size()))
-                {
-                    at[l++] = 0;
-                }
-                if (l == num_loci)
-                {
-                    break;
-                }
-            }
-        }
-    }
-    const auto set_samples = [&](std::vector<int> const &pick) {
         for (int i = 0; i < num_samples; ++i)
         {
             auto const &s = options[i][pick[i]];
@@ -2067,8 +2197,9 @@ Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const
                 c.latent_genotypes_old[l][i] = s.latent[l];
             }
         }
-    };
-    const auto sample_key = [&]() {
+    }
+    std::string sample_key() const
+    {
         std::string res;
         for (int i = 0; i < num_samples; ++i)
         {
@@ -2086,72 +2217,25 @@ Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const
             res += " ";
         }
         return res + "# ";
-    };
+    }
 
-    // Every (COI, latent genotypes) of every sample, and under each the
-    // clone states enumerated as clone_slot_probe does: the joint is the
-    // clone enumeration's weight (slots, Chinese restaurant processes,
-    // founders, transmission terms) times each sample's COI prior and
-    // observation terms.
-    std::vector<std::string> keys;
-    std::vector<double> log_weight;
+    Chain &c;
+    int num_samples;
+    int num_loci;
+    std::vector<std::vector<SampleState>> options;
     std::vector<std::vector<int>> picks;
-    std::vector<Enumeration::State> clone_states;
     std::unique_ptr<Enumeration> setter;
-    std::vector<int> pick(num_samples, 0);
-    while (true)
-    {
-        set_samples(pick);
-        double base = 0.0;
-        for (int i = 0; i < num_samples; ++i)
-        {
-            base += c.sampler.get_coi_log_prior(c.m[i], c.coi_mean(i));
-            for (int l = 0; l < num_loci; ++l)
-            {
-                if (!c.genotyping_data.is_missing(l, i))
-                {
-                    base += c.sample_temp(i) *
-                            c.obs_log_likelihood(i, l, c.latent_genotypes_new[l][i]);
-                }
-            }
-        }
-        auto exact = std::make_unique<Enumeration>(c);
-        const std::string prefix = sample_key();
-        for (std::size_t q = 0; q < exact->keys.size(); ++q)
-        {
-            keys.push_back(prefix + exact->keys[q]);
-            log_weight.push_back(base + exact->log_marginal[q]);
-            picks.push_back(pick);
-            clone_states.push_back(exact->states[q]);
-        }
-        setter = std::move(exact);
-        int i = 0;
-        while (i < num_samples and ++pick[i] == static_cast<int>(options[i].size()))
-        {
-            pick[i++] = 0;
-        }
-        if (i == num_samples)
-        {
-            break;
-        }
-    }
-    const int num_keys = static_cast<int>(keys.size());
-    const double peak = *std::max_element(log_weight.begin(), log_weight.end());
-    std::vector<double> prob(num_keys);
-    double total = 0.0;
-    for (int q = 0; q < num_keys; ++q)
-    {
-        prob[q] = std::exp(log_weight[q] - peak);
-        total += prob[q];
-    }
-    for (auto &p : prob)
-    {
-        p /= total;
-    }
-    const auto put = [&](int q, bool shuffle_ids) {
-        set_samples(picks[q]);
-        setter->set_chain_state(clone_states[q], shuffle_ids);
+    std::vector<double> cumulative;
+    std::map<std::string, int> index;
+};
+
+Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const &moves)
+{
+    const auto runs = [&](const char *move) {
+        return std::find(moves.begin(), moves.end(), move) != moves.end();
     };
+    CoiStateEnumeration exact(c);
+    const int num_keys = static_cast<int>(exact.keys.size());
 
     // The sampler's joint against the enumeration, over the states that
     // carry 1e-6 of the mass or more.
@@ -2159,36 +2243,26 @@ Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const
     double hi = -lo;
     for (int q = 0; q < num_keys; ++q)
     {
-        if (prob[q] < 1e-6)
+        if (exact.prob[q] < 1e-6)
         {
             continue;
         }
-        put(q, false);
-        const double d = fresh(c) - Enumeration::log_automorphisms(clone_states[q]) -
-                         log_weight[q];
+        exact.put(q, false);
+        const double d = fresh(c) -
+                         CloneStateEnumeration::log_automorphisms(exact.clone_states[q]) -
+                         exact.log_weight[q];
         lo = std::min(lo, d);
         hi = std::max(hi, d);
     }
 
-    std::vector<double> cumulative(num_keys);
-    std::partial_sum(prob.begin(), prob.end(), cumulative.begin());
-    std::map<std::string, int> index;
-    for (int q = 0; q < num_keys; ++q)
-    {
-        index[keys[q]] = q;
-    }
     std::vector<int> counts(num_keys, 0);
     int outside = 0;
     int moved = 0;
     double drift = 0.0;
     for (int d = 0; d < draws; ++d)
     {
-        const double u = sample_unif() * cumulative.back();
-        const int q = std::min(
-            static_cast<int>(std::upper_bound(cumulative.begin(), cumulative.end(), u) -
-                             cumulative.begin()),
-            num_keys - 1);
-        put(q, true);
+        const int q = exact.pick_state(sample_unif());
+        exact.put(q, true);
         if (runs("latent"))
         {
             c.update_latent_genotypes(d);
@@ -2203,24 +2277,53 @@ Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const
         {
             drift = std::max(drift, drift_from_fresh());
         }
-        const std::string left = sample_key() + Enumeration::key_of(setter->chain_state());
-        moved += left != keys[q];
-        const auto at = index.find(left);
-        if (at == index.end())
+        const int left = exact.index_of_chain_state();
+        moved += left != q;
+        if (left < 0)
         {
             ++outside;
         }
         else
         {
-            ++counts[at->second];
+            ++counts[left];
         }
     }
     return Rcpp::List::create(
-        Rcpp::Named("key") = keys, Rcpp::Named("prob") = prob,
+        Rcpp::Named("key") = exact.keys, Rcpp::Named("prob") = exact.prob,
         Rcpp::Named("count") = counts, Rcpp::Named("outside") = outside,
         Rcpp::Named("moved") = moved, Rcpp::Named("joint_spread") = hi - lo,
         Rcpp::Named("drift") = drift);
 }
+
+namespace
+{
+/// coi_slot_probe's scenario on chain `c`: its labels `z`, rho, gamma, eta,
+/// xi and the group drift as given, each sample's COI and latent genotypes
+/// as initialised, and the COI rate as given when positive.
+void set_coi_scenario(Chain &c, Rcpp::IntegerVector z, double rho, double gamma,
+                      double eta, double xi, double group_drift, double coi_rate)
+{
+    const int num_samples = static_cast<int>(c.z.size());
+    const std::size_t num_loci = c.latent_genotypes_new.size();
+    Rcpp::IntegerVector coi(num_samples, 1);
+    Rcpp::List latent(num_samples);
+    for (int i = 0; i < num_samples; ++i)
+    {
+        Rcpp::List by_locus(num_loci);
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            by_locus[l] = Rcpp::wrap(c.latent_genotypes_new[l][i]);
+        }
+        latent[i] = by_locus;
+        coi[i] = c.m[i];
+    }
+    ChainProbe(c).set_clone_scenario(coi, z, latent, rho, gamma, eta, group_drift, xi);
+    if (coi_rate > 0.0)
+    {
+        c.mean_coi.assign(c.mean_coi.size(), static_cast<float>(coi_rate));
+    }
+}
+}  // namespace
 
 /// The COI and latent-genotype moves with the clone moves, against the
 /// exact joint of every sample's COI, its latent genotypes and the clone
@@ -2267,29 +2370,87 @@ Rcpp::List coi_slot_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho,
         Rcpp::stop("initialization failed");
     }
     Chain &c = mcmc.chains[0];
-    ChainProbe probe(c);
-    const int num_samples = static_cast<int>(c.z.size());
-    Rcpp::IntegerVector coi(num_samples, 1);
-    Rcpp::List latent(num_samples);
-    for (int i = 0; i < num_samples; ++i)
+    set_coi_scenario(c, z, rho, gamma, eta, xi, group_drift, coi_rate);
+    return ChainProbe(c).coi_state_draws(draws, moves);
+}
+
+/// The swap between two rungs (MCMC::swap_chains) against the exact joint
+/// of COI, latent genotypes and the clone state at each, set up as
+/// coi_slot_probe sets it, with `args`' two temperatures (`pt_chains`) and
+/// tempered samples. As swap_probe, but the observation terms vary between
+/// the states, so that a swap reading the wrong part of the tempered
+/// samples' likelihood goes red. Each of `draws` rounds puts an exact draw
+/// of each rung's joint in its chain and swaps once.
+// [[Rcpp::export]]
+Rcpp::List coi_swap_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho,
+                          double gamma, double eta, int draws, double xi = 0.5,
+                          double group_drift = 0.5, double coi_rate = 0.0)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (!params.clone_sharing or params.pt_chains.size() != 2)
     {
-        Rcpp::List by_locus(genotyping_data.num_loci);
-        for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+        Rcpp::stop("the probe needs clone_sharing = TRUE and two temperatures");
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    using Enumeration = ChainProbe::CoiStateEnumeration;
+    set_coi_scenario(mcmc.chains[0], z, rho, gamma, eta, xi, group_drift, coi_rate);
+    mcmc.chains[1] = mcmc.chains[0];
+    mcmc.chains[1].set_temp(params.pt_chains[1]);
+    std::vector<std::unique_ptr<Enumeration>> exact;
+    for (int r = 0; r < 2; ++r)
+    {
+        exact.push_back(std::make_unique<Enumeration>(mcmc.chains[r]));
+    }
+    if (exact[0]->keys != exact[1]->keys)
+    {
+        Rcpp::stop("the rungs' supports differ");
+    }
+    const int num_keys = static_cast<int>(exact[0]->keys.size());
+    std::vector<std::vector<int>> counts(2, std::vector<int>(num_keys, 0));
+    int outside = 0;
+    int accepted = 0;
+    ChainProbe draw(mcmc.chains[0]);
+    for (int d = 0; d < draws; ++d)
+    {
+        for (int r = 0; r < 2; ++r)
         {
-            by_locus[l] = Rcpp::wrap(c.latent_genotypes_new[l][i]);
+            exact[r]->put(exact[r]->pick_state(draw.sample_unif()), false);
         }
-        latent[i] = by_locus;
+        mcmc.even_swap = false;
+        mcmc.swap_chains(d, false);
+        accepted += mcmc.swap_indices[0] != 0;
+        for (int r = 0; r < 2; ++r)
+        {
+            // The rung's state is in the chain now at its temperature.
+            const int at = exact[mcmc.swap_indices[r]]->index_of_chain_state();
+            if (at < 0)
+            {
+                ++outside;
+            }
+            else
+            {
+                ++counts[r][at];
+            }
+        }
+        mcmc.swap_indices = {0, 1};
+        for (int r = 0; r < 2; ++r)
+        {
+            mcmc.chains[r].set_temp(params.pt_chains[r]);
+        }
     }
-    for (int i = 0; i < num_samples; ++i)
-    {
-        coi[i] = c.m[i];
-    }
-    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, group_drift, xi);
-    if (coi_rate > 0.0)
-    {
-        c.mean_coi.assign(c.mean_coi.size(), static_cast<float>(coi_rate));
-    }
-    return probe.coi_state_draws(draws, moves);
+    return Rcpp::List::create(
+        Rcpp::Named("key") = exact[0]->keys,
+        Rcpp::Named("prob_cold") = exact[0]->prob,
+        Rcpp::Named("prob_hot") = exact[1]->prob,
+        Rcpp::Named("count_cold") = counts[0],
+        Rcpp::Named("count_hot") = counts[1],
+        Rcpp::Named("outside") = outside,
+        Rcpp::Named("accepted") = accepted);
 }
 
 ChainProbe::WithinHostErrors ChainProbe::within_host_errors()

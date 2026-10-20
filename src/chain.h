@@ -730,11 +730,19 @@ class Chain
     // until MCMC freezes S, so that until then every rung targets the
     // posterior); without it every sample is tempered, p(x) L(x)^temp, as
     // before. llik_hot_ and llik_cold_ are the accepted llik's parts over S
-    // and the rest, kept only when targeted.
+    // and the rest, kept only when targeted. With
+    // params.tempering_transmission (ticket 15) only the transmission part
+    // T_i of a tempered sample's terms is raised to temp, its observation
+    // part O_i staying at 1: p(x) prod_{i in S} T_i^temp O_i L_rest(x), and
+    // llik_hot_ is the tempered samples' transmission parts alone.
     std::vector<char> tempered_{};
     double llik_hot_{0.0};
     double llik_cold_{0.0};
     bool targeted() const { return params.targeted_tempering; }
+    bool transmission_tempered() const
+    {
+        return targeted() and params.tempering_transmission;
+    }
     /// The power sample i's likelihood is raised to.
     float sample_temp(int i) const
     {
@@ -799,6 +807,19 @@ class Chain
     /// The log likelihood a swap between rungs reads: the tempered
     /// samples' with targeting, everything's without.
     double swap_llik() const { return targeted() ? llik_hot_ : llik; }
+    /// The live term `idx` of sample i, tempered: its transmission part at
+    /// sample_temp(i) and its observation part at 1 with transmission
+    /// tempering, the whole term at sample_temp(i) otherwise.
+    double tempered_term(int i, std::size_t idx) const
+    {
+        if (!transmission_tempered())
+        {
+            return genotyping_llik_new[idx] * sample_temp(i);
+        }
+        const float tx = genotyping_tx_new[idx];
+        return LikelihoodTotal::obs_part(genotyping_llik_new[idx], tx) +
+               static_cast<double>(sample_temp(i)) * tx;
+    }
 
     // Running total of an array of log terms, so that an MH step costs O(1)
     // rather than a pass over every sample and locus. Non-finite terms (a
@@ -856,8 +877,11 @@ class Chain
     // The arrays reported by calc_new_likelihood() and calc_new_prior(),
     // maintained at every write and re-derived by resync_totals() once per
     // sweep.
-    // The genotyping terms' total and, under targeted tempering, its parts
-    // over the tempered samples' terms (hot) and the rest's (cold).
+    // The genotyping terms' total and, under targeted tempering, its parts:
+    // the tempered samples' terms (hot) and the rest's (cold). With
+    // transmission tempering, `txs` holds each term's transmission part,
+    // hot sums the tempered samples' transmission parts and cold everything
+    // else (their observation parts with it); `txs` is empty otherwise.
     struct LikelihoodTotal
     {
         RunningTotal all{};
@@ -867,17 +891,46 @@ class Chain
         // Empty without targeted tempering, when only `all` is kept.
         std::vector<char> hot_term{};
 
-        void set(std::vector<float> &terms, std::size_t idx, float value)
+        /// A term's observation part, its value less its transmission
+        /// part; 0 when that is not finite, the term then being -inf
+        /// through its hot part.
+        static float obs_part(float value, float tx)
+        {
+            return std::isfinite(tx) ? value - tx : 0.0f;
+        }
+        /// Set term `idx` to `value`, of which `tx` is the transmission
+        /// part (read only when `txs` is kept).
+        void set(std::vector<float> &terms, std::vector<float> &txs,
+                 std::size_t idx, float value, float tx)
         {
             if (!hot_term.empty())
             {
-                RunningTotal &part = hot_term[idx] ? hot : cold;
-                part.remove(terms[idx]);
-                part.add(value);
+                if (!hot_term[idx])
+                {
+                    cold.remove(terms[idx]);
+                    cold.add(value);
+                }
+                else if (txs.empty())
+                {
+                    hot.remove(terms[idx]);
+                    hot.add(value);
+                }
+                else
+                {
+                    hot.remove(txs[idx]);
+                    hot.add(tx);
+                    cold.remove(obs_part(terms[idx], txs[idx]));
+                    cold.add(obs_part(value, tx));
+                }
+            }
+            if (!txs.empty())
+            {
+                txs[idx] = tx;
             }
             all.set(terms, idx, value);
         }
-        void reset(const std::vector<float> &terms)
+        void reset(const std::vector<float> &terms,
+                   const std::vector<float> &txs)
         {
             all.reset(terms);
             if (hot_term.empty())
@@ -888,12 +941,34 @@ class Chain
             cold = RunningTotal{};
             for (std::size_t idx = 0; idx < terms.size(); ++idx)
             {
-                (hot_term[idx] ? hot : cold).add(terms[idx]);
+                if (!hot_term[idx])
+                {
+                    cold.add(terms[idx]);
+                }
+                else if (txs.empty())
+                {
+                    hot.add(terms[idx]);
+                }
+                else
+                {
+                    hot.add(txs[idx]);
+                    cold.add(obs_part(terms[idx], txs[idx]));
+                }
             }
         }
         double value() const { return all.value(); }
     };
     LikelihoodTotal genotyping_llik_total_{};
+    // Each genotyping term's transmission part, live and accepted, kept
+    // only with transmission tempering (empty otherwise).
+    std::vector<float> genotyping_tx_new{};
+    std::vector<float> genotyping_tx_old{};
+    /// Set term `idx` to tx + obs, its transmission and observation parts.
+    void set_genotype_term(std::size_t idx, float tx, float obs)
+    {
+        genotyping_llik_total_.set(genotyping_llik_new, genotyping_tx_new, idx,
+                                   tx + obs, tx);
+    }
     // eps_neg, eps_pos, relatedness, coi, kappa, clone_slot
     RunningTotal sample_prior_total_{};
     RunningTotal f_model_prior_total_{};  // p_prior_new and drift_prior_new

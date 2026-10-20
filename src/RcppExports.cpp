@@ -130,6 +130,25 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// coi_swap_probe
+Rcpp::List coi_swap_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho, double gamma, double eta, int draws, double xi, double group_drift, double coi_rate);
+RcppExport SEXP _moire_coi_swap_probe(SEXP argsSEXP, SEXP zSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP xiSEXP, SEXP group_driftSEXP, SEXP coi_rateSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
+    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
+    Rcpp::traits::input_parameter< double >::type xi(xiSEXP);
+    Rcpp::traits::input_parameter< double >::type group_drift(group_driftSEXP);
+    Rcpp::traits::input_parameter< double >::type coi_rate(coi_rateSEXP);
+    rcpp_result_gen = Rcpp::wrap(coi_swap_probe(args, z, rho, gamma, eta, draws, xi, group_drift, coi_rate));
+    return rcpp_result_gen;
+END_RCPP
+}
 // tempered_target_probe
 Rcpp::List tempered_target_probe(Rcpp::List args, int sweeps);
 RcppExport SEXP _moire_tempered_target_probe(SEXP argsSEXP, SEXP sweepsSEXP) {
@@ -344,6 +363,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 13},
     {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 10},
     {"_moire_coi_slot_probe", (DL_FUNC) &_moire_coi_slot_probe, 10},
+    {"_moire_coi_swap_probe", (DL_FUNC) &_moire_coi_swap_probe, 9},
     {"_moire_tempered_target_probe", (DL_FUNC) &_moire_tempered_target_probe, 2},
     {"_moire_swap_probe", (DL_FUNC) &_moire_swap_probe, 8},
     {"_moire_tempered_choice_probe", (DL_FUNC) &_moire_tempered_choice_probe, 6},

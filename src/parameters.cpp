@@ -23,6 +23,9 @@ Parameters::Parameters(const Rcpp::List &args)
     pre_adapt_steps = UtilFunctions::r_to_int(args["pre_adapt_steps"]);
     temp_adapt_steps = UtilFunctions::r_to_int(args["temp_adapt_steps"]);
     targeted_tempering = UtilFunctions::r_to_bool(args["targeted_tempering"]);
+    tempering_transmission =
+        args.containsElementNamed("tempering_terms") and
+        Rcpp::as<std::string>(args["tempering_terms"]) == "transmission";
     // R passes 1-based sample indices or NULL.
     SEXP tempered = args["tempered_samples"];
     if (!Rf_isNull(tempered))
