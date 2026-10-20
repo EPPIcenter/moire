@@ -1,10 +1,11 @@
 # A speed-up that should leave the chains unchanged: runs clone sharing and
-# clone families (star, and the urn at K = 3) at K = 1 and K = 3 (parallel
-# tempering on) against two
-# builds, each in its own R process, and compares the chains with
-# identical(). At K = 3 the label schedule is fixed (label_gibbs_interval =
-# 1) as well as automatic: the automatic schedule counts transmission
-# evaluations as its cost, so a change that makes fewer of them can move it.
+# clone families (related groups, the urn) at K = 1 and K = 3 (parallel
+# tempering on), and targeted tempering at K = 3 (S chosen by the rule, and
+# S given) with its default terms, against two builds, each in its own R
+# process, and compares the chains with identical(). At K = 3 the label
+# schedule is fixed (label_gibbs_interval = 1) as well as automatic: the
+# automatic schedule counts transmission evaluations as its cost, so a
+# change that makes fewer of them can move it.
 # Run from the package root:
 #
 #   Rscript data-raw/profiling/bit_identity.R <lib_before> <lib_after>
@@ -31,6 +32,9 @@ run_configurations <- function(lib, out) {
   )
   k3 <- list(num_populations = 3, population_concentration = 1)
   fixed <- list(label_gibbs_interval = 1L)
+  # Targeted rungs near 1, so that swaps are accepted after S is frozen and
+  # the tempered rungs reach the recorded chain.
+  near_ladder <- list(pt_chains = c(1, 0.97, 0.94), adapt_temp = FALSE)
   cfgs <- list(
     sharing_k1 = list(d),
     sharing_k3_fixed = c(list(d), k3, fixed),
@@ -38,10 +42,15 @@ run_configurations <- function(lib, out) {
     families_k1 = list(df, clone_families = TRUE),
     families_k3_fixed = c(list(df, clone_families = TRUE), k3, fixed),
     families_k3_auto = c(list(df, clone_families = TRUE), k3),
-    urn_k3_fixed = c(list(df, clone_families = TRUE, family_founder_law = "urn"), k3, fixed)
+    targeted_k3 = c(list(df, clone_families = TRUE, targeted_tempering = TRUE,
+                         tempering_freeze_fraction = 0.5,
+                         tempering_min_group = 2L), k3, fixed, near_ladder),
+    targeted_given = c(list(df, clone_families = TRUE,
+                            tempered_samples = df$sample_ids[1:10]), k3,
+                       near_ladder)
   )
   res <- lapply(cfgs, function(cfg) {
-    fit <- do.call(run_mcmc, c(cfg, base))
+    fit <- do.call(run_mcmc, c(cfg, base[setdiff(names(base), names(cfg))]))
     fit$chains
   })
   saveRDS(res, out)
