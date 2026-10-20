@@ -198,6 +198,11 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     }
 
     std::iota(swap_indices.begin(), swap_indices.end(), 0);
+    if (params.targeted_tempering and !params.tempered_samples.empty())
+    {
+        tempered_samples = chains[0].tempered_samples();
+        tempering_frozen_at = 0;
+    }
     // Only the hot chain is recorded; swaps and adaptation move the flag later.
     chains[swap_indices[0]].set_hot(true);
 };
@@ -338,6 +343,11 @@ bool MCMC::forming_clones(int step) const
 
 void MCMC::burnin(int step)
 {
+    if (params.targeted_tempering and tempering_frozen_at < 0 and
+        step >= params.tempering_freeze_step)
+    {
+        freeze_tempered_samples(step);
+    }
 #pragma omp parallel for
     for (auto &chain : chains)
     {
@@ -365,10 +375,12 @@ void MCMC::swap_chains(int step, bool burnin)
         auto &chain_a = chains[swap_indices[i]];
         auto &chain_b = chains[swap_indices[i + 1]];
 
-        float V_a = -chain_a.get_llik();
+        // With targeted tempering the rungs differ only in the tempered
+        // samples' likelihood, so only it enters.
+        float V_a = -static_cast<float>(chain_a.swap_llik());
         float temp_a = chain_a.get_temp();
 
-        float V_b = -chain_b.get_llik();
+        float V_b = -static_cast<float>(chain_b.swap_llik());
         float temp_b = chain_b.get_temp();
 
         float acceptanceRatio = (temp_b - temp_a) * (V_b - V_a);
@@ -411,6 +423,21 @@ void MCMC::swap_chains(int step, bool burnin)
 }
 
 int MCMC::get_hot_chain() { return swap_indices[0]; }
+
+void MCMC::freeze_tempered_samples(int step)
+{
+    tempered_samples =
+        chains[swap_indices[0]].choose_tempered_samples(params.tempering_min_group);
+    for (auto &chain : chains)
+    {
+        chain.set_tempered_samples(tempered_samples);
+    }
+    tempering_frozen_at = step;
+    // Until now every rung targeted the posterior and every swap was
+    // accepted: the barriers start here.
+    num_swaps = 0;
+    std::fill(swap_barriers.begin(), swap_barriers.end(), 0.0f);
+}
 
 // Re-space the temperature ladder so that every adjacent pair of chains has
 // the same accumulated communication barrier (expected swap rejections).

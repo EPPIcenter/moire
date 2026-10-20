@@ -23,6 +23,16 @@ class Parameters
     bool adapt_temp;
     int pre_adapt_steps;
     int temp_adapt_steps;
+    // Targeted tempering (ADR-0016, ticket 14): a tempered chain raises
+    // only the tempered samples' likelihood to its temperature. They are
+    // tempered_samples (0-based) from the start when given, else chosen
+    // from the chain at temperature 1 at sweep tempering_freeze_step of
+    // burn-in (samples outside the main population, and the carriers of
+    // related groups of at least tempering_min_group carriers) and frozen.
+    bool targeted_tempering;
+    std::vector<int> tempered_samples;
+    int tempering_freeze_step;
+    int tempering_min_group;
     int max_initialization_tries;
     float max_runtime;
 

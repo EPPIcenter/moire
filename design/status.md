@@ -41,6 +41,10 @@ feature changes state.
   drift prior truncated to [1e-6, `max_population_drift`]. ADR-0016, tickets
   10 and 11: on its own the cap does not stop kin groups forming
   populations; it stays an option at its default.
+- Targeted parallel tempering, `targeted_tempering = TRUE` or
+  `tempered_samples`: tempered chains heat only the tempered samples'
+  likelihood, chosen after `tempering_freeze_fraction` of burn-in or given.
+  ADR-0016, ticket 14. Off, chains are bit-identical to before.
 
 ## Exploratory: do not publish the numbers
 

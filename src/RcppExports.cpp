@@ -130,6 +130,52 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// tempered_target_probe
+Rcpp::List tempered_target_probe(Rcpp::List args, int sweeps);
+RcppExport SEXP _moire_tempered_target_probe(SEXP argsSEXP, SEXP sweepsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    rcpp_result_gen = Rcpp::wrap(tempered_target_probe(args, sweeps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// swap_probe
+Rcpp::List swap_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws);
+RcppExport SEXP _moire_swap_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type coi(coiSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type latent(latentSEXP);
+    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
+    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
+    rcpp_result_gen = Rcpp::wrap(swap_probe(args, coi, z, latent, rho, gamma, eta, draws));
+    return rcpp_result_gen;
+END_RCPP
+}
+// tempered_choice_probe
+Rcpp::IntegerVector tempered_choice_probe(Rcpp::List args, Rcpp::IntegerVector z, Rcpp::List carriers, Rcpp::IntegerVector family, int min_group, bool hold_families);
+RcppExport SEXP _moire_tempered_choice_probe(SEXP argsSEXP, SEXP zSEXP, SEXP carriersSEXP, SEXP familySEXP, SEXP min_groupSEXP, SEXP hold_familiesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type carriers(carriersSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type family(familySEXP);
+    Rcpp::traits::input_parameter< int >::type min_group(min_groupSEXP);
+    Rcpp::traits::input_parameter< bool >::type hold_families(hold_familiesSEXP);
+    rcpp_result_gen = Rcpp::wrap(tempered_choice_probe(args, z, carriers, family, min_group, hold_families));
+    return rcpp_result_gen;
+END_RCPP
+}
 // lineage_law
 Rcpp::List lineage_law(std::string model, Rcpp::NumericVector par);
 RcppExport SEXP _moire_lineage_law(SEXP modelSEXP, SEXP parSEXP) {
@@ -298,6 +344,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 13},
     {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 10},
     {"_moire_coi_slot_probe", (DL_FUNC) &_moire_coi_slot_probe, 10},
+    {"_moire_tempered_target_probe", (DL_FUNC) &_moire_tempered_target_probe, 2},
+    {"_moire_swap_probe", (DL_FUNC) &_moire_swap_probe, 8},
+    {"_moire_tempered_choice_probe", (DL_FUNC) &_moire_tempered_choice_probe, 6},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},

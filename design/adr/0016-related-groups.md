@@ -1166,6 +1166,196 @@ chains and seed optional), `zambezi_groups.R` (the tables but the log
 posterior split), `prior_decomposition.R` (now under the urn too). Fits
 and outputs in `/tmp/rg-11/`.
 
+### Ticket 14: targeted parallel tempering (2026-10-19)
+
+**Built.** `targeted_tempering = TRUE` (or `tempered_samples`, sample IDs)
+turns the chain temperature into a per-sample weight: a chain at β
+targets p(x) L_S(x)^β L_rest(x), and adjacent rungs swap on ℓ_S alone.
+The likelihood is a sum of (sample, locus) terms, so the genotyping total
+keeps its parts over S and the rest (`Chain::LikelihoodTotal`), and every
+whole-likelihood MH step reads their changes (`tempered_llik_change`).
+S is given, or chosen from the chain at temperature 1 at
+`tempering_freeze_fraction` (0.4) of burn-in and frozen: samples outside
+the main population and the carriers of related groups (families; clones
+while families are held) of at least `tempering_min_group` (10) carriers.
+Until then every rung samples the posterior; the swap barriers restart at
+the freeze. The fit records `tempered_samples` and `tempering_frozen_at`
+(`design/fit-object.md`).
+
+*Where the temperature entered, and how each place reads it.* Every use
+of `temp` in `src/` was replaced (the list with lines is in the ticket's
+notes, `/tmp/related-groups-notes/14-targeted-tempering.md`):
+
+- One sample's term, at that sample's weight: the latent-genotype move,
+  the effective-COI move (its sum over m and the atom), the (J, B) grid,
+  the label MH ratio and Gibbs conditional, the clone slot move and the
+  founders of its new clone (`clone_with_temp_`, set where `clone_with_`
+  is filled), the founders' Gibbs step (per holder), the clone
+  split-merge's carrier rows, and the urn group-label move's carrier
+  terms.
+- Sums over samples, each sample's part at its weight
+  (`summand_temp(i)` inside, `sum_temp()` outside, which is `temp`
+  outside and 1 inside without targeting, so that the arithmetic is
+  today's): the group-label conditionals' carrier terms per joint founder
+  class (`group_locus_log_weights`, `score_family_group`), the population
+  split-merge's allocation of a unit's samples, and psi's likelihood over
+  every sample (cold and tempered parts).
+- The total: every MH step that scored `(new_llik - llik) * temp` or
+  `new_llik * temp`, including the spatial moves, the error rates, κ, the
+  mean COI, the tables, split-merge, η and the clone split-merge; φ and F
+  move only the prior.
+- The star's φ move (`update_family_copying`, which ticket 12 removes)
+  reads the accepted tempered likelihood, unchanged by it.
+- At β = 0 a −∞ term gives 0 × −∞ = NaN, rejected, as before.
+
+**Off, bit-identical.** `data-raw/profiling/bit_identity.R` against
+`related-groups` (now with an urn configuration): every configuration
+identical, with `pt_chains = 3`, so the tempered rungs of global
+tempering are unchanged too.
+
+**Exact probes on a tempered chain** (`test-targeted-tempering.R`; β =
+0.3, S a strict subset), against the joint rescored from scratch with
+each sample at its weight: the clone moves one by one under the urn and
+the star's split-merge (`clone_slot_probe`), the group-label move under
+the star and the urn (`group_label_probe`), the COI and latent moves
+(`coi_slot_probe`), the label moves (`label_kernel_probe`), and new
+probes: `tempered_target_probe` (m given e and e's marginal; (J, B); psi's
+target; errors below 1e-6), `swap_probe` (two rungs at 1 and 0.3, each
+started from exact draws of its clone posterior and swapped once: each
+rung's states stay exact draws, accepted in 38% of rounds), and
+`tempered_choice_probe` (the rule for S). Planted errors, one move reading
+the chain temperature where it should read the sample's: the slot move,
+the founders, the latent move, both group-label moves and the swap on the
+full likelihood each go to p = 0; the effective-COI conditional is off by
+0.11 and its marginal by 2.5 nats, (J, B) by 0.21, psi by 0.93 nats, the
+Gibbs label conditional by 0.08. The clone split-merge's carrier rows and
+the population split-merge's allocation stay clean when planted, as they
+should: they are proposals, corrected by the MH ratio.
+
+**How many rungs S needs.** The heat goes into each tempered sample's own
+variables, not the labels. On `kin_group.R`'s data (below), with S the
+11 planted samples, ℓ_S's mean is −248, −330, −346 and −370 at β = 1,
+0.95, 0.9 and 0.8 (`energy.R`): a swap between 1 and 0.95 costs about 4
+nats. Its latent genotypes, COI and observation terms over 26 loci loosen
+at once, so the rungs needed grow with |S| × loci, as ADR-0014 found for
+global tempering, with S in place of every sample. On Zambezi, S by the
+rule at the end of ticket 11's K = 8 fits (`data_llik` per sample) is 134
+to 150 samples at a minimum group of 5 (8 to 13 groups of five or more
+carriers per chain), 94 to 124 at 10 and 64 to 86 at 20, with sd(ℓ_S) at
+β = 1 of 47 to 76, 42 to 69 and 32 to 53 nats against 182 to 192 for the
+whole likelihood. The default minimum is 10.
+
+**Simulation** (`data-raw/targeted_tempering/kin_group.R`: 200 samples,
+26 loci of 8 alleles, COI rate 1.5, K = 8, urn, 4 chains, 2,000 + 1,000
+sweeps thinned by 5, 4 cores). A cross of 11, 20 or 30 offspring (each
+clone carried twice) was a related group in every untempered chain, and a
+small population of 22 samples at drift 0.15, 0.25 or 0.5, with or
+without clones shared inside it, a population in every chain. Eleven
+samples at drift 0.35 sharing clones (fraction 0.6) split: the planted
+group, by chain, share of recorded steps and switches between states over
+the 200 records:
+
+| Run | Chain 1 | Chain 2 | Chain 3 | Chain 4 | Swap acceptance per pair | Minutes |
+|---|---|---|---|---|---|---|
+| Untempered, seed 7100 | population (0 switches) | group (0) | population (0) | population (0) | | 3.3 |
+| Targeted, 8 rungs 1 to 0.3, seed 9100 | group 0.88, population 0.11 (3) | population (0) | population (0) | population (0) | 0 to 0.005 | 21.9 |
+| Targeted, 8 rungs 1 to 0.9, seed 9200 | group 0.28, population 0.72 (75) | population (0) | group 0.65, population 0.34 (93) | group 0.60, population 0.41 (81) | 0.30 to 0.44 | 21.2 |
+
+(`kin_group_state.R`: "group" when one family holds clones of at least
+half the planted samples in the main population, "population" when half
+of them share another; `kin_group_resummarise.R` recomputes it from the
+saved fits.) S was 23 to 26 samples (10 or 11 of the planted ones). A
+ladder to 0.3 does not swap at all. A ladder to 0.9, at steps of 0.01 to
+0.03, swaps at 0.3 to 0.44 on every pair, and the cold chain then moves
+between population and group 75 to 93 times over 200 records in three
+chains of four, where no untempered chain moves; one chain stays a
+population throughout. The three that move agree roughly (group 0.28 to
+0.65); with the fourth, 2,000 + 1,000 sweeps at this ladder do not yet
+give the posterior's weights.
+
+**Zambezi** (K = 8, urn, `zambezi_groups_fit.R` with `PT_RUNGS`, 3,000 +
+2,000 sweeps thinned by 5, 4 chains, 4 cores; fresh chain seeds, seed +
+(i − 1) × 8; states per recorded step by `zambezi_switches.R`, which
+reproduces ticket 11's per-chain states on its fits with 0 to 22
+switches per chain).
+
+*S given: the plain 22- and 11-sample groups (33 samples,
+`zambezi_kin_ids.R`), 8 rungs 1 to 0.9, cap 0.15, seed 5026.* 248
+minutes, of which about 100 paused (the machine at load 40 to 180;
+ticket 11's untempered fits took 30 for twice the sweeps). Adapted
+ladders 1, 0.98 to 0.99, 0.96 to 0.98, 0.94 to 0.95, ... 0.9; swap
+acceptance 0.19 to 0.46 on every pair. By chain (share of recorded
+steps; switches between states over 400 records):
+
+| Group | Chain 1 | Chain 2 | Chain 3 | Chain 4 |
+|---|---|---|---|---|
+| 22 | group 0.96 (32) | group 0.40, population 0.60 (131) | population 0.66, group in a population 0.34 (168) | population 0.99 (6) |
+| 11 | population 0.76, group in a population 0.24 (124) | population 0.74, group in a population 0.20, group 0.06 (147) | group in a population 0.66, population 0.34 (170) | population 0.81, group in a population 0.18 (107) |
+
+Ticket 11's untempered chains at the same cap (seeds 2026 and 3026) are
+each in one state for each group (0 to 22 switches). Here every chain
+moves for the 11-sample group, between population and group inside a
+population, and all four agree it is not a group of the main population
+(where untempered it was in four chains of eight). For the 22-sample
+group, chain 2 crosses between group and population 131 times, but the
+chains still disagree: chain 1 holds it as a group 96% of the time and
+chain 4 as a population 99%.
+
+*S chosen by the rule (`tempering_min_group` 10), 8 rungs 1 to 0.95, cap
+0.15, seed 6026.* 146 minutes (load 10 to 40). S was frozen at sweep
+1,200 with 97 to 117 samples, 32 or 33 of the 33 plain-group samples
+among them in every chain. Swap acceptance 0.23 to 0.41 on every pair.
+
+| Group | Chain 1 | Chain 2 | Chain 3 | Chain 4 |
+|---|---|---|---|---|
+| 22 | group 0.96 (34) | group 0.45, population 0.56 (163) | group 0.31, group in a population 0.51, population 0.14 (189) | group 0.33, population 0.67 (137) |
+| 11 | population 0.76, group in a population 0.22, group 0.02 (139) | population 0.96, group 0.04 (34) | group in a population 0.54, population 0.46 (162) | population 0.60, other 0.33, group in a population 0.05 (45) |
+
+Three chains of four move the 22-sample group between a group of the
+main population and a population 137 to 189 times in 400 records, with a
+group share of 0.31 to 0.45; the fourth holds it as a group 96% of the
+time and moves 34 times. Every chain holds the 11-sample group as a
+population or as a group inside one, a group of the main population at
+most 4% of the time.
+
+*Uncapped (S given, ladder 1 to 0.9, seed 7026)* was still running at
+the time of writing (`/tmp/rg-14/zambezi_t33_off.log`).
+
+**Cost.** 8 rungs cost 8 sweeps of the chain per sweep: 146 to 148
+running minutes for 5,000 sweeps against ticket 11's 28 to 30 for 10,000
+untempered, so about 10 times per sweep at the load these ran under.
+
+**Reading (recommendation; the decision is the user's).** Targeted
+tempering moves the kin groups where nothing else did: on the planted
+group and on Zambezi the cold chain crosses between a population and a
+group of the main population tens to hundreds of times, where ticket
+11's chains never did. But only with mild heat. A tempered sample's own
+latent genotypes, COI and observation terms take up the heat, so ℓ_S
+falls fast as β drops below 1 and the ladder needs steps of 0.01 to 0.02
+per rung; 8 rungs reach 0.9 to 0.95, and a ladder to 0.3 does not swap
+at all. At that heat the chains mix but do not yet agree in 2,000
+sampled sweeps: on Zambezi with the rule's S, three chains give the
+22-sample group a group share of 0.31 to 0.45 and the fourth 0.96. The
+gate (chains agree on where the two groups go) passes for the 11-sample
+group (a population, or a group inside one, in all eight tempered
+chains) and not yet for the 22-sample one.
+
+Recommended: keep targeted tempering as an option (off by default), with
+8 rungs from 1 to 0.95 and the rule's S, and run it longer before reading
+the 22-sample group's weights; ADR-0015's open item is not resolved at
+K > 1 yet, but it is no longer a mixing barrier the sampler cannot cross.
+To cut the rungs, a follow-up could heat only the tempered samples'
+transmission terms (the part that ties a sample to its population or
+group) and leave their observation terms at 1, so that their latent
+genotypes stay pinned to the data; that changes the tempered target, and
+the probes here would carry over. Not built or measured.
+
+Scripts: `data-raw/targeted_tempering/` (`kin_group.R`,
+`kin_group_state.R`, `kin_group_resummarise.R`, `energy.R`,
+`zambezi_kin_ids.R`, `zambezi_switches.R`, `ladder_summary.R`), and
+`zambezi_groups_fit.R` with `PT_RUNGS`, `PT_MIN_TEMP`, `TEMPERED_IDS`.
+Fits and outputs in `/tmp/rg-14/`.
+
 ### Ticket 12: readiness checks; related groups become the model (2026-10-19)
 
 `clone_families = TRUE` now fits related groups: the urn, with every clone

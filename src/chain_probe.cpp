@@ -35,11 +35,12 @@ class ChainProbe
         return copy;
     }
 
-    /// llik * temp + prior with every term recomputed.
+    /// The tempered likelihood (each sample's at its temperature) plus the
+    /// prior, with every term recomputed.
     static double fresh(Chain copy)
     {
         const Chain r = rescored(std::move(copy));
-        return r.llik * r.temp + r.prior;
+        return r.accepted_tempered_llik() + r.prior;
     }
 
     double fresh_current() const { return fresh(c); }
@@ -65,7 +66,7 @@ class ChainProbe
     /// The running totals the moves maintain, against the fresh joint.
     double drift_from_fresh() const
     {
-        return std::abs(c.llik * c.temp + c.prior - fresh_current());
+        return std::abs(c.accepted_tempered_llik() + c.prior - fresh_current());
     }
 
     /// Largest error of the Metropolized label move's log ratio over every
@@ -779,6 +780,17 @@ class ChainProbe
     /// clone state; see coi_slot_probe.
     Rcpp::List coi_state_draws(int draws, std::vector<std::string> const &moves);
 
+    /// The within-host moves' tempered targets against the fresh joint;
+    /// see tempered_target_probe. Largest errors over every sample.
+    struct WithinHostErrors
+    {
+        double eff_coi_conditional{0.0};
+        double eff_coi_marginal{0.0};
+        double jb_conditional{0.0};
+        double psi_target{0.0};
+    };
+    WithinHostErrors within_host_errors();
+
     Chain &c;
 
    private:
@@ -1466,7 +1478,7 @@ class ChainProbe::CloneStateEnumeration
                             founders.push_back(s.founders[b][l]);
                         }
                     }
-                    w += c.temp * c.calc_transmission_process(
+                    w += c.sample_temp(i) * c.calc_transmission_process(
                                       c.latent_genotypes_new[l][i],
                                       c.p[c.z[i]][l], c.sample_law(i), founders);
                 }
@@ -2098,7 +2110,8 @@ Rcpp::List ChainProbe::coi_state_draws(int draws, std::vector<std::string> const
             {
                 if (!c.genotyping_data.is_missing(l, i))
                 {
-                    base += c.temp * c.obs_log_likelihood(i, l, c.latent_genotypes_new[l][i]);
+                    base += c.sample_temp(i) *
+                            c.obs_log_likelihood(i, l, c.latent_genotypes_new[l][i]);
                 }
             }
         }
@@ -2277,4 +2290,330 @@ Rcpp::List coi_slot_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho,
         c.mean_coi.assign(c.mean_coi.size(), static_cast<float>(coi_rate));
     }
     return probe.coi_state_draws(draws, moves);
+}
+
+ChainProbe::WithinHostErrors ChainProbe::within_host_errors()
+{
+    constexpr double neg_inf = -std::numeric_limits<double>::infinity();
+    const int num_samples = static_cast<int>(c.z.size());
+    const int max_coi = c.params.max_coi;
+    WithinHostErrors err;
+    // Largest gap between two log weights over the same support, each
+    // normalised; -inf on both sides is agreement.
+    const auto conditional_error = [](std::vector<double> const &a,
+                                      std::vector<double> const &b) {
+        const auto log_total = [](std::vector<double> const &v) {
+            double mx = neg_inf;
+            for (const double x : v)
+            {
+                mx = std::max(mx, x);
+            }
+            double total = 0.0;
+            for (const double x : v)
+            {
+                total += x == neg_inf ? 0.0 : std::exp(x - mx);
+            }
+            return mx + std::log(total);
+        };
+        const double ta = log_total(a);
+        const double tb = log_total(b);
+        double res = 0.0;
+        for (std::size_t q = 0; q < a.size(); ++q)
+        {
+            const double pa = a[q] == neg_inf ? 0.0 : std::exp(a[q] - ta);
+            const double pb = b[q] == neg_inf ? 0.0 : std::exp(b[q] - tb);
+            res = std::max(res, std::abs(pa - pb));
+        }
+        return res;
+    };
+    const auto log_sum = [](std::vector<double> const &v) {
+        double mx = neg_inf;
+        for (const double x : v)
+        {
+            mx = std::max(mx, x);
+        }
+        double total = 0.0;
+        for (const double x : v)
+        {
+            total += x == neg_inf ? 0.0 : std::exp(x - mx);
+        }
+        return mx + std::log(total);
+    };
+
+    if (c.params.allow_relatedness and !c.params.co_transmission)
+    {
+        // m given e, and e's marginal at two values, against the fresh
+        // joint at (m, r(e, m)) with the Jacobian 1 / (m - 1).
+        const std::vector<float> es{1.6f, 2.3f};
+        for (int i = 0; i < num_samples; ++i)
+        {
+            const int min_m = c.eff_coi_locus_factors(i);
+            std::vector<double> model_marginal;
+            std::vector<double> fresh_marginal;
+            for (const float e : es)
+            {
+                Chain::EffCoiTerms terms;
+                const double log_marginal = c.eff_coi_log_marginal(i, e, min_m, terms);
+                std::vector<double> model(max_coi + 1, neg_inf);
+                std::vector<double> exact(max_coi + 1, neg_inf);
+                for (int m = 2; m <= max_coi; ++m)
+                {
+                    if (m >= terms.first_m and terms.log_rest[m - 1] != neg_inf)
+                    {
+                        model[m] = terms.log_rest[m - 1] +
+                                   c.sampler.get_coi_log_prior(m, c.coi_mean(i));
+                    }
+                    const double q = (static_cast<double>(e) - 1.0) / (m - 1);
+                    const double r = 1.0 - q;
+                    if (!(r > min_sampled) or !(q > 0.0))
+                    {
+                        continue;
+                    }
+                    Chain copy = c;
+                    copy.m[i] = m;
+                    copy.r[i] = static_cast<float>(r);
+                    exact[m] = fresh(std::move(copy)) - std::log(m - 1.0);
+                }
+                err.eff_coi_conditional =
+                    std::max(err.eff_coi_conditional, conditional_error(model, exact));
+                model_marginal.push_back(log_marginal);
+                fresh_marginal.push_back(log_sum(exact));
+            }
+            err.eff_coi_marginal = std::max(
+                err.eff_coi_marginal,
+                std::abs((model_marginal[1] - model_marginal[0]) -
+                         (fresh_marginal[1] - fresh_marginal[0])));
+        }
+    }
+
+    if (c.params.co_transmission)
+    {
+        // (J, B) from its grid against the fresh joint.
+        for (int i = 0; i < num_samples; ++i)
+        {
+            c.eff_coi_locus_factors(i);
+            Chain::JbTerms terms;
+            c.jb_log_marginal(i, terms);
+            std::vector<double> model;
+            std::vector<double> exact;
+            for (int j = 1; j <= max_coi; ++j)
+            {
+                // The model's support: B up to max_b(J).
+                for (int bb = 0; bb <= c.max_b(j); ++bb)
+                {
+                    const auto &row = terms.log_jb[j - 1];
+                    model.push_back(bb < static_cast<int>(row.size()) and
+                                            row[bb] != neg_inf
+                                        ? row[bb] + c.sampler.get_coi_log_prior(
+                                                        j, c.coi_mean(i))
+                                        : neg_inf);
+                    Chain copy = c;
+                    copy.m[i] = j;
+                    copy.b[i] = bb;
+                    exact.push_back(fresh(std::move(copy)));
+                }
+            }
+            err.jb_conditional =
+                std::max(err.jb_conditional, conditional_error(model, exact));
+        }
+        // psi's target at two values against the fresh joint, with the
+        // logit's Jacobian; the (J, B) draw leaves the factors it reads
+        // current.
+        c.update_jb(1);
+        const std::vector<double> xs{-1.0, 0.5};
+        std::vector<double> model;
+        std::vector<double> exact;
+        for (const double x : xs)
+        {
+            model.push_back(c.psi_log_target(x));
+            const double psi = 1.0 / (1.0 + std::exp(-x));
+            Chain copy = c;
+            copy.psi = static_cast<float>(psi);
+            exact.push_back(fresh(std::move(copy)) + std::log(psi) + std::log1p(-psi));
+        }
+        err.psi_target = std::abs((model[1] - model[0]) - (exact[1] - exact[0]));
+    }
+    return err;
+}
+
+/// The within-host moves' targets on a tempered chain (ADR-0016, ticket
+/// 14), after `sweeps` burn-in sweeps of a single chain built from
+/// run_mcmc's argument list (its temperature `pt_chains[0]`, its tempered
+/// samples `tempered_samples`): each sample's conditional of m given e and
+/// e's marginal at two values (related strains), its (J, B) conditional and
+/// psi's target at two values (co-transmission), against the joint
+/// rescored from scratch. Errors are 0 where a model part is off.
+// [[Rcpp::export]]
+Rcpp::List tempered_target_probe(Rcpp::List args, int sweeps)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    for (int s = 0; s < sweeps; ++s)
+    {
+        mcmc.sweep(mcmc.chains[0], s, mcmc.split_merge_due(s));
+    }
+    ChainProbe probe(mcmc.chains[0]);
+    const auto err = probe.within_host_errors();
+    return Rcpp::List::create(
+        Rcpp::Named("temp") = probe.c.temp,
+        Rcpp::Named("tempered") = static_cast<int>(probe.c.tempered_samples().size()),
+        Rcpp::Named("drift") = probe.drift_from_fresh(),
+        Rcpp::Named("eff_coi_conditional") = err.eff_coi_conditional,
+        Rcpp::Named("eff_coi_marginal") = err.eff_coi_marginal,
+        Rcpp::Named("jb_conditional") = err.jb_conditional,
+        Rcpp::Named("psi_target") = err.psi_target);
+}
+
+/// The swap between two rungs (MCMC::swap_chains) against the exact clone
+/// posterior of each, on a tiny chain set up as clone_slot_probe sets it,
+/// with `args`' two temperatures (`pt_chains`) and tempered samples. Each
+/// of `draws` rounds puts an exact draw of each rung's enumerated posterior
+/// in its chain and swaps once; a swap that keeps the product of the two
+/// leaves each rung's state an exact draw of its posterior, so the counts
+/// of the states at each temperature are multinomial with its enumerated
+/// probabilities. Returns the keys, each rung's probabilities and counts,
+/// and the swaps accepted.
+// [[Rcpp::export]]
+Rcpp::List swap_probe(Rcpp::List args, Rcpp::IntegerVector coi,
+                      Rcpp::IntegerVector z, Rcpp::List latent, double rho,
+                      double gamma, double eta, int draws)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (!params.clone_sharing or params.pt_chains.size() != 2)
+    {
+        Rcpp::stop("the probe needs clone_sharing = TRUE and two temperatures");
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    using Enumeration = ChainProbe::CloneStateEnumeration;
+    // Both rungs hold the same state outside the clone state.
+    ChainProbe(mcmc.chains[0])
+        .set_clone_scenario(coi, z, latent, rho, gamma, eta, 0.5, 0.5);
+    mcmc.chains[1] = mcmc.chains[0];
+    mcmc.chains[1].set_temp(params.pt_chains[1]);
+    std::vector<std::unique_ptr<Enumeration>> exact;
+    std::vector<std::vector<double>> cumulative(2);
+    for (int r = 0; r < 2; ++r)
+    {
+        exact.push_back(std::make_unique<Enumeration>(mcmc.chains[r]));
+        cumulative[r].resize(exact[r]->prob.size());
+        std::partial_sum(exact[r]->prob.begin(), exact[r]->prob.end(),
+                         cumulative[r].begin());
+    }
+    if (exact[0]->keys != exact[1]->keys)
+    {
+        Rcpp::stop("the rungs' supports differ");
+    }
+    const int num_keys = static_cast<int>(exact[0]->keys.size());
+    std::map<std::string, int> index;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        index[exact[0]->keys[q]] = q;
+    }
+    std::vector<std::vector<int>> counts(2, std::vector<int>(num_keys, 0));
+    int outside = 0;
+    int accepted = 0;
+    ChainProbe draw(mcmc.chains[0]);
+    for (int d = 0; d < draws; ++d)
+    {
+        for (int r = 0; r < 2; ++r)
+        {
+            const double u = draw.sample_unif() * cumulative[r].back();
+            const int q = std::min(
+                static_cast<int>(std::upper_bound(cumulative[r].begin(),
+                                                  cumulative[r].end(), u) -
+                                 cumulative[r].begin()),
+                num_keys - 1);
+            exact[r]->set_chain_state(exact[r]->states[q]);
+        }
+        mcmc.even_swap = false;
+        mcmc.swap_chains(d, false);
+        accepted += mcmc.swap_indices[0] != 0;
+        for (int r = 0; r < 2; ++r)
+        {
+            // The rung's state is in the chain now at its temperature.
+            const auto at = index.find(
+                Enumeration::key_of(exact[mcmc.swap_indices[r]]->chain_state()));
+            if (at == index.end())
+            {
+                ++outside;
+            }
+            else
+            {
+                ++counts[r][at->second];
+            }
+        }
+        // Back to the ladder's order, each chain at its own rung.
+        mcmc.swap_indices = {0, 1};
+        for (int r = 0; r < 2; ++r)
+        {
+            mcmc.chains[r].set_temp(params.pt_chains[r]);
+        }
+    }
+    return Rcpp::List::create(
+        Rcpp::Named("key") = exact[0]->keys,
+        Rcpp::Named("prob_cold") = exact[0]->prob,
+        Rcpp::Named("prob_hot") = exact[1]->prob,
+        Rcpp::Named("count_cold") = counts[0],
+        Rcpp::Named("count_hot") = counts[1],
+        Rcpp::Named("outside") = outside,
+        Rcpp::Named("accepted") = accepted);
+}
+
+/// The samples targeted tempering would choose (Chain::
+/// choose_tempered_samples, 1-based) on a chain built from run_mcmc's
+/// argument list with its labels `z` and clones as given: each clone's
+/// carriers (`carriers`, [clone] of 0-based samples) and, with clone
+/// families, its family (`family`, 0-based, -1 for none). Founders are 0.
+// [[Rcpp::export]]
+Rcpp::IntegerVector tempered_choice_probe(Rcpp::List args, Rcpp::IntegerVector z,
+                                          Rcpp::List carriers,
+                                          Rcpp::IntegerVector family,
+                                          int min_group, bool hold_families = false)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    Chain &c = mcmc.chains[0];
+    for (int i = 0; i < static_cast<int>(c.z.size()); ++i)
+    {
+        c.z[i] = z[i];
+    }
+    if (params.clone_sharing)
+    {
+        std::vector<std::vector<int>> held;
+        std::vector<std::vector<int>> founders;
+        for (int b = 0; b < static_cast<int>(carriers.size()); ++b)
+        {
+            Rcpp::IntegerVector cs = carriers[b];
+            held.emplace_back(cs.begin(), cs.end());
+            founders.emplace_back(genotyping_data.num_loci, 0);
+        }
+        if (hold_families)
+        {
+            c.hold_families();
+        }
+        ChainProbe::put_clone_state(c, held, founders,
+                                    std::vector<int>(family.begin(), family.end()),
+                                    false);
+    }
+    std::vector<int> res = c.choose_tempered_samples(min_group);
+    for (int &i : res)
+    {
+        ++i;
+    }
+    return Rcpp::wrap(res);
 }

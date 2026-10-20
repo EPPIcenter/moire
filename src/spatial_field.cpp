@@ -803,7 +803,7 @@ void Chain::update_spatial(int iteration)
         spatial_prior_ = field.log_prior();
         const double new_llik = calc_new_likelihood();
         const double new_prior = calc_new_prior();
-        const double log_ratio = (new_llik - llik) * temp +
+        const double log_ratio = tempered_llik_change(new_llik) +
                                  (new_prior - prior) - w_prior_ratio;
         if (mh_reject(log_ratio))
         {
@@ -813,7 +813,7 @@ void Chain::update_spatial(int iteration)
         }
         else
         {
-            llik = new_llik;
+            accept_llik(new_llik);
             prior = new_prior;
             save_loci(neutral);
             ++field.w_accept;
@@ -914,7 +914,7 @@ void Chain::update_spatial(int iteration)
         spatial_prior_ = field.log_prior();
         const double new_llik = calc_new_likelihood();
         const double new_prior = calc_new_prior();
-        const double log_ratio = (new_llik - llik) * temp +
+        const double log_ratio = tempered_llik_change(new_llik) +
                                  (new_prior - prior) + log_jac +
                                  draw.log_q_ratio;
         if (mh_reject(log_ratio))
@@ -926,7 +926,7 @@ void Chain::update_spatial(int iteration)
         }
         else
         {
-            llik = new_llik;
+            accept_llik(new_llik);
             prior = new_prior;
             save_loci(neutral);
             ++field.ell_accept;
@@ -955,7 +955,7 @@ void Chain::update_spatial(int iteration)
         const double new_llik = calc_new_likelihood();
         const double new_prior = calc_new_prior();
         const double log_ratio =
-            (new_llik - llik) * temp + (new_prior - prior);
+            tempered_llik_change(new_llik) + (new_prior - prior);
         if (mh_reject(log_ratio))
         {
             field.alpha[locus] = std::move(saved_alpha);
@@ -965,7 +965,7 @@ void Chain::update_spatial(int iteration)
         }
         else
         {
-            llik = new_llik;
+            accept_llik(new_llik);
             prior = new_prior;
             save_loci(one);
             ++field.locus_accept[locus];
@@ -991,7 +991,7 @@ void Chain::update_spatial(int iteration)
             spatial_prior_ = field.log_prior();
             const double new_llik = calc_new_likelihood();
             const double new_prior = calc_new_prior();
-            const double log_ratio = (new_llik - llik) * temp +
+            const double log_ratio = tempered_llik_change(new_llik) +
                                      (new_prior - prior) - w_prior_ratio;
             if (mh_reject(log_ratio))
             {
@@ -1001,7 +1001,7 @@ void Chain::update_spatial(int iteration)
             }
             else
             {
-                llik = new_llik;
+                accept_llik(new_llik);
                 prior = new_prior;
                 save_loci(one);
                 ++field.r_w_accept[r];
@@ -1064,7 +1064,7 @@ void Chain::update_spatial(int iteration)
             spatial_prior_ = field.log_prior();
             const double new_llik = calc_new_likelihood();
             const double new_prior = calc_new_prior();
-            const double log_ratio = (new_llik - llik) * temp +
+            const double log_ratio = tempered_llik_change(new_llik) +
                                      (new_prior - prior) + log_jac +
                                      draw.log_q_ratio;
             if (mh_reject(log_ratio))
@@ -1076,7 +1076,7 @@ void Chain::update_spatial(int iteration)
             }
             else
             {
-                llik = new_llik;
+                accept_llik(new_llik);
                 prior = new_prior;
                 save_loci(one);
                 ++field.r_ell_accept[r];
@@ -1098,7 +1098,7 @@ void Chain::update_spatial(int iteration)
                 const double new_llik = calc_new_likelihood();
                 const double new_prior = calc_new_prior();
                 const double log_ratio =
-                    (new_llik - llik) * temp + (new_prior - prior) +
+                    tempered_llik_change(new_llik) + (new_prior - prior) +
                     std::log(prop / saved_scale);
                 if (mh_reject(log_ratio))
                 {
@@ -1108,7 +1108,7 @@ void Chain::update_spatial(int iteration)
                 }
                 else
                 {
-                    llik = new_llik;
+                    accept_llik(new_llik);
                     prior = new_prior;
                     save_loci(one);
                     ++field.r_scale_accept[r];
@@ -1129,7 +1129,7 @@ void Chain::update_spatial(int iteration)
             const double new_llik = calc_new_likelihood();
             const double new_prior = calc_new_prior();
             const double log_ratio =
-                (new_llik - llik) * temp + (new_prior - prior);
+                tempered_llik_change(new_llik) + (new_prior - prior);
             if (mh_reject(log_ratio))
             {
                 field.alpha_r[r] = saved_alpha;
@@ -1138,7 +1138,7 @@ void Chain::update_spatial(int iteration)
             }
             else
             {
-                llik = new_llik;
+                accept_llik(new_llik);
                 prior = new_prior;
                 save_loci(one);
                 ++field.r_alpha_accept[r];
@@ -1226,7 +1226,7 @@ void Chain::accept_spatial_coi()
         sum += lam;
     }
     mean_coi[0] = static_cast<float>(sum / static_cast<double>(n));
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }
 

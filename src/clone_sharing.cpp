@@ -183,6 +183,7 @@ void Chain::founder_tables(int sample, int except)
         founder_row(sample, static_cast<int>(l), except, clone_with_[l],
                     clone_base_[l]);
     }
+    clone_with_temp_ = sample_temp(sample);
 }
 
 int Chain::claim_clone_id(int population)
@@ -219,7 +220,7 @@ int Chain::new_clone_from_tables(int population)
         {
             clone_log_weights_[a] = static_cast<float>(
                 std::log(static_cast<double>(table[a])) +
-                temp * clone_with_[l][a]);
+                clone_with_temp_ * clone_with_[l][a]);
         }
         clone_founders[id][l] =
             sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
@@ -518,7 +519,7 @@ void Chain::update_clone_slots(int iteration)
                 base += b;
             }
             clone_choices_.assign(1, -1);
-            clone_log_weights_.assign(1, static_cast<float>(log_not_rho + temp * base));
+            clone_log_weights_.assign(1, static_cast<float>(log_not_rho + clone_with_temp_ * base));
             for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
             {
                 // Only clones of the sample's population: their carriers
@@ -538,7 +539,7 @@ void Chain::update_clone_slots(int iteration)
                 clone_choices_.push_back(c);
                 clone_log_weights_.push_back(static_cast<float>(
                     log_rho + std::log(static_cast<double>(clone_carriers[c])) -
-                    log_seat + temp * lik));
+                    log_seat + clone_with_temp_ * lik));
             }
             // A new clone in the sample's population, its founders summed
             // against that population's table. With families active it
@@ -558,7 +559,7 @@ void Chain::update_clone_slots(int iteration)
                     row.resize(logs.size());
                     for (std::size_t a = 0; a < logs.size(); ++a)
                     {
-                        row[a] = logs[a] + temp * clone_with_[l][a];
+                        row[a] = logs[a] + clone_with_temp_ * clone_with_[l][a];
                     }
                     new_lik += log_sum_exp(row);
                 }
@@ -605,7 +606,7 @@ void Chain::update_clone_slots(int iteration)
         }
     }
     calculate_clone_hyper_prior();
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }
 
@@ -673,7 +674,7 @@ void Chain::update_founders(int iteration)
                 founder_row(i, l, c, row, base);
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
-                    weights[a] += temp * row[a];
+                    weights[a] += sample_temp(i) * row[a];
                 }
             }
             clone_log_weights_.assign(weights.begin(), weights.end());
@@ -696,7 +697,7 @@ void Chain::update_founders(int iteration)
         calculate_founder_prior(l);
         save_founder_prior(l);
     }
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }
 
@@ -786,7 +787,7 @@ void Chain::update_founder_mismatch(int iteration)
     const double new_llik = calc_new_likelihood();
     const double new_prior = calc_new_prior();
     const bool reject =
-        mh_reject(new_llik * temp + new_prior - get_posterior() +
+        mh_reject(tempered_llik(new_llik) + new_prior - get_posterior() +
                   std::get<1>(prop_adj));
     if (reject)
     {
@@ -795,7 +796,7 @@ void Chain::update_founder_mismatch(int iteration)
     }
     else
     {
-        llik = new_llik;
+        accept_llik(new_llik);
         prior = new_prior;
         ++founder_mismatch_accept;
     }
@@ -1065,10 +1066,11 @@ double Chain::group_locus_log_weights(CloneGroup const &group, int locus, int k,
         {
             if (!carrier_tx_[s].empty())
             {
-                tx += carrier_tx_[s][carrier_class_key(held[s], classes, digit)];
+                tx += summand_temp(group.samples[s]) *
+                      carrier_tx_[s][carrier_class_key(held[s], classes, digit)];
             }
         }
-        out[t] = w + temp * tx;
+        out[t] = w + sum_temp() * tx;
     }
     return log_sum_exp(out);
 }
@@ -1202,6 +1204,6 @@ void Chain::update_clone_groups(int iteration)
     }
     calculate_population_prior();
     population_prior_old = population_prior_new;
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }

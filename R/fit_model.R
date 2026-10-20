@@ -20,6 +20,8 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     spatial = isTRUE(mcmc_args$spatial),
     clone_sharing = isTRUE(mcmc_args$clone_sharing),
     clone_families = isTRUE(mcmc_args$clone_families),
+    targeted_tempering = isTRUE(mcmc_args$targeted_tempering) ||
+      !is.null(mcmc_args$tempered_samples),
     thin = max(1L, as.integer(mcmc_args$thin)),
     label_gibbs_interval = gibbs_interval_used(chains)
   )

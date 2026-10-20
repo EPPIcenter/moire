@@ -233,7 +233,7 @@ double Chain::new_clone_family_log_weights(int population)
         double peak = -std::numeric_limits<double>::infinity();
         for (std::size_t a = 0; a < table.size(); ++a)
         {
-            rows[a] = temp * clone_with_[l][a];
+            rows[a] = clone_with_temp_ * clone_with_[l][a];
             peak = std::max(peak, rows[a]);
         }
         double mass = 0.0;
@@ -500,7 +500,7 @@ void Chain::update_group_drift(int iteration)
     }
     calculate_clone_hyper_prior();
     const double new_prior = calc_new_prior();
-    const bool reject = mh_reject(llik * temp + new_prior - get_posterior() +
+    const bool reject = mh_reject(accepted_tempered_llik() + new_prior - get_posterior() +
                                   std::get<1>(prop_adj));
     if (reject)
     {
@@ -751,10 +751,11 @@ void Chain::score_family_group(FamilyGroupLayout const &layout, int locus, int k
             {
                 if (!carrier_tx_[s].empty())
                 {
-                    tx += carrier_tx_[s][carrier_class_key(held[s], cl, clone_class)];
+                    tx += summand_temp(part.samples[s]) *
+                          carrier_tx_[s][carrier_class_key(held[s], cl, clone_class)];
                 }
             }
-            out.tx[h][t] = temp * tx;
+            out.tx[h][t] = sum_temp() * tx;
         }
     }
 
@@ -774,7 +775,7 @@ void Chain::urn_population_log_weights(CloneGroup const &group,
         for (const int i : group.samples)
         {
             w += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k) +
-                 temp * transmission_llik(i, p[k]);
+                 sample_temp(i) * transmission_llik(i, p[k]);
         }
         for (int l = 0; l < num_loci; ++l)
         {

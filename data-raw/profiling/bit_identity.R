@@ -1,5 +1,6 @@
 # A speed-up that should leave the chains unchanged: runs clone sharing and
-# clone families at K = 1 and K = 3 (parallel tempering on) against two
+# clone families (star, and the urn at K = 3) at K = 1 and K = 3 (parallel
+# tempering on) against two
 # builds, each in its own R process, and compares the chains with
 # identical(). At K = 3 the label schedule is fixed (label_gibbs_interval =
 # 1) as well as automatic: the automatic schedule counts transmission
@@ -36,7 +37,8 @@ run_configurations <- function(lib, out) {
     sharing_k3_auto = c(list(d), k3),
     families_k1 = list(df, clone_families = TRUE),
     families_k3_fixed = c(list(df, clone_families = TRUE), k3, fixed),
-    families_k3_auto = c(list(df, clone_families = TRUE), k3)
+    families_k3_auto = c(list(df, clone_families = TRUE), k3),
+    urn_k3_fixed = c(list(df, clone_families = TRUE, family_founder_law = "urn"), k3, fixed)
   )
   res <- lapply(cfgs, function(cfg) {
     fit <- do.call(run_mcmc, c(cfg, base))

@@ -22,6 +22,20 @@ Parameters::Parameters(const Rcpp::List &args)
     adapt_temp = UtilFunctions::r_to_bool(args["adapt_temp"]);
     pre_adapt_steps = UtilFunctions::r_to_int(args["pre_adapt_steps"]);
     temp_adapt_steps = UtilFunctions::r_to_int(args["temp_adapt_steps"]);
+    targeted_tempering = UtilFunctions::r_to_bool(args["targeted_tempering"]);
+    // R passes 1-based sample indices or NULL.
+    SEXP tempered = args["tempered_samples"];
+    if (!Rf_isNull(tempered))
+    {
+        tempered_samples = UtilFunctions::r_to_vector_int(tempered);
+        for (int &i : tempered_samples)
+        {
+            --i;
+        }
+    }
+    tempering_freeze_step = static_cast<int>(std::floor(
+        Rcpp::as<double>(args["tempering_freeze_fraction"]) * burnin));
+    tempering_min_group = UtilFunctions::r_to_int(args["tempering_min_group"]);
     max_initialization_tries = UtilFunctions::r_to_int(args["max_initialization_tries"]);
     record_latent_genotypes = UtilFunctions::r_to_bool(args["record_latent_genotypes"]);
     max_runtime = UtilFunctions::r_to_float(args["max_runtime"]);

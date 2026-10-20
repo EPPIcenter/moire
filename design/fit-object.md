@@ -60,6 +60,8 @@ ran with:
 | `spatial` | logical | `spatial` |
 | `clone_sharing` | logical | `clone_sharing` |
 | `clone_families` | logical | `clone_families` (which needs `clone_sharing`) |
+| `targeted_tempering` | logical | `targeted_tempering`, or `tempered_samples` given (ADR-0016, ticket 14) |
+
 | `thin` | integer | `thin`, at least 1 |
 | `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`) |
 
@@ -315,6 +317,15 @@ Present with one replica too, then trivial.
 A replica is recorded only when its `hot` flag is set (`MCMC::sample`). The
 replica at temperature 1 is marked hot at construction; accepted swaps at the
 cold pair (`MCMC::swap_chains`) and `MCMC::adapt_temp` move the flag.
+
+With targeted tempering (ADR-0016, ticket 14) a replica at temperature β
+raises only the **tempered samples'** likelihood to β, and swaps read only
+theirs (`Chain::swap_llik`). Two more fields, absent without it:
+
+| Field | Shape | Notes |
+|---|---|---|
+| `tempered_samples` | sample IDs | The tempered samples S, in sample order: `tempered_samples` as given, or chosen from the replica at temperature 1 (`Chain::choose_tempered_samples`) and then frozen. Empty if burn-in ended first. |
+| `tempering_frozen_at` | integer | Burn-in sweep (0-based) from which S held: 0 when given, `floor(tempering_freeze_fraction * burnin)` when chosen, −1 if never. Before it every replica sampled the posterior and every swap was accepted; `swap_barriers` restart there. |
 
 ### Diagnostics
 

@@ -29,6 +29,18 @@ coi_slot_probe <- function(args, z, rho, gamma, eta, draws, moves, xi = 0.5, gro
     .Call(`_moire_coi_slot_probe`, args, z, rho, gamma, eta, draws, moves, xi, group_drift, coi_rate)
 }
 
+tempered_target_probe <- function(args, sweeps) {
+    .Call(`_moire_tempered_target_probe`, args, sweeps)
+}
+
+swap_probe <- function(args, coi, z, latent, rho, gamma, eta, draws) {
+    .Call(`_moire_swap_probe`, args, coi, z, latent, rho, gamma, eta, draws)
+}
+
+tempered_choice_probe <- function(args, z, carriers, family, min_group, hold_families = FALSE) {
+    .Call(`_moire_tempered_choice_probe`, args, z, carriers, family, min_group, hold_families)
+}
+
 lineage_law <- function(model, par) {
     .Call(`_moire_lineage_law`, model, par)
 }

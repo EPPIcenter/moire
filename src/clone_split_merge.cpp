@@ -113,7 +113,7 @@ Chain::CarrierRows Chain::carrier_rows(int sample, int except)
         founder_row(sample, l, except, rows[l], base);
         for (double &v : rows[l])
         {
-            v *= temp;
+            v *= sample_temp(sample);
         }
     }
     return rows;
@@ -633,7 +633,7 @@ bool Chain::accept_clone_proposal(std::vector<int> const &carriers,
     const double new_llik = calc_new_likelihood();
     const double new_prior = calc_new_prior();
     const bool reject =
-        mh_reject((new_llik - llik) * temp + (new_prior - prior) + log_q_ratio);
+        mh_reject(tempered_llik_change(new_llik) + (new_prior - prior) + log_q_ratio);
     if (reject)
     {
         restore_clone_state(std::move(saved));
@@ -641,7 +641,7 @@ bool Chain::accept_clone_proposal(std::vector<int> const &carriers,
     }
     else
     {
-        llik = new_llik;
+        accept_llik(new_llik);
         prior = new_prior;
     }
     for (const int s : carriers)
