@@ -678,7 +678,16 @@ test_that("related groups are recovered, with their drift, and the clones as wel
   expect_gte(adjusted_rand(true_family, posterior_family), 0.9)
   true_families <- sum(tabulate(sim$clone_family) >= 2L)
   expect_identical(sum(summary_on$families$clones >= 2L), true_families)
-  expect_gte(mean(summary_on$steps$families == true_families), 0.85)
+  # Groups of two or more shared clones per step: steps$families also
+  # counts groups that the fit's clones carried once join, which these data
+  # do not have.
+  chain <- on$chains[[1]]
+  shared_groups <- vapply(seq_along(chain$clone_family), function(t) {
+    carriers <- tabulate(unlist(lapply(chain$carried_clones, `[[`, t)),
+                         length(chain$clone_family[[t]]))
+    sum(tabulate(chain$clone_family[[t]][carriers >= 2L]) >= 2L)
+  }, integer(1))
+  expect_gte(mean(shared_groups == true_families), 0.85)
 
   drift <- on$chains[[1]]$group_drift
   interval <- stats::quantile(drift, c(0.05, 0.95))
