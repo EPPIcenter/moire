@@ -312,6 +312,17 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.add("swap_acceptances", mcmc.swap_acceptances);
     res.add("swap_barriers", mcmc.swap_barriers);
     res.add("temp_gradient", mcmc.temp_gradient);
+    if (params.targeted_tempering)
+    {
+        // 1-based, for R.
+        std::vector<int> tempered = mcmc.tempered_samples;
+        for (int &i : tempered)
+        {
+            ++i;
+        }
+        res.add("tempered_samples", tempered);
+        res.add("tempering_frozen_at", mcmc.tempering_frozen_at);
+    }
     res.add("acceptance_rates", acceptance_rates);
     res.add("sampling_variances", sampling_variances);
     res.add("label_schedule", label_schedule);

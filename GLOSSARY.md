@@ -358,8 +358,15 @@ _Avoid_: reversible jump (the number of populations is fixed)
 
 **Tempered chain**:
 A chain whose likelihood is raised to a temperature below 1 under parallel
-tempering. Only the chain at temperature 1 samples the posterior.
+tempering. Only the chain at temperature 1 samples the posterior. Under
+targeted tempering only the **tempered samples'** likelihood is raised.
 _Avoid_: replica, heated chain
+
+**Tempered samples** (S):
+The samples whose likelihood a tempered chain raises to its temperature
+under targeted tempering; every other sample's stays at 1. Given, or chosen
+in burn-in and then frozen. Fit field `tempered_samples`.
+_Avoid_: hot samples, target set
 
 **Ill-conditioned start**:
 A starting state whose likelihood is not finite.

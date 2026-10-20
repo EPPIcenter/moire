@@ -440,7 +440,7 @@ void Chain::update_latent_genotypes(int iteration)
             std::swap(latent, latent_prop_);
             calculate_genotype_likelihood(i, l);
             const double log_ratio =
-                (genotyping_llik_new[idx] - curr_llik) * temp + log_q_curr -
+                (genotyping_llik_new[idx] - curr_llik) * sample_temp(i) + log_q_curr -
                 log_q_prop;
             if (mh_reject(log_ratio))
             {
@@ -455,7 +455,7 @@ void Chain::update_latent_genotypes(int iteration)
             }
         }
     }
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
 }
 
 void Chain::update_m(int iteration)
@@ -520,10 +520,10 @@ void Chain::update_m(int iteration)
 
             const double new_llik = calc_new_likelihood();
             const double new_prior = calc_new_prior();
-            const double new_post = new_llik * temp + new_prior;
+            const double new_post = tempered_llik(new_llik) + new_prior;
             if (!mh_reject(new_post - get_posterior() + adj_ratio))
             {
-                llik = new_llik;
+                accept_llik(new_llik);
                 prior = new_prior;
                 save_coi_likelihood(ii);
                 save_clone_slot_prior(ii);
@@ -643,7 +643,8 @@ void Chain::update_eff_coi(int iteration)
         const int min_m = eff_coi_locus_factors(i);
         // Log target at the atom, r integrated against its prior.
         const double log_mono =
-            sampler.get_coi_log_prior(1, coi_mean(i)) + temp * ecoi_loglik_mono_ +
+            sampler.get_coi_log_prior(1, coi_mean(i)) +
+            sample_temp(i) * ecoi_loglik_mono_ +
             spatial_ecoi_log_prior(i, 1.0) +
             (params.clone_sharing ? clone_slot_log_prior(1, carried_count(i))
                                   : 0.0);
@@ -770,7 +771,7 @@ void Chain::eff_coi_commit(int sample, EffCoiTerms const &terms,
                                    i * genotyping_data.num_loci + l, tx + obs);
         save_genotype_likelihood(i, l);
     }
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }
 
@@ -804,7 +805,7 @@ void Chain::eff_coi_commit_mono(int sample)
                                        tx + obs);
             save_genotype_likelihood(i, l);
         }
-        llik = calc_new_likelihood();
+        accept_llik(calc_new_likelihood());
     }
     prior = calc_new_prior();
 }
@@ -901,7 +902,7 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
         const float r_float = static_cast<float>(rr);
         out.r[mm - 1] = r_float;
         out.log_rest[mm - 1] =
-            total * temp +
+            total * sample_temp(sample) +
             sampler.get_relatedness_log_prior(r_float, params.r_alpha,
                                               params.r_beta) -
             std::log(static_cast<double>(mm - 1));
@@ -1020,7 +1021,7 @@ double Chain::jb_log_marginal(int sample, JbTerms &out)
             }
             const double total = ecoi_f_offset_sum_ + std::log(mantissa) +
                                  exponent * std::log(2.0);
-            row_jb[bb] = total * temp;
+            row_jb[bb] = total * sample_temp(sample);
         }
     }
 
@@ -1145,7 +1146,7 @@ void Chain::jb_commit(int sample, JbTerms const &terms, float lambda,
     save_coi_likelihood(sample);
     save_relatedness_likelihood(sample);
     refresh_sample_likelihood(sample);
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }
 
@@ -1309,7 +1310,7 @@ void Chain::calculate_co_transmission_hyper_prior()
     co_transmission_hyper_prior_ = sum;
 }
 
-double Chain::psi_log_likelihood(float psi_value)
+double Chain::psi_log_likelihood(float psi_value, int tempered)
 {
     const int max_coi = params.max_coi;
     const std::size_t num_loci = genotyping_data.num_loci;
@@ -1318,6 +1319,10 @@ double Chain::psi_log_likelihood(float psi_value)
     long exponent = 0;
     for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
     {
+        if (tempered >= 0 and tempered_[i] != tempered)
+        {
+            continue;
+        }
         const int j = m[i];
         const int bb = b[i];
         lineage_weights_.fill(LineageLaw::co_transmission(j, bb, psi_value),
@@ -1357,7 +1362,12 @@ double Chain::psi_log_target(double logit_psi)
         return -std::numeric_limits<double>::infinity();
     }
     // Beta prior and the logit Jacobian, psi (1 - psi).
-    return psi_log_likelihood(static_cast<float>(psi_value)) * temp +
+    const float psi_float = static_cast<float>(psi_value);
+    const double tempered_llik =
+        targeted() ? psi_log_likelihood(psi_float, 0) +
+                         temp * psi_log_likelihood(psi_float, 1)
+                   : psi_log_likelihood(psi_float) * temp;
+    return tempered_llik +
            sampler.get_relatedness_log_prior(static_cast<float>(psi_value),
                                              params.psi_alpha,
                                              params.psi_beta) +
@@ -1520,7 +1530,7 @@ void Chain::update_psi(int iteration)
         r[i] = implied_relatedness(static_cast<int>(i));
     }
     calculate_co_transmission_hyper_prior();
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }
 
@@ -1629,7 +1639,7 @@ void Chain::update_p_for_population(int pop, int iteration)
 
             const double new_llik = calc_new_likelihood();
             const double new_prior = calc_new_prior();
-            const double new_post = new_llik * temp + new_prior;
+            const double new_post = tempered_llik(new_llik) + new_prior;
 
             if (mh_reject(new_post - get_posterior() + logAdj))
             {
@@ -1643,7 +1653,7 @@ void Chain::update_p_for_population(int pop, int iteration)
             }
             else
             {
-                llik = new_llik;
+                accept_llik(new_llik);
                 prior = new_prior;
                 for (const int ii : members)
                 {
@@ -1816,7 +1826,7 @@ void Chain::update_z(int iteration)
     index_samples_by_population();
     calculate_population_prior();
     population_prior_old = population_prior_new;
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }
 
@@ -1881,7 +1891,8 @@ double Chain::label_mh_log_ratio(int i, int k_new)
         delta += z_tx_scratch_[0][j] -
                  (genotyping_llik_new[row_idx + j] - z_obs_scratch_[j]);
     }
-    return temp * delta + label_log_prior(i, k_new) - label_log_prior(i, k);
+    return sample_temp(i) * delta + label_log_prior(i, k_new) -
+           label_log_prior(i, k);
 }
 
 double Chain::label_log_prior(int i, int k)
@@ -1945,7 +1956,7 @@ void Chain::update_z_gibbs()
             }
             // Tempered target: only the likelihood is raised to temp.
             z_log_weights_[k] =
-                temp * tx_sum + std::log(pi[k]) + label_log_prior(i, k);
+                sample_temp(i) * tx_sum + std::log(pi[k]) + label_log_prior(i, k);
         }
 
         z[i] = sampler.sample_categorical_log(z_log_weights_, membership[i]);
@@ -2078,7 +2089,7 @@ void Chain::update_drift(int iteration)
  * Draw an ordered pair of distinct samples (i, j). If they share a label k,
  * propose a split: i stays in k, j moves to an empty population k2, and the
  * other members of k are allocated one at a time, in a random order, to k
- * or k2 with probability proportional to (members so far) x exp(temp x
+ * or k2 with probability proportional to (members so far) x exp(tempered
  * transmission log-likelihood under a table built from the members so far).
  * Otherwise propose merging j's population k2 into i's population k.
  *
@@ -2329,15 +2340,15 @@ std::vector<int> Chain::units_among(AllocationUnits const &units,
     return res;
 }
 
-float Chain::unit_transmission_llik(AllocationUnits const &units, int unit,
-                                    Tables const &tables)
+float Chain::unit_tempered_transmission_llik(AllocationUnits const &units,
+                                             int unit, Tables const &tables)
 {
     float res = 0.0f;
     for (const int s : units.samples[unit])
     {
-        res += transmission_llik(s, tables);
+        res += summand_temp(s) * transmission_llik(s, tables);
     }
-    return res;
+    return sum_temp() * res;
 }
 
 float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
@@ -2458,9 +2469,9 @@ float Chain::sequential_allocation(int k, int k2, float theta_k, float theta_k2,
         build_count_table(counts_k, p_anc, theta_k, table_k);
         build_count_table(counts_k2, p_anc, theta_k2, table_k2);
         float lw_k = std::log(static_cast<float>(n_k)) +
-                     temp * unit_transmission_llik(units, u, table_k);
+                     unit_tempered_transmission_llik(units, u, table_k);
         float lw_k2 = std::log(static_cast<float>(n_k2)) +
-                      temp * unit_transmission_llik(units, u, table_k2);
+                      unit_tempered_transmission_llik(units, u, table_k2);
         if (!units.clones[u].empty())
         {
             lw_k += unit_founder_log_prior(units, u, table_k);
@@ -2826,7 +2837,7 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     const double new_llik = calc_new_likelihood();
     const double new_prior = calc_new_prior();
     const float log_ratio =
-        (new_llik - llik) * temp + (new_prior - prior) + log_q_ratio;
+        tempered_llik_change(new_llik) + (new_prior - prior) + log_q_ratio;
 
     if (mh_reject(log_ratio))
     {
@@ -2876,7 +2887,7 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         return false;
     }
 
-    llik = new_llik;
+    accept_llik(new_llik);
     prior = new_prior;
     for (const int s : affected)
     {
@@ -2934,7 +2945,7 @@ void Chain::update_eps_pos(int iteration)
 
             const double new_llik = calc_new_likelihood();
             const double new_prior = calc_new_prior();
-            const double new_post = new_llik * temp + new_prior;
+            const double new_post = tempered_llik(new_llik) + new_prior;
 
             // Reject
             if (mh_reject(new_post - get_posterior() + adj))
@@ -2949,7 +2960,7 @@ void Chain::update_eps_pos(int iteration)
             }
             else
             {
-                llik = new_llik;
+                accept_llik(new_llik);
                 prior = new_prior;
                 save_eps_pos_likelihood(i);
                 obs_.save(i);
@@ -3001,7 +3012,7 @@ void Chain::update_eps_neg(int iteration)
 
             const double new_llik = calc_new_likelihood();
             const double new_prior = calc_new_prior();
-            const double new_post = new_llik * temp + new_prior;
+            const double new_post = tempered_llik(new_llik) + new_prior;
 
             // Reject
             if (mh_reject(new_post - get_posterior() + adj))
@@ -3016,7 +3027,7 @@ void Chain::update_eps_neg(int iteration)
             }
             else
             {
-                llik = new_llik;
+                accept_llik(new_llik);
                 prior = new_prior;
                 save_eps_neg_likelihood(i);
                 obs_.save(i);
@@ -3081,7 +3092,7 @@ void Chain::update_kappa(int iteration)
 
         const double new_llik = calc_new_likelihood();
         const double new_prior = calc_new_prior();
-        const double new_post = new_llik * temp + new_prior;
+        const double new_post = tempered_llik(new_llik) + new_prior;
 
         if (mh_reject(new_post - get_posterior() + adj))
         {
@@ -3095,7 +3106,7 @@ void Chain::update_kappa(int iteration)
         }
         else
         {
-            llik = new_llik;
+            accept_llik(new_llik);
             prior = new_prior;
             save_kappa_likelihood(i);
             obs_.save(i);
@@ -3234,10 +3245,10 @@ void Chain::update_samples(int iteration)
 
             const double new_llik = calc_new_likelihood();
             const double new_prior = calc_new_prior();
-            const double new_post = new_llik * temp + new_prior;
+            const double new_post = tempered_llik(new_llik) + new_prior;
             if (!mh_reject(new_post - get_posterior() + adj_ratio))
             {
-                llik = new_llik;
+                accept_llik(new_llik);
                 prior = new_prior;
                 save_eps_neg_likelihood(ii);
                 save_eps_pos_likelihood(ii);
@@ -3396,11 +3407,11 @@ void Chain::update_mean_coi_plain(int group, int iteration)
     }
     const double new_llik = calc_new_likelihood();
     const double new_prior = calc_new_prior();
-    const double new_post = new_llik * temp + new_prior;
+    const double new_post = tempered_llik(new_llik) + new_prior;
 
     if (!mh_reject(new_post - get_posterior() + adj))
     {
-        llik = new_llik;
+        accept_llik(new_llik);
         prior = new_prior;
         save_mean_coi_likelihood(g);
         for (const int ii : members)
@@ -3653,13 +3664,13 @@ void Chain::resync_totals()
         }
     }
     founder_prior_total_.reset(founder_prior_new);
-    llik = calc_new_likelihood();
+    accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }
 
 float Chain::get_llik() { return llik; }
 float Chain::get_prior() { return prior; }
-float Chain::get_posterior() { return llik * temp + prior; }
+float Chain::get_posterior() { return accepted_tempered_llik() + prior; }
 
 bool Chain::first_nonfinite_genotyping_term(int &sample_1based,
                                             int &locus_1based) const
@@ -3780,7 +3791,7 @@ float Chain::get_prior(int sample) {
 }
 
 float Chain::get_posterior(int sample) { 
-    float posterior = get_llik(sample) * temp + get_prior(sample);
+    float posterior = get_llik(sample) * sample_temp(sample) + get_prior(sample);
     return posterior;
 }
 
@@ -4373,6 +4384,98 @@ void Chain::set_llik(float llik) { this->llik = llik; }
 
 void Chain::set_temp(float temp) { this->temp = temp; }
 
+void Chain::set_tempered_samples(std::vector<int> const &samples)
+{
+    const std::size_t num_loci = genotyping_data.num_loci;
+    tempered_.assign(genotyping_data.num_samples, 0);
+    for (const int i : samples)
+    {
+        tempered_[i] = 1;
+    }
+    auto &hot_term = genotyping_llik_total_.hot_term;
+    hot_term.assign(genotyping_data.num_samples * num_loci, 0);
+    for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
+    {
+        std::fill_n(hot_term.begin() + i * num_loci, num_loci, tempered_[i]);
+    }
+    if (genotyping_llik_new.size() == hot_term.size())
+    {
+        resync_totals();
+    }
+}
+
+std::vector<int> Chain::choose_tempered_samples(int min_group) const
+{
+    const int num_samples = static_cast<int>(genotyping_data.num_samples);
+    std::vector<char> chosen(num_samples, 0);
+    if (params.num_populations > 1)
+    {
+        std::vector<int> size(params.num_populations, 0);
+        for (const int k : z)
+        {
+            ++size[k];
+        }
+        const int main_population = static_cast<int>(
+            std::max_element(size.begin(), size.end()) - size.begin());
+        for (int i = 0; i < num_samples; ++i)
+        {
+            chosen[i] = z[i] != main_population;
+        }
+    }
+    if (params.clone_sharing)
+    {
+        // Each group's carriers: a family's, or without families (or while
+        // they are held) a clone's.
+        const bool by_family = params.clone_families and !families_held_;
+        const std::size_t num_groups =
+            by_family ? family_clones.size() : clone_carriers.size();
+        std::vector<std::vector<int>> carriers(num_groups);
+        for (int i = 0; i < num_samples; ++i)
+        {
+            for (const int c : carried_clones[i])
+            {
+                const int g = by_family ? clone_family[c] : c;
+                if (g >= 0 and (carriers[g].empty() or carriers[g].back() != i))
+                {
+                    carriers[g].push_back(i);
+                }
+            }
+        }
+        for (auto const &group : carriers)
+        {
+            if (static_cast<int>(group.size()) >= min_group)
+            {
+                for (const int i : group)
+                {
+                    chosen[i] = 1;
+                }
+            }
+        }
+    }
+    std::vector<int> res;
+    for (int i = 0; i < num_samples; ++i)
+    {
+        if (chosen[i])
+        {
+            res.push_back(i);
+        }
+    }
+    return res;
+}
+
+std::vector<int> Chain::tempered_samples() const
+{
+    std::vector<int> res;
+    for (std::size_t i = 0; i < tempered_.size(); ++i)
+    {
+        if (tempered_[i])
+        {
+            res.push_back(static_cast<int>(i));
+        }
+    }
+    return res;
+}
+
 float Chain::get_temp() { return this->temp; }
 
 Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
@@ -4417,6 +4520,10 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     std::iota(all_samples_.begin(), all_samples_.end(), 0);
     llik = std::numeric_limits<float>::lowest();
     this->temp = temp;
+    if (targeted())
+    {
+        set_tempered_samples(params.tempered_samples);
+    }
 
     initialize_parameters();
 }

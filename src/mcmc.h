@@ -113,6 +113,13 @@ class MCMC
     std::vector<float> temp_gradient{};
     size_t num_swaps = 0;
     bool even_swap = true;
+    // Targeted tempering: the tempered samples (0-based) and the burn-in
+    // sweep at which they were frozen (-1 until then; 0 when given).
+    std::vector<int> tempered_samples{};
+    int tempering_frozen_at = -1;
+    // Choose the tempered samples from the chain at temperature 1 and
+    // temper them in every rung, from sweep `step` on.
+    void freeze_tempered_samples(int step);
 
     void burnin(int step);
     void sample(int step);

@@ -40,6 +40,10 @@ feature changes state.
 - Low-drift population prior, `max_population_drift` (default 0.99, uncapped): the
   drift prior truncated to [1e-6, `max_population_drift`]. ADR-0016, ticket 10's
   results; ticket 11 sets the default.
+- Targeted parallel tempering, `targeted_tempering = TRUE` or
+  `tempered_samples`: tempered chains heat only the tempered samples'
+  likelihood, chosen after `tempering_freeze_fraction` of burn-in or given.
+  ADR-0016, ticket 14. Off, chains are bit-identical to before.
 
 ## Exploratory: do not publish the numbers
 

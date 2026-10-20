@@ -315,11 +315,12 @@ class Chain
     static std::vector<int> units_among(AllocationUnits const &units,
                                         std::vector<int> const &members,
                                         int skip_a, int skip_b);
-    /// A unit's samples' transmission terms under `tables`, and its
-    /// clones' founders as draws from them (with families, each family's
-    /// founders with its family founders summed out).
-    float unit_transmission_llik(AllocationUnits const &units, int unit,
-                                 Tables const &tables);
+    /// A unit's samples' tempered transmission terms under `tables`, each
+    /// sample's at its own temperature, and its clones' founders as draws
+    /// from them (with families, each family's founders with its family
+    /// founders summed out).
+    float unit_tempered_transmission_llik(AllocationUnits const &units, int unit,
+                                          Tables const &tables);
     float unit_founder_log_prior(AllocationUnits const &units, int unit,
                                  Tables const &tables);
     /// Sequential allocation of the units `others` between k and k2,
@@ -431,12 +432,15 @@ class Chain
     /// current only within one slot's Gibbs step.
     void founder_tables(int sample, int except);
     std::vector<std::vector<double>> clone_with_{};
+    /// The temperature of the sample clone_with_ was filled for.
+    float clone_with_temp_{1.0f};
     std::vector<double> clone_base_{};
     /// Rescore every term that reads sample i's carried clones and take it
     /// as accepted.
     void commit_clone_sample(int sample);
     /// A free clone id in `population`, with founders drawn at each locus
-    /// from log p + temp * clone_with_ (clone_with_ filled for the sample).
+    /// from log p + clone_with_temp_ * clone_with_ (clone_with_ filled for
+    /// the sample).
     int new_clone_from_tables(int population);
     void calculate_clone_slot_prior(int sample);
     void save_clone_slot_prior(int sample);
@@ -774,6 +778,82 @@ class Chain
     double prior;
     float temp;
 
+    // Targeted tempering (ADR-0016, ticket 14). With
+    // params.targeted_tempering the chain targets
+    // p(x) L_S(x)^temp L_rest(x), S the samples marked in tempered_ (none
+    // until MCMC freezes S, so that until then every rung targets the
+    // posterior); without it every sample is tempered, p(x) L(x)^temp, as
+    // before. llik_hot_ and llik_cold_ are the accepted llik's parts over S
+    // and the rest, kept only when targeted.
+    std::vector<char> tempered_{};
+    double llik_hot_{0.0};
+    double llik_cold_{0.0};
+    bool targeted() const { return params.targeted_tempering; }
+    /// The power sample i's likelihood is raised to.
+    float sample_temp(int i) const
+    {
+        return !targeted() or tempered_[i] ? temp : 1.0f;
+    }
+    /// A term summed over samples is tempered as sum_temp() times the sum
+    /// of summand_temp(i) times sample i's part: temp outside the sum
+    /// without targeting, as before, and each sample's weight inside it
+    /// with.
+    float summand_temp(int i) const { return targeted() ? sample_temp(i) : 1.0f; }
+    float sum_temp() const { return targeted() ? 1.0f : temp; }
+    /// The tempered log likelihood of the live terms, whose total is
+    /// `new_llik`.
+    double tempered_llik(double new_llik) const
+    {
+        if (!targeted())
+        {
+            return new_llik * temp;
+        }
+        return genotyping_llik_total_.cold.value() +
+               temp * genotyping_llik_total_.hot.value();
+    }
+    /// The tempered log likelihood of the live terms (total `new_llik`)
+    /// less the accepted state's.
+    double tempered_llik_change(double new_llik) const
+    {
+        if (!targeted())
+        {
+            return (new_llik - llik) * temp;
+        }
+        return (genotyping_llik_total_.cold.value() - llik_cold_) +
+               temp * (genotyping_llik_total_.hot.value() - llik_hot_);
+    }
+    /// The accepted state's tempered log likelihood.
+    double accepted_tempered_llik() const
+    {
+        if (!targeted())
+        {
+            return llik * temp;
+        }
+        return llik_cold_ + temp * llik_hot_;
+    }
+    /// Take the live terms, whose total is `new_llik`, as accepted.
+    void accept_llik(double new_llik)
+    {
+        llik = new_llik;
+        if (targeted())
+        {
+            llik_hot_ = genotyping_llik_total_.hot.value();
+            llik_cold_ = genotyping_llik_total_.cold.value();
+        }
+    }
+    /// Temper `samples` (0-based) and no others, with targeted tempering;
+    /// rescores the totals.
+    void set_tempered_samples(std::vector<int> const &samples);
+    std::vector<int> tempered_samples() const;
+    /// The samples targeted tempering would temper in this state: those
+    /// outside the main population (the one with most members), and every
+    /// carrier of a related group (with clone families, a family; without,
+    /// a shared clone) of at least `min_group` carriers. In sample order.
+    std::vector<int> choose_tempered_samples(int min_group) const;
+    /// The log likelihood a swap between rungs reads: the tempered
+    /// samples' with targeting, everything's without.
+    double swap_llik() const { return targeted() ? llik_hot_ : llik; }
+
     // Running total of an array of log terms, so that an MH step costs O(1)
     // rather than a pass over every sample and locus. Non-finite terms (a
     // proposal with zero probability) are counted rather than summed, since
@@ -830,7 +910,44 @@ class Chain
     // The arrays reported by calc_new_likelihood() and calc_new_prior(),
     // maintained at every write and re-derived by resync_totals() once per
     // sweep.
-    RunningTotal genotyping_llik_total_{};
+    // The genotyping terms' total and, under targeted tempering, its parts
+    // over the tempered samples' terms (hot) and the rest's (cold).
+    struct LikelihoodTotal
+    {
+        RunningTotal all{};
+        RunningTotal hot{};
+        RunningTotal cold{};
+        // Per term (sample * loci + locus): whether its sample is tempered.
+        // Empty without targeted tempering, when only `all` is kept.
+        std::vector<char> hot_term{};
+
+        void set(std::vector<float> &terms, std::size_t idx, float value)
+        {
+            if (!hot_term.empty())
+            {
+                RunningTotal &part = hot_term[idx] ? hot : cold;
+                part.remove(terms[idx]);
+                part.add(value);
+            }
+            all.set(terms, idx, value);
+        }
+        void reset(const std::vector<float> &terms)
+        {
+            all.reset(terms);
+            if (hot_term.empty())
+            {
+                return;
+            }
+            hot = RunningTotal{};
+            cold = RunningTotal{};
+            for (std::size_t idx = 0; idx < terms.size(); ++idx)
+            {
+                (hot_term[idx] ? hot : cold).add(terms[idx]);
+            }
+        }
+        double value() const { return all.value(); }
+    };
+    LikelihoodTotal genotyping_llik_total_{};
     // eps_neg, eps_pos, relatedness, coi, kappa, clone_slot
     RunningTotal sample_prior_total_{};
     RunningTotal f_model_prior_total_{};  // p_prior_new and drift_prior_new
@@ -1043,7 +1160,9 @@ class Chain
     std::vector<std::vector<float>> psi_factors_{};
     /// Sum over samples and loci of log sum_d P(d | J_i, B_i, psi) f_il(d)
     /// from the cached factors, up to a psi-independent constant.
-    double psi_log_likelihood(float psi_value);
+    /// Over every sample, or with `tempered` 0 or 1 over the samples
+    /// targeted tempering leaves untempered or tempers.
+    double psi_log_likelihood(float psi_value, int tempered = -1);
     /// Log target of the psi slice sampler on the logit scale.
     double psi_log_target(double logit_psi);
     /// The within-host model as the likelihood sees it: everything that
