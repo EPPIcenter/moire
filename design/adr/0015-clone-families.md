@@ -1,5 +1,5 @@
 ---
-status: proposed; extended by ADR-0016 (proposed): clone families may become related groups, with a Pólya-urn founder law in place of the star
+status: proposed; superseded in part by ADR-0016 (2026-10-19, ticket 12): the star founder law and the rule that only clones of two or more carriers join families gave way to related groups; the partition prior, joining rate, clone formation and checks stand
 date: 2026-10-12
 ---
 

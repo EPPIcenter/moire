@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted for K = 1 (2026-10-19, ticket 12): related groups are what clone_families = TRUE fits; resolving ADR-0015's open item at K > 1 is open (ticket 14)
 date: 2026-10-17
 ---
 
@@ -186,8 +186,8 @@ Not decided here:
 - **F_P^max and the group drift hyperprior.** The spec's 0.25 is a
   placeholder; ticket 10 tries 0.15, 0.25 and 0.35. Whether the low-drift
   prior becomes the default waits on ticket 11.
-- **Whether the star goes.** Ticket 12 removes it if the urn is kept and
-  Zambezi says go, or keeps it behind an option if a check needs it.
+- **Whether the star goes.** Settled at ticket 12: removed; no check
+  needed it.
 - **A clone carried once, alone in its group,** has nearly the likelihood
   of a background strain (they differ only through η). The spec leaves
   this redundancy, as the slot move's new clone already has it, rather
@@ -199,15 +199,16 @@ Not decided here:
 - **The slot cap.** `max_shared_clones` (default 3) limits how many of a
   host's strains can be in groups, which bounds a group's share in
   polyclonal hosts.
-- **The name of the sampler unit.** **Family group** keeps its name beside
-  "related group" for now, with "related group" on its avoid line. When
-  ticket 12 renames clone families to related groups, "family group" stops
-  meaning anything and the unit is renamed then.
+- **The name of the sampler unit.** Ticket 12 proposes **Linked group**
+  (related groups and clones linked through samples carrying clones of
+  more than one) in place of **Family group**; the code keeps
+  `FamilyGroup*` until a rename the user approves.
 
 ## Proposed glossary entries
 
-For `GLOSSARY.md` when ticket 12 lands, under "Clone sharing"; not added
-before the model is.
+Added to `GLOSSARY.md` at ticket 12, with **Posterior group** and **Linked
+group**; **Clone family** stays as the option's and the code's name for a
+related group.
 
 **Related group**:
 Shared clones whose founders are drawn from one group table, with their
@@ -1164,3 +1165,112 @@ Scripts: `data-raw/shared_clone_checks/zambezi_groups_fit.R` (the fits;
 chains and seed optional), `zambezi_groups.R` (the tables but the log
 posterior split), `prior_decomposition.R` (now under the urn too). Fits
 and outputs in `/tmp/rg-11/`.
+
+### Ticket 12: readiness checks; related groups become the model (2026-10-19)
+
+`clone_families = TRUE` now fits related groups: the urn, with every clone
+that has a carrier in the group process. The star goes, with
+`family_founder_law`, `family_copy_*`, `family_copying_rate` and
+`check_fit()`'s `family_copying_min`; no check needed it. Renamed for the
+glossary: the options `family_drift_*` to `group_drift_*`, the fit field
+`family_drift` to `group_drift` (with `group_drift_accept`,
+`group_drift_var` and the parameter table's row), and `simulate_data()`'s
+`family_drift` and `family_tables` to `group_drift` and `group_tables`
+(its `family_copying_rate`, `family_founder_law` and `family_founders`
+go). `clone_families`, `clone_family`, `family_joining_rate`,
+`family_join_*`, `family_sizes` and `family_clones_carried_once` keep
+their names; **Clone family** is the option's and the code's name for a
+related group. The slot move's entry of a clone carried once into the
+group process, with its caches, was dead under the urn (every clone with
+a carrier is in a group once groups start) and goes too.
+
+ADR-0015's checks, as amended, on the new build (`rg-12-readiness-default-law-r2`).
+Fresh fits run three times the burn-in, as ticket 04 found the urn needs;
+each check says what it got. Scripts in `data-raw/shared_clone_checks/`,
+outputs in `/tmp/rg-12/runs/`.
+
+1. **Pass.** With families off, chains bit-identical to `related-groups`
+   at `9bd4b29` (`families_off_identity.R`, 3 of 3), and the urn's chains
+   bit-identical to that build's `family_founder_law = "urn"`
+   (`urn_identity.R`, 7 of 7: clone sharing alone, groups at K = 1 and
+   K = 3 under fixed and automatic label schedules, on data with and
+   without groups). So tickets 09, 11 and 13's urn results stand for this
+   build.
+2. **Pass on F and ξ; the shared-clone lean remains; a Geweke lean in F
+   and ξ is open.** Simulation-based calibration (`family_calibration.R`,
+   2000 replicates, 6,000 burn-in sweeps (3x) and 5,000 sampled, clones
+   carried once in groups): rank means (0.5 uniform, se 0.0065), KS p:
+   F / 0.9 0.503 (0.52), ξ 0.492 (0.51), η 0.504, γ 0.497, COI rate 0.504,
+   ρ 0.485 (0.10), shared clones 0.485 (0.011), groups of two or more
+   0.490, clones in them 0.487, founders at allele 1 0.488. The clone
+   counts lean as ADR-0015 and ticket 05 found. The exact probes pass in
+   `make test` and `make test-slow`. `geweke.R` with `START=exact`, 128
+   chains of 50,000 sweeps (seed offsets 300 and 400, 22 and 29 minutes
+   on 4 cores): every summary within |z| 2.3 of the simulator but the
+   group drift, and against the exact prior means F is 0.4521 ± 0.0006
+   (0.45; z +3.4) and ξ 0.5054 ± 0.0013 (0.5; z +4.2), about 1% high;
+   near duplicates z +2.3, the COI rate z −0.1, clones z −0.5. Without
+   data the sampler matches the simulator to 0.11% on F and 0.32% on ξ
+   (`--prior 400000`, 4 chains), so the group moves keep the prior on
+   their own; the lean shows only with data, and is in the urn as tickets
+   09 to 13 ran it (bit identity). Not diagnosed here; `SKIP` by move is
+   the next step.
+3. **Pass at F = 0.72; at F = 0.36 on recovery, not on F's interval.**
+   `family_recovery.R` (simulated groups at a group drift F, the analogue
+   of ADR-0015's φ = 0.6 and 0.85 at F = φ²; data seeds 24 to 28, 4 chains,
+   3,000 burn-in sweeps (3x) and 300 sampled): at F = 0.72 family ARI
+   ≥ 0.9 in 20 of 20 chains, median family and clone ARI 1.000, F inside
+   its 90% interval in 20 of 20; at F = 0.36 the same recovery (20 of 20,
+   medians 1.000) but F inside its interval in 14 of 20, against the 90%
+   the check asks. The misses are all four chains of data seed 27 (lower
+   ends 0.34 to 0.38) and two of seed 26: data sets with two to five true
+   groups of two clones or more, where F's posterior sits towards its
+   prior mean (0.45), as calibration expects (check 2).
+4. **The lowest bin and two mid-low bins miss.** `co_family_exact.R` on
+   fresh replicates 2001 to 3000 (6,000 burn-in sweeps, 73 minutes): every
+   pair of samples binned by co-family, the share related within its 90%
+   interval over data sets in 4 of 7 bins. The lowest under-calls as
+   before (0.0083 predicted, 0.0135 related, 0.0108 to 0.0167); 0.1 to 0.3
+   (0.168, 0.146, upper 0.157) and 0.3 to 0.5 (0.390, 0.362, upper 0.386)
+   over-call, the lean ticket 13 saw in its fresh replicates. Paired over
+   replicates, relatives sharing no clone +1.2 ± 0.8 and clones carried
+   once in groups of two or more +0.022 ± 0.044.
+5. **Ticket 11's runs stand** (bit identity): pass at K = 1, at the 0.15
+   cap and uncapped at seed 3026; fail uncapped at seed 2026 (chain 3
+   keeps the plain 24-sample carrier group as a population). 7 of 8
+   uncapped chains and 8 of 8 capped absorb every population made of
+   carriers.
+6. **Pass.** `cross_recovery.R` (ADR-0015's check 6 at 120 samples:
+   `cross3`, four crosses of 3 offspring and 3 unrelated clones, and
+   `clones`, 15 unrelated clones; data seeds 24 to 28, fit seeds 11 and 31,
+   4 chains, 3,000 burn-in sweeps (3x) and 500 sampled; 20 minutes a
+   scenario on 4 cores). Frequency error is measured against the
+   population's frequencies (decided 2026-10-18).
+
+   | Scenario | Clone ARI, median (chains ≥ 0.95; lowest) | Family ARI (≥ 0.9; lowest) | Frequency error against the population: fit / dedup (fits no worse) | F by chain | Chains with a majority group of two or more |
+   |---|---|---|---|---|---|
+   | cross3 | 0.994 (38 of 40; 0.871) | 0.998 (39 of 40; 0.892) | 0.0173 / 0.0190 (10 of 10) | 0.48 to 0.60 | 40 (the true groups) |
+   | clones | 1.000 (40 of 40; 0.971) | 1.000 (40 of 40; 0.971) | 0.0202 / 0.0222 (10 of 10) | 0.25 to 0.85 | 0 |
+
+   Against each clone once the fit also beats dedup in 10 of 10 fits at
+   these crosses.
+
+The population checks (`population_checks.sh`, 3x burn-in: 1,500 and 900
+sweeps): one population at K = 8 (data seeds 21 to 23, fit seeds 5 and
+105) 23 of 24 chains at one population in ≥ 89% of steps (ADR-0015's
+star: 22 of 24; the one failure 0% at data seed 21, fit seed 105); two
+populations from random labels 18 of 18 chains at ARI ≥ 0.9 (lowest
+0.902); the cap left 0.04% to 0.37% of K = 8 group visits in place. No
+families at K = 1 (data seeds 21 to 25): F's chain means 0.23 to 0.46,
+off the cap; one data set of five (22) holds a posterior-majority group
+of two clones, ADR-0015's chance look-alike, which check 4 replaced.
+
+`make test`: the clone probes' state spaces grew with clones carried once
+in groups, and enumeration set the suite's time. The two-population
+family scenario (756,028 states), the five-sample split-merge (772,819),
+the split-merge's pairs and the shared-clone entry scenario run under
+`make test-slow`; `make test` runs smaller scenarios that stay red on
+the planted errors they guard (a group of the other population offered
+by the slot move, p 2·10⁻⁵, or the family step, 9·10⁻¹⁴²; the split's
+allocation or the merge's anchors left out, p ≈ 0). `coi_slot_probe`'s
+test takes 20 seconds.
