@@ -22,6 +22,7 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     spatial = isTRUE(mcmc_args$spatial),
     clone_sharing = isTRUE(mcmc_args$clone_sharing),
     clone_families = isTRUE(mcmc_args$clone_families),
+    group_exchange = isTRUE(mcmc_args$group_exchange),
     targeted_tempering = targeted,
     tempering_terms = if (targeted) {
       if (is.null(mcmc_args$tempering_terms)) "likelihood" else mcmc_args$tempering_terms

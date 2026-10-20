@@ -60,6 +60,7 @@ ran with:
 | `spatial` | logical | `spatial` |
 | `clone_sharing` | logical | `clone_sharing` |
 | `clone_families` | logical | `clone_families` (which needs `clone_sharing`) |
+| `group_exchange` | logical | `group_exchange` with clone families and K > 1: the **Group exchange move** runs (ADR-0016, ticket 16) |
 | `targeted_tempering` | logical | `targeted_tempering`, or `tempered_samples` given (ADR-0016, ticket 14) |
 | `tempering_terms` | `"likelihood"`, `"transmission"`, `NA` | `tempering_terms` with targeted tempering, else `NA`: which part of a tempered sample's likelihood a tempered chain heats (ADR-0016, ticket 15) |
 
@@ -252,6 +253,9 @@ F's Metropolis step, and `clone_split_accept`, `clone_split_attempt`,
 `clone_merge_accept` and `clone_merge_attempt` for the **Clone
 split-merge** (a merge two of whose carriers are one sample counts as
 attempted and not accepted).
+With `group_exchange` and `num_populations > 1` it also gains
+`absorb_accept`, `absorb_attempt`, `release_accept` and `release_attempt`
+for the **Group exchange move** (see Diagnostics).
 
 ### `allow_relatedness = FALSE`
 
@@ -352,6 +356,7 @@ burn-in included, not rates. None of them is read by R code.
 | `label_accept`, `label_attempt` | integer (**Metropolized label move**) |
 | `clone_group_attempt`, `clone_group_capped` | integer; clone sharing with K > 1 only |
 | `group_drift_accept`, `clone_split_accept`, `clone_split_attempt`, `clone_merge_accept`, `clone_merge_attempt` | integer; clone families only (**Clone split-merge**) |
+| `absorb_accept`, `absorb_attempt`, `release_accept`, `release_attempt` | integer; with `model$group_exchange` only (**Group exchange move**). An attempt counts once its populations or group are chosen, so an absorb whose smaller population has a full slot, or a release that is no absorb's reverse, counts as attempted and not accepted |
 | `spatial_accept` | integer, `c(w_accept, w_attempt, ell_accept, ell_attempt)`; spatial only |
 | `coi_spatial_accept` | integer, accept/attempt pairs for weights, length, scale, intercept; spatial only |
 

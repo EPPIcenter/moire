@@ -135,6 +135,10 @@ class Parameters
     float group_drift_alpha;
     float group_drift_beta;
     float group_drift_max;
+    // The population-group exchange move (ADR-0016, ticket 16): with
+    // K > 1, a population of related samples becomes a related group of a
+    // larger population, or a group a population of its own.
+    bool group_exchange;
 
     // Population structure
     int num_populations;

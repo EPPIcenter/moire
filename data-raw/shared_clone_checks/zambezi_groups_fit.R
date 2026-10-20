@@ -34,6 +34,13 @@ long <- as.data.frame(moire::namibia_data)
 long <- long[long$Region == "Zambezi", c("sample_id", "locus", "allele")]
 data <- load_long_form_data(long)
 
+# Ticket 16: GROUP_EXCHANGE=TRUE or FALSE in the environment sets
+# group_exchange; unset, the option is not passed.
+exchange <- if (nzchar(Sys.getenv("GROUP_EXCHANGE"))) {
+  list(group_exchange = as.logical(Sys.getenv("GROUP_EXCHANGE")))
+} else {
+  list()
+}
 rungs <- as.integer(Sys.getenv("PT_RUNGS", "1"))
 tempering <- list()
 if (rungs > 1) {
@@ -57,7 +64,7 @@ fit <- do.call(run_mcmc, c(list(
   num_chains = chains, num_cores = cores,
   burnin = burnin, samples_per_chain = samples, thin = 5,
   seed = seed, verbose = TRUE
-), tempering))
+), tempering, exchange))
 saveRDS(fit, fit_path)
 cat(sprintf("\nZambezi K = %d, related groups, max_population_drift %.2f: %d + %d sweeps, %.1f minutes\n",
             num_populations, max_drift, burnin, samples,

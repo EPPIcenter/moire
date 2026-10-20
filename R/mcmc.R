@@ -327,6 +327,15 @@
 #'  its square. The default, Beta(1, 1), says nothing about how many
 #'  clones have sampled relatives and lets the data
 #'  decide. Only used with `clone_families = TRUE`.
+#' @param group_exchange Logical. With more than one population, add the
+#'  population-group exchange move: one Metropolis-Hastings step that turns
+#'  a population of related samples into a related group of a larger
+#'  population, its samples each given a new clone of the group, or a
+#'  group into a population of its own. Exploratory: it keeps the
+#'  posterior, but on real data it rarely accepts, and chains still keep
+#'  whichever of the two homes a kin group found first. Adds `absorb_*`
+#'  and `release_*` counts to each chain's `acceptance_rates`. Only used
+#'  with `clone_families = TRUE`.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and
@@ -667,7 +676,8 @@ run_mcmc <-
            group_drift_beta = 2,
            group_drift_max = 0.9,
            family_join_alpha = 1,
-           family_join_beta = 1) {
+           family_join_beta = 1,
+           group_exchange = FALSE) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")

@@ -341,8 +341,11 @@ option_layers <- list(
     used = function(model) model$clone_families,
     without = "`clone_families = TRUE`",
     options = c("family_join_alpha", "family_join_beta", "group_drift_alpha",
-                "group_drift_beta", "group_drift_max"),
+                "group_drift_beta", "group_drift_max", "group_exchange"),
     resolve = function(args, data) {
+      require_flag(args$group_exchange, "group_exchange")
+      args$group_exchange <- args$group_exchange && args$clone_families &&
+        args$num_populations > 1L
       for (nm in c("family_join_alpha", "family_join_beta", "group_drift_alpha",
                    "group_drift_beta")) {
         require_positive(args[[nm]], nm)

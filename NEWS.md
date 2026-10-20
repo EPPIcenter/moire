@@ -117,6 +117,16 @@
   chains still disagreed on how often. Exploratory, off by default; off,
   fits are unchanged.
 
+* `run_mcmc(group_exchange = TRUE)`, with `clone_families = TRUE` and
+  more than one population, adds a move between two homes of a kin
+  group: a population of related samples is absorbed into a larger
+  population as a related group, each sample given a new clone of the
+  group, or a group is released into an empty population of its own.
+  The acceptance counts are in each chain's `acceptance_rates`
+  (`absorb_*`, `release_*`). On Zambezi (457 samples, K = 8) it accepted 4
+  of about 70,000 attempts and did not make the chains agree on where the
+  kin groups go. Exploratory, off by default; off, fits are unchanged.
+
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a
   Chinese restaurant process with concentration `clone_concentration`; each

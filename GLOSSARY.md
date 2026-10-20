@@ -384,6 +384,15 @@ One Metropolis-Hastings step that divides a population in two or combines two
 into one, with everything that belongs to them.
 _Avoid_: reversible jump (the number of populations is fixed)
 
+**Group exchange move**:
+One Metropolis-Hastings step between two homes of a kin group: an absorb
+moves every sample of a population into a larger one, each with a new
+clone of one new related group, and a release moves a related group's
+carriers to an empty population of their own and drops its clones.
+`group_exchange` (ADR-0016, ticket 16). The code calls it the
+population-family exchange.
+_Avoid_: swap (that is parallel tempering's), flip
+
 **Tempered chain**:
 A chain whose likelihood is raised to a temperature below 1 under parallel
 tempering. Only the chain at temperature 1 samples the posterior. Under

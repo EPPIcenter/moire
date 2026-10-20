@@ -2767,7 +2767,8 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
                                Tables p_k_new, Tables p_k2_new,
                                float drift_k2_new,
                                std::vector<float> const &params_k2_new,
-                               std::vector<float> pi_new, float log_q_ratio)
+                               std::vector<float> pi_new, float log_q_ratio,
+                               CloneState *clones_before)
 {
     const std::size_t num_loci = genotyping_data.num_loci;
 
@@ -2811,6 +2812,15 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
             calculate_founder_prior(static_cast<int>(l));
         }
     }
+    if (clones_before != nullptr)
+    {
+        index_family_populations();
+        calculate_clone_hyper_prior();
+        for (const int s : affected)
+        {
+            calculate_clone_slot_prior(s);
+        }
+    }
 
     for (const int s : affected)
     {
@@ -2839,8 +2849,9 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     const double new_prior = calc_new_prior();
     const float log_ratio =
         tempered_llik_change(new_llik) + (new_prior - prior) + log_q_ratio;
+    last_split_merge_log_ratio_ = log_ratio;
 
-    if (mh_reject(log_ratio))
+    if (!force_accept_ and mh_reject(log_ratio))
     {
         for (std::size_t idx = 0; idx < affected.size(); ++idx)
         {
@@ -2855,6 +2866,15 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         }
         pi = std::move(pi_old);
         index_samples_by_population();
+        if (clones_before != nullptr)
+        {
+            restore_clone_state(std::move(*clones_before));
+            calculate_clone_hyper_prior();
+            for (const int s : affected)
+            {
+                restore_clone_slot_prior(s);
+            }
+        }
         if (params.clone_sharing)
         {
             index_clone_populations();
@@ -2914,6 +2934,13 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     for (std::size_t l = 0; l < num_loci; ++l)
     {
         save_founder_prior(static_cast<int>(l));
+    }
+    if (clones_before != nullptr)
+    {
+        for (const int s : affected)
+        {
+            save_clone_slot_prior(s);
+        }
     }
     population_prior_old = population_prior_new;
     return true;
@@ -4053,6 +4080,12 @@ float Chain::log_drift_density(float f, float a, float b)
 {
     return sampler.dbeta_truncated(f, a, b, min_drift,
                                    params.max_population_drift);
+}
+
+float Chain::sample_drift_prior()
+{
+    return sampler.sample_beta_truncated(drift_a, drift_b, min_drift,
+                                         params.max_population_drift);
 }
 
 void Chain::calculate_drift_prior(int pop)

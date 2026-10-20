@@ -92,6 +92,7 @@ Parameters::Parameters(const Rcpp::List &args)
     group_drift_alpha = UtilFunctions::r_to_float(args["group_drift_alpha"]);
     group_drift_beta = UtilFunctions::r_to_float(args["group_drift_beta"]);
     group_drift_max = UtilFunctions::r_to_float(args["group_drift_max"]);
+    group_exchange = UtilFunctions::r_to_bool(args["group_exchange"]);
 
     // Population structure
     num_populations = UtilFunctions::r_to_int(args["num_populations"]);

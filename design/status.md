@@ -92,9 +92,17 @@ feature changes state.
   and a related group where untempered chains never move, but at about
   ten times the cost per sweep the chains still disagree after 12,000
   sweeps, so ADR-0015's open item stays open at
-  K > 1. Proposed next: one move that flips a set of carriers between a
-  population of their own and a related group in the main population
-  (ADR-0016, "Ticket 15"); not built.
+  K > 1.
+- Population-group exchange move, `group_exchange = TRUE` (with clone
+  families and K > 1): an absorb turns a population into a related group
+  of a larger one, each sample given a new clone of it; a release turns a
+  group into a population of its own. ADR-0016, ticket 16. Exact (probes
+  in `test-group-exchange.R`), off by default, and off the chains are
+  bit-identical to fits without it. On Zambezi at K = 8 it accepted 4 of
+  about 70,000 attempts and the chains still keep the home they found
+  first, because the group state they hold has carriers with two or more
+  of the group's clones, which one clone per sample does not reach.
+  Options for a next design are in ADR-0016, "Ticket 16".
 
 ## Parked
 
@@ -110,9 +118,6 @@ feature changes state.
   updates.
 - Parallel tempering with K > 1: relabel at swap time?
 - Full Namibia at K_max ≥ 20 (K_max = 8 saturated).
-- Population-family exchange move, on `park/population-family-exchange`
-  (`23f00aa`): under related groups the two states it moves between are
-  one (ADR-0016). Resumes if related groups are dropped.
 - Beta-binomial lineage count for the dispersion misfit (ADR-0012 open
   questions).
 - Performance left on the table: binomial-weight recurrence, the

@@ -6,6 +6,7 @@
 #include <Rcpp.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -458,6 +459,102 @@ class ChainProbe
     /// The exact joint of COI, latent genotypes and the clone state,
     /// defined below.
     class CoiStateEnumeration;
+    /// The exact target over the discrete state the population-group
+    /// exchange moves, defined below.
+    class ExchangeEnumeration;
+
+    /// The population-group exchange against its own reverse. One trial
+    /// forces an absorb (or a release) to be accepted, then forces the move
+    /// that undoes it, proposing the first state's tables, drift, weights
+    /// and population parameters, to be accepted too. When every proposal
+    /// density is scored the same way in both directions the two log
+    /// ratios sum to zero and the first state comes back.
+    struct ExchangeCheck
+    {
+        int pairs = 0;
+        double ratio_sum = 0.0;  // |log ratio there + log ratio back|
+        double state = 0.0;      // the target's change over the round trip
+        double fresh = 0.0;      // cached terms against a fresh rescore
+    };
+    ExchangeCheck exchange_round_trip(bool absorb_first)
+    {
+        ExchangeCheck res;
+        const auto z0 = c.z;
+        const auto p0 = c.p;
+        const auto drift0 = c.drift;
+        const auto pi0 = c.pi;
+        const double target0 = c.accepted_tempered_llik() + c.prior;
+        std::vector<std::vector<float>> params0(c.params.num_populations);
+        for (int k = 0; k < c.params.num_populations; ++k)
+        {
+            for (const auto *param : c.population_parameters_)
+            {
+                params0[k].push_back(param->value(c, k));
+            }
+        }
+        c.force_accept_ = true;
+        c.exchange_force_ = nullptr;
+        if (absorb_first)
+        {
+            c.propose_absorb();
+        }
+        else
+        {
+            c.propose_release();
+        }
+        if (!c.last_exchange_evaluated_)
+        {
+            c.force_accept_ = false;
+            return res;
+        }
+        const double there = c.last_split_merge_log_ratio_;
+        res.fresh = drift_from_fresh();
+        Chain::ExchangeForce force;
+        int moved_pop = -1;
+        if (absorb_first)
+        {
+            moved_pop = c.last_exchange_from_;
+            force.from = c.last_exchange_family_;
+            force.to = moved_pop;
+        }
+        else
+        {
+            moved_pop = c.last_exchange_to_;
+            force.from = moved_pop;
+            force.to = c.last_exchange_from_;
+            force.clone_of = c.last_release_clone_of_;
+            force.founders = c.last_release_founders_;
+        }
+        force.p_moved = p0[moved_pop];
+        force.drift = drift0[moved_pop];
+        force.pi = pi0;
+        force.params = params0[moved_pop];
+        c.exchange_force_ = &force;
+        if (absorb_first)
+        {
+            c.propose_release();
+        }
+        else
+        {
+            c.propose_absorb();
+        }
+        c.exchange_force_ = nullptr;
+        c.force_accept_ = false;
+        res.pairs = 1;
+        if (!c.last_exchange_evaluated_)
+        {
+            res.state = std::numeric_limits<double>::infinity();
+            return res;
+        }
+        res.ratio_sum = std::abs(there + c.last_split_merge_log_ratio_);
+        res.fresh = std::max(res.fresh, drift_from_fresh());
+        res.state = std::abs(c.accepted_tempered_llik() + c.prior - target0);
+        if (c.z != z0 or c.p != p0)
+        {
+            res.state = std::numeric_limits<double>::infinity();
+        }
+        return res;
+    }
 
     /// Fix the clone moves' scenario: each sample's COI, label and latent
     /// genotypes ([sample][locus], 0-based), and rho, gamma, eta, and with
@@ -643,8 +740,8 @@ class ChainProbe
         c.initialize_likelihood();
     }
 
-    /// Put a draw of a prior simulator's state in the chain, at K = 1 and
-    /// rescored (see geweke_probe for `start`'s fields).
+    /// Put a draw of a prior simulator's state in the chain, rescored (see
+    /// geweke_probe for `start`'s fields).
     void put_start_state(Rcpp::List start)
     {
         const int num_samples = static_cast<int>(c.z.size());
@@ -670,10 +767,41 @@ class ChainProbe
                 c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
             }
         }
-        for (int l = 0; l < num_loci; ++l)
+        if (c.params.num_populations == 1)
         {
-            Rcpp::NumericVector table = freqs[l];
-            c.p[0][l].assign(table.begin(), table.end());
+            for (int l = 0; l < num_loci; ++l)
+            {
+                Rcpp::NumericVector table = freqs[l];
+                c.p[0][l].assign(table.begin(), table.end());
+            }
+        }
+        else
+        {
+            // Labels, weights, drifts, the ancestral table and each
+            // population's tables.
+            Rcpp::IntegerVector z = start["z"];
+            Rcpp::NumericVector pi = start["pi"];
+            Rcpp::NumericVector drift = start["drift"];
+            Rcpp::List p_anc = start["p_anc"];
+            Rcpp::List tables = start["tables"];
+            c.z.assign(z.begin(), z.end());
+            c.pi.assign(pi.begin(), pi.end());
+            for (int k = 0; k < c.params.num_populations; ++k)
+            {
+                c.drift[k] = static_cast<float>(drift[k]);
+                Rcpp::List by_locus = tables[k];
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    Rcpp::NumericVector table = by_locus[l];
+                    c.p[k][l].assign(table.begin(), table.end());
+                }
+            }
+            for (int l = 0; l < num_loci; ++l)
+            {
+                Rcpp::NumericVector table = p_anc[l];
+                c.p_anc[l].assign(table.begin(), table.end());
+            }
+            c.index_samples_by_population();
         }
         c.mean_coi.assign(c.mean_coi.size(), static_cast<float>(Rcpp::as<double>(start["coi_rate"])));
         c.clone_fill_rate = static_cast<float>(Rcpp::as<double>(start["rho"]));
@@ -714,7 +842,7 @@ class ChainProbe
                 "mean_coi", "filled_slots", "clones", "shared_clones",
                 "families_2plus", "clones_in_families_2plus",
                 "once_in_families_2plus", "founders_at_allele_1",
-                "near_duplicates"};
+                "near_duplicates", "occupied_populations", "largest_population"};
     }
     std::vector<double> summaries() const
     {
@@ -774,6 +902,13 @@ class ChainProbe
                 near_duplicates += differ <= 1;
             }
         }
+        int occupied = 0;
+        int largest = 0;
+        for (auto const &members : c.samples_by_population_)
+        {
+            occupied += !members.empty();
+            largest = std::max(largest, static_cast<int>(members.size()));
+        }
         double coi = 0.0;
         for (const int m : c.m)
         {
@@ -793,7 +928,9 @@ class ChainProbe
                 static_cast<double>(in_families_2plus),
                 static_cast<double>(once_in_families_2plus),
                 static_cast<double>(at_first),
-                static_cast<double>(near_duplicates)};
+                static_cast<double>(near_duplicates),
+                static_cast<double>(occupied),
+                static_cast<double>(largest)};
     }
 
     /// The group-label move's draws against the enumerated conditional of
@@ -1018,8 +1155,10 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 /// `coi`, `eps_neg` and `eps_pos` per sample; `latent`, [sample][locus] of
 /// 0-based alleles; `carried`, [sample] of 0-based clone ids; `founders`, a
 /// loci x clones matrix of 0-based alleles; `family`, 0-based per clone
-/// (-1 for none); `freqs`, [locus] (K = 1); and `coi_rate`, `rho`,
-/// `gamma`, `eta`, with clone families `group_drift` (F) and `xi`. The chain is then a draw of the joint from its first
+/// (-1 for none); `freqs`, [locus] (K = 1), or at K > 1 `z` (0-based),
+/// `pi`, `drift` per population, `p_anc` [locus] and `tables`
+/// [population][locus]; and `coi_rate`, `rho`, `gamma`, `eta`, with clone
+/// families `group_drift` (F) and `xi`. The chain is then a draw of the joint from its first
 /// sweep, so its summaries follow the prior from the start however slowly
 /// it mixes. Run it with no burn-in in `args`, so that no move adapts and
 /// families are not held.
@@ -1049,10 +1188,14 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
     ChainProbe probe(mcmc.chains[0]);
     if (start.isNotNull())
     {
-        if (params.num_populations != 1 or params.allow_relatedness or
-            params.co_transmission or !params.clone_sharing)
+        if (params.allow_relatedness or params.co_transmission or
+            !params.clone_sharing or
+            (params.num_populations > 1 and
+             (params.hierarchical_drift or params.population_coi)))
         {
-            Rcpp::stop("`start` takes clone sharing at K = 1 with independent strains");
+            Rcpp::stop(
+                "`start` takes clone sharing with independent strains, and at K > 1 a "
+                "fixed drift prior and one mean COI");
         }
         probe.put_start_state(Rcpp::List(start));
     }
@@ -2777,4 +2920,699 @@ Rcpp::IntegerVector tempered_choice_probe(Rcpp::List args, Rcpp::IntegerVector z
         ++i;
     }
     return Rcpp::wrap(res);
+}
+
+/// The exact target over the discrete state the population-group exchange
+/// moves (see exchange_probe). Anchors sit in population `home` and carry
+/// no clone; movables are in any population. In `home` a movable carries
+/// at most one clone (one slot each), and every clone and group is there;
+/// elsewhere a movable carries none. The states kept are those where
+/// `home` holds more samples than any other population and no two other
+/// populations are occupied at different sizes: the exchange leaves that
+/// set closed and never changes `home`'s table, so the target given that
+/// table is kept on it. Outside `home` each sample's transmission terms
+/// are a monomial in its population's table (COI 1, or COI equal to its
+/// latent genotype's size, or one allele), so that table, its drift and
+/// the weights integrate out: a state's probability is the joint at any
+/// table, drift and weights over their conditional density there.
+class ChainProbe::ExchangeEnumeration
+{
+   public:
+    using CloneState = CloneStateEnumeration::State;
+    using Tables = std::vector<std::vector<float>>;
+    struct State
+    {
+        std::vector<int> labels;  // per movable
+        CloneState clones;
+    };
+
+    ExchangeEnumeration(Chain &chain, int home, std::vector<int> movable)
+        : c(chain), home(home), movable(std::move(movable))
+    {
+        const int num_samples = static_cast<int>(c.z.size());
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        for (int i = 0; i < num_samples; ++i)
+        {
+            const bool moves =
+                std::find(this->movable.begin(), this->movable.end(), i) !=
+                this->movable.end();
+            if (!moves)
+            {
+                anchors.push_back(i);
+                continue;
+            }
+            if (std::min(c.m[i], c.params.max_shared_clones) != 1)
+            {
+                Rcpp::stop("a movable sample needs exactly one slot");
+            }
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const int size = static_cast<int>(c.latent_genotypes_new[l][i].size());
+                if (c.m[i] > 1 and (c.params.allow_relatedness or
+                                    (size != 1 and size != c.m[i])))
+                {
+                    Rcpp::stop("a movable sample's terms must be a monomial in its table");
+                }
+            }
+        }
+        // The values at which each state's joint is divided by the
+        // conditional density: any will do.
+        eval_pi.assign(c.params.num_populations,
+                       1.0f / static_cast<float>(c.params.num_populations));
+        eval_drift = 0.5f * c.params.max_population_drift;
+        for (int l = 0; l < num_loci; ++l)
+        {
+            std::vector<float> table(c.p_anc[l].size());
+            for (std::size_t a = 0; a < table.size(); ++a)
+            {
+                table[a] = 1.0f / static_cast<float>(table.size());
+            }
+            eval_tables.push_back(table);
+        }
+        enumerate_labels(0);
+        double mx = -std::numeric_limits<double>::infinity();
+        for (const double w : log_weight)
+        {
+            mx = std::max(mx, w);
+        }
+        double total = 0.0;
+        for (const double w : log_weight)
+        {
+            total += std::exp(w - mx);
+        }
+        for (const double w : log_weight)
+        {
+            prob.push_back(std::exp(w - mx) / total);
+        }
+        for (std::size_t q = 0; q < keys.size(); ++q)
+        {
+            index[keys[q]] = static_cast<int>(q);
+        }
+    }
+
+    static std::string key_of(State const &s)
+    {
+        std::string res;
+        for (const int z : s.labels)
+        {
+            res += std::to_string(z) + ",";
+        }
+        return res + "/" + CloneStateEnumeration::key_of(s.clones);
+    }
+
+    /// The chain's state as an enumerated one, or false if it left the set.
+    bool chain_state(State &s) const
+    {
+        for (const int i : anchors)
+        {
+            if (c.z[i] != home or !c.carried_clones[i].empty())
+            {
+                return false;
+            }
+        }
+        s.labels.clear();
+        for (const int i : movable)
+        {
+            s.labels.push_back(c.z[i]);
+        }
+        s.clones = CloneState{};
+        for (std::size_t k = 0; k < c.clone_carriers.size(); ++k)
+        {
+            if (c.clone_carriers[k] == 0)
+            {
+                continue;
+            }
+            std::vector<int> carriers;
+            for (std::size_t i = 0; i < c.carried_clones.size(); ++i)
+            {
+                auto const &held = c.carried_clones[i];
+                if (std::find(held.begin(), held.end(), static_cast<int>(k)) != held.end())
+                {
+                    carriers.push_back(static_cast<int>(i));
+                }
+            }
+            s.clones.carriers.push_back(carriers);
+            s.clones.founders.push_back(c.clone_founders[k]);
+            s.clones.family.push_back(c.clone_family[k]);
+        }
+        return true;
+    }
+
+    /// Put an enumerated state in the chain with the given weights, and
+    /// tables and drifts outside `home`, and rescore every term.
+    void put(State const &s, std::vector<float> const &pi,
+             std::vector<float> const &drift, std::vector<Tables> const &tables)
+    {
+        for (std::size_t q = 0; q < movable.size(); ++q)
+        {
+            c.z[movable[q]] = s.labels[q];
+        }
+        c.pi = pi;
+        for (int k = 0; k < c.params.num_populations; ++k)
+        {
+            if (k != home)
+            {
+                c.drift[k] = drift[k];
+                c.p[k] = tables[k];
+            }
+        }
+        c.index_samples_by_population();
+        put_clone_state(c, s.clones.carriers, s.clones.founders, s.clones.family, true);
+    }
+
+    /// Put an exact draw of the state with index q in the chain: the
+    /// weights, and each other population's drift and table, from their
+    /// conditional given it.
+    void put_draw(int q)
+    {
+        State const &s = states[q];
+        const Counts counts = counts_of(s);
+        std::vector<float> shape(c.params.population_concentration);
+        for (int k = 0; k < c.params.num_populations; ++k)
+        {
+            shape[k] += static_cast<float>(counts.labels[k]);
+        }
+        const std::vector<float> pi = c.sampler.sample_dirichlet(shape, 1e-12f);
+        std::vector<float> drift(c.params.num_populations, 0.0f);
+        std::vector<Tables> tables(c.params.num_populations);
+        for (int k = 0; k < c.params.num_populations; ++k)
+        {
+            if (k == home)
+            {
+                continue;
+            }
+            // Rejection from the prior, under the bound found on the grid.
+            const DriftIntegral &integral = drift_integral(counts.alleles[k]);
+            for (;;)
+            {
+                const float f = c.sample_drift_prior();
+                const double u = c.sampler.sample_unif();
+                const double lm = log_marginal(counts.alleles[k], f);
+                if (lm > integral.bound)
+                {
+                    ++bound_misses;
+                }
+                if (std::log(u) < lm - integral.bound)
+                {
+                    drift[k] = f;
+                    break;
+                }
+            }
+            tables[k] = conditional_shape(counts.alleles[k], drift[k]);
+            for (auto &t : tables[k])
+            {
+                t = c.sampler.sample_dirichlet(t, 1e-12f);
+            }
+        }
+        put(s, pi, drift, tables);
+    }
+
+    std::vector<std::string> keys;
+    std::vector<State> states;
+    std::vector<double> log_weight;
+    std::vector<double> prob;
+    std::map<std::string, int> index;
+    std::vector<int> anchors;
+    int bound_misses = 0;
+
+   private:
+    // A state's label counts and, outside `home`, each population's
+    // allele counts, [population][locus][allele].
+    struct Counts
+    {
+        std::vector<int> labels;
+        std::vector<std::vector<std::vector<double>>> alleles;
+    };
+    struct DriftIntegral
+    {
+        double log_z;  // log of the drift's normaliser
+        double bound;  // above the log marginal at every drift
+    };
+
+    Counts counts_of(State const &s) const
+    {
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        Counts res;
+        res.labels.assign(c.params.num_populations, 0);
+        res.alleles.assign(c.params.num_populations, {});
+        for (int k = 0; k < c.params.num_populations; ++k)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                res.alleles[k].emplace_back(c.p_anc[l].size(), 0.0);
+            }
+        }
+        res.labels[home] += static_cast<int>(anchors.size());
+        for (std::size_t q = 0; q < movable.size(); ++q)
+        {
+            const int i = movable[q];
+            const int k = s.labels[q];
+            ++res.labels[k];
+            if (k == home)
+            {
+                continue;
+            }
+            for (int l = 0; l < num_loci; ++l)
+            {
+                if (c.genotyping_data.is_missing(l, i))
+                {
+                    continue;
+                }
+                auto const &latent = c.latent_genotypes_new[l][i];
+                const double each = latent.size() == 1 ? c.m[i] : 1.0;
+                for (const int a : latent)
+                {
+                    res.alleles[k][l][a] += each;
+                }
+            }
+        }
+        return res;
+    }
+
+    Tables conditional_shape(std::vector<std::vector<double>> const &counts,
+                             float f) const
+    {
+        const float theta = c.drift_to_theta(f);
+        Tables shape(counts.size());
+        for (std::size_t l = 0; l < counts.size(); ++l)
+        {
+            for (std::size_t a = 0; a < counts[l].size(); ++a)
+            {
+                shape[l].push_back(static_cast<float>(
+                    c.params.ancestral_offset + theta * c.p_anc[l][a] + counts[l][a]));
+            }
+        }
+        return shape;
+    }
+
+    // log of the counts' probability given the drift, the table summed out
+    // (a Dirichlet-multinomial per locus, the alleles in order), and the
+    // drift's prior.
+    double log_marginal(std::vector<std::vector<double>> const &counts, float f) const
+    {
+        const double theta = c.drift_to_theta(f);
+        double res = 0.0;
+        for (std::size_t l = 0; l < counts.size(); ++l)
+        {
+            double shape = 0.0;
+            double n = 0.0;
+            for (std::size_t a = 0; a < counts[l].size(); ++a)
+            {
+                const double alpha = c.params.ancestral_offset + theta * c.p_anc[l][a];
+                shape += alpha;
+                n += counts[l][a];
+                res += std::lgamma(alpha + counts[l][a]) - std::lgamma(alpha);
+            }
+            res += std::lgamma(shape) - std::lgamma(shape + n);
+        }
+        return res;
+    }
+
+    DriftIntegral const &drift_integral(std::vector<std::vector<double>> const &counts)
+    {
+        std::string key;
+        for (auto const &row : counts)
+        {
+            for (const double v : row)
+            {
+                key += std::to_string(v) + ",";
+            }
+            key += ";";
+        }
+        auto at = integrals.find(key);
+        if (at != integrals.end())
+        {
+            return at->second;
+        }
+        // Composite Simpson over the drift's support.
+        constexpr int intervals = 20000;
+        constexpr double margin = 1e-3;
+        const double lo = 1e-6;
+        const double hi = c.params.max_population_drift;
+        const double h = (hi - lo) / intervals;
+        std::vector<double> lp(intervals + 1);
+        std::vector<double> lm(intervals + 1);
+        double peak = -std::numeric_limits<double>::infinity();
+        double bound = peak;
+        for (int t = 0; t <= intervals; ++t)
+        {
+            const float f = static_cast<float>(lo + t * h);
+            lm[t] = log_marginal(counts, f);
+            lp[t] = c.log_drift_density(f, c.drift_a, c.drift_b) + lm[t];
+            peak = std::max(peak, lp[t]);
+            bound = std::max(bound, lm[t]);
+        }
+        double sum = 0.0;
+        for (int t = 0; t <= intervals; ++t)
+        {
+            const double w = t == 0 or t == intervals ? 1.0 : (t % 2 ? 4.0 : 2.0);
+            sum += w * std::exp(lp[t] - peak);
+        }
+        return integrals[key] = {peak + std::log(sum * h / 3.0), bound + margin};
+    }
+
+    // log of the conditional density of the weights, and of each other
+    // population's drift and table, given the state, at the chain's values.
+    double log_conditional(State const &s)
+    {
+        const Counts counts = counts_of(s);
+        std::vector<float> shape(c.params.population_concentration);
+        for (int k = 0; k < c.params.num_populations; ++k)
+        {
+            shape[k] += static_cast<float>(counts.labels[k]);
+        }
+        double res = c.sampler.get_dirichlet_log_prior(c.pi, shape);
+        for (int k = 0; k < c.params.num_populations; ++k)
+        {
+            if (k == home)
+            {
+                continue;
+            }
+            const float f = c.drift[k];
+            res += c.log_drift_density(f, c.drift_a, c.drift_b) +
+                   log_marginal(counts.alleles[k], f) -
+                   drift_integral(counts.alleles[k]).log_z;
+            const Tables table_shape = conditional_shape(counts.alleles[k], f);
+            for (std::size_t l = 0; l < table_shape.size(); ++l)
+            {
+                res += c.sampler.get_dirichlet_log_prior(c.p[k][l], table_shape[l]);
+            }
+        }
+        return res;
+    }
+
+    // Every label of the movables, kept when the set's conditions hold.
+    void enumerate_labels(std::size_t q)
+    {
+        if (q == movable.size())
+        {
+            std::vector<int> n(c.params.num_populations, 0);
+            n[home] = static_cast<int>(anchors.size());
+            for (const int z : labels)
+            {
+                ++n[z];
+            }
+            for (int a = 0; a < c.params.num_populations; ++a)
+            {
+                if (a == home)
+                {
+                    continue;
+                }
+                if (n[a] >= n[home])
+                {
+                    return;
+                }
+                for (int b = 0; b < c.params.num_populations; ++b)
+                {
+                    if (b != home and n[a] > 0 and n[a] < n[b])
+                    {
+                        return;
+                    }
+                }
+            }
+            in_home.clear();
+            for (std::size_t r = 0; r < movable.size(); ++r)
+            {
+                if (labels[r] == home)
+                {
+                    in_home.push_back(movable[r]);
+                }
+            }
+            block.assign(in_home.size(), -1);
+            enumerate_blocks(0, 0);
+            return;
+        }
+        labels.resize(movable.size());
+        for (int k = 0; k < c.params.num_populations; ++k)
+        {
+            labels[q] = k;
+            enumerate_labels(q + 1);
+        }
+    }
+
+    // Each movable in `home` carries no clone or one, the clones a set
+    // partition in restricted-growth form.
+    void enumerate_blocks(std::size_t r, int num_blocks)
+    {
+        if (r == in_home.size())
+        {
+            score_blocks(num_blocks);
+            return;
+        }
+        for (int b = -1; b <= num_blocks; ++b)
+        {
+            block[r] = b;
+            enumerate_blocks(r + 1, b == num_blocks ? num_blocks + 1 : num_blocks);
+        }
+        block[r] = -1;
+    }
+
+    void score_blocks(int num_blocks)
+    {
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        State s;
+        s.labels = labels;
+        s.clones.carriers.assign(num_blocks, {});
+        for (std::size_t r = 0; r < in_home.size(); ++r)
+        {
+            if (block[r] >= 0)
+            {
+                s.clones.carriers[block[r]].push_back(in_home[r]);
+            }
+        }
+        int combos = 1;
+        for (int b = 0; b < num_blocks; ++b)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                combos *= c.genotyping_data.num_alleles[l];
+            }
+        }
+        std::vector<std::vector<int>> partitions;
+        std::vector<int> f(num_blocks, 0);
+        const auto grow = [&](auto &&self, int pos, int blocks) -> void {
+            if (pos == num_blocks)
+            {
+                partitions.push_back(f);
+                return;
+            }
+            for (int g = 0; g <= blocks; ++g)
+            {
+                f[pos] = g;
+                self(self, pos + 1, g == blocks ? blocks + 1 : blocks);
+            }
+        };
+        grow(grow, 0, 0);
+        s.clones.founders.assign(num_blocks, std::vector<int>(num_loci, 0));
+        for (int t = 0; t < combos; ++t)
+        {
+            int rem = t;
+            for (int b = 0; b < num_blocks; ++b)
+            {
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    s.clones.founders[b][l] = rem % c.genotyping_data.num_alleles[l];
+                    rem /= c.genotyping_data.num_alleles[l];
+                }
+            }
+            for (auto const &family : partitions)
+            {
+                s.clones.family = family;
+                put(s, eval_pi, std::vector<float>(c.params.num_populations, eval_drift),
+                    std::vector<Tables>(c.params.num_populations, eval_tables));
+                // Clones carried by distinct samples are never identical, so
+                // the joint at a state is its probability up to a constant.
+                const double w = ChainProbe::fresh(c) - log_conditional(s);
+                const std::string key = key_of(s);
+                if (index.count(key))
+                {
+                    Rcpp::stop("an enumerated state repeats");
+                }
+                index[key] = static_cast<int>(keys.size());
+                keys.push_back(key);
+                states.push_back(s);
+                log_weight.push_back(w);
+            }
+        }
+    }
+
+    Chain &c;
+    int home;
+    std::vector<int> movable;
+    std::vector<float> eval_pi;
+    float eval_drift;
+    Tables eval_tables;
+    std::vector<int> labels;
+    std::vector<int> in_home;
+    std::vector<int> block;
+    std::map<std::string, DriftIntegral> integrals;
+};
+
+/// The population-group exchange (Chain::update_population_family_exchange)
+/// against the exact target over the discrete state it moves, on a tiny
+/// chain built from run_mcmc's argument list with its COI, labels and
+/// latent genotypes set as given, rho, gamma, eta, the group drift F and xi
+/// as given, and `home`'s table as initialised or `home_table` ([locus])
+/// (see ExchangeEnumeration for
+/// the set of states and why the other tables, drifts and the weights can
+/// be summed out). Samples in `movable` (0-based) move; the rest stay in
+/// `home`, the labels `z` gives them. Each of `draws` times, an exact draw
+/// of the state, with the weights and the other populations' drifts and
+/// tables from their conditional given it, goes into the chain, the move
+/// runs `repeats` times, and the discrete state it leaves is counted: a
+/// move that keeps the target leaves exact draws, so the counts are
+/// multinomial with the enumerated probabilities. Also returns how often
+/// the state changed, `home`'s table's largest change (the move keeps it),
+/// and the running totals' largest error against a fresh rescore.
+// [[Rcpp::export]]
+Rcpp::List exchange_probe(Rcpp::List args, Rcpp::IntegerVector coi,
+                          Rcpp::IntegerVector z, Rcpp::List latent,
+                          Rcpp::IntegerVector movable, int home, double rho,
+                          double gamma, double eta, double group_drift,
+                          double xi, int draws, int repeats,
+                          Rcpp::Nullable<Rcpp::List> home_table = R_NilValue)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (!params.clone_families or !params.group_exchange or
+        params.num_populations < 2 or params.hierarchical_drift)
+    {
+        Rcpp::stop(
+            "the probe needs clone_families, group_exchange, num_populations > 1 "
+            "and a fixed drift prior");
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    Chain &c = mcmc.chains[0];
+    ChainProbe probe(c);
+    probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, group_drift, xi);
+    if (home_table.isNotNull())
+    {
+        Rcpp::List tables(home_table);
+        for (int l = 0; l < tables.size(); ++l)
+        {
+            Rcpp::NumericVector table = tables[l];
+            c.p[home][l].assign(table.begin(), table.end());
+        }
+    }
+    using Enumeration = ChainProbe::ExchangeEnumeration;
+    Enumeration exact(c, home, std::vector<int>(movable.begin(), movable.end()));
+    const int num_keys = static_cast<int>(exact.keys.size());
+    const auto table_home = c.p[home];
+
+    std::vector<double> cumulative(num_keys);
+    std::partial_sum(exact.prob.begin(), exact.prob.end(), cumulative.begin());
+    std::vector<int> counts(num_keys, 0);
+    int outside = 0;
+    int moved = 0;
+    double drift = 0.0;
+    double table_change = 0.0;
+    Enumeration::State left;
+    for (int d = 0; d < draws; ++d)
+    {
+        const double u = probe.sample_unif() * cumulative.back();
+        const int q = std::min(
+            static_cast<int>(std::upper_bound(cumulative.begin(), cumulative.end(), u) -
+                             cumulative.begin()),
+            num_keys - 1);
+        exact.put_draw(q);
+        for (int r = 0; r < repeats; ++r)
+        {
+            c.update_population_family_exchange(d);
+        }
+        if (d % 500 == 0)
+        {
+            drift = std::max(drift, probe.drift_from_fresh());
+        }
+        for (std::size_t l = 0; l < table_home.size(); ++l)
+        {
+            for (std::size_t a = 0; a < table_home[l].size(); ++a)
+            {
+                table_change = std::max(
+                    table_change,
+                    static_cast<double>(std::abs(c.p[home][l][a] - table_home[l][a])));
+            }
+        }
+        if (!exact.chain_state(left))
+        {
+            ++outside;
+            continue;
+        }
+        const std::string key = Enumeration::key_of(left);
+        moved += key != exact.keys[q];
+        const auto at = exact.index.find(key);
+        if (at == exact.index.end())
+        {
+            ++outside;
+        }
+        else
+        {
+            ++counts[at->second];
+        }
+    }
+    return Rcpp::List::create(
+        Rcpp::Named("key") = exact.keys, Rcpp::Named("prob") = exact.prob,
+        Rcpp::Named("count") = counts, Rcpp::Named("outside") = outside,
+        Rcpp::Named("moved") = moved, Rcpp::Named("drift") = drift,
+        Rcpp::Named("table_change") = table_change,
+        Rcpp::Named("bound_misses") = exact.bound_misses,
+        Rcpp::Named("absorb_accept") = c.absorb_accept,
+        Rcpp::Named("absorb_attempt") = c.absorb_attempt,
+        Rcpp::Named("release_accept") = c.release_accept,
+        Rcpp::Named("release_attempt") = c.release_attempt);
+}
+
+/// The population-group exchange against its own reverse
+/// (ChainProbe::exchange_round_trip): after `sweeps` burn-in sweeps,
+/// `trials` round trips, absorb-first and release-first in turn, with
+/// `between` burn-in sweeps after each. Reports the round trips that ran
+/// and the worst ratio sum, target change and cached-term error.
+// [[Rcpp::export]]
+Rcpp::List exchange_round_trip_probe(Rcpp::List args, int sweeps, int trials,
+                                     int between)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (params.num_populations < 2 or !params.clone_families or
+        !params.group_exchange)
+    {
+        Rcpp::stop(
+            "the probe needs num_populations > 1, clone_families and group_exchange");
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    int step = 0;
+    for (; step < sweeps; ++step)
+    {
+        mcmc.burnin(step);
+    }
+    ChainProbe probe(mcmc.chains[0]);
+    std::array<int, 2> pairs{};
+    double ratio_sum = 0.0;
+    double state = 0.0;
+    double fresh = 0.0;
+    for (int t = 0; t < trials; ++t)
+    {
+        const bool absorb_first = t % 2 == 0;
+        const auto res = probe.exchange_round_trip(absorb_first);
+        pairs[absorb_first ? 0 : 1] += res.pairs;
+        ratio_sum = std::max(ratio_sum, res.ratio_sum);
+        state = std::max(state, res.state);
+        fresh = std::max(fresh, res.fresh);
+        for (int b = 0; b < between; ++b, ++step)
+        {
+            mcmc.burnin(step);
+        }
+    }
+    return Rcpp::List::create(
+        Rcpp::Named("absorb_first") = pairs[0],
+        Rcpp::Named("release_first") = pairs[1],
+        Rcpp::Named("ratio_sum") = ratio_sum, Rcpp::Named("state") = state,
+        Rcpp::Named("fresh") = fresh);
 }
