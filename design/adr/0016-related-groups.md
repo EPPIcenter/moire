@@ -1,5 +1,5 @@
 ---
-status: accepted for K = 1 (2026-10-19, ticket 12): related groups are what clone_families = TRUE fits; resolving ADR-0015's open item at K > 1 is open (ticket 14)
+status: accepted for K = 1 (2026-10-19, ticket 12): related groups are what clone_families = TRUE fits; resolving ADR-0015's open item at K > 1 is open: targeted tempering (tickets 14, 15) crosses but does not make chains agree
 date: 2026-10-17
 ---
 
@@ -1464,7 +1464,7 @@ by the slot move, p 2·10⁻⁵, or the family step, 9·10⁻¹⁴²; the split'
 allocation or the merge's anchors left out, p ≈ 0). `coi_slot_probe`'s
 test takes 20 seconds.
 
-### Ticket 15: transmission tempering; long Zambezi runs (2026-10-19)
+### Ticket 15: transmission tempering; long Zambezi runs (2026-10-20)
 
 **Built.** `tempering_terms = "transmission"` (default `"likelihood"`,
 ticket 14's) heats only the tempered samples' transmission terms T_i, the
@@ -1569,4 +1569,100 @@ not enough to move the cold chain there. At equal sweeps neither mode
 gets the four chains to agree: at 0.8 the group share runs 0 to 0.86
 (likelihood) and 0.47 to 0.98 (transmission).
 
-TODO(Zambezi)
+**Zambezi** (K = 8, urn, `zambezi_groups_fit.R` with `PT_RUNGS`, 8 rungs,
+4 chains, 4 cores, thinned by 5; states per recorded step by
+`zambezi_switches.R`). The ticket asked for both modes, capped at 0.15
+and uncapped, run until the four chains' shares for the 22-sample group
+agree within their Monte Carlo error. `zambezi_agreement.R` tests that:
+per state, χ² = Σ_c (share_c − pooled)² / se_c² over the chains on 3
+degrees of freedom, with batch-means errors (20 batches; a chain stuck in
+one state has its error floored at one record).
+
+*Transmission mode, S by the rule (minimum group 10), ladder 1 to 0.95,
+cap 0.15, 3,000 + 12,000 sweeps, seed 8026.* 365 minutes. S was frozen at
+sweep 1,200 with 97 to 124 samples; swap acceptance 0.22 to 0.45 on every
+pair. Share of the 2,400 records by chain (batch-means error), switches
+between states:
+
+| Group | State | Chain 1 | Chain 2 | Chain 3 | Chain 4 | χ² p |
+|---|---|---|---|---|---|---|
+| 22 | group | 0.49 (0.06) | 0 | 0.71 (0.03) | 0 | 10⁻¹⁵⁰ |
+| | group in a population | 0.17 (0.03) | 0 | 0.08 (0.01) | 0.07 (0.01) | 10⁻⁴⁴ |
+| | population | 0.34 (0.04) | 1.00 | 0.20 (0.03) | 0.93 (0.01) | 10⁻²⁵⁶ |
+| | switches | 1,175 | 0 | 917 | 312 | |
+| 11 | group | 0.15 (0.03) | 0.02 | 0 | 0.12 (0.03) | 10⁻¹⁸ |
+| | group in a population | 0.12 (0.04) | 0.37 (0.05) | 0.81 (0.03) | 0.10 (0.03) | 10⁻⁷⁷ |
+| | population | 0.73 (0.04) | 0.61 (0.05) | 0.19 (0.03) | 0.62 (0.05) | 10⁻³¹ |
+| | switches | 782 | 829 | 628 | 689 | |
+
+(Chain 4 holds the 11-sample group in some other state 16% of the time.)
+Chains 1 and 3 cross between group and population about a thousand
+times; chain 2 never leaves "population" for the 22-sample group in
+12,000 sampled sweeps, and chain 4 crosses 312 times but rarely reaches
+"group". Every chain moves the 11-sample group, hundreds of times, but
+they weigh its states differently. Six times ticket 14's sampled sweeps
+did not bring the chains together.
+
+*Ticket 14's fits, read the same way* (2,000 sampled sweeps, 400
+records). Uncapped, S the plain 33 given, ladder 1 to 0.9, seed 7026:
+132 minutes, swap acceptance 0.24 to 0.44 on every pair.
+
+| Group | Chain 1 | Chain 2 | Chain 3 | Chain 4 |
+|---|---|---|---|---|
+| 22 | group 0.31, group in a population 0.15, population 0.53 (194) | group in a population 0.19, population 0.81 (112) | group 0.74, population 0.24 (147) | population 1.00 (0) |
+| 11 | population 1.00 (0) | population 0.89, other 0.08, group in a population 0.03 (19) | population 0.89, group in a population 0.11 (75) | population 1.00 (0) |
+
+The 22-sample group's group share by chain is 0.31, 0, 0.74, 0
+(p = 10⁻¹⁷⁸); ticket 11's uncapped untempered chains each sat in one
+state. Ticket 14's rule-S fit at the cap (`auto_0.15`, above) fails too:
+0.96, 0.44, 0.31, 0.33 (p = 10⁻¹⁴²), and the 11-sample group's
+population share 0.76, 0.96, 0.46, 0.60 (p = 10⁻⁴⁰). No tempered Zambezi
+fit, in either mode, at either cap, passes for either group.
+
+*Stopped.* The likelihood-mode run at the cap (seed 9026, 3,000 +
+12,000) was stopped at about 9,400 sweeps after 286 minutes, and the
+uncapped runs of both modes (seeds 10026 and 11026) were not started:
+at 6 to 8 hours a run, with the transmission-mode run at the same length
+still far from agreement, they would not have answered the question at a
+cost the user would use. No result is reported from the stopped run.
+
+**Cost.** 8 rungs cost 8 sweeps of the chain per sweep, 8 to 10 times
+an untempered sweep at the load these ran under: 24 running minutes per
+1,000 sweeps (365 for 15,000) against ticket 11's 3 (30 for 10,000).
+Where an untempered Zambezi fit takes 30 minutes, a tempered one of
+15,000 sweeps takes 6 to 12 hours, depending on load (the stopped run
+was on course for 8), and still does not agree.
+
+**Reading (decided with the user, 2026-10-20).** Targeted tempering, in
+either mode, does what ADR-0015's open item lacked: the cold chain
+crosses between a population and a group of the main population hundreds
+to a thousand times, where untempered chains never cross. But it does not
+make the chains agree at a practical cost. The barrier is not only the
+one between the two homes: a chain can sit in one home for 12,000
+sweeps (chain 2, the 22-sample group) with every swap pair accepting,
+and the tempered rungs reach only β = 0.95 to 0.9, too little heat to
+free it, though why chain 2 stays is not established. Transmission mode
+does not let the ladder go deeper: on the simulation it swaps slightly
+better far down a ladder, not enough to move the cold chain, and on
+Zambezi both modes ran 1 to 0.95.
+
+- Both modes stay, opt-in and off by default (`targeted_tempering`,
+  `tempering_terms`); `design/status.md` lists them as exploratory.
+  Neither is a recommended setting.
+- ADR-0015's open item stays open at K > 1: where the 22- and 11-sample
+  groups go is not read from these fits. At K = 1 it is settled (ticket
+  12).
+- Proposed next, not built: a dedicated move that proposes, in one step,
+  to move a whole set of carriers between a population of their own and
+  a related group in the main population (their labels, their group and
+  its table together), and scores the swap exactly. It costs one move
+  per sweep, not 8 sweeps per sweep, and targets the barrier these runs
+  cross only by heating. The parked population-family exchange
+  (`park/population-family-exchange`, written for the star) is the
+  nearest earlier work; whether any of it carries over is for the
+  design.
+
+Scripts: `data-raw/targeted_tempering/` (`energy.R`, `kin_group.R`,
+`planted_transmission.R`, `zambezi_switches.R`, `zambezi_agreement.R`,
+`ladder_summary.R`), `data-raw/profiling/bit_identity.R`, and
+`zambezi_groups_fit.R` with `TEMPERING_TERMS`. Fits in `/tmp/rg-15/`.

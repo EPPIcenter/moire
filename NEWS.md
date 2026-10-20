@@ -99,6 +99,24 @@
   renumbers groups and tables. With `clone_families = FALSE`, the
   default, the draws for a seed are unchanged.
 
+* `run_mcmc(targeted_tempering = TRUE)`, or `tempered_samples = `, makes
+  parallel tempering heat only some samples: a chain at temperature β
+  raises only the tempered samples' likelihood to β, and adjacent chains
+  swap on that part alone, so that a few rungs can move a group of
+  related samples between a population and a related group. The tempered
+  samples are given, or chosen from the chain at temperature 1 after
+  `tempering_freeze_fraction` of burn-in (the samples outside the main
+  population and the carriers of related groups of at least
+  `tempering_min_group`). `tempering_terms = "transmission"` heats only
+  their transmission terms, leaving their observation terms at 1. The fit
+  records `tempered_samples`, `tempering_frozen_at` and, with
+  transmission tempering, `data_tx_llik`. On Zambezi (457 samples, K = 8)
+  eight chains cost about ten times a sweep, and the cold chain moved a
+  22-sample kin group between a population and a related group hundreds
+  of times where untempered chains never did, but after 12,000 sweeps the
+  chains still disagreed on how often. Exploratory, off by default; off,
+  fits are unchanged.
+
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a
   Chinese restaurant process with concentration `clone_concentration`; each
