@@ -1786,12 +1786,17 @@ or a release with probability one half each.
   empty population, p = 10⁻⁴⁵ (round trip log 2); the allocation drawn with
   γ and scored without it, p 10⁻²² to 10⁻⁴⁰ in four scenarios (round trip
   11 to 13); a clone carried once whose founders go unscored in both
-  directions alike, p 10⁻⁹⁴ to 10⁻²²¹ in four scenarios, which the round
-  trip cannot see (1.5·10⁻⁵); a clone carried once left out of the new
-  group, states outside the set and p = 0; m's table redrawn and not
-  scored, p = 0 everywhere and `home`'s table moving by 0.77; a released
-  population's drift drawn past the cap and scored under it, p = 3·10⁻¹²
-  in the cap scenario. The clean build passes every scenario.
+  directions alike, p 10⁻³⁵ to 10⁻¹³⁶ in all five scenarios, which the
+  round trip cannot see (2·10⁻⁵); a clone carried once left out of the new
+  group, 1,117 to 11,006 draws leaving the set and p below 10⁻¹⁹⁰ (the
+  round trip crashes); m's table redrawn and not scored, p = 0 everywhere
+  and `home`'s table moving by 0.69 to 0.84; a released population's drift
+  drawn past the cap and scored under it, p = 3·10⁻¹² in the cap scenario.
+  The clean build passes every scenario (p 0.08 to 0.76;
+  `/tmp/rg-16/planted_final.txt`).
+
+`make test` 7,840 pass, 0 fail, 112 seconds (7,787 before); `make
+test-slow` 7,937 pass, 0 fail, 9.2 minutes.
 
 **Bit identity with the move off.** `data-raw/profiling/bit_identity.R`
 (which now runs a build that has the move with `group_exchange = FALSE`)
