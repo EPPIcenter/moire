@@ -1690,3 +1690,104 @@ Scripts: `data-raw/targeted_tempering/` (`energy.R`, `kin_group.R`,
 `planted_transmission.R`, `zambezi_switches.R`, `zambezi_agreement.R`,
 `ladder_summary.R`), `data-raw/profiling/bit_identity.R`, and
 `zambezi_groups_fit.R` with `TEMPERING_TERMS`. Fits in `/tmp/rg-15/`.
+
+### Ticket 16: the population-group exchange move (2026-10-20)
+
+**Built.** `group_exchange = TRUE` (with `clone_families = TRUE` and
+K > 1) adds the **Group exchange move**, ported from the parked
+population-family exchange (`23f00aa`) onto related groups
+(`src/population_family_exchange.cpp`; the code keeps
+`update_population_family_exchange` and `Family*` names). One attempt per
+sweep, after the clone split-merge, once groups have started; an absorb
+or a release with probability one half each.
+
+- *Absorb.* An ordered pair (k, m) of occupied populations with
+  n_k < n_m, uniformly over such pairs. Every sample of k moves to m and
+  takes one new clone; every moved sample needs a free slot, else the
+  attempt stays. The samples, in sample order, are allocated to the new
+  clones sequentially: a clone so far by its carriers, a new clone by the
+  clone concentration γ (the clone partition's Chinese restaurant
+  weights), each times the clone's founders summed out under m's table
+  against its carriers' tempered transmission terms (with their other
+  clones' founders). A sample that shares no clone with the others gets a
+  clone of its own, which is in the new group (ticket 09). Each new
+  clone's founders are then drawn in turn from the urn's predictive given
+  the new clones before it, (θ_G p_m + counts) / (θ_G + j), times its
+  carriers' terms: the group table summed out, as every move but the
+  group-label move sums it. The new clones form one new group. k's drift
+  is drawn from its prior (truncated at `max_population_drift`), its table
+  from Dir(offset + θ_k p_anc), its population parameters from their
+  prior, the weights from the counts; m keeps its table.
+- *Release.* A group uniformly over the groups, an empty population
+  uniformly. Its linked group moves there and the group's clones are
+  dropped. The new population's drift is drawn from its prior, its table
+  from its members (the population split's proposal), its parameters from
+  their conditional, the weights from the counts; m keeps its table.
+- *Reversibility, re-derived for clones carried once.* An absorb leaves
+  every moved sample carrying exactly one clone of the new group, the
+  group's linked group equal to the moved samples (their other clones and
+  groups came from k, and a clone's carriers and a group's clones share a
+  population), and the moved samples fewer than those left in m (n_k <
+  n_m). So a release is an absorb's reverse exactly when its linked group's
+  samples each carry exactly one clone of the group and number fewer than
+  half of m; any other release stays where it is. A clone carried once
+  needs no condition of its own: it is dropped like any other, and the
+  reverse absorb's allocation reaches it with positive probability. A
+  release always leaves each moved sample a free slot, so its reverse
+  absorb is never blocked by the slot cap.
+- The acceptance ratio is the population split-merge's
+  (`accept_split_merge`, which now takes the clone state and rescores the
+  slot terms, the clone and group partitions and the founders, and
+  restores them on rejection) with the proposal densities above. With the
+  move off nothing draws, and `fit$model$group_exchange` records it.
+
+**Probes.** `test-group-exchange.R` (scenarios in `helper-exchange.R`):
+
+- *Exact* (`exchange_probe`). A move that redraws a population's table,
+  drift and weights cannot be checked against an enumeration of every
+  variable, so the probe enumerates the discrete state and sums the
+  continuous one out. Anchors stay in population `home` carrying no clone;
+  movables are in `home` (each with at most one clone, one slot) or in a
+  population of their own. Kept are the states where `home` is strictly
+  the largest and no two other populations are occupied at different
+  sizes: the move never leaves that set and never changes `home`'s table,
+  so it must keep the target given that table on it. Outside `home` each
+  sample's transmission term is a monomial in its population's table (COI
+  1, or COI equal to the latent genotype's size, or one allele), so the
+  tables, drifts and weights integrate out: a state's probability is the
+  chain's fresh joint at any value of them over their conditional density
+  there (Dirichlet for the tables and weights; the drift's by quadrature).
+  Each draw puts an exact draw of the discrete state, with the continuous
+  state from its conditional, in the chain, runs the move three times and
+  counts the discrete state it leaves. Five scenarios, 40,000 draws:
+  two populations (absorbs of up to three samples, which may share clones
+  or each take one carried once), three populations (choices among pairs
+  and empty populations), the drift cap at 0.05, the slot cap binding
+  (two strains, one slot), and the "fewer than left" boundary (a release
+  of both movables of four samples is no absorb's reverse). All pass
+  (p 0.08 to 0.76), no state leaves the set, `home`'s table never moves,
+  and the running totals stay within 2·10⁻⁶ of a fresh rescore.
+- *Round trip* (`exchange_round_trip_probe`, the parked probe ported): on
+  polyclonal data at K = 3 with groups holding clones carried once and
+  samples carrying several clones, a forced absorb then the forced release
+  that undoes it (and the reverse) sum to a log ratio of 1.5·10⁻⁵ and
+  restore the target, with and without `population_coi` (the parked probe
+  read the population parameters to force back after the first move had
+  redrawn them, and failed with `population_coi`).
+- *Planted errors* (`data-raw/exchange_move/planted.R`, each a patched
+  build): the absorb's choice of pair left out of its ratio, p = 10⁻¹⁵²
+  (three populations; round trip off by log 3); the release's choice of
+  empty population, p = 10⁻⁴⁵ (round trip log 2); the allocation drawn with
+  γ and scored without it, p 10⁻²² to 10⁻⁴⁰ in four scenarios (round trip
+  11 to 13); a clone carried once whose founders go unscored in both
+  directions alike, p 10⁻⁹⁴ to 10⁻²²¹ in four scenarios, which the round
+  trip cannot see (1.5·10⁻⁵); a clone carried once left out of the new
+  group, states outside the set and p = 0; m's table redrawn and not
+  scored, p = 0 everywhere and `home`'s table moving by 0.77; a released
+  population's drift drawn past the cap and scored under it, p = 3·10⁻¹²
+  in the cap scenario. The clean build passes every scenario.
+
+**Bit identity with the move off.** `data-raw/profiling/bit_identity.R`
+(which now runs a build that has the move with `group_exchange = FALSE`)
+against `related-groups` at `5cfe03e`: 8 of 8 identical, the two targeted
+tempering configurations among them.
