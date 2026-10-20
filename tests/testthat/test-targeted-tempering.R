@@ -284,3 +284,182 @@ test_that("the swap keeps each rung's tempered posterior", {
   expect_gt(tempering_probe_p_value(res$count_cold, res$prob_cold), 1e-4)
   expect_gt(tempering_probe_p_value(res$count_hot, res$prob_hot), 1e-4)
 })
+
+# Transmission tempering (ADR-0016, ticket 15): a chain at beta targets
+# p(x) prod_{i in S} T_i(x)^beta O_i(x) L_rest(x), T_i and O_i sample i's
+# transmission and observation terms, and swaps read the tempered samples'
+# transmission terms alone. The probes below rerun ticket 14's on that
+# target (ChainProbe::fresh keeps the observation terms at 1), and
+# coi_swap_probe swaps between rungs whose states differ in their latent
+# genotypes, where the observation terms move.
+transmission_args <- function(data, tempered, temp = 0.3, ...) {
+  tempered_args(data, tempered, temp, tempering_terms = "transmission", ...)
+}
+
+test_that("tempering_terms is likelihood or transmission", {
+  data <- tempering_probe_data(4)
+  resolved <- moire:::resolve_mcmc_args(data,
+    tempered_samples = data$sample_ids[1], tempering_terms = "transmission"
+  )
+  expect_identical(resolved$args$tempering_terms, "transmission")
+  expect_identical(resolved$model$tempering_terms, "transmission")
+  expect_identical(
+    moire:::resolve_mcmc_args(data, targeted_tempering = TRUE)$model$tempering_terms,
+    "likelihood"
+  )
+  expect_identical(moire:::resolve_mcmc_args(data)$model$tempering_terms, NA_character_)
+  expect_error(
+    moire:::resolve_mcmc_args(data, targeted_tempering = TRUE,
+                              tempering_terms = "observation"),
+    "tempering_terms"
+  )
+  expect_warning(
+    moire:::resolve_mcmc_args(data, tempering_terms = "transmission"),
+    "tempering_terms"
+  )
+})
+
+test_that("the within-host moves target the transmission-tempered joint", {
+  set.seed(1)
+  for (co_transmission in c(FALSE, TRUE)) {
+    data <- moire::simulate_data(
+      coi_rate = 2, num_samples = 6,
+      locus_freq_alphas = replicate(3, rep(1, 4), simplify = FALSE),
+      epsilon_pos = 0.01, epsilon_neg = 0.1,
+      co_transmission_fraction = 0.4, co_transmission_duplication = 1 / 3
+    )
+    args <- transmission_args(data, 1:3,
+      burnin = 20, max_coi = 6, co_transmission = co_transmission
+    )
+    res <- moire:::tempered_target_probe(args, sweeps = 10)
+    expect_identical(res$tempered, 3L)
+    expect_lt(res$drift, 1e-3)
+    expect_lt(res$eff_coi_conditional, 1e-4)
+    expect_lt(res$eff_coi_marginal, 1e-3)
+    expect_lt(res$jb_conditional, 1e-4)
+    expect_lt(res$psi_target, 1e-3)
+  }
+})
+
+test_that("the COI and latent-genotype moves keep the transmission-tempered joint", {
+  set.seed(1)
+  data <- moire::simulate_data(
+    coi_rate = 1.5, num_samples = 2, locus_freq_alphas = list(rep(1, 2)),
+    epsilon_pos = 0.05, epsilon_neg = 0.1
+  )
+  args <- transmission_args(data, 1,
+    clone_sharing = TRUE, clone_families = TRUE,
+    max_shared_clones = 2L, max_coi = 3L
+  )
+  for (moves in list("m", "latent")) {
+    res <- moire:::coi_slot_probe(args,
+      z = c(0L, 0L), rho = 0.6, gamma = 1.5, eta = 0.1, draws = 100000L,
+      moves = moves, xi = 0.6, group_drift = 0.4, coi_rate = 2
+    )
+    expect_lt(res$joint_spread, 1e-3)
+    expect_lt(res$drift, 1e-3)
+    expect_identical(res$outside, 0L)
+    expect_gt(res$moved, 5000L)
+    expect_gt(tempering_probe_p_value(res$count, res$prob), 1e-4)
+  }
+})
+
+test_that("the clone moves keep the transmission-tempered clone posterior", {
+  data <- tempering_probe_data(4, missing = FALSE)
+  args <- transmission_args(data, c(1, 3),
+    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+  )
+  draws <- c(slots = 40000L, founders = 40000L, families = 40000L,
+             split_merge = 100000L)
+  for (move in names(draws)) {
+    res <- moire:::clone_slot_probe(args,
+      coi = rep(1L, 4), z = rep(0L, 4),
+      latent = list(list(0L, 1L), list(0L, 1L), list(0L, 2L), list(0L, 2L)),
+      rho = 0.9, gamma = 3, eta = 0.1, draws = draws[[move]], move = move,
+      xi = 0.6, group_drift = 0.6, shuffle_ids = move != "founders"
+    )
+    expect_gt(res$moved, draws[[move]] / 10)
+    expect_lt(res$joint_spread, 1e-3)
+    expect_lt(res$drift, 1e-3)
+    expect_identical(res$outside, 0L)
+    expect_gt(tempering_probe_p_value(res$count, res$prob), 1e-4)
+  }
+})
+
+test_that("the group-label move keeps its transmission-tempered conditional", {
+  sc <- list(
+    coi = c(2L, 1L, 1L, 1L),
+    latent = list(
+      list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L), list(1L, 1L)
+    ),
+    carried = list(c(0L, 2L), 0L, 1L, 1L), family = c(0L, 0L, 1L)
+  )
+  tables <- list(
+    list(c(0.8, 0.2), c(0.6, 0.3, 0.1)), list(c(0.5, 0.5), c(0.2, 0.2, 0.6))
+  )
+  args <- transmission_args(tempering_probe_data(4), c(1, 3),
+    clone_sharing = TRUE, clone_families = TRUE,
+    max_shared_clones = 2L, num_populations = 2L
+  )
+  res <- moire:::group_label_probe(args,
+    coi = sc$coi, z = rep(0L, 4), latent = sc$latent,
+    carried = sc$carried, family = sc$family, tables = tables,
+    eta = 0.1, draws = 40000L, group_drift = 0.6
+  )
+  expect_identical(res$outside, 0L)
+  expect_lt(res$drift, 1e-3)
+  expect_gt(tempering_probe_p_value(res$count, res$prob), 1e-4)
+})
+
+test_that("the label moves score the transmission-tempered joint", {
+  set.seed(1)
+  data <- moire::simulate_data(
+    coi_rate = 3, num_samples = 30,
+    locus_freq_alphas = replicate(4, rep(1, 6), simplify = FALSE),
+    epsilon_pos = 0.01, epsilon_neg = 0.1,
+    clone_sharing_fraction = 0.8, clone_concentration = 2,
+    clone_families = TRUE, group_drift = 0.2
+  )
+  args <- transmission_args(data, seq(1, 30, by = 3),
+    num_populations = 3, population_concentration = 1,
+    clone_sharing = TRUE, clone_families = TRUE, max_coi = 8
+  )
+  # 60 sweeps: at 30 this chain has not yet formed a group to check.
+  res <- moire:::label_kernel_probe(args, sweeps = 60, split_merge_attempts = 200)
+  expect_lt(res$start_drift, 1e-3)
+  expect_lt(res$mh_ratio, 1e-3)
+  expect_lt(res$gibbs_membership, 1e-4)
+  expect_lt(res$group_membership, 1e-4)
+  expect_lt(res$after_groups, 1e-3)
+  expect_lt(res$after_split_merge, 1e-3)
+  expect_gt(res$groups_checked, 0)
+})
+
+# The swap between rungs at 1 and 0.3, one of two samples tempered, over
+# states that differ in COI and latent genotypes as well as clones: under
+# either mode a swap on the right energy leaves exact draws at each rung.
+test_that("the swap keeps each rung's tempered joint when the latents move", {
+  set.seed(1)
+  data <- moire::simulate_data(
+    coi_rate = 1.5, num_samples = 2, locus_freq_alphas = list(rep(1, 2)),
+    epsilon_pos = 0.05, epsilon_neg = 0.1
+  )
+  draws <- 40000L
+  for (terms in c("likelihood", "transmission")) {
+    args <- tempered_args(data, 1,
+      clone_sharing = TRUE, clone_families = TRUE,
+      max_shared_clones = 2L, max_coi = 3L, tempering_terms = terms
+    )
+    args$pt_chains <- c(1, 0.3)
+    res <- moire:::coi_swap_probe(args,
+      z = c(0L, 0L), rho = 0.6, gamma = 1.5, eta = 0.1, draws = draws,
+      xi = 0.6, group_drift = 0.4, coi_rate = 2
+    )
+    expect_gt(sum(abs(res$prob_cold - res$prob_hot)), 0.1)
+    expect_gt(res$accepted, draws / 20)
+    expect_lt(res$accepted, draws * 0.95)
+    expect_identical(res$outside, 0L)
+    expect_gt(tempering_probe_p_value(res$count_cold, res$prob_cold), 1e-4)
+    expect_gt(tempering_probe_p_value(res$count_hot, res$prob_hot), 1e-4)
+  }
+})

@@ -30,6 +30,10 @@ class Parameters
     // burn-in (samples outside the main population, and the carriers of
     // related groups of at least tempering_min_group carriers) and frozen.
     bool targeted_tempering;
+    // Ticket 15: temper only the tempered samples' transmission terms,
+    // their observation terms staying at 1 (tempering_terms =
+    // "transmission"); otherwise their whole likelihood ("likelihood").
+    bool tempering_transmission;
     std::vector<int> tempered_samples;
     int tempering_freeze_step;
     int tempering_min_group;

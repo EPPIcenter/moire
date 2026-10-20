@@ -433,15 +433,21 @@ void Chain::update_latent_genotypes(int iteration)
             auto &latent = latent_genotypes_new[l][i];
             const int idx = i * num_loci + l;
             const float curr_llik = genotyping_llik_new[idx];
+            const double curr_tempered =
+                transmission_tempered() ? tempered_term(i, idx) : 0.0;
             const float log_q_curr =
                 latent_proposal_log_density(i, l, bound, state, latent);
             const float log_q_prop =
                 sample_latent_proposal(i, l, bound, state, latent_prop_);
             std::swap(latent, latent_prop_);
             calculate_genotype_likelihood(i, l);
+            // With transmission tempering only the term's transmission part
+            // is at the sample's temperature.
             const double log_ratio =
-                (genotyping_llik_new[idx] - curr_llik) * sample_temp(i) + log_q_curr -
-                log_q_prop;
+                (transmission_tempered()
+                     ? tempered_term(i, idx) - curr_tempered
+                     : (genotyping_llik_new[idx] - curr_llik) * sample_temp(i)) +
+                log_q_curr - log_q_prop;
             if (mh_reject(log_ratio))
             {
                 std::swap(latent, latent_prop_);
@@ -767,8 +773,7 @@ void Chain::eff_coi_commit(int sample, EffCoiTerms const &terms,
         const float obs = obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
         const float tx = static_cast<float>(
             terms.offset[l] + std::log(terms.lik[new_m - 1][l]));
-        genotyping_llik_total_.set(genotyping_llik_new,
-                                   i * genotyping_data.num_loci + l, tx + obs);
+        set_genotype_term(i * genotyping_data.num_loci + l, tx, obs);
         save_genotype_likelihood(i, l);
     }
     accept_llik(calc_new_likelihood());
@@ -800,9 +805,7 @@ void Chain::eff_coi_commit_mono(int sample)
                 obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
             const float tx = static_cast<float>(ecoi_f_offset_[l] +
                                                 std::log(ecoi_f_[l][0]));
-            genotyping_llik_total_.set(genotyping_llik_new,
-                                       i * genotyping_data.num_loci + l,
-                                       tx + obs);
+            set_genotype_term(i * genotyping_data.num_loci + l, tx, obs);
             save_genotype_likelihood(i, l);
         }
         accept_llik(calc_new_likelihood());
@@ -1861,9 +1864,8 @@ void Chain::update_z_mh()
         const int row_idx = i * num_loci;
         for (std::size_t j = 0; j < num_loci; ++j)
         {
-            genotyping_llik_total_.set(genotyping_llik_new, row_idx + j,
-                                       z_tx_scratch_[0][j] + z_obs_scratch_[j]);
-            genotyping_llik_old[row_idx + j] = genotyping_llik_new[row_idx + j];
+            set_genotype_term(row_idx + j, z_tx_scratch_[0][j], z_obs_scratch_[j]);
+            save_genotype_likelihood(i, j);
         }
         commit_label_prior(i);
     }
@@ -1989,10 +1991,9 @@ void Chain::update_z_gibbs()
         const int row_idx = i * num_loci;
         for (std::size_t j = 0; j < num_loci; ++j)
         {
-            genotyping_llik_total_.set(
-                genotyping_llik_new, row_idx + j,
-                z_tx_scratch_[z[i]][j] + z_obs_scratch_[j]);
-            genotyping_llik_old[row_idx + j] = genotyping_llik_new[row_idx + j];
+            set_genotype_term(row_idx + j, z_tx_scratch_[z[i]][j],
+                              z_obs_scratch_[j]);
+            save_genotype_likelihood(i, j);
         }
     }
 }
@@ -3643,7 +3644,7 @@ double Chain::calc_f_model_prior()
 
 void Chain::resync_totals()
 {
-    genotyping_llik_total_.reset(genotyping_llik_new);
+    genotyping_llik_total_.reset(genotyping_llik_new, genotyping_tx_new);
     sample_prior_total_.reset(eps_neg_prior_new);
     // clone_slot_prior_new is empty without clone sharing.
     for (const auto *terms : {&eps_pos_prior_new, &relatedness_prior_new,
@@ -3775,6 +3776,17 @@ float Chain::get_llik(int sample) {
         return llik;
     #endif
 }
+double Chain::get_tx_llik(int sample) const
+{
+    const std::size_t row_idx = sample * genotyping_data.num_loci;
+    double res = 0.0;
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        res += genotyping_tx_new[row_idx + l];
+    }
+    return res;
+}
+
 float Chain::get_prior(int sample) { 
     float prior = 0.0f;
     if (params.allow_relatedness) {
@@ -3791,8 +3803,17 @@ float Chain::get_prior(int sample) {
 }
 
 float Chain::get_posterior(int sample) { 
-    float posterior = get_llik(sample) * sample_temp(sample) + get_prior(sample);
-    return posterior;
+    if (!transmission_tempered())
+    {
+        return get_llik(sample) * sample_temp(sample) + get_prior(sample);
+    }
+    const std::size_t row_idx = sample * genotyping_data.num_loci;
+    double llik_tempered = 0.0;
+    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+    {
+        llik_tempered += tempered_term(sample, row_idx + l);
+    }
+    return static_cast<float>(llik_tempered) + get_prior(sample);
 }
 
 void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
@@ -3800,17 +3821,15 @@ void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
     int idx = sample_idx * genotyping_data.num_loci + locus_idx;
     if (genotyping_data.is_missing(locus_idx, sample_idx))
     {
-        genotyping_llik_total_.set(genotyping_llik_new, idx, 0.0f);
+        set_genotype_term(idx, 0.0f, 0.0f);
     }
     else
     {
-        float res;
         const float transmission_prob = sample_transmission(
             sample_idx, locus_idx, frequency_table(sample_idx, locus_idx));
         const float obs_prob = obs_log_likelihood(
             sample_idx, locus_idx, latent_genotypes_new[locus_idx][sample_idx]);
-        res = transmission_prob + obs_prob;
-        genotyping_llik_total_.set(genotyping_llik_new, idx, res);
+        set_genotype_term(idx, transmission_prob, obs_prob);
     }
 }
 
@@ -4201,6 +4220,11 @@ void Chain::initialize_likelihood()
 
     genotyping_llik_new.resize(num_samples * num_loci);
     genotyping_llik_old.resize(num_samples * num_loci);
+    if (transmission_tempered())
+    {
+        genotyping_tx_new.resize(num_samples * num_loci);
+        genotyping_tx_old.resize(num_samples * num_loci);
+    }
 
     eps_neg_prior_new.resize(num_samples);
     eps_neg_prior_old.resize(num_samples);
@@ -4215,12 +4239,10 @@ void Chain::initialize_likelihood()
 
     for (std::size_t ii = 0; ii < genotyping_data.num_samples; ++ii)
     {
-        const int row_idx = ii * num_loci;
         for (std::size_t jj = 0; jj < genotyping_data.num_loci; ++jj)
         {
-            const int idx = row_idx + jj;
             calculate_genotype_likelihood(ii, jj);
-            genotyping_llik_old[idx] = genotyping_llik_new[idx];
+            save_genotype_likelihood(ii, jj);
         }
     }
 
@@ -4306,6 +4328,10 @@ void Chain::save_genotype_likelihood(int sample_idx, int locus_idx)
     const int idx = sample_idx * genotyping_data.num_loci + locus_idx;
 
     genotyping_llik_old.at(idx) = genotyping_llik_new.at(idx);
+    if (!genotyping_tx_new.empty())
+    {
+        genotyping_tx_old[idx] = genotyping_tx_new[idx];
+    }
 }
 
 void Chain::save_eps_neg_likelihood(int sample_idx)
@@ -4341,8 +4367,9 @@ void Chain::save_mean_coi_likelihood(int group)
 void Chain::restore_genotype_likelihood(int sample_idx, int locus_idx)
 {
     const int idx = sample_idx * genotyping_data.num_loci + locus_idx;
-    genotyping_llik_total_.set(genotyping_llik_new, idx,
-                               genotyping_llik_old[idx]);
+    genotyping_llik_total_.set(
+        genotyping_llik_new, genotyping_tx_new, idx, genotyping_llik_old[idx],
+        genotyping_tx_old.empty() ? 0.0f : genotyping_tx_old[idx]);
 }
 
 void Chain::restore_eps_neg_likelihood(int sample_idx)

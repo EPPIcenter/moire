@@ -91,6 +91,10 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
         params.count_observation ? genotyping_data.num_samples : 0);
     eps_pos_store.resize(genotyping_data.num_samples);
     data_llik_store.resize(genotyping_data.num_samples);
+    if (params.targeted_tempering and params.tempering_transmission)
+    {
+        data_tx_llik_store.resize(genotyping_data.num_samples);
+    }
     swap_acceptances.resize(params.pt_chains.size() - 1, 0);
     swap_barriers.resize(params.pt_chains.size() - 1, 0.0);
     swap_indices.resize(params.pt_chains.size(), 0);
@@ -566,6 +570,11 @@ void MCMC::sample(int step)
                         live_clone_ids(chain, chain.carried_clones[jj]));
                 }
                 data_llik_store[jj].push_back(chain.get_llik(jj));
+                if (!data_tx_llik_store.empty())
+                {
+                    data_tx_llik_store[jj].push_back(
+                        static_cast<float>(chain.get_tx_llik(jj)));
+                }
                 z_store[jj].push_back(chain.z[jj] + 1);
                 membership_store[jj].push_back(chain.membership[jj]);
 

@@ -91,6 +91,12 @@
 #'  formation (`clone_formation_fraction`), when related groups exist.
 #' @param tempering_min_group Smallest related group, in carriers, whose
 #'  carriers are tempered.
+#' @param tempering_terms `"likelihood"` (default) or `"transmission"`. Which
+#'  part of each tempered sample's likelihood a tempered chain raises to its
+#'  temperature: the whole of it, or only its transmission terms (those
+#'  that tie its latent genotypes to its population, related group and
+#'  clones' founders), its observation terms staying at 1 so that its
+#'  latent genotypes stay pinned to the data (ADR-0016, ticket 15).
 #' @param max_initialization_tries Number of times to try to initialize the
 #' chain before giving up
 #' @param seed Integer seed. `NULL` draws from the current R RNG a value that
@@ -610,6 +616,7 @@ run_mcmc <-
            tempered_samples = NULL,
            tempering_freeze_fraction = 0.4,
            tempering_min_group = 10L,
+           tempering_terms = "likelihood",
            max_initialization_tries = 10000,
            max_runtime = Inf,
            seed = NULL,

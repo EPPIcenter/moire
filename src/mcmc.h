@@ -42,6 +42,8 @@ class MCMC
     std::vector<std::vector<std::vector<float>>> p_anc_store{};
     std::vector<std::vector<std::vector<std::vector<int>>>> latent_genotypes_store{};
     std::vector<std::vector<float>> data_llik_store{};
+    // Per-sample transmission log likelihood; with transmission tempering.
+    std::vector<std::vector<float>> data_tx_llik_store{};
     std::vector<std::vector<float>> eps_pos_store{};
     std::vector<std::vector<float>> eps_neg_store{};
     // Within-host evenness, and its hierarchy's mean and scale on the log

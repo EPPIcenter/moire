@@ -355,7 +355,8 @@ option_layers <- list(
   targeted_tempering = list(
     used = function(model) model$targeted_tempering,
     without = "`targeted_tempering = TRUE` or `tempered_samples`",
-    options = c("tempering_freeze_fraction", "tempering_min_group"),
+    options = c("tempering_freeze_fraction", "tempering_min_group",
+                "tempering_terms"),
     resolve = function(args, data) {
       require_flag(args$targeted_tempering, "targeted_tempering")
       ids <- args$tempered_samples
@@ -379,6 +380,11 @@ option_layers <- list(
         stop("`tempering_min_group` must be a single positive integer")
       }
       args$tempering_min_group <- min_group
+      terms <- args$tempering_terms
+      if (!is.character(terms) || length(terms) != 1L ||
+        !terms %in% c("likelihood", "transmission")) {
+        stop("`tempering_terms` must be \"likelihood\" or \"transmission\"")
+      }
       args
     }
   )

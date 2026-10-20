@@ -9,6 +9,8 @@
 # label interval the sampler will choose is not known yet).
 resolved_fit_model <- function(mcmc_args, chains = NULL) {
   k <- as.integer(mcmc_args$num_populations)
+  targeted <- isTRUE(mcmc_args$targeted_tempering) ||
+    !is.null(mcmc_args$tempered_samples)
   list(
     within_host = within_host_model(mcmc_args$co_transmission,
                                     mcmc_args$allow_relatedness),
@@ -20,8 +22,12 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     spatial = isTRUE(mcmc_args$spatial),
     clone_sharing = isTRUE(mcmc_args$clone_sharing),
     clone_families = isTRUE(mcmc_args$clone_families),
-    targeted_tempering = isTRUE(mcmc_args$targeted_tempering) ||
-      !is.null(mcmc_args$tempered_samples),
+    targeted_tempering = targeted,
+    tempering_terms = if (targeted) {
+      if (is.null(mcmc_args$tempering_terms)) "likelihood" else mcmc_args$tempering_terms
+    } else {
+      NA_character_
+    },
     thin = max(1L, as.integer(mcmc_args$thin)),
     label_gibbs_interval = gibbs_interval_used(chains)
   )

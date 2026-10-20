@@ -41,10 +41,6 @@ feature changes state.
   drift prior truncated to [1e-6, `max_population_drift`]. ADR-0016, tickets
   10 and 11: on its own the cap does not stop kin groups forming
   populations; it stays an option at its default.
-- Targeted parallel tempering, `targeted_tempering = TRUE` or
-  `tempered_samples`: tempered chains heat only the tempered samples'
-  likelihood, chosen after `tempering_freeze_fraction` of burn-in or given.
-  ADR-0016, ticket 14. Off, chains are bit-identical to before.
 
 ## Exploratory: do not publish the numbers
 
@@ -83,9 +79,22 @@ feature changes state.
   at K = 1 and at the 0.15 cap, fails in one chain of eight uncapped. The
   population checks pass (23 of 24, 18 of 18). At K > 1 chains settle on
   one home per kin group (population, group, or group inside a broad
-  population) and keep it: ticket 14 (targeted tempering). Stays
-  exploratory. The star's history is in
+  population) and keep it; targeted tempering (tickets 14, 15) does not
+  make them agree at a practical cost. Stays exploratory. The star's history is in
   `history/clone-families-star-status.md`.
+- Targeted parallel tempering, `targeted_tempering = TRUE` or
+  `tempered_samples`: tempered chains heat only the tempered samples'
+  likelihood (`tempering_terms = "likelihood"`, the default) or only their
+  transmission terms (`"transmission"`), the samples chosen after
+  `tempering_freeze_fraction` of burn-in or given. ADR-0016, tickets 14
+  and 15. Off by default; off, chains are bit-identical to fits without
+  it. At K = 8 on Zambezi it moves the kin groups between a population
+  and a related group where untempered chains never move, but at about
+  ten times the cost per sweep the chains still disagree after 12,000
+  sweeps, so ADR-0015's open item stays open at
+  K > 1. Proposed next: one move that flips a set of carriers between a
+  population of their own and a related group in the main population
+  (ADR-0016, "Ticket 15"); not built.
 
 ## Parked
 

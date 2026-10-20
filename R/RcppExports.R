@@ -29,6 +29,10 @@ coi_slot_probe <- function(args, z, rho, gamma, eta, draws, moves, xi = 0.5, gro
     .Call(`_moire_coi_slot_probe`, args, z, rho, gamma, eta, draws, moves, xi, group_drift, coi_rate)
 }
 
+coi_swap_probe <- function(args, z, rho, gamma, eta, draws, xi = 0.5, group_drift = 0.5, coi_rate = 0.0) {
+    .Call(`_moire_coi_swap_probe`, args, z, rho, gamma, eta, draws, xi, group_drift, coi_rate)
+}
+
 tempered_target_probe <- function(args, sweeps) {
     .Call(`_moire_tempered_target_probe`, args, sweeps)
 }
