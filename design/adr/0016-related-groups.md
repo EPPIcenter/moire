@@ -1299,3 +1299,58 @@ population, and all four agree it is not a group of the main population
 group, chain 2 crosses between group and population 131 times, but the
 chains still disagree: chain 1 holds it as a group 96% of the time and
 chain 4 as a population 99%.
+
+*S chosen by the rule (`tempering_min_group` 10), 8 rungs 1 to 0.95, cap
+0.15, seed 6026.* 146 minutes (load 10 to 40). S was frozen at sweep
+1,200 with 97 to 117 samples, 32 or 33 of the 33 plain-group samples
+among them in every chain. Swap acceptance 0.23 to 0.41 on every pair.
+
+| Group | Chain 1 | Chain 2 | Chain 3 | Chain 4 |
+|---|---|---|---|---|
+| 22 | group 0.96 (34) | group 0.45, population 0.56 (163) | group 0.31, group in a population 0.51, population 0.14 (189) | group 0.33, population 0.67 (137) |
+| 11 | population 0.76, group in a population 0.22, group 0.02 (139) | population 0.96, group 0.04 (34) | group in a population 0.54, population 0.46 (162) | population 0.60, other 0.33, group in a population 0.05 (45) |
+
+Three chains of four move the 22-sample group between a group of the
+main population and a population 137 to 189 times in 400 records, with a
+group share of 0.31 to 0.45; the fourth holds it as a group 96% of the
+time and moves 34 times. Every chain holds the 11-sample group as a
+population or as a group inside one, a group of the main population at
+most 4% of the time.
+
+*Uncapped (S given, ladder 1 to 0.9, seed 7026)* was still running at
+the time of writing (`/tmp/rg-14/zambezi_t33_off.log`).
+
+**Cost.** 8 rungs cost 8 sweeps of the chain per sweep: 146 to 148
+running minutes for 5,000 sweeps against ticket 11's 28 to 30 for 10,000
+untempered, so about 10 times per sweep at the load these ran under.
+
+**Reading (recommendation; the decision is the user's).** Targeted
+tempering moves the kin groups where nothing else did: on the planted
+group and on Zambezi the cold chain crosses between a population and a
+group of the main population tens to hundreds of times, where ticket
+11's chains never did. But only with mild heat. A tempered sample's own
+latent genotypes, COI and observation terms take up the heat, so ℓ_S
+falls fast as β drops below 1 and the ladder needs steps of 0.01 to 0.02
+per rung; 8 rungs reach 0.9 to 0.95, and a ladder to 0.3 does not swap
+at all. At that heat the chains mix but do not yet agree in 2,000
+sampled sweeps: on Zambezi with the rule's S, three chains give the
+22-sample group a group share of 0.31 to 0.45 and the fourth 0.96. The
+gate (chains agree on where the two groups go) passes for the 11-sample
+group (a population, or a group inside one, in all eight tempered
+chains) and not yet for the 22-sample one.
+
+Recommended: keep targeted tempering as an option (off by default), with
+8 rungs from 1 to 0.95 and the rule's S, and run it longer before reading
+the 22-sample group's weights; ADR-0015's open item is not resolved at
+K > 1 yet, but it is no longer a mixing barrier the sampler cannot cross.
+To cut the rungs, a follow-up could heat only the tempered samples'
+transmission terms (the part that ties a sample to its population or
+group) and leave their observation terms at 1, so that their latent
+genotypes stay pinned to the data; that changes the tempered target, and
+the probes here would carry over. Not built or measured.
+
+Scripts: `data-raw/targeted_tempering/` (`kin_group.R`,
+`kin_group_state.R`, `kin_group_resummarise.R`, `energy.R`,
+`zambezi_kin_ids.R`, `zambezi_switches.R`, `ladder_summary.R`), and
+`zambezi_groups_fit.R` with `PT_RUNGS`, `PT_MIN_TEMP`, `TEMPERED_IDS`.
+Fits and outputs in `/tmp/rg-14/`.
