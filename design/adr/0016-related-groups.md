@@ -1824,7 +1824,7 @@ of about 1% in F and ξ there is unchanged by it.
 | occupied populations | 1.720 | 1.682 (−5.5) | 1.692 (−4.7) |
 | largest population | 26.51 | 26.87 (+4.4) | 26.81 (+5.0) |
 
-Every other summary is within |z| 2.6 in both runs. F shows no lean at
+Every other summary is within |z| 2.9 in both runs. F shows no lean at
 K = 2 (against its exact mean 0.45, z +1.7 with the move). The leans in ξ,
 the clone counts and the population sizes are there with the move off
 too, so they are the K = 2 sampler's (or this new simulator's), not the
