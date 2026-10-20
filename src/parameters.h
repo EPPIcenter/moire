@@ -117,27 +117,20 @@ class Parameters
     // clone_formation_fraction of it rounded down, hold clone families, so
     // that shared clones form before families can keep their pieces.
     int clone_formation_steps;
-    // Clone families (ADR-0015). The n shared clones of two or more carriers
-    // join families by a Chinese restaurant process with concentration
-    // delta = (n - 1)(1 - xi) / xi, so that a shared clone joins another's
-    // family with the family joining rate xi ~ Beta(family_join_alpha,
-    // family_join_beta); a clone's founder copies its family founder with
-    // the family copying rate phi, where phi / family_copy_max ~
-    // Beta(family_copy_alpha, family_copy_beta).
+    // Related groups (ADR-0016; clone families, ADR-0015). The n clones with
+    // a carrier join families by a Chinese restaurant process with
+    // concentration delta = (n - 1)(1 - xi) / xi, so that a clone joins
+    // another's family with the family joining rate xi ~
+    // Beta(family_join_alpha, family_join_beta). A family's group table at
+    // each locus is Dirichlet(theta p) with theta = (1 - F) / F, and its
+    // clones' founders are draws from it, where the group drift F /
+    // group_drift_max ~ Beta(group_drift_alpha, group_drift_beta).
     bool clone_families;
-    float family_copy_alpha;
-    float family_copy_beta;
-    float family_copy_max;
     float family_join_alpha;
     float family_join_beta;
-    // The urn founder law (ADR-0016) in place of the star: a family's group
-    // table at each locus is Dirichlet(theta p) with theta = (1 - F) / F,
-    // and its clones' founders are draws from it, where the family drift F
-    // / family_drift_max ~ Beta(family_drift_alpha, family_drift_beta).
-    bool family_urn;
-    float family_drift_alpha;
-    float family_drift_beta;
-    float family_drift_max;
+    float group_drift_alpha;
+    float group_drift_beta;
+    float group_drift_max;
 
     // Population structure
     int num_populations;

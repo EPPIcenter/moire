@@ -1,40 +1,36 @@
-// Clone families (ADR-0015): shared clones related by a recent ancestor.
+// Related groups (ADR-0016, extending ADR-0015's clone families), which
+// the code calls families: clones related by recent descent.
 //
-// The n shared clones of two or more carriers join clone families by a
-// Chinese restaurant process with family concentration delta(n) =
-// (n - 1)(1 - xi) / xi, so that a clone joins another's family with the
-// family joining rate xi whatever n; delta changes with n, so a move that
-// changes n scores the whole partition (family_partition_log_prior). Under
-// the star a clone carried once is in no family (clone_family -1) and has
-// ADR-0014's founder prior, the same as a clone alone in its family; it
-// enters the family process when a second sample takes it, in the slot
-// move, which then draws its family, and leaves it when it drops to one
-// carrier. Under the urn every clone with a carrier is in the process
-// (ADR-0016), so a group can hold relatives that share no clone: the slot
-// move's new clone draws its family, and a clone leaves when it loses its
-// last carrier (clone_joins_families). Through clone
+// Every clone with a carrier joins a family by a Chinese restaurant process
+// with family concentration delta(n) = (n - 1)(1 - xi) / xi over the n
+// clones in the family process, so that a clone joins another's family
+// with the family joining rate xi whatever n; delta changes with n, so a
+// move that changes n scores the whole partition
+// (family_partition_log_prior). A group can hold relatives that share no
+// clone: the slot move's new clone draws its family, and a clone leaves
+// when it loses its last carrier (clone_joins_families). Through clone
 // formation families are held (hold_families): every clone is in no
 // family, so the chain is clone sharing alone, where a duplicate piece of a
 // clone costs its founders' full prior and is merged away rather than kept
 // cheaply in one family. How a family's founders are drawn from its
-// population's table is the founder law (family_founder_law.h), ADR-0015's
-// star, under which a clone alone in its family has exactly ADR-0014's
-// founder prior. The founder prior is the sum over families of the law's
-// log prior of their founders, and log p_(F_c) for each clone carried once
+// population's table is the founder law (family_founder_law.h), under
+// which a clone alone in its family has exactly ADR-0014's founder prior.
+// The founder prior is the sum over families of the law's log prior of
+// their founders, and log p_(F_c) for each clone in no family
 // (calculate_founder_prior). A family, its clones and their carriers share
 // one population, whose table the law takes.
 //
 // The law's predictive of one more clone's founder is used in three
 // places: a clone's family Gibbs step (the predictive of each family at the
 // clone's founders), its founders' Gibbs step (the predictive of its family
-// without it, in place of p), and a clone entering the family process in
-// the slot move (the predictive of each family at its founders, over p).
+// without it, in place of p), and the slot move's new clone (summed over
+// each family's predictive against the carrier's row).
 //
 // At K > 1 the group-label move acts on family groups: clones linked
 // through carriers of several or through a family. The chain finds a
 // family group's clone groups (parts) and their classes and transmission
-// terms as ADR-0014's move does, and the law sums the families' founders
-// over them and draws them.
+// terms as ADR-0014's move does; the move draws the families' group tables
+// and, given them, the founders factorise over the parts.
 
 #include "chain.h"
 
@@ -49,28 +45,22 @@ void Chain::initialize_families()
 {
     clone_family.clear();
     family_clones.clear();
-    family_log_lift_.clear();
-    family_pred_stale_.clear();
     family_population_.clear();
     if (!params.clone_families)
     {
         return;
     }
     // Clones start empty, so families do too, and the rates start at their
-    // prior means so that starting the layer spends no draws. phi / phi_max
+    // prior means so that starting the layer spends no draws. F / F_max
     // has the Beta prior.
-    star_law.copying_rate = params.family_copy_max * params.family_copy_alpha /
-                            (params.family_copy_alpha + params.family_copy_beta);
     family_joining_rate = params.family_join_alpha /
                           (params.family_join_alpha + params.family_join_beta);
-    family_copying_var = 1.0f;
-    family_copying_accept = 0;
-    urn_law.drift = params.family_drift_max * params.family_drift_alpha /
-                    (params.family_drift_alpha + params.family_drift_beta);
+    urn_law.drift = params.group_drift_max * params.group_drift_alpha /
+                    (params.group_drift_alpha + params.group_drift_beta);
     urn_law.held = false;
     urn_law.log_tables.clear();
-    family_drift_var = 1.0f;
-    family_drift_accept = 0;
+    group_drift_var = 1.0f;
+    group_drift_accept = 0;
     families_held_ = false;
     families_started_at_ = 0;
 }
@@ -155,8 +145,6 @@ int Chain::free_family_id()
     {
         family_clones.push_back(0);
         family_population_.push_back(-1);
-        family_log_lift_.emplace_back();
-        family_pred_stale_.push_back(1);
         family_members_.emplace_back();
     }
     return id;
@@ -166,7 +154,6 @@ void Chain::leave_family(int clone)
 {
     const int g = clone_family[clone];
     --family_clones[g];
-    family_pred_stale_[g] = 1;
     clone_family[clone] = -1;
 }
 
@@ -175,7 +162,6 @@ void Chain::join_family(int clone, int family)
     clone_family[clone] = family;
     ++family_clones[family];
     family_population_[family] = clone_population[clone];
-    family_pred_stale_[family] = 1;
 }
 
 void Chain::count_family_clones()
@@ -200,8 +186,6 @@ void Chain::count_family_clones()
     }
     family_clones.assign(size, 0);
     family_population_.assign(size, -1);
-    family_log_lift_.resize(size);
-    family_pred_stale_.assign(size, 1);
     for (const int f : clone_family)
     {
         if (f >= 0)
@@ -226,116 +210,6 @@ void Chain::index_family_populations()
             family_population_[clone_family[c]] = clone_population[c];
         }
     }
-}
-
-void Chain::refresh_family_pred(int family)
-{
-    const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    family_members_.resize(family_clones.size());
-    auto &members = family_members_[family];
-    members.clear();
-    for (std::size_t c = 0; c < clone_family.size(); ++c)
-    {
-        if (in_family(static_cast<int>(c)) and clone_family[c] == family)
-        {
-            members.push_back(static_cast<int>(c));
-        }
-    }
-    family_log_lift_[family].resize(num_loci);
-    const int k = clone_population[members[0]];
-    for (int l = 0; l < num_loci; ++l)
-    {
-        auto &lift = family_log_lift_[family][l];
-        family_locus_log_mass(family, p[k][l], members, -1, l, &lift);
-        for (std::size_t a = 0; a < lift.size(); ++a)
-        {
-            lift[a] = std::log(lift[a]) - std::log(static_cast<double>(p[k][l][a]));
-        }
-    }
-    family_pred_stale_[family] = 0;
-    family_lift_stamp_.resize(family_clones.size(), 0);
-    family_lift_stamp_[family] = ++family_lift_refreshes_;
-}
-
-void Chain::clear_family_entry_sums(int clone)
-{
-    family_entry_sum_.resize(clone_founders.size());
-    family_entry_stamp_.resize(clone_founders.size());
-    family_entry_stamp_[clone].clear();
-}
-
-double Chain::family_entry_log_weights(int clone)
-{
-    const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    const int k = clone_population[clone];
-    int clones = 0;
-    int families = 0;
-    for (const int n_g : family_clones)
-    {
-        clones += n_g;
-        families += n_g > 0;
-    }
-    // The clone takes the family process from n to n + 1 clones, and delta
-    // with it, so its Ewens terms are ratios of the partition's prior: by
-    // family size (n_g) into an existing family, by delta(n + 1) into a
-    // new one.
-    const double xi = family_joining_rate;
-    const double before = family_partition_log_prior(clones, families, xi);
-    const double log_join = family_partition_log_prior(clones + 1, families, xi) - before;
-    const double log_new = family_partition_log_prior(clones + 1, families + 1, xi) - before;
-    // Each family of the clone's population: its Ewens term, and the
-    // clone's founders under the family's predictive in place of the
-    // table. Then a new family, where the founders keep the table.
-    family_options_.clear();
-    family_entry_weights_.clear();
-    for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
-    {
-        if (family_clones[g] == 0 or family_population_[g] != k)
-        {
-            continue;
-        }
-        if (family_pred_stale_[g])
-        {
-            refresh_family_pred(g);
-        }
-        auto &stamps = family_entry_stamp_[clone];
-        auto &sums = family_entry_sum_[clone];
-        if (stamps.size() < family_clones.size())
-        {
-            stamps.resize(family_clones.size(), 0);
-            sums.resize(family_clones.size());
-        }
-        if (stamps[g] != family_lift_stamp_[g])
-        {
-            double sum = 0.0;
-            for (int l = 0; l < num_loci; ++l)
-            {
-                sum += family_log_lift_[g][l][clone_founders[clone][l]];
-            }
-            sums[g] = sum;
-            stamps[g] = family_lift_stamp_[g];
-        }
-        const double w =
-            std::log(static_cast<double>(family_clones[g])) + log_join + sums[g];
-        family_options_.push_back(g);
-        family_entry_weights_.push_back(static_cast<float>(w));
-    }
-    family_options_.push_back(-1);
-    family_entry_weights_.push_back(static_cast<float>(log_new));
-    return UtilFunctions::logSumExp(family_entry_weights_.begin(),
-                                    family_entry_weights_.end());
-}
-
-void Chain::enter_family(int clone)
-{
-    family_entry_log_weights(clone);
-    int g = family_options_[sampler.sample_categorical_log(family_entry_weights_,
-                                                           clone_probs_)];
-    if (g < 0)
-    {
-        g = free_family_id();
-    }
-    join_family(clone, g);
 }
 
 double Chain::new_clone_family_log_weights(int population)
@@ -401,8 +275,10 @@ double Chain::new_clone_family_log_weights(int population)
         }
     }
 
-    // The clone takes the family process from n to n + 1 clones, as in
-    // family_entry_log_weights.
+    // The clone takes the family process from n to n + 1 clones, and delta
+    // with it, so its Ewens terms are ratios of the partition's prior: by
+    // family size (n_g) into an existing family, by delta(n + 1) into a
+    // new one.
     int clones = 0;
     int families = 0;
     for (const int n_g : family_clones)
@@ -494,7 +370,7 @@ void Chain::family_locus_founders(std::vector<int> const &clones, int locus)
 
 void Chain::update_group_tables(int iteration)
 {
-    if (!params.family_urn)
+    if (!params.clone_families)
     {
         return;
     }
@@ -601,67 +477,19 @@ void Chain::update_clone_families(int iteration)
     prior = calc_new_prior();
 }
 
-void Chain::update_family_copying(int iteration)
+void Chain::update_group_drift(int iteration)
 {
     if (!families_active())
     {
         return;
     }
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    // A logit random walk on phi / phi_max, which has the Beta prior.
-    const float phi_max = params.family_copy_max;
-    const auto prop_adj = sampler.sample_constrained(
-        star_law.copying_rate / phi_max, family_copying_var, min_sampled,
-        max_fraction);
-    const float prev = star_law.copying_rate;
-    star_law.copying_rate = phi_max * std::get<0>(prop_adj);
-    // phi enters only the founder prior and its own prior.
-    for (int l = 0; l < num_loci; ++l)
-    {
-        calculate_founder_prior(l);
-    }
-    calculate_clone_hyper_prior();
-    const double new_prior = calc_new_prior();
-    const bool reject = mh_reject(accepted_tempered_llik() + new_prior - get_posterior() +
-                                  std::get<1>(prop_adj));
-    if (reject)
-    {
-        star_law.copying_rate = prev;
-        calculate_clone_hyper_prior();
-    }
-    else
-    {
-        prior = new_prior;
-        ++family_copying_accept;
-    }
-    for (int l = 0; l < num_loci; ++l)
-    {
-        if (reject)
-        {
-            restore_founder_prior(l);
-        }
-        else
-        {
-            save_founder_prior(l);
-        }
-    }
-    adapt_logit_step(family_copying_var, family_copying_accept, iteration,
-                     families_started_at_);
-}
-
-void Chain::update_family_drift(int iteration)
-{
-    if (!families_active() or !params.family_urn)
-    {
-        return;
-    }
-    const int num_loci = static_cast<int>(genotyping_data.num_loci);
     // A logit random walk on F / F_max, which has the Beta prior, floored
     // as the populations' drifts are.
-    constexpr float min_family_drift = 1e-6f;
-    const float drift_max = params.family_drift_max;
+    constexpr float min_group_drift = 1e-6f;
+    const float drift_max = params.group_drift_max;
     const auto prop_adj = sampler.sample_constrained(
-        urn_law.drift / drift_max, family_drift_var, min_family_drift / drift_max,
+        urn_law.drift / drift_max, group_drift_var, min_group_drift / drift_max,
         max_fraction);
     const float prev = urn_law.drift;
     urn_law.drift = drift_max * std::get<0>(prop_adj);
@@ -682,7 +510,7 @@ void Chain::update_family_drift(int iteration)
     else
     {
         prior = new_prior;
-        ++family_drift_accept;
+        ++group_drift_accept;
     }
     for (int l = 0; l < num_loci; ++l)
     {
@@ -695,7 +523,7 @@ void Chain::update_family_drift(int iteration)
             save_founder_prior(l);
         }
     }
-    adapt_logit_step(family_drift_var, family_drift_accept, iteration,
+    adapt_logit_step(group_drift_var, group_drift_accept, iteration,
                      families_started_at_);
 }
 
@@ -712,7 +540,7 @@ double Chain::family_joining_log_target(double x, int n, int families) const
 
 // Slice sampling on the logit scale (Neal 2003, stepping out and
 // shrinkage), as for co-transmission's psi: xi enters only the partition's
-// prior, a few lgamma calls given the number of shared clones and families,
+// prior, a few lgamma calls given the number of clones and families,
 // so a slice step is cheap and leaves xi close to independent of where it
 // started.
 void Chain::update_family_joining(int iteration)
@@ -932,50 +760,6 @@ void Chain::score_family_group(FamilyGroupLayout const &layout, int locus, int k
     }
 
     family_law().score_family_group(layout, locus, table, classes, out);
-}
-
-int Chain::move_family_group(CloneGroup const &group, std::vector<float> &probs)
-{
-    const int num_populations = params.num_populations;
-    const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    const FamilyGroupLayout layout = family_group_layout(group);
-    std::vector<FamilyGroupClasses> classes(num_loci);
-    for (int l = 0; l < num_loci; ++l)
-    {
-        family_group_classes(layout, l, classes[l]);
-        if (!classes[l].fits)
-        {
-            return -1;
-        }
-    }
-
-    // The population's conditional: every carrier's label terms, and the
-    // founders and family founders summed out locus by locus.
-    std::vector<std::vector<FamilyGroupScore>> scores(
-        num_populations, std::vector<FamilyGroupScore>(num_loci));
-    for (int k = 0; k < num_populations; ++k)
-    {
-        double w = 0.0;
-        for (const int i : group.samples)
-        {
-            w += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k);
-        }
-        for (int l = 0; l < num_loci; ++l)
-        {
-            score_family_group(layout, l, k, classes[l], scores[k][l]);
-            w += scores[k][l].total;
-        }
-        z_log_weights_[k] = static_cast<float>(w);
-    }
-    const int k_new = sampler.sample_categorical_log(z_log_weights_, probs);
-
-    // Then its founders from their conditional under that population.
-    for (int l = 0; l < num_loci; ++l)
-    {
-        family_law().draw_family_group(layout, l, p[k_new][l], classes[l],
-                                       scores[k_new][l], sampler, clone_founders);
-    }
-    return k_new;
 }
 
 void Chain::urn_population_log_weights(CloneGroup const &group,

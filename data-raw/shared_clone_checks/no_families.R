@@ -1,9 +1,10 @@
 # ADR-0015's amendment after the split diagnosis: on data with no clone
 # families (one_population_k8's data, 10 true shared clones), a clone-family
 # fit should co-carry at least 95% of true clone-mates in every chain, with
-# family-only pairs near 0 and phi off its cap. Prints per chain the shared
-# clones, families of two or more clones, true clones split, phi, eta, the
-# pairs and the clone split-merge's acceptances; then ADR-0015's check 4:
+# family-only pairs near 0 and the group drift F off its cap. Prints per
+# chain the shared clones, families of two or more clones, true clones
+# split, F, eta, the pairs and the clone split-merge's acceptances; then
+# ADR-0015's check 4:
 # the posterior families of two or more clones (summarize_shared_clones,
 # none should hold in the posterior majority) and check_fit()'s family
 # flags. Run from the package root:
@@ -11,10 +12,8 @@
 #   Rscript data-raw/shared_clone_checks/no_families.R <lib> <label> "<extra run_mcmc args>" [chains] [burnin] [samples] [out.rds]
 #
 # e.g. extra "num_populations = 8, initial_population_labels = 'none'" for
-# K = 8 from random labels, or "family_founder_law = 'urn'" for ADR-0016's
-# urn, which reports the family drift F in place of phi. An extra
-# `sim_seed = n` simulates other data of the same design (default 21)
-# instead of reaching run_mcmc.
+# K = 8 from random labels. An extra `sim_seed = n` simulates other data of
+# the same design (default 21) instead of reaching run_mcmc.
 a <- commandArgs(TRUE)
 library(moire, lib.loc = a[1])
 a <- a[-1]
@@ -29,7 +28,7 @@ set.seed(sim_seed)
 sim <- simulate_data(coi_rate = 1.5, num_samples = 120,
   locus_freq_alphas = replicate(30, rep(1, 8), simplify = FALSE),
   epsilon_pos = 0.005, epsilon_neg = 0.1, clone_sharing_fraction = 0.6,
-  clone_concentration = 8, clone_families = FALSE, family_copying_rate = 0.6)
+  clone_concentration = 8, clone_families = FALSE)
 truth <- sim$sample_clone
 args <- c(list(sim, num_populations = 1, num_chains = nch, num_cores = min(nch, 2L),
   burnin = burnin, samples_per_chain = samples, verbose = FALSE, seed = 5L,
@@ -57,14 +56,11 @@ for (k in seq_along(fit$chains)) {
     split <- sum(tapply(first, truth, function(x) length(unique(x[!is.na(x)])) >= 2), na.rm = TRUE)
     c(shared = length(shared), fam2 = nfam, split = split)
   }, numeric(3)))
-  # The star's phi, or the urn's family drift F.
-  urn <- identical(fit$model$family_founder_law, "urn")
-  phi <- if (!fam_on) NA else if (urn) unlist(ch$family_drift) else unlist(ch$family_copying_rate)
+  drift <- if (!fam_on) NA else unlist(ch$group_drift)
   eta <- unlist(ch$founder_mismatch_rate)
-  cat(sprintf("chain %d: shared %.1f (last %d), fam2+ %.2f (last %s), true split %.2f, %s %.3f [%.2f, %.2f], eta %.4f, logpost %.1f, llik %.1f\n",
+  cat(sprintf("chain %d: shared %.1f (last %d), fam2+ %.2f (last %s), true split %.2f, F %.3f [%.2f, %.2f], eta %.4f, logpost %.1f, llik %.1f\n",
     k, mean(stats[, 1]), stats[nt, 1], mean(stats[, 2]), stats[nt, 2], mean(stats[, 3]),
-    if (urn) "F" else "phi",
-    mean(phi), quantile(phi, .05, na.rm = TRUE), quantile(phi, .95, na.rm = TRUE),
+    mean(drift), quantile(drift, .05, na.rm = TRUE), quantile(drift, .95, na.rm = TRUE),
     mean(eta), mean(ch$posterior_sample), mean(ch$llik_sample)))
 }
 if (length(a) >= 6) saveRDS(list(sim = sim, fit = fit), a[6])
@@ -99,7 +95,7 @@ if (fam_on) {
   cat(sprintf("posterior families of two or more clones: %d (co-family > 0.5: %d)\n",
               sum(summary$families$clones >= 2), nrow(held)))
   invisible(capture.output(flags <- check_fit(fit)))
-  family_rows <- flags[flags$parameter %in% "family_copying_rate", ]
+  family_rows <- flags[flags$parameter %in% "group_drift", ]
   cat(sprintf("check_fit family flags: %d\n", nrow(family_rows)))
   if (nrow(family_rows) > 0) print(family_rows)
 }

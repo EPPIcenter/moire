@@ -90,11 +90,11 @@ if (families) {
               sum(fam[near_keys] >= 0.5), 100 * mean(fam[near_keys] >= 0.5)))
   for (k in sort(unique(by_chain$chain))) {
     fam_k <- co_family(by_chain[by_chain$chain == k, ])
-    phi <- fit$chains[[k]]$family_copying_rate
+    drift <- fit$chains[[k]]$group_drift
     rates <- fit$chains[[k]]$acceptance_rates[[1]]
-    cat(sprintf("  chain %d: %.1f%%; phi %.2f (90%% %.2f to %.2f); clone split %d/%d, merge %d/%d accepted\n",
-                k, 100 * mean(fam_k[near_keys] >= 0.5), mean(phi),
-                quantile(phi, 0.05), quantile(phi, 0.95),
+    cat(sprintf("  chain %d: %.1f%%; F %.2f (90%% %.2f to %.2f); clone split %d/%d, merge %d/%d accepted\n",
+                k, 100 * mean(fam_k[near_keys] >= 0.5), mean(drift),
+                quantile(drift, 0.05), quantile(drift, 0.95),
                 rates$clone_split_accept, rates$clone_split_attempt,
                 rates$clone_merge_accept, rates$clone_merge_attempt))
   }

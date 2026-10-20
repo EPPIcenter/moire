@@ -68,8 +68,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // clone_slot_probe
-Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, std::string move, double phi, double xi, bool shuffle_ids, bool hold_families, double family_drift);
-RcppExport SEXP _moire_clone_slot_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP moveSEXP, SEXP phiSEXP, SEXP xiSEXP, SEXP shuffle_idsSEXP, SEXP hold_familiesSEXP, SEXP family_driftSEXP) {
+Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, std::string move, double xi, bool shuffle_ids, bool hold_families, double group_drift);
+RcppExport SEXP _moire_clone_slot_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP moveSEXP, SEXP xiSEXP, SEXP shuffle_idsSEXP, SEXP hold_familiesSEXP, SEXP group_driftSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -82,18 +82,17 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
     Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
     Rcpp::traits::input_parameter< std::string >::type move(moveSEXP);
-    Rcpp::traits::input_parameter< double >::type phi(phiSEXP);
     Rcpp::traits::input_parameter< double >::type xi(xiSEXP);
     Rcpp::traits::input_parameter< bool >::type shuffle_ids(shuffle_idsSEXP);
     Rcpp::traits::input_parameter< bool >::type hold_families(hold_familiesSEXP);
-    Rcpp::traits::input_parameter< double >::type family_drift(family_driftSEXP);
-    rcpp_result_gen = Rcpp::wrap(clone_slot_probe(args, coi, z, latent, rho, gamma, eta, draws, move, phi, xi, shuffle_ids, hold_families, family_drift));
+    Rcpp::traits::input_parameter< double >::type group_drift(group_driftSEXP);
+    rcpp_result_gen = Rcpp::wrap(clone_slot_probe(args, coi, z, latent, rho, gamma, eta, draws, move, xi, shuffle_ids, hold_families, group_drift));
     return rcpp_result_gen;
 END_RCPP
 }
 // group_label_probe
-Rcpp::List group_label_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, Rcpp::List carried, Rcpp::IntegerVector family, Rcpp::List tables, double eta, double phi, int draws, double family_drift);
-RcppExport SEXP _moire_group_label_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP carriedSEXP, SEXP familySEXP, SEXP tablesSEXP, SEXP etaSEXP, SEXP phiSEXP, SEXP drawsSEXP, SEXP family_driftSEXP) {
+Rcpp::List group_label_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, Rcpp::List carried, Rcpp::IntegerVector family, Rcpp::List tables, double eta, int draws, double group_drift);
+RcppExport SEXP _moire_group_label_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP carriedSEXP, SEXP familySEXP, SEXP tablesSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP group_driftSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -105,16 +104,15 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type family(familySEXP);
     Rcpp::traits::input_parameter< Rcpp::List >::type tables(tablesSEXP);
     Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
-    Rcpp::traits::input_parameter< double >::type phi(phiSEXP);
     Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
-    Rcpp::traits::input_parameter< double >::type family_drift(family_driftSEXP);
-    rcpp_result_gen = Rcpp::wrap(group_label_probe(args, coi, z, latent, carried, family, tables, eta, phi, draws, family_drift));
+    Rcpp::traits::input_parameter< double >::type group_drift(group_driftSEXP);
+    rcpp_result_gen = Rcpp::wrap(group_label_probe(args, coi, z, latent, carried, family, tables, eta, draws, group_drift));
     return rcpp_result_gen;
 END_RCPP
 }
 // coi_slot_probe
-Rcpp::List coi_slot_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho, double gamma, double eta, int draws, std::vector<std::string> moves, double phi, double xi, double family_drift, double coi_rate);
-RcppExport SEXP _moire_coi_slot_probe(SEXP argsSEXP, SEXP zSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP movesSEXP, SEXP phiSEXP, SEXP xiSEXP, SEXP family_driftSEXP, SEXP coi_rateSEXP) {
+Rcpp::List coi_slot_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho, double gamma, double eta, int draws, std::vector<std::string> moves, double xi, double group_drift, double coi_rate);
+RcppExport SEXP _moire_coi_slot_probe(SEXP argsSEXP, SEXP zSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP movesSEXP, SEXP xiSEXP, SEXP group_driftSEXP, SEXP coi_rateSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -125,11 +123,10 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
     Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
     Rcpp::traits::input_parameter< std::vector<std::string> >::type moves(movesSEXP);
-    Rcpp::traits::input_parameter< double >::type phi(phiSEXP);
     Rcpp::traits::input_parameter< double >::type xi(xiSEXP);
-    Rcpp::traits::input_parameter< double >::type family_drift(family_driftSEXP);
+    Rcpp::traits::input_parameter< double >::type group_drift(group_driftSEXP);
     Rcpp::traits::input_parameter< double >::type coi_rate(coi_rateSEXP);
-    rcpp_result_gen = Rcpp::wrap(coi_slot_probe(args, z, rho, gamma, eta, draws, moves, phi, xi, family_drift, coi_rate));
+    rcpp_result_gen = Rcpp::wrap(coi_slot_probe(args, z, rho, gamma, eta, draws, moves, xi, group_drift, coi_rate));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -344,9 +341,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 2},
     {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 9},
     {"_moire_sweep_timing_probe", (DL_FUNC) &_moire_sweep_timing_probe, 3},
-    {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 14},
-    {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 11},
-    {"_moire_coi_slot_probe", (DL_FUNC) &_moire_coi_slot_probe, 11},
+    {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 13},
+    {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 10},
+    {"_moire_coi_slot_probe", (DL_FUNC) &_moire_coi_slot_probe, 10},
     {"_moire_tempered_target_probe", (DL_FUNC) &_moire_tempered_target_probe, 2},
     {"_moire_swap_probe", (DL_FUNC) &_moire_swap_probe, 8},
     {"_moire_tempered_choice_probe", (DL_FUNC) &_moire_tempered_choice_probe, 6},

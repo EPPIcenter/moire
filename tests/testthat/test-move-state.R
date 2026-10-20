@@ -14,7 +14,7 @@ state_sim <- function(within_host_evenness = NULL, clone_sharing_fraction = 0,
     co_transmission_fraction = 0.4, co_transmission_duplication = 1 / 3,
     within_host_evenness = within_host_evenness,
     clone_sharing_fraction = clone_sharing_fraction, clone_concentration = 2,
-    clone_families = clone_families, family_copying_rate = 0.6,
+    clone_families = clone_families, group_drift = 0.6,
     # Concentration 1 at its three shared clones, as these data were drawn.
     family_joining_rate = 2 / 3
   )
@@ -30,12 +30,7 @@ expect_clean_state <- function(args) {
     if (isTRUE(args$num_populations > 1)) expect_true("clone_groups" %in% res$move)
   }
   if (isTRUE(args$clone_families)) {
-    founder_law_moves <- if (isTRUE(args$family_urn)) {
-      "family_drift"
-    } else {
-      "family_copying"
-    }
-    expect_true(all(c("clone_families", "clone_split_merge", founder_law_moves,
+    expect_true(all(c("clone_families", "clone_split_merge", "group_drift",
                       "family_joining") %in% res$move))
   }
   expect_clean_moves(res)
@@ -81,15 +76,6 @@ configurations <- list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
     clone_families = TRUE, max_coi = 8, num_populations = 3,
     population_concentration = 1, population_coi = TRUE,
-    sample_ancestral = TRUE, hierarchical_drift = TRUE
-  ),
-  # Under the urn the group tables are state between the end of one sweep
-  # and the moves that sum them out in the next, and the probe checks that
-  # each family of two or more clones holds one, summing to one.
-  urn_families_populations = list(
-    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
-    clone_families = TRUE, family_founder_law = "urn", max_coi = 8,
-    num_populations = 3, population_concentration = 1, population_coi = TRUE,
     sample_ancestral = TRUE, hierarchical_drift = TRUE
   ),
   # Drift piled against its bound, so the spare populations' tables are
@@ -149,14 +135,15 @@ test_that("clone formation leaves the labels, weights and split-merges running",
   forming <- moire:::sweep_state_probe(args, sweeps = 30)
   expect_true(all(c("z", "clone_groups", "pi", "split_merge", "clone_split_merge",
                     "clone_slots", "founders") %in% forming$move))
-  expect_false(any(c("clone_families", "family_copying", "family_joining") %in% forming$move))
+  expect_false(any(c("clone_families", "group_drift", "family_joining") %in% forming$move))
   expect_clean_moves(forming)
 })
 
 # Families wait for clones (ADR-0015): through clone formation the family
 # moves do not run and no clone is in a family, though clones become shared;
-# when formation ends each shared clone starts alone in a family, and the
-# family moves run. Every cached term stays current across both changes.
+# when formation ends every clone with a carrier, carried once included
+# (ADR-0016), starts alone in a family, and the family moves run. Every
+# cached term stays current across both changes.
 test_that("clone formation holds the family layer, with no clone in a family, then starts it", {
   data <- state_sim(clone_sharing_fraction = 0.8, clone_families = TRUE)
   probe <- function(burnin, num_populations) {
@@ -167,7 +154,7 @@ test_that("clone formation holds the family layer, with no clone in a family, th
     )
     moire:::sweep_state_probe(args, sweeps = 30)
   }
-  family_moves <- c("clone_families", "family_copying", "family_joining")
+  family_moves <- c("clone_families", "group_drift", "family_joining")
   for (k in c(1L, 3L)) {
     # Burn-in of 60: all 30 sweeps form clones.
     forming <- probe(60, k)
@@ -179,26 +166,11 @@ test_that("clone formation holds the family layer, with no clone in a family, th
     # Burn-in of 40: families start at sweep 20.
     started <- probe(40, k)
     expect_true(all(c("hold_families", "start_families", family_moves) %in% started$move))
-    # Each shared clone joins a family as they start.
+    # Every clone with a carrier joins a family as they start, so more
+    # than the shared ones.
     start <- started[started$move == "start_families", ]
-    expect_identical(start$in_family, start$shared)
+    expect_gt(start$in_family, start$shared)
     if (k == 1L) expect_gt(start$shared, 0)
     expect_clean_moves(started)
   }
-})
-
-# Under the urn clones carried once join families too (ADR-0016), but not
-# through clone formation: they start in families with the shared clones.
-test_that("under the urn, clones carried once wait for formation, then join families", {
-  data <- state_sim(clone_sharing_fraction = 0.8, clone_families = TRUE)
-  args <- probe_args(
-    data, clone_sharing = TRUE, clone_families = TRUE, max_coi = 8,
-    family_founder_law = "urn", burnin = 40, clone_formation_fraction = 0.5
-  )
-  res <- moire:::sweep_state_probe(args, sweeps = 30)
-  hold <- res[res$move == "hold_families", ]
-  expect_identical(hold$in_family, 0L)
-  start <- res[res$move == "start_families", ]
-  expect_gt(start$in_family, start$shared)
-  expect_clean_moves(res)
 })

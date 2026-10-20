@@ -18,10 +18,8 @@
 // them, impossible when a sample carries both. The clones a move creates
 // take a family and founders from their joint conditional given every other
 // clone, the founders summed out of that conditional's normaliser: a clone
-// in the family process (under the star, carried by two or more samples;
-// under the urn, any) over the families of its population and a new one,
-// any other clone, or any clone while families are held (clone formation),
-// in none. A split places the first anchor's piece, then
+// with families over the families of its population and a new one, any
+// clone while families are held (clone formation) in none. A split places the first anchor's piece, then
 // the second given it. Clones never change population.
 //
 // The anchors are auxiliary: the same anchors reverse a move, so the
@@ -89,9 +87,6 @@ void Chain::restore_clone_state(CloneState state)
     clone_family = std::move(state.clone_family);
     family_clones = std::move(state.family_clones);
     family_population_ = std::move(state.family_population);
-    // Family ids a rejected proposal appended.
-    family_log_lift_.resize(family_clones.size());
-    family_pred_stale_.assign(family_clones.size(), 1);
 }
 
 std::vector<int> Chain::clone_carrier_samples(int clone) const
@@ -648,7 +643,6 @@ bool Chain::accept_clone_proposal(std::vector<int> const &carriers,
     {
         accept_llik(new_llik);
         prior = new_prior;
-        std::fill(family_pred_stale_.begin(), family_pred_stale_.end(), 1);
     }
     for (const int s : carriers)
     {

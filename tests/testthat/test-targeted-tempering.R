@@ -67,7 +67,7 @@ test_that("the tempered samples are the ones outside the main population and in 
   # tempered at a minimum of 3, a clone of two carriers alone (4 and 5) is
   # not; at a minimum of 2 both are.
   args <- probe_args(data, num_populations = 3L, clone_sharing = TRUE,
-                     clone_families = TRUE, family_founder_law = "urn")
+                     clone_families = TRUE)
   carriers <- list(c(0L, 1L), c(1L, 2L), c(3L, 4L))
   family <- c(0L, 0L, 1L)
   expect_identical(moire:::tempered_choice_probe(args, z, carriers, family, 3L),
@@ -136,14 +136,12 @@ test_that("the within-host moves target the tempered joint", {
   }
 })
 
-# The clone moves one by one, under the urn (where the slot move's new
-# clone draws its family) on clone_slot_probe's four samples, two of them
+# The clone moves one by one (the slot move's new clone draws its family) on clone_slot_probe's four samples, two of them
 # tempered.
 test_that("the clone moves keep the tempered clone posterior", {
   data <- tempering_probe_data(4, missing = FALSE)
   args <- tempered_args(data, c(1, 3),
-    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
-    family_founder_law = "urn"
+    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
   )
   draws <- c(slots = 40000L, founders = 40000L, families = 40000L,
              split_merge = 100000L)
@@ -152,7 +150,7 @@ test_that("the clone moves keep the tempered clone posterior", {
       coi = rep(1L, 4), z = rep(0L, 4),
       latent = list(list(0L, 1L), list(0L, 1L), list(0L, 2L), list(0L, 2L)),
       rho = 0.9, gamma = 3, eta = 0.1, draws = draws[[move]], move = move,
-      xi = 0.6, family_drift = 0.6, shuffle_ids = move != "founders"
+      xi = 0.6, group_drift = 0.6, shuffle_ids = move != "founders"
     )
     expect_gt(res$moved, draws[[move]] / 10)
     expect_lt(res$joint_spread, 1e-3)
@@ -160,18 +158,18 @@ test_that("the clone moves keep the tempered clone posterior", {
     expect_identical(res$outside, 0L)
     expect_gt(tempering_probe_p_value(res$count, res$prob), 1e-4)
   }
-  # The star's split-merge, where clones of three or more carriers hold
-  # much of the mass, so that its allocation scores tempered and untempered
-  # carriers of one clone together.
-  data <- tempering_probe_data(5, missing = FALSE)
+  # The split-merge where clones of three carriers hold much of the mass,
+  # so that its allocation scores tempered and untempered carriers of one
+  # clone together.
+  data <- tempering_probe_data(4, missing = FALSE)
   args <- tempered_args(data, c(1, 4),
     clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
   )
   res <- moire:::clone_slot_probe(args,
-    coi = rep(1L, 5), z = rep(0L, 5),
-    latent = c(rep(list(list(0L, 1L)), 4), list(list(1L, 1L))),
+    coi = rep(1L, 4), z = rep(0L, 4),
+    latent = c(rep(list(list(0L, 1L)), 3), list(list(1L, 1L))),
     rho = 0.9, gamma = 3, eta = 0.1, draws = 40000L, move = "split_merge",
-    phi = 0.7, xi = 0.6
+    xi = 0.6
   )
   expect_gt(res$moved, 10000L)
   expect_lt(res$joint_spread, 1e-3)
@@ -181,36 +179,33 @@ test_that("the clone moves keep the tempered clone posterior", {
 
 # The group-label move, whose conditional sums each carrier's tempered
 # transmission terms per joint founder class: one family group of four
-# carriers, two of them tempered, under the star and the urn.
+# carriers, two of them tempered.
 test_that("the group-label move keeps its tempered conditional", {
   sc <- list(
     coi = c(2L, 1L, 1L, 1L),
     latent = list(
       list(c(0L, 1L), c(0L, 2L)), list(0L, 1L), list(1L, 2L), list(1L, 1L)
     ),
-    carried = list(c(0L, 2L), 0L, 1L, 1L), family = c(0L, 0L, -1L)
+    carried = list(c(0L, 2L), 0L, 1L, 1L), family = c(0L, 0L, 1L)
   )
   tables <- list(
     list(c(0.8, 0.2), c(0.6, 0.3, 0.1)), list(c(0.5, 0.5), c(0.2, 0.2, 0.6))
   )
-  for (law in c("star", "urn")) {
-    family <- if (law == "urn") c(0L, 0L, 1L) else sc$family
-    args <- tempered_args(tempering_probe_data(4), c(1, 3),
-      clone_sharing = TRUE, clone_families = TRUE, family_founder_law = law,
-      max_shared_clones = 2L, num_populations = 2L
-    )
-    res <- moire:::group_label_probe(args,
-      coi = sc$coi, z = rep(0L, 4), latent = sc$latent,
-      carried = sc$carried, family = family, tables = tables,
-      eta = 0.1, phi = 0.7, draws = 40000L, family_drift = 0.6
-    )
-    by_population <- tapply(res$prob, sub(":.*", "", res$key), sum)
-    expect_gt(min(by_population), 0.1)
-    expect_identical(res$capped, 0L)
-    expect_identical(res$outside, 0L)
-    expect_lt(res$drift, 1e-3)
-    expect_gt(tempering_probe_p_value(res$count, res$prob), 1e-4)
-  }
+  args <- tempered_args(tempering_probe_data(4), c(1, 3),
+    clone_sharing = TRUE, clone_families = TRUE,
+    max_shared_clones = 2L, num_populations = 2L
+  )
+  res <- moire:::group_label_probe(args,
+    coi = sc$coi, z = rep(0L, 4), latent = sc$latent,
+    carried = sc$carried, family = sc$family, tables = tables,
+    eta = 0.1, draws = 40000L, group_drift = 0.6
+  )
+  by_population <- tapply(res$prob, sub(":.*", "", res$key), sum)
+  expect_gt(min(by_population), 0.1)
+  expect_identical(res$capped, 0L)
+  expect_identical(res$outside, 0L)
+  expect_lt(res$drift, 1e-3)
+  expect_gt(tempering_probe_p_value(res$count, res$prob), 1e-4)
 })
 
 # The COI and latent-genotype moves with the clone state, one of two
@@ -222,13 +217,13 @@ test_that("the COI and latent-genotype moves keep the tempered joint", {
     epsilon_pos = 0.05, epsilon_neg = 0.1
   )
   args <- tempered_args(data, 1,
-    clone_sharing = TRUE, clone_families = TRUE, family_founder_law = "urn",
+    clone_sharing = TRUE, clone_families = TRUE,
     max_shared_clones = 2L, max_coi = 3L
   )
   for (moves in list("m", "latent")) {
     res <- moire:::coi_slot_probe(args,
       z = c(0L, 0L), rho = 0.6, gamma = 1.5, eta = 0.1, draws = 100000L,
-      moves = moves, xi = 0.6, family_drift = 0.4, coi_rate = 2
+      moves = moves, xi = 0.6, group_drift = 0.4, coi_rate = 2
     )
     expect_lt(res$joint_spread, 1e-3)
     expect_lt(res$drift, 1e-3)
@@ -248,12 +243,11 @@ test_that("the label moves score the tempered joint", {
     locus_freq_alphas = replicate(4, rep(1, 6), simplify = FALSE),
     epsilon_pos = 0.01, epsilon_neg = 0.1,
     clone_sharing_fraction = 0.8, clone_concentration = 2,
-    clone_families = TRUE, family_copying_rate = 0.7
+    clone_families = TRUE, group_drift = 0.2
   )
   args <- tempered_args(data, seq(1, 30, by = 3),
     num_populations = 3, population_concentration = 1,
-    clone_sharing = TRUE, clone_families = TRUE, family_founder_law = "urn",
-    max_coi = 8
+    clone_sharing = TRUE, clone_families = TRUE, max_coi = 8
   )
   res <- moire:::label_kernel_probe(args, sweeps = 30, split_merge_attempts = 200)
   expect_lt(res$start_drift, 1e-3)
@@ -273,8 +267,7 @@ test_that("the label moves score the tempered joint", {
 test_that("the swap keeps each rung's tempered posterior", {
   data <- tempering_probe_data(4, missing = FALSE)
   args <- tempered_args(data, c(1, 3),
-    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
-    family_founder_law = "urn"
+    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
   )
   args$pt_chains <- c(1, 0.3)
   draws <- 40000L

@@ -71,12 +71,11 @@ class MCMC
                                     std::vector<int> const &ids) const;
     void record_clone_founders(Chain const &chain);
     // Clone families only. [step] each clone's family (1-based, the clones
-    // in id order as in clone_founders_store), and traces of the family
-    // copying rate and family concentration. Family numbers are arbitrary
-    // and differ between steps.
+    // in id order as in clone_founders_store), and traces of the group
+    // drift and family joining rate. Family numbers are arbitrary and
+    // differ between steps.
     std::vector<std::vector<int>> clone_family_store{};
-    std::vector<float> family_copying_store{};
-    std::vector<float> family_drift_store{};
+    std::vector<float> group_drift_store{};
     std::vector<float> family_joining_store{};
     void record_clone_families(Chain const &chain);
     // [group][step]: one group, or one per population with population_coi.

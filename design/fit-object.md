@@ -60,8 +60,8 @@ ran with:
 | `spatial` | logical | `spatial` |
 | `clone_sharing` | logical | `clone_sharing` |
 | `clone_families` | logical | `clone_families` (which needs `clone_sharing`) |
-| `family_founder_law` | `"star"`, `"urn"`; `NA` without clone families | `family_founder_law`: ADR-0015's star or ADR-0016's urn |
 | `targeted_tempering` | logical | `targeted_tempering`, or `tempered_samples` given (ADR-0016, ticket 14) |
+
 | `thin` | integer | `thin`, at least 1 |
 | `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`) |
 
@@ -191,12 +191,12 @@ them. `summarize_shared_clones()` reads `carried_clones` and
 of shared clones (clones with two or more carriers) and of carriers per
 step, and posterior clones with their carriers and modal founders. Its
 `pairs` table also has `post_related`: the share of steps at which the two
-samples carry one shared clone, carry clones of one **Clone family**, or
+samples carry one shared clone, carry clones of one **Related group**, or
 share a population other than the main one (the **Occupied population**
 with the most samples at that step, read from `population_labels`;
 populations tied for the most are all main). With `num_populations > 1`,
 `post_co_population` is that last route alone. Only `post_related` is
-identified: a small population and a clone family predict the same pairwise
+identified: a small population and a related group predict the same pairwise
 allele sharing, so chains can hold one related set in either (ADR-0016).
 No clone, family or population id enters it.
 `fit_series()` reads the three traces into the parameter table as
@@ -206,57 +206,51 @@ priors. `check_fit()` also reads `carried_clones` for the split-R-hat of
 the carriage indicator of the pairs with co-carriage nearest one half. `acceptance_rates[[r]]` gains `founder_mismatch_accept` and
 `sampling_variances[[r]]` `founder_mismatch_var`, for η's Metropolis step.
 With `num_populations > 1`, `acceptance_rates[[r]]` also gains
-`clone_group_attempt` and `clone_group_capped`: the clone groups (family
+`clone_group_attempt` and `clone_group_capped`: the clone groups (linked
 groups, with clone families) the group-label move visited, and those it
 left in place because a locus had more than 512 joint founder classes.
 
 ### `clone_families = TRUE`
 
 Inserted after `founder_mismatch_rate`. Needs `clone_sharing = TRUE`.
-Exploratory (ADR-0015).
+Fits **Related group**s (ADR-0016; the option and the code call them clone
+families). Exploratory.
 
 | Field | Shape | Term | Notes |
 |---|---|---|---|
-| `clone_family` | list over steps of integer | **Clone family** | Element `c` is the family of the clone with id `c` at that step (the columns of `clone_founders`); families are numbered 1, 2, ... with no gaps. Under the star a clone carried by one sample is alone in a family of its own, numbered after the families of shared clones; under the urn (ADR-0016, ticket 09) it can be in any family, and only clones that no family holds, during clone formation, are alone and numbered last. |
-| `family_copying_rate` | numeric over steps | **Family copying rate** (φ) | Under the star founder law only. |
-| `family_drift` | numeric over steps | Group drift (F), ADR-0016's proposed entry, one value for every family | Under the urn founder law only (`family_founder_law = "urn"`), in place of `family_copying_rate`. Name provisional: ADR-0016's ticket 12 settles the related-group names. |
-| `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n shared clones (under the urn, its n clones). |
+| `clone_family` | list over steps of integer | **Related group** (the code's **Clone family**) | Element `c` is the group of the clone with id `c` at that step (the columns of `clone_founders`); groups are numbered 1, 2, ... with no gaps. Every clone with a carrier, carried once included, is in a group once clone formation ends; during it no group holds a clone, and each clone is alone in a group of its own, numbered after them. |
+| `group_drift` | numeric over steps | **Group drift** (F) | One value for every group. |
+| `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n clones in groups. |
 
-Family numbers are as arbitrary as clone ids. Family founders are summed
-out by the sampler, so they are not recorded; nor are the urn's group
-tables, which are drawn each sweep from their conditional given the
-founders. `summarize_shared_clones()`
-reads `clone_family` with `carried_clones` into `post_co_family`, the
-co-family probability of each pair of samples, the number of families of
-two or more clones per step (shared clones only, under the star), and
-posterior families over the posterior clones (a `family` column on
-`clones` and a `families` table),
-all label-free; with `num_populations > 1` the `families` table takes a
-`population` from its carriers' rows of `population_membership`, after
-relabelling. It also reads them, with `coi` (plus `co_transmitting` under
-co-transmission), into posterior groups: sets of samples built from
-`post_co_family` and each family's carriers as posterior clones are from
-co-carriage, so under the urn a group can hold samples that share no
-clone. The `groups` table gives each group's carriers, `post_present` and
-`group_share`, ADR-0016's proposed **Group share** (v_G): at each step the
-group's family's slots in each carrier over the carrier's strain count,
-averaged over its carriers, then averaged over the steps at which the group
-is present. `group_carriers` lists each group's samples and their
-`post_carriage`. Strains outside clone slots are in no group, so with
-`max_shared_clones` below a carrier's COI the share is capped by their
-ratio. `fit_series()` reads
-`family_copying_rate` into the parameter table as a shared
-`family_copying_rate` row, which `check_fit()` checks for mixing and
-against its prior, and on which it flags the family summaries when φ's
-interval reaches below `family_copying_min` (0.3); under the urn it reads
-`family_drift` into a `family_drift` row instead, with no family flag.
-`acceptance_rates[[r]]` gains `family_copying_accept` and
-`sampling_variances[[r]]` `family_copying_var`, for φ's Metropolis step
-(under the urn `family_drift_accept` and `family_drift_var`, for F's), and
-`clone_split_accept`,
-`clone_split_attempt`, `clone_merge_accept` and `clone_merge_attempt` for
-the **Clone split-merge** (a merge two of whose carriers are one sample
-counts as attempted and not accepted).
+Group numbers are as arbitrary as clone ids. The **Group table**s are
+summed out by the sampler, so they are not recorded: the group-label move
+draws them from their conditional given the founders for its step and
+drops them. `summarize_shared_clones()` reads `clone_family` with
+`carried_clones` into `post_co_family`, the co-family probability of each
+pair of samples (two samples carry clones of one group, or one clone), the
+number of groups of two or more clones per step (`steps$families`), and
+**Posterior family**s over the posterior clones (a `family` column on
+`clones` and a `families` table), all label-free; with
+`num_populations > 1` the `families` table takes a `population` from its
+carriers' rows of `population_membership`, after relabelling. It also
+reads them, with `coi` (plus `co_transmitting` under co-transmission),
+into **Posterior group**s: sets of samples built from `post_co_family` and
+each group's carriers as posterior clones are from co-carriage, so a
+posterior group can hold samples that share no clone. The `groups` table
+gives each group's carriers, `post_present` and `group_share`, the
+**Group share** (v_G): at each step the group's slots in each carrier over
+the carrier's strain count, averaged over its carriers, then averaged over
+the steps at which the group is present. `group_carriers` lists each
+group's samples and their `post_carriage`. Strains outside clone slots are
+in no group, so with `max_shared_clones` below a carrier's COI the share is
+capped by their ratio. `fit_series()` reads `group_drift` into the
+parameter table as a shared `group_drift` row, which `check_fit()` checks
+for mixing and against its prior. `acceptance_rates[[r]]` gains
+`group_drift_accept` and `sampling_variances[[r]]` `group_drift_var`, for
+F's Metropolis step, and `clone_split_accept`, `clone_split_attempt`,
+`clone_merge_accept` and `clone_merge_attempt` for the **Clone
+split-merge** (a merge two of whose carriers are one sample counts as
+attempted and not accepted).
 
 ### `allow_relatedness = FALSE`
 
@@ -353,7 +347,7 @@ burn-in included, not rates. None of them is read by R code.
 | `split_accept`, `split_attempt`, `split_blocked`, `merge_accept`, `merge_attempt` | integer (**split-merge move**) |
 | `label_accept`, `label_attempt` | integer (**Metropolized label move**) |
 | `clone_group_attempt`, `clone_group_capped` | integer; clone sharing with K > 1 only |
-| `family_copying_accept` (star) or `family_drift_accept` (urn), `clone_split_accept`, `clone_split_attempt`, `clone_merge_accept`, `clone_merge_attempt` | integer; clone families only (**Clone split-merge**) |
+| `group_drift_accept`, `clone_split_accept`, `clone_split_attempt`, `clone_merge_accept`, `clone_merge_attempt` | integer; clone families only (**Clone split-merge**) |
 | `spatial_accept` | integer, `c(w_accept, w_attempt, ell_accept, ell_attempt)`; spatial only |
 | `coi_spatial_accept` | integer, accept/attempt pairs for weights, length, scale, intercept; spatial only |
 
@@ -376,8 +370,7 @@ Ask `fit_model(fit)` (`R/fit_model.R`): `model$within_host`,
 `model$observation`, `model$num_populations` (or `population_count()`),
 `model$population_coi`, `model$learned_drift_prior`,
 `model$sampled_ancestor`, `model$spatial`, `model$clone_sharing`,
-`model$clone_families`, `model$family_founder_law`,
-`model$thin`. Read option
+`model$clone_families`, `model$thin`. Read option
 values from `fit$sampler_args`, never from `args`, which holds them
 unresolved; and do not test which fields a chain carries.
 

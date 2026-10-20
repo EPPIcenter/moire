@@ -317,14 +317,7 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         run("founder_mismatch", [&] { chain.update_founder_mismatch(step); });
         if (params.clone_families and !forming_clones(step))
         {
-            if (params.family_urn)
-            {
-                run("family_drift", [&] { chain.update_family_drift(step); });
-            }
-            else
-            {
-                run("family_copying", [&] { chain.update_family_copying(step); });
-            }
+            run("group_drift", [&] { chain.update_group_drift(step); });
             run("family_joining", [&] { chain.update_family_joining(step); });
         }
     }
@@ -643,14 +636,7 @@ void MCMC::sample(int step)
                 if (params.clone_families)
                 {
                     record_clone_families(chain);
-                    if (params.family_urn)
-                    {
-                        family_drift_store.push_back(chain.urn_law.drift);
-                    }
-                    else
-                    {
-                        family_copying_store.push_back(chain.star_law.copying_rate);
-                    }
+                    group_drift_store.push_back(chain.urn_law.drift);
                     family_joining_store.push_back(chain.family_joining_rate);
                 }
             }
@@ -712,7 +698,7 @@ void MCMC::record_clone_families(Chain const &chain)
 {
     // Each family's 1-based rank among the families with clones, so that
     // families are numbered 1, 2, ... at every step; a clone in no family
-    // (under the star, one carried once) is alone in a family of its own,
+    // (only while families are held) is alone in a family of its own,
     // numbered after them.
     std::vector<int> rank(chain.family_clones.size(), 0);
     int families = 0;

@@ -41,47 +41,63 @@
   allele frequencies count each shared clone once. With
   `clone_sharing = FALSE`, the default, fits are unchanged.
 
-* `run_mcmc(clone_sharing = TRUE, clone_families = TRUE)` lets shared
-  clones form clone families: clones descended from one recent ancestor,
-  such as recombinant siblings, which a shared clone does not describe
-  (ADR-0015). Shared clones with two or more carriers join families by a
-  Chinese restaurant process whose concentration grows with the number of
-  shared clones, so that a shared clone belongs to another's family with
-  the family joining rate ξ whatever their number (prior Beta(1, 1),
-  `family_join_alpha`, `family_join_beta`, learned from the data); a
-  clone carried by one sample is alone in its family until a second
-  sample carries it. Families wait for clones: through clone formation
-  (`clone_formation_fraction`) no clone joins a family and the family
-  moves do not run, so a clone that forms in pieces is merged rather than
-  kept as a family of near copies; when formation ends, each shared clone
-  starts alone in a family. A family has a family founder at each locus, and a
-  clone's founder copies it with the family copying rate φ (prior
-  Beta(4, 2) rescaled onto [0, `family_copy_max`], default 0.95,
-  `family_copy_alpha`, `family_copy_beta`); a clone alone in its family
-  has the founders it has without families. Each chain
-  records `clone_family`, `family_copying_rate` and `family_joining_rate`,
-  and `summarize_shared_clones()` adds `post_co_family`, the posterior
-  probability that two samples carry clones of one family, the number of
-  families of two or more shared clones per step, and posterior families
-  (a `family` column on `clones` and a `families` table). φ joins the
-  parameter table, and `check_fit()` flags the family summaries when φ's
-  interval reaches below `family_copying_min` (0.3), where families appear
-  that the data do not support. Besides moving one carrier at a time, the
-  sampler proposes merging two clones of one population or splitting a
-  clone's carriers in two, up to 20 times a sweep, so that a clone that formed
-  in pieces comes together: on simulated data with no families and eight
-  populations, fits from random labels co-carried 10% of true clone-mates
-  without it and 99.5% with it. It adds about 80% to a sweep with one
-  population and 20% with eight, and `acceptance_rates` reports its
-  counts. On a
-  simulation of 120 samples carrying 15 shared clones in 5 families at
-  φ = 0.6, the families came back with an adjusted Rand index of 1, φ's
-  90% interval was 0.53 to 0.62, the clones were found as well as without
-  families, and a sweep took no longer. Exploratory. With several
-  populations a family, its clones and their carriers share one
-  population, family groups change population as a whole, and the
-  `families` table gains `population` and `post_population`. With
+* `run_mcmc(clone_sharing = TRUE, clone_families = TRUE)` lets clones form
+  related groups: clones descended from recent common ancestors, such as
+  the offspring of one cross, which a shared clone does not describe
+  (ADR-0015, ADR-0016). A group has a group table at each locus, a
+  Dirichlet draw around its population's allele frequencies at the group
+  drift F (prior Beta(2, 2) rescaled onto [0, `group_drift_max`], default
+  0.9, `group_drift_alpha`, `group_drift_beta`), and each of its clones'
+  founders is a draw from that table, so a sibship's two parental alleles
+  at a locus both belong to it. Every clone with a carrier, a clone
+  carried by one sample included, can join a group, so a group can hold
+  relatives that share no clone, as a small population of relatives does.
+  Clones join groups by a Chinese restaurant process whose concentration
+  grows with the number of clones, so that a clone belongs to another's
+  group with the family joining rate ξ whatever their number (prior
+  Beta(1, 1), `family_join_alpha`, `family_join_beta`). Groups wait for
+  clones: through clone formation (`clone_formation_fraction`) no clone
+  joins a group and the group moves do not run, so a clone that forms in
+  pieces is merged rather than kept as a group of near copies. The group
+  tables are summed out; the group-label move draws them for its step.
+  Besides moving one carrier at a time, the sampler proposes merging two
+  clones of one population or splitting a clone's carriers in two, up to
+  20 times a sweep, and `acceptance_rates` reports its counts. Each chain
+  records `clone_family`, `group_drift` and `family_joining_rate`; the
+  group drift joins the parameter table. `summarize_shared_clones()` adds
+  `post_co_family`, the posterior probability that two samples carry
+  clones of one group, and `post_related`, that they share recent
+  ancestry by any route (one clone, one group, or with several
+  populations one population other than the main one), with
+  `post_co_population`, that last route alone; only `post_related` is
+  identified, since a small population and a related group predict the
+  same allele sharing. It also adds the number of groups of two or more
+  clones per step, posterior families (a `family` column on `clones` and
+  a `families` table), and posterior groups (`groups`, with each group's
+  `group_share`, the share of its carriers' strains it holds, and
+  `group_carriers`). With several populations a group, its clones and
+  their carriers share one population, linked groups change population as
+  a whole, and the `families` table gains `population` and
+  `post_population`. `run_mcmc(max_population_drift = )` truncates the
+  populations' drift prior, so that a population means broad structure;
+  on its own it does not stop a group of related infections forming a
+  population (default 0.99, uncapped). Fresh fits with groups need about
+  three times the burn-in of fits without them before their clone counts
+  settle. On 40 chains fitted to simulated crosses of three offspring
+  (120 samples, 30 loci), the median adjusted Rand index of the groups was
+  0.998, and the allele frequencies were closer to the population's than
+  a fit deduplicated by the true clones in 10 of 10 fits. Exploratory. With
   `clone_families = FALSE`, the default, fits are unchanged.
+
+  `simulate_data(clone_families = TRUE)` draws related groups as
+  `run_mcmc()`'s prior has them: shared clones join groups at
+  `family_joining_rate`, or fill groups of `family_sizes`, each group has
+  a group table per locus at `group_drift` (returned in `group_tables`),
+  and `family_clones_carried_once = TRUE` gives a sample alone at its
+  clone a clone of its own that joins the groups. The result records each
+  clone's group in `clone_family`, and `combine_simulated_data()`
+  renumbers groups and tables. With `clone_families = FALSE`, the
+  default, the draws for a seed are unchanged.
 
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a
@@ -94,17 +110,6 @@
   founder at a locus with that chance, drawing a fresh lineage instead.
   `second_clone_fraction` gives that share of carriers with a COI of at
   least 2 a second shared clone, recorded in `sample_second_clone`. With `clone_sharing_fraction = 0`, the default, the draws for a seed are
-  unchanged.
-
-* `simulate_data(clone_families = TRUE)` groups shared clones into clone
-  families (ADR-0015) by a Chinese restaurant process at the family
-  joining rate `family_joining_rate`, as `run_mcmc()`'s prior has them.
-  Each family has a family founder per locus, and
-  a clone's founder copies it with the family copying rate
-  `family_copying_rate` and is otherwise a fresh draw. The result records
-  each clone's family in `clone_family` and each family's founders in
-  `family_founders`, and `combine_simulated_data()` renumbers both. With
-  `clone_families = FALSE`, the default, the draws for a seed are
   unchanged.
 
 * `simulate_meiotic_data()` simulates shared clones related by meiosis,

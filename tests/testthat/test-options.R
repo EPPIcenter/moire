@@ -184,25 +184,33 @@ test_that("clone families are their own part of the model, with their own option
   data <- options_data()
   r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE)
   expect_true(r$model$clone_families)
-  expect_identical(r$args$family_copy_alpha, 4)
-  expect_identical(r$args$family_copy_beta, 2)
+  expect_identical(r$args$group_drift_alpha, 2)
+  expect_identical(r$args$group_drift_beta, 2)
   expect_identical(r$args$family_join_alpha, 1)
   expect_identical(r$args$family_join_beta, 1)
-  expect_identical(r$args$family_copy_max, 0.95)
+  expect_identical(r$args$group_drift_max, 0.9)
   expect_error(
-    resolve(data, clone_sharing = TRUE, clone_families = TRUE, family_copy_max = 1.2),
-    "`family_copy_max` must be a single number in \\(0, 1\\]"
+    resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_drift_max = 1.2),
+    "`group_drift_max` must be a single number in \\(0, 1\\]"
   )
   expect_false(resolve(data, clone_sharing = TRUE)$model$clone_families)
   expect_error(resolve(data, clone_families = NA), "`clone_families` must be TRUE or FALSE")
   expect_error(
-    resolve(data, clone_sharing = TRUE, clone_families = TRUE, family_copy_beta = 0),
-    "`family_copy_beta` must be a single positive number"
+    resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_drift_beta = 0),
+    "`group_drift_beta` must be a single positive number"
   )
   expect_warning(
     resolve(data, clone_sharing = TRUE, family_join_beta = 2),
     "`family_join_beta` has no effect without `clone_families = TRUE`"
   )
+  expect_warning(
+    resolve(data, clone_sharing = TRUE, group_drift_max = 0.5),
+    "`group_drift_max` has no effect without `clone_families = TRUE`"
+  )
+  # The star founder law is gone, with its options.
+  expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
+                       family_founder_law = "star"),
+               "unknown option `family_founder_law`")
 })
 
 test_that("clone families need clone sharing, and work with several populations", {

@@ -137,7 +137,7 @@ family_fit <- function(...) {
 }
 
 test_that("families of two or more clones are counted per step", {
-  # C and D's family counts: under the urn a clone carried once joins one.
+  # C and D's family counts: a clone carried once can join a family.
   steps <- moire::summarize_shared_clones(family_fit())$steps
   expect_identical(steps$shared_clones, rep(3L, 5))
   expect_identical(steps$families, c(2L, 2L, 2L, 1L, 1L))
@@ -409,32 +409,7 @@ test_that("a clone-sharing fit records its clones, and its seed reproduces it", 
   expect_identical(again$chains, fit$chains)
 })
 
-test_that("an urn-family fit records the family drift F and its founder law", {
-  data <- clone_sim()
-  run <- function() {
-    moire::run_mcmc(data, clone_sharing = TRUE, clone_families = TRUE,
-                    family_founder_law = "urn", max_shared_clones = 2,
-                    burnin = 20, samples_per_chain = 10, verbose = FALSE,
-                    seed = 3L)
-  }
-  fit <- run()
-  expect_identical(fit$model$family_founder_law, "urn")
-  chain <- fit$chains[[1]]
-  expect_null(chain$family_copying_rate)
-  expect_length(chain$family_drift, 10)
-  expect_true(all(chain$family_drift > 0 & chain$family_drift < 0.9))
-  expect_length(chain$clone_family, 10)
-  expect_true("family_drift_accept" %in% names(chain$acceptance_rates[[1]]))
-  expect_true("family_drift_var" %in% names(chain$sampling_variances[[1]]))
-  expect_no_error(moire::summarize_fit(fit))
-
-  again <- run()
-  again$runtime <- fit$runtime
-  again$chains[[1]]$total_runtime <- fit$chains[[1]]$total_runtime
-  expect_identical(again$chains, fit$chains)
-})
-
-test_that("a clone-family fit records each clone's family, phi and xi", {
+test_that("a clone-family fit records each clone's family, the group drift and xi", {
   data <- clone_sim()
   run <- function() {
     moire::run_mcmc(data, clone_sharing = TRUE, clone_families = TRUE,
@@ -443,13 +418,15 @@ test_that("a clone-family fit records each clone's family, phi and xi", {
   }
   fit <- run()
   expect_true(fit$model$clone_families)
-  expect_identical(fit$model$family_founder_law, "star")
+  expect_null(fit$model$family_founder_law)
   chain <- fit$chains[[1]]
-  expect_null(chain$family_drift)
+  expect_null(chain$family_copying_rate)
   expect_length(chain$clone_family, 10)
-  expect_length(chain$family_copying_rate, 10)
+  expect_length(chain$group_drift, 10)
   expect_length(chain$family_joining_rate, 10)
-  expect_true(all(chain$family_copying_rate > 0 & chain$family_copying_rate < 0.95))
+  expect_true(all(chain$group_drift > 0 & chain$group_drift < 0.9))
+  expect_true("group_drift_accept" %in% names(chain$acceptance_rates[[1]]))
+  expect_true("group_drift_var" %in% names(chain$sampling_variances[[1]]))
   expect_true(all(chain$family_joining_rate > 0 & chain$family_joining_rate < 1))
   for (t in 1:10) {
     family <- chain$clone_family[[t]]
@@ -535,8 +512,8 @@ recovery_sim <- function(seed, founder_tilt, ...) {
   )
 }
 
-recovery_fit <- function(data, ...) {
-  moire::run_mcmc(data, burnin = 300, samples_per_chain = 300,
+recovery_fit <- function(data, burnin = 300, ...) {
+  moire::run_mcmc(data, burnin = burnin, samples_per_chain = 300,
                   verbose = FALSE, seed = 11L, ...)
 }
 
@@ -665,16 +642,19 @@ test_that("shared clones are recovered from read counts", {
   expect_lt(stats::quantile(pairs$post_co_carriage[!same], 0.95), 0.1)
 })
 
-test_that("clone families are recovered, with phi, and the clones as well as without them", {
+test_that("related groups are recovered, with their drift, and the clones as well as without them", {
   skip_unless_slow()
-  # 15 shared clones at phi = 0.6, where ADR-0015's prototype first
-  # recovered families: families of 6, 3 and 3 clones and three clones
-  # alone. Families of two clones at this phi are near what 30 loci can
-  # tell from chance, so recovery over data sets with them is measured by
-  # data-raw/shared_clone_checks/family_recovery.R, not here.
+  # 15 shared clones at a group drift of 0.36, where two clones of a group
+  # share a founder about as often as ADR-0015's star families at phi =
+  # 0.6 (F = phi^2): groups of 6, 3 and 3 clones and three clones alone.
+  # Groups of two clones at this drift are near what 30 loci can tell from
+  # chance, so recovery over data sets with them is measured by
+  # data-raw/shared_clone_checks/family_recovery.R, not here. Related
+  # groups' fresh fits take about three times the burn-in (ADR-0016,
+  # ticket 04).
   sim <- recovery_sim(24, founder_tilt = 1, clone_families = TRUE,
-                      family_joining_rate = 0.7, family_copying_rate = 0.6)
-  on <- recovery_fit(sim, clone_sharing = TRUE, clone_families = TRUE)
+                      family_joining_rate = 0.7, group_drift = 0.36)
+  on <- recovery_fit(sim, burnin = 900, clone_sharing = TRUE, clone_families = TRUE)
   off <- recovery_fit(sim, clone_sharing = TRUE)
 
   n <- length(sim$sample_ids)
@@ -698,12 +678,21 @@ test_that("clone families are recovered, with phi, and the clones as well as wit
   expect_gte(adjusted_rand(true_family, posterior_family), 0.9)
   true_families <- sum(tabulate(sim$clone_family) >= 2L)
   expect_identical(sum(summary_on$families$clones >= 2L), true_families)
-  expect_gte(mean(summary_on$steps$families == true_families), 0.85)
+  # Groups of two or more shared clones per step: steps$families also
+  # counts groups that the fit's clones carried once join, which these data
+  # do not have.
+  chain <- on$chains[[1]]
+  shared_groups <- vapply(seq_along(chain$clone_family), function(t) {
+    carriers <- tabulate(unlist(lapply(chain$carried_clones, `[[`, t)),
+                         length(chain$clone_family[[t]]))
+    sum(tabulate(chain$clone_family[[t]][carriers >= 2L]) >= 2L)
+  }, integer(1))
+  expect_gte(mean(shared_groups == true_families), 0.85)
 
-  phi <- on$chains[[1]]$family_copying_rate
-  interval <- stats::quantile(phi, c(0.05, 0.95))
-  expect_gt(0.6, interval[[1]])
-  expect_lt(0.6, interval[[2]])
+  drift <- on$chains[[1]]$group_drift
+  interval <- stats::quantile(drift, c(0.05, 0.95))
+  expect_gt(0.36, interval[[1]])
+  expect_lt(0.36, interval[[2]])
 
   clone_ari <- function(pairs) {
     adjusted_rand(true_clone, co_carriage_partition(pairs, sim$sample_ids))
@@ -766,11 +755,8 @@ test_that("without data the clone moves sample their prior", {
 })
 
 test_that("without data the family moves sample their prior", {
-  # phi / 0.95 ~ Beta(4, 2) (mean 2/3, sd sqrt(8 / 252) = 0.178), xi ~
-  # Beta(2, 3) (mean 0.4, sd 0.2). Summed over the founders, a family's
-  # founders weigh the same at every phi, so phi keeps its prior.
-  # Twenty samples, so that a step has more than two shared clones on
-  # average for the families to partition.
+  # xi ~ Beta(2, 3) (mean 0.4, sd 0.2). Twenty samples, so that a step has
+  # more than two clones on average for the families to partition.
   data <- clone_sim(num_samples = 20)
   missing <- matrix(TRUE, nrow = length(data$loci), ncol = 20)
   fit <- moire::run_mcmc(
@@ -781,44 +767,37 @@ test_that("without data the family moves sample their prior", {
     burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
   )
   chain <- fit$chains[[1]]
-  expect_lt(max(chain$family_copying_rate), 0.95)
-  expect_equal(mean(chain$family_copying_rate), 0.95 * 2 / 3, tolerance = 0.05)
-  expect_equal(sd(chain$family_copying_rate), 0.95 * sqrt(8 / 252), tolerance = 0.05)
   expect_equal(mean(chain$family_joining_rate), 0.4, tolerance = 0.05)
   expect_equal(sd(chain$family_joining_rate), 0.2, tolerance = 0.05)
-  # Given C shared clones (two or more carriers) and xi, the Chinese
-  # restaurant process at delta = (C - 1)(1 - xi) / xi seats them in
-  # sum_i delta / (delta + i), i = 0..C - 1, families on average, and a
-  # shared clone has a family-mate with probability xi; a clone carried
-  # once is alone in its own.
+  # Given C clones with a carrier, carried once included, and xi, the
+  # Chinese restaurant process at delta = (C - 1)(1 - xi) / xi seats them
+  # in sum_i delta / (delta + i), i = 0..C - 1, families on average, and a
+  # clone has a family-mate with probability xi.
   steps <- seq_along(chain$clone_family)
   carriers <- lapply(steps, function(t) {
     table(unlist(lapply(chain$carried_clones, `[[`, t)))
   })
-  shared <- vapply(carriers, function(n) sum(n >= 2), integer(1))
-  once <- vapply(carriers, function(n) sum(n == 1), integer(1))
-  expected_families <- once + mapply(function(n, xi) {
+  clones <- vapply(carriers, length, integer(1))
+  expected_families <- mapply(function(n, xi) {
     if (n <= 1) return(n)
     delta <- (n - 1) * (1 - xi) / xi
     sum(delta / (delta + 0:(n - 1)))
-  }, shared, chain$family_joining_rate)
+  }, clones, chain$family_joining_rate)
   families <- vapply(chain$clone_family, function(f) length(unique(f)), integer(1))
-  expect_gt(mean(shared), 2)
+  expect_gt(mean(clones), 2)
   expect_equal(mean(families), mean(expected_families), tolerance = 0.05)
-  # Shared clones with a family-mate, against xi times the shared clones.
+  # Clones with a family-mate, against xi times the clones.
   with_mate <- vapply(steps, function(t) {
-    n <- carriers[[t]]
-    ids <- as.integer(names(n)[n >= 2])
-    family <- chain$clone_family[[t]][ids]
+    family <- chain$clone_family[[t]]
     sum(family %in% family[duplicated(family)])
   }, integer(1))
-  several <- shared >= 2
+  several <- clones >= 2
   expect_equal(mean(with_mate[several]),
-               mean((shared * chain$family_joining_rate)[several]),
+               mean((clones * chain$family_joining_rate)[several]),
                tolerance = 0.05)
 })
 
-test_that("without data the urn's family drift samples its prior", {
+test_that("without data the group drift samples its prior", {
   # F / 0.9 ~ Beta(3, 2) (mean 0.54, sd 0.9 * 0.2 = 0.18). Without data the
   # founders are prior draws given F, so F keeps its prior too, through
   # the group tables drawn each sweep and summed out by F's move.
@@ -828,14 +807,13 @@ test_that("without data the urn's family drift samples its prior", {
     data, is_missing = missing, clone_sharing = TRUE, max_shared_clones = 1,
     clone_fill_alpha = 4, clone_fill_beta = 1, clone_concentration_shape = 8,
     clone_concentration_rate = 2, clone_families = TRUE,
-    family_founder_law = "urn", family_drift_alpha = 3, family_drift_beta = 2,
+    group_drift_alpha = 3, group_drift_beta = 2,
     burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
   )
   chain <- fit$chains[[1]]
-  expect_null(chain$family_copying_rate)
-  expect_lt(max(chain$family_drift), 0.9)
-  expect_equal(mean(chain$family_drift), 0.54, tolerance = 0.05)
-  expect_equal(sd(chain$family_drift), 0.18, tolerance = 0.05)
+  expect_lt(max(chain$group_drift), 0.9)
+  expect_equal(mean(chain$group_drift), 0.54, tolerance = 0.05)
+  expect_equal(sd(chain$group_drift), 0.18, tolerance = 0.05)
 })
 
 test_that("the population split-merge keeps the posterior with shared clones", {
@@ -845,8 +823,9 @@ test_that("the population split-merge keeps the posterior with shared clones", {
   # within a standard error of zero. A merge whose table proposal disagrees
   # with what the reverse split scores (merged counts doubled) moves the
   # share of steps at which samples 1 and 2 share a population by 8
-  # standard errors, and the spread of the population sizes by 5. Under the
-  # urn clones carried once are in families too, so clone groups are larger.
+  # standard errors, and the spread of the population sizes by 5. Clones
+  # carried once are in families too, so linked groups are larger than
+  # clone groups.
   skip_unless_slow()
   set.seed(4)
   data <- moire::simulate_data(
@@ -855,10 +834,9 @@ test_that("the population split-merge keeps the posterior with shared clones", {
     epsilon_pos = 0.01, epsilon_neg = 0.05,
     clone_sharing_fraction = 0.6, clone_concentration = 2
   )
-  summarise <- function(split_merge_interval, seed, law) {
+  summarise <- function(split_merge_interval, seed) {
     fit <- moire::run_mcmc(
       data, clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 1,
-      family_founder_law = law,
       num_populations = 2, population_concentration = 1,
       split_merge_interval = split_merge_interval,
       burnin = 200, samples_per_chain = 20000, verbose = FALSE, seed = seed
@@ -871,14 +849,12 @@ test_that("the population split-merge keeps the posterior with shared clones", {
       split_accept = chain$acceptance_rates[[1]]$split_accept)
   }
   seeds <- 1:8
-  for (law in c("star", "urn")) {
-    on <- sapply(seeds, function(s) summarise(1L, s, law))
-    off <- sapply(seeds, function(s) summarise(0L, s, law))
-    expect_true(all(on["split_accept", ] > 0))
-    for (stat in c("together", "spread")) {
-      diff <- on[stat, ] - off[stat, ]
-      expect_lt(abs(mean(diff)) / (sd(diff) / sqrt(length(seeds))), 4)
-    }
+  on <- sapply(seeds, function(s) summarise(1L, s))
+  off <- sapply(seeds, function(s) summarise(0L, s))
+  expect_true(all(on["split_accept", ] > 0))
+  for (stat in c("together", "spread")) {
+    diff <- on[stat, ] - off[stat, ]
+    expect_lt(abs(mean(diff)) / (sd(diff) / sqrt(length(seeds))), 4)
   }
 })
 
@@ -896,7 +872,7 @@ test_that("a population splits off clone groups from a one-population start", {
     moire::simulate_data(
       coi_rate = 1.5, num_samples = 60, allele_freqs = f,
       epsilon_pos = 0.005, epsilon_neg = 0.1, clone_sharing_fraction = 0.6,
-      clone_concentration = 4, clone_families = TRUE, family_copying_rate = 0.6,
+      clone_concentration = 4, clone_families = TRUE,
       sample_ids = paste0(prefix, 1:60)
     )
   }

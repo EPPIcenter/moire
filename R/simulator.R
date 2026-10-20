@@ -388,47 +388,38 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  other clones' carriers. The second clone's founders take a second
 #'  lineage. The default 0 gives every carrier one shared clone and spends
 #'  no random draws on second clones.
-#' @param clone_families Whether shared clones form clone families. When
-#'  `TRUE`, which needs `clone_sharing_fraction` above 0, the \eqn{n} shared
-#'  clones join families by a Chinese restaurant process with concentration
-#'  \eqn{(n - 1)(1 - \xi) / \xi}, \eqn{\xi} the `family_joining_rate`, in
-#'  order of their first carrier, as [run_mcmc()]'s prior has them, or by
-#'  `family_sizes`. How a family's founders are drawn is
-#'  `family_founder_law`'s. The default `FALSE` spends no random draws on
-#'  families.
-#' @param family_founder_law `"star"` (default) or `"urn"`, as in
-#'  [run_mcmc()]. Under the star each family has a family founder per
-#'  locus, drawn as `founder_tilt` says clone founders are, and a clone's
-#'  founder copies it with probability `family_copying_rate` and is
-#'  otherwise a fresh draw. Under the urn each family has a group table per
-#'  locus, \eqn{q \sim \mathrm{Dir}(\theta w)} with \eqn{\theta = (1 - F) /
-#'  F}, \eqn{F} the `family_drift` and \eqn{w} the frequencies `founder_tilt`
-#'  draws founders from, and its clones' founders are draws from \eqn{q}.
-#' @param family_drift Family drift \eqn{F} in \eqn{[0, 1]} under the urn:
-#'  two clones of one family share their founder at a locus with
-#'  probability \eqn{F + (1 - F) \sum_a w_a^2}. 0 makes the founders
-#'  independent draws from \eqn{w}; 1 gives every clone of a family its
-#'  founders. The default 0.5 is the mean of [run_mcmc()]'s prior.
+#' @param clone_families Whether shared clones form related groups (clone
+#'  families). When `TRUE`, which needs `clone_sharing_fraction` above 0,
+#'  the \eqn{n} shared clones join groups by a Chinese restaurant process
+#'  with concentration \eqn{(n - 1)(1 - \xi) / \xi}, \eqn{\xi} the
+#'  `family_joining_rate`, in order of their first carrier, as
+#'  [run_mcmc()]'s prior has them, or by `family_sizes`. Each group has a
+#'  group table per locus, \eqn{q \sim \mathrm{Dir}(\theta w)} with
+#'  \eqn{\theta = (1 - F) / F}, \eqn{F} the `group_drift` and \eqn{w} the
+#'  frequencies `founder_tilt` draws founders from, and its clones'
+#'  founders are draws from \eqn{q}. The default `FALSE` spends no random
+#'  draws on groups.
+#' @param group_drift Group drift \eqn{F} in \eqn{[0, 1]}: two clones of one
+#'  group share their founder at a locus with probability \eqn{F + (1 - F)
+#'  \sum_a w_a^2}. 0 makes the founders independent draws from \eqn{w}; 1
+#'  gives every clone of a group its founders. The default 0.5 is the mean
+#'  of [run_mcmc()]'s prior.
 #' @param family_sizes Sizes of the families, in place of drawing them by
 #'  the joining rate: the shared clones, in order of their first carrier,
 #'  fill families of these sizes in turn, and every clone after them is
 #'  alone in a family of its own. A draw with fewer shared clones than
 #'  `sum(family_sizes)` is an error. The default `NULL` draws the families.
-#' @param family_clones_carried_once Under the urn only: whether a sample
-#'  alone at its clone carries a clone of its own, which joins the families
-#'  with the shared clones (in order of first carrier, as `family_sizes`
-#'  counts them), as [run_mcmc()]'s urn puts every clone in a family. Its
-#'  founders are drawn from its family's tables like any clone's, so its
-#'  carrier is a relative that shares no clone. The default `FALSE` leaves
-#'  such samples without a clone, as the star has them.
+#' @param family_clones_carried_once With clone families only: whether a
+#'  sample alone at its clone carries a clone of its own, which joins the
+#'  groups with the shared clones (in order of first carrier, as
+#'  `family_sizes` counts them), as [run_mcmc()] puts every clone with a
+#'  carrier in a group. Its founders are drawn from its group's tables like
+#'  any clone's, so its carrier is a relative that shares no clone. The
+#'  default `FALSE` leaves such samples without a clone.
 #' @param family_joining_rate Family joining rate \eqn{\xi} in \eqn{(0, 1]}:
-#'  the probability that a shared clone belongs to the family of another,
+#'  the probability that a shared clone belongs to the group of another,
 #'  whatever the number of shared clones. The default 0.5 is the mean of
 #'  [run_mcmc()]'s Beta(1, 1) prior.
-#' @param family_copying_rate Family copying rate \eqn{\phi}: the
-#'  probability that a clone's founder copies its family founder at a
-#'  locus. The default 0.75 is about what the prototype estimated on real
-#'  data; 0 gives families with no shared alleles.
 #' @param strains The hosts' strains, to observe instead of drawing them:
 #'  a list with one integer matrix per sample, one row per locus and one
 #'  column per strain, holding allele indices into `allele_freqs`. The COI
@@ -448,12 +439,9 @@ simulate_observed_genotype <- function(true_genotypes,
 #'  `clone_founders`, an
 #'  integer matrix with one row per locus and one column per shared clone
 #'  holding the index of the clone's founder allele, `clone_family`, each
-#'  shared clone's clone family (all `NA` with `clone_families = FALSE`),
-#'  and `family_founders`, an integer
-#'  matrix with one row per locus and one column per family holding the
-#'  family founder's allele index (`NULL` under the urn). Under the urn,
-#'  `family_tables` holds the group tables: one matrix per locus with one
-#'  row per allele and one column per family. When `within_host_evenness` is set, also
+#'  shared clone's related group (all `NA` with `clone_families = FALSE`),
+#'  and `group_tables`, the group tables: one matrix per locus with one
+#'  row per allele and one column per group. When `within_host_evenness` is set, also
 #'  `read_counts`, `depth`, `detection_floor`, `sample_evenness`, and
 #'  `pipeline`, a table of every called allele's pre-filter fraction.
 #'
@@ -493,9 +481,7 @@ simulate_data <- function(coi_rate = NULL,
                           second_clone_fraction = 0,
                           clone_families = FALSE,
                           family_joining_rate = 0.5,
-                          family_copying_rate = 0.75,
-                          family_founder_law = "star",
-                          family_drift = 0.5,
+                          group_drift = 0.5,
                           family_sizes = NULL,
                           family_clones_carried_once = FALSE,
                           strains = NULL,
@@ -516,8 +502,7 @@ simulate_data <- function(coi_rate = NULL,
                           founder_tilt, founder_mismatch_rate,
                           second_clone_fraction)
   check_clone_family_args(clone_families, family_joining_rate,
-                          family_copying_rate, clone_sharing_fraction,
-                          family_founder_law, family_drift, family_sizes,
+                          clone_sharing_fraction, group_drift, family_sizes,
                           family_clones_carried_once)
   if (is.null(allele_freqs)) {
     allele_freqs <- list()
@@ -562,9 +547,7 @@ simulate_data <- function(coi_rate = NULL,
     num_samples, allele_freqs, clone_sharing_fraction, clone_concentration,
     founder_tilt,
     families = if (clone_families) {
-      list(joining_rate = family_joining_rate,
-           copying_rate = family_copying_rate,
-           founder_law = family_founder_law, drift = family_drift,
+      list(joining_rate = family_joining_rate, drift = group_drift,
            sizes = family_sizes, carried_once = family_clones_carried_once)
     }
   )
@@ -626,8 +609,7 @@ simulate_data <- function(coi_rate = NULL,
     sample_second_clone = clones$sample_second_clone,
     clone_founders = clones$founders,
     clone_family = clones$clone_family,
-    family_founders = clones$family_founders,
-    family_tables = clones$family_tables,
+    group_tables = clones$group_tables,
     true_genotypes = true_sample_genotypes,
     input = as.list(environment())
   )
@@ -704,10 +686,8 @@ check_shared_clone_args <- function(clone_sharing_fraction,
 }
 
 check_clone_family_args <- function(clone_families, family_joining_rate,
-                                    family_copying_rate,
                                     clone_sharing_fraction,
-                                    family_founder_law = "star",
-                                    family_drift = 0.5, family_sizes = NULL,
+                                    group_drift = 0.5, family_sizes = NULL,
                                     family_clones_carried_once = FALSE) {
   if (!isTRUE(clone_families) && !isFALSE(clone_families)) {
     stop("`clone_families` must be TRUE or FALSE")
@@ -715,26 +695,16 @@ check_clone_family_args <- function(clone_families, family_joining_rate,
   if (!isTRUE(family_clones_carried_once) && !isFALSE(family_clones_carried_once)) {
     stop("`family_clones_carried_once` must be TRUE or FALSE")
   }
-  if (family_clones_carried_once &&
-      !(clone_families && identical(family_founder_law, "urn"))) {
-    stop("`family_clones_carried_once` needs clone families under the urn ",
-         "founder law")
+  if (family_clones_carried_once && !clone_families) {
+    stop("`family_clones_carried_once` needs `clone_families = TRUE`")
   }
   if (length(family_joining_rate) != 1L || is.na(family_joining_rate) ||
       family_joining_rate <= 0 || family_joining_rate > 1) {
     stop("`family_joining_rate` must be a single number in (0, 1]")
   }
-  if (length(family_copying_rate) != 1L || is.na(family_copying_rate) ||
-      family_copying_rate < 0 || family_copying_rate > 1) {
-    stop("`family_copying_rate` must be a single number in [0, 1]")
-  }
-  if (!is.character(family_founder_law) || length(family_founder_law) != 1L ||
-      !family_founder_law %in% c("star", "urn")) {
-    stop("`family_founder_law` must be \"star\" or \"urn\"")
-  }
-  if (length(family_drift) != 1L || is.na(family_drift) ||
-      family_drift < 0 || family_drift > 1) {
-    stop("`family_drift` must be a single number in [0, 1]")
+  if (length(group_drift) != 1L || is.na(group_drift) ||
+      group_drift < 0 || group_drift > 1) {
+    stop("`group_drift` must be a single number in [0, 1]")
   }
   if (!is.null(family_sizes) &&
       (!is.numeric(family_sizes) || !length(family_sizes) ||
@@ -794,11 +764,14 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
                                    families = NULL) {
   no_founders <- matrix(integer(), nrow = length(allele_freqs), ncol = 0,
                         dimnames = list(names(allele_freqs), NULL))
+  no_tables <- lapply(allele_freqs, function(p) {
+    matrix(numeric(), nrow = NROW(p), ncol = 0, dimnames = list(names(p), NULL))
+  })
   none <- list(
     sample_clone = rep(NA_integer_, num_samples),
     founders = no_founders,
     clone_family = integer(0),
-    family_founders = no_founders
+    group_tables = no_tables
   )
   if (clone_sharing_fraction == 0) {
     return(none)
@@ -827,7 +800,7 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
       sample_clone = sample_clone,
       founders = draw_founders(allele_freqs, num_clones, founder_tilt),
       clone_family = rep(NA_integer_, num_clones),
-      family_founders = no_founders
+      group_tables = no_tables
     ))
   }
   # The concentration at n shared clones, (n - 1)(1 - xi) / xi, seats each
@@ -841,38 +814,25 @@ simulate_shared_clones <- function(num_samples, allele_freqs,
     xi <- families$joining_rate
     seat_chinese_restaurant(num_clones, (num_clones - 1) * (1 - xi) / xi)
   }
-  if (families$founder_law == "urn") {
-    tables <- draw_family_tables(allele_freqs, max(clone_family),
-                                 founder_tilt, families$drift)
-    founders <- t(vapply(tables, function(q) {
-      vapply(clone_family, function(g) {
-        sample.int(nrow(q), 1L, prob = q[, g])
-      }, integer(1))
-    }, integer(num_clones)))
-    dimnames(founders) <- list(names(allele_freqs), NULL)
-    return(list(sample_clone = sample_clone, founders = founders,
-                clone_family = clone_family, family_founders = NULL,
-                family_tables = tables))
-  }
-  family_founders <- draw_founders(allele_freqs, max(clone_family),
-                                   founder_tilt)
-  # Each clone's founder copies its family founder with the family copying
-  # rate, and is otherwise a fresh draw.
-  founders <- draw_founders(allele_freqs, num_clones, founder_tilt)
-  copies <- matrix(runif(length(founders)) < families$copying_rate,
-                   nrow = nrow(founders))
-  founders[copies] <- family_founders[, clone_family, drop = FALSE][copies]
+  tables <- draw_group_tables(allele_freqs, max(clone_family), founder_tilt,
+                             families$drift)
+  founders <- t(vapply(tables, function(q) {
+    vapply(clone_family, function(g) {
+      sample.int(nrow(q), 1L, prob = q[, g])
+    }, integer(1))
+  }, integer(num_clones)))
+  dimnames(founders) <- list(names(allele_freqs), NULL)
   list(sample_clone = sample_clone, founders = founders,
-       clone_family = clone_family, family_founders = family_founders)
+       clone_family = clone_family, group_tables = tables)
 }
 
-# Each of `n` families' group table at each locus, q ~ Dir(theta w) with
+# Each of `n` groups' group table at each locus, q ~ Dir(theta w) with
 # theta = (1 - F) / F and w_a proportional to p_a^tilt (0 where p_a is 0):
 # one alleles x families matrix per locus. At F = 0 every table is w; at
 # F = 1 each is one allele, drawn from w. In between, the Gamma draws are
 # taken on the log scale, log G(a) = log G(a + 1) + log(U) / a, since at
 # high F the shapes theta w_a are small enough for G(a) to underflow.
-draw_family_tables <- function(allele_freqs, n, founder_tilt, drift) {
+draw_group_tables <- function(allele_freqs, n, founder_tilt, drift) {
   lapply(allele_freqs, function(p) {
     w <- ifelse(p > 0, p^founder_tilt, 0)
     w <- w / sum(w)
@@ -1065,7 +1025,7 @@ simulate_meiotic_data <- function(num_samples, allele_freqs, coi_rate,
   sim$sample_clone <- sample_clone
   sim$clone_founders <- clone_strains
   sim$clone_family <- clone_family
-  sim$family_founders <- NULL
+  sim$group_tables <- NULL
   sim$cross_parents <- cross_parents
   sim$strain_freqs <- strain_freqs
   sim
@@ -1082,8 +1042,8 @@ simulate_meiotic_data <- function(num_samples, allele_freqs, coi_rate,
 #'  kept: `sample_clone`, `sample_second_clone` and the columns of
 #'  `clone_founders` are renumbered
 #'  so that each dataset's clones follow the previous datasets' clones.
-#'  Clone families are kept the same way, renumbering `clone_family` and
-#'  the columns of `family_founders`.
+#'  Related groups are kept the same way, renumbering `clone_family` and
+#'  the columns of `group_tables`, when every dataset has group tables.
 #'
 #' @export
 #'
@@ -1201,15 +1161,17 @@ combine_simulated_data <- function(...) {
     dimnames(res$clone_founders) <- list(loci, NULL)
   }
   # Clone families likewise, offset by the families before them.
-  if (all(vapply(sims, function(s) !is.null(s$family_founders), logical(1)))) {
+  if (all(vapply(sims, function(s) !is.null(s$group_tables), logical(1)))) {
     family_offsets <- cumsum(c(0L, vapply(sims, function(s) {
-      ncol(s$family_founders)
+      ncol(s$group_tables[[1]])
     }, integer(1))))
     res$clone_family <- unlist(lapply(seq_along(sims), function(k) {
       sims[[k]]$clone_family + family_offsets[k]
     }), use.names = FALSE)
-    res$family_founders <- do.call(cbind, lapply(sims, `[[`, "family_founders"))
-    dimnames(res$family_founders) <- list(loci, NULL)
+    res$group_tables <- lapply(seq_along(loci), function(l) {
+      do.call(cbind, lapply(sims, function(s) s$group_tables[[l]]))
+    })
+    names(res$group_tables) <- names(sims[[1]]$group_tables)
   }
   if (all(has_counts)) {
     floors <- lapply(sims, `[[`, "detection_floor")

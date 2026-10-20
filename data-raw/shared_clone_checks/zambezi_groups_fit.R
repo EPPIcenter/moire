@@ -1,5 +1,5 @@
-# ADR-0016, ticket 11: the Zambezi fit with related groups (urn law, clones
-# carried once in groups), as zambezi.R calls run_mcmc() with families on
+# ADR-0016, ticket 11: the Zambezi fit with related groups (clones carried
+# once in groups), as zambezi.R calls run_mcmc() with families on
 # (4 chains, 5,000 + 5,000 sweeps thinned by 5, seed 2026), at K
 # populations and a population drift cap. Progress goes to stdout
 # (verbose = TRUE): run it in the background. From the package root:
@@ -48,13 +48,13 @@ if (rungs > 1) {
 }
 fit <- do.call(run_mcmc, c(list(
   data, num_populations = num_populations, clone_sharing = TRUE,
-  clone_families = TRUE, family_founder_law = "urn",
+  clone_families = TRUE,
   max_population_drift = max_drift,
   num_chains = chains, num_cores = cores,
   burnin = burnin, samples_per_chain = samples, thin = 5,
   seed = seed, verbose = TRUE
 ), tempering))
 saveRDS(fit, fit_path)
-cat(sprintf("\nZambezi K = %d, urn, max_population_drift %.2f: %d + %d sweeps, %.1f minutes\n",
+cat(sprintf("\nZambezi K = %d, related groups, max_population_drift %.2f: %d + %d sweeps, %.1f minutes\n",
             num_populations, max_drift, burnin, samples,
             as.numeric(fit$runtime, units = "mins")))

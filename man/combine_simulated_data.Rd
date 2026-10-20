@@ -27,8 +27,8 @@ attached to \code{pipeline} when counts were simulated. Shared clones are
 kept: \code{sample_clone}, \code{sample_second_clone} and the columns of
 \code{clone_founders} are renumbered
 so that each dataset's clones follow the previous datasets' clones.
-Clone families are kept the same way, renumbering \code{clone_family} and
-the columns of \code{family_founders}.
+Related groups are kept the same way, renumbering \code{clone_family} and
+the columns of \code{group_tables}, when every dataset has group tables.
 }
 \examples{
 freqs <- simulate_f_model_freqs(

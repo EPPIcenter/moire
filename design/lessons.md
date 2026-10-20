@@ -36,6 +36,16 @@ learns something the next one would otherwise relearn.
   from the initialiser, they keep its high COI for longer than a run of
   200,000 sweeps, and the lean looked like a biased move. ADR-0016,
   ticket 13.
+- Size an exact probe by its state count, not its draws. With clones
+  carried once in groups the enumerations grew by one to two orders of
+  magnitude (five alike samples: 772,819 states, minutes to enumerate),
+  and enumeration set `make test`'s time. Check a smaller scenario against
+  the planted error before moving a large one under `make test-slow`.
+  ADR-0016, ticket 12.
+- Compare a Geweke summary with its exact prior mean where there is one
+  (F / F_max and ξ have Beta priors): the simulator's own estimate adds
+  its standard error and hid a 1% lean in F and ξ at z about 2 that shows
+  at z 3 to 4 against the exact means. ADR-0016, ticket 12.
 - A calibration's paired difference measures only the truth's draw when
   the data barely inform the quantity: check the posterior mean's slope on
   the truth, and the truth's mean against the prior's, before reading it as

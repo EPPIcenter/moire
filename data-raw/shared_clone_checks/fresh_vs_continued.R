@@ -1,28 +1,24 @@
 # Fresh fits against chains continued from an exact draw, on the same data
 # (ADR-0015, ticket 07's diagnosis). Geweke chains (geweke_probe in
-# src/chain_probe.cpp, on family_calibration.R's setting with clone
-# families) give pairs of a state and data drawn from the joint, so the
+# src/chain_probe.cpp, on family_calibration.R's setting with related
+# groups) give pairs of a state and data drawn from the joint, so the
 # state is an exact draw of the posterior given those data. For each pair,
 # B continues the Geweke chain from that state with the data frozen; A is a
 # fresh run_mcmc() fit of the same data, from the usual start and at
 # family_calibration.R's length. Both sample the same posterior, so A
 # minus B averages 0 over pairs on every summary unless the fresh fit has
-# not left its start: shared clones, clones, the clone fill rate, families
-# of two or more clones, and near duplicates (pairs of clones of one family
+# not left its start: shared clones, clones, the clone fill rate, groups of
+# two or more clones, and near duplicates (pairs of clones of one group
 # whose founders differ at one locus or none, the pieces of one clone a
-# family can hold; under the star only shared clones are in families). Reports the mean difference and its standard
-# error over pairs. Run from the package root:
+# group can hold). Reports the mean difference and its standard error over
+# pairs. Run from the package root:
 #
 #   Rscript data-raw/shared_clone_checks/fresh_vs_continued.R <lib> [chains] [pairs_per_chain] [cores] [out.rds] [length]
 #
 # Defaults: 6 Geweke chains of 40 pairs each (240 pairs), snapshots 200
 # sweeps apart after 5000 of burn-in, B 5000 sweeps recorded every 25, 6
 # cores. [length] multiplies A's burn-in, samples and thinning (default 1).
-# SEED_OFF in the environment shifts every seed (default 900), and
-# FAMILY_LAW=urn selects the urn founder law. On
-# 2026-10-13, before families waited for clones, 480 pairs gave near
-# duplicates +0.138 +/- 0.037, shared clones +0.090 +/- 0.022 and families
-# of two or more +0.038 +/- 0.010.
+# SEED_OFF in the environment shifts every seed (default 900).
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -55,9 +51,8 @@ source_calibration_setting <- function(lib) {
 source_calibration_setting(lib)
 source("tests/testthat/helper-probe.R")
 
-# Pairs of clones of one family whose founders differ at one locus or none,
-# at one recorded step of a fit. A clone in no family (under the star, one
-# carried once) is recorded alone in a family of its own.
+# Pairs of clones of one group whose founders differ at one locus or none,
+# at one recorded step of a fit.
 near_duplicates <- function(carried, founders, family) {
   ids <- sort(unique(unlist(carried)))
   if (length(ids) < 2) return(0)
@@ -68,9 +63,7 @@ near_duplicates <- function(carried, founders, family) {
   sum(same & differ <= 1)
 }
 
-# FAMILY_LAW=urn in the environment runs both chains under ADR-0016's urn
-# founder law: family_calibration.R's setting takes it. data0 only shapes
-# the data.
+# data0 only shapes the data.
 set.seed(1)
 data0 <- simulate_observations(draw_truth())
 args <- do.call(probe_args, c(

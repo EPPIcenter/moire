@@ -20,8 +20,8 @@
 # fits, each fit running its chains in turn.
 #
 # Reports per data set and chain: clone and family ARI of the co-carriage
-# and co-family partitions (pairs above one half), phi and xi with phi's
-# 90% interval, families of two or more clones per step, and posterior
+# and co-family partitions (pairs above one half), the group drift F and xi
+# with F's 90% interval, families of two or more clones per step, and posterior
 # families of two or more clones (in the posterior majority, as
 # summarize_shared_clones() builds them). Per fit: allele-frequency error
 # (mean absolute, medoid frequencies) against the frequencies with each
@@ -103,8 +103,8 @@ score_chains <- function(fit, sim) {
   families <- summarize_shared_clones(fit, merge_chains = FALSE)$families
   t(vapply(seq_along(fit$chains), function(k) {
     chain <- fit$chains[k]
-    phi <- chain[[1]]$family_copying_rate
-    per_step <- vapply(seq_along(phi), function(t) {
+    drift <- chain[[1]]$group_drift
+    per_step <- vapply(seq_along(drift), function(t) {
       carried <- lapply(chain[[1]]$carried_clones, `[[`, t)
       held <- table(unlist(carried))
       shared <- as.integer(names(held)[held >= 2])
@@ -114,8 +114,8 @@ score_chains <- function(fit, sim) {
         moire:::co_carriage_matrix(chain, n))),
       family_ari = adjusted_rand(true_family, partition(
         moire:::co_carriage_matrix(chain, n, by_family = TRUE))),
-      phi = mean(phi), phi_lo = unname(stats::quantile(phi, 0.05)),
-      phi_hi = unname(stats::quantile(phi, 0.95)),
+      drift = mean(drift), drift_lo = unname(stats::quantile(drift, 0.05)),
+      drift_hi = unname(stats::quantile(drift, 0.95)),
       xi = mean(chain[[1]]$family_joining_rate),
       families_2_per_step = stats::median(per_step),
       majority_families_2 = sum(families$chain == k & families$clones >= 2),
@@ -188,7 +188,7 @@ cat(sprintf(paste0("\n== %s over %d chains of %d data sets:\n",
                    "frequency error (each clone once) median %.4f, dedup %.4f; no worse in %d of %d fits\n",
                    "frequency error (population) median %.4f, dedup %.4f; no worse in %d of %d fits\n",
                    "chains with a posterior-majority family of two or more clones: %d of %d\n",
-                   "phi by chain: median %.2f, range %.2f to %.2f\n"),
+                   "F by chain: median %.2f, range %.2f to %.2f\n"),
             scenario, nrow(chains), length(data_seeds),
             stats::median(chains$clone_ari), 100 * mean(chains$clone_ari >= 0.95),
             stats::median(chains$family_ari), 100 * mean(chains$family_ari >= 0.9),
@@ -197,5 +197,5 @@ cat(sprintf(paste0("\n== %s over %d chains of %d data sets:\n",
             stats::median(on$error_population), stats::median(on$dedup_population),
             sum(on$error_population <= on$dedup_population), nrow(on),
             sum(chains$majority_families_2 > 0), nrow(chains),
-            stats::median(chains$phi), min(chains$phi), max(chains$phi)))
+            stats::median(chains$drift), min(chains$drift), max(chains$drift)))
 if (!is.null(out_file)) saveRDS(list(chains = chains, errors = errors), out_file)

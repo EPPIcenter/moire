@@ -1,7 +1,8 @@
 # Ticket 10 (related groups): the population checks against the drift cap.
 # The data are one_population_k8.R's (120 samples, one population) and
 # two_populations.R's (two populations of 60 drifted F = 0.1 apart), both
-# with shared clones in clone families (phi = 0.6), over several data seeds.
+# with shared clones in related groups (group drift F = 0.36), over several
+# data seeds.
 # Each is fitted from random labels without clone sharing and with clone
 # families, at each `max_population_drift` (`off` is 0.99, the uncapped prior). Rates
 # per chain:
@@ -37,7 +38,7 @@ simulate_one <- function(seed) {
     locus_freq_alphas = replicate(30, rep(1, 8), simplify = FALSE),
     epsilon_pos = 0.005, epsilon_neg = 0.1,
     clone_sharing_fraction = 0.6, clone_concentration = 8,
-    clone_families = TRUE, family_copying_rate = 0.6
+    clone_families = TRUE, group_drift = 0.36
   )
 }
 
@@ -51,7 +52,7 @@ simulate_two <- function(seed) {
       coi_rate = 1.5, num_samples = 60, allele_freqs = allele_freqs,
       epsilon_pos = 0.005, epsilon_neg = 0.1,
       clone_sharing_fraction = 0.6, clone_concentration = 4,
-      clone_families = TRUE, family_copying_rate = 0.6,
+      clone_families = TRUE, group_drift = 0.36,
       sample_ids = paste0(prefix, 1:60)
     )
   }

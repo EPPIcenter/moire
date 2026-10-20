@@ -83,13 +83,9 @@ run_mcmc(
   founder_mismatch_beta = NULL,
   clone_formation_fraction = 0.25,
   clone_families = FALSE,
-  family_founder_law = "star",
-  family_copy_alpha = 4,
-  family_copy_beta = 2,
-  family_copy_max = 0.95,
-  family_drift_alpha = 2,
-  family_drift_beta = 2,
-  family_drift_max = 0.9,
+  group_drift_alpha = 2,
+  group_drift_beta = 2,
+  group_drift_max = 0.9,
   family_join_alpha = 1,
   family_join_beta = 1
 )
@@ -271,10 +267,13 @@ the prior when its scale is known. Ignored when \code{num_populations = 1}.}
 \item{max_population_drift}{Numeric in \eqn{(10^{-6}, 0.99]}. Upper
 bound on each population's drift: the drift prior, fixed or learned, is
 truncated to \eqn{[10^{-6}}, \code{max_population_drift}\eqn{]} with its
-normalising constant. A low bound (0.15 to 0.35) holds populations to between-population drift, so
-that a population means broad structure and a group of related
-infections cannot form one. The default of 0.99 leaves the drift
-unconstrained. Ignored when \code{num_populations = 1}.}
+normalising constant. A low bound (0.15 to 0.35) holds populations to
+between-population drift, so that a population means broad structure.
+On its own it does not stop a group of related infections forming a
+population at the bound; with \code{clone_families = TRUE} it moves some
+chains to hold such a group as a related group instead (ADR-0016). The
+default of 0.99 leaves the drift unconstrained. Ignored when
+\code{num_populations = 1}.}
 
 \item{split_merge_interval}{Non-negative integer. Attempt one split-merge
 move on the population labels every this many sweeps; 0 disables the
@@ -437,63 +436,47 @@ carrier's strain lacks its clone's founder allele at a locus.
 \code{founder_mismatch_beta = NULL}, the default, depends on the model. With
 \code{clone_families = TRUE} it is 49: Beta(1, 49), with mean 0.02, makes a
 shared clone the same strain give or take rare differences, and leaves
-close relatives to families. With clone sharing alone it is 19:
+close relatives to related groups. With clone sharing alone it is 19:
 Beta(1, 19), with mean 0.05, lets a shared clone hold close relatives,
 which would otherwise draw a population of their own. A value you give
 is used in either model. Only used with \code{clone_sharing = TRUE}.}
 
 \item{clone_formation_fraction}{Number in \eqn{[0, 1)}. Share of burn-in,
 from its start, during which, with clone families, no clone joins a
-family and the family moves wait, so that a clone that forms in pieces
-is merged rather than kept as a family of near copies; each shared
-clone then starts alone in a family. \code{0} holds nothing. Only used with
+group and the group moves wait, so that a clone that forms in pieces
+is merged rather than kept as a group of near copies; each clone then
+starts alone in a group. \code{0} holds nothing. Only used with
 \code{clone_sharing = TRUE}.}
 
-\item{clone_families}{Logical. Let shared clones form clone families:
-clones descended from one recent ancestor, such as recombinant siblings,
-whose founders copy the family's at most loci. Needs \code{clone_sharing = TRUE}. Exploratory. Adds \code{clone_family}, \code{family_joining_rate}, and
-\code{family_copying_rate} or, under the urn founder law, \code{family_drift} to
-each chain; \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds the co-family probability
-of each pair of samples.}
+\item{clone_families}{Logical. Let clones form related groups: clones
+descended from recent common ancestors, such as recombinant siblings,
+whose founders are draws from a group table drawn towards the
+population's allele frequencies. Every clone with a carrier, carried
+once included, can be in a group, so a group can hold relatives that
+share no clone. Needs \code{clone_sharing = TRUE}. Exploratory. Adds
+\code{clone_family}, \code{group_drift} and \code{family_joining_rate} to each chain;
+\code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds the co-family probability of each pair
+of samples and the posterior groups with their group share.}
 
-\item{family_founder_law}{\code{"star"} or \code{"urn"}: how a family's founders
-are drawn. Under \code{"star"} (ADR-0015) each founder copies a family
-founder with chance \eqn{\phi} at each locus. Under \code{"urn"} (ADR-0016)
-each founder is a draw from the family's group table, a Dirichlet draw
-around the population's frequencies with drift \eqn{F}. Exploratory.
-Only used with \code{clone_families = TRUE}.}
+\item{group_drift_alpha, group_drift_beta}{Positive numeric. Beta prior on
+\eqn{F / }\code{group_drift_max}, where the group drift \eqn{F} is how far a
+group's table sits from its population's frequencies: the chance two
+founders of one group share an allele by descent at a locus. The
+default, Beta(2, 2), is centred on half the largest drift. Only used
+with \code{clone_families = TRUE}.}
 
-\item{family_copy_alpha, family_copy_beta}{Positive numeric. Beta prior on
-\eqn{\phi / }\code{family_copy_max}, where the family copying rate
-\eqn{\phi} is the chance a clone's founder copies its family founder at
-a locus. The default, Beta(4, 2) with mean 2/3, says a family whose
-clones share no alleles is not a family. Only used with
-\code{clone_families = TRUE} and \code{family_founder_law = "star"}.}
-
-\item{family_copy_max}{Number in \eqn{(0, 1]}. Largest family copying
-rate: the prior on \eqn{\phi} is rescaled onto \eqn{[0,}
-\code{family_copy_max}\eqn{]}. Clones that copy their family at nearly every
-locus are one clone, which the founder mismatch rate describes; the
-default 0.95 keeps families from standing in for clones. Only used with
-\code{clone_families = TRUE} and \code{family_founder_law = "star"}.}
-
-\item{family_drift_alpha, family_drift_beta}{Positive numeric. Beta prior
-on \eqn{F / }\code{family_drift_max}, where the family drift \eqn{F} is the
-chance two founders of one family share an allele by descent at a
-locus. The default, Beta(2, 2), is centred on half the largest drift.
-Only used with \code{clone_families = TRUE} and \code{family_founder_law = "urn"}.}
-
-\item{family_drift_max}{Number in \eqn{(0, 1]}. Largest family drift:
-the prior on \eqn{F} is rescaled onto \eqn{[0,} \code{family_drift_max}
-\eqn{]}, so that families do not stand in for clones. Only used with
-\code{clone_families = TRUE} and \code{family_founder_law = "urn"}.}
+\item{group_drift_max}{Number in \eqn{(0, 1]}. Largest group drift: the
+prior on \eqn{F} is rescaled onto \eqn{[0,} \code{group_drift_max}\eqn{]}.
+Clones of one group that share nearly every allele are one clone, which
+the founder mismatch rate describes; the default 0.9 keeps groups from
+standing in for clones. Only used with \code{clone_families = TRUE}.}
 
 \item{family_join_alpha, family_join_beta}{Positive numeric. Beta prior on
-the family joining rate \eqn{\xi}, the chance that a shared clone
-belongs to the family of another. It holds whatever the number of
-shared clones, so the families the prior expects grow with that number
-rather than with its square. The default, Beta(1, 1), says nothing
-about how many shared clones have sampled relatives and lets the data
+the family joining rate \eqn{\xi}, the chance that a clone belongs to
+the related group of another. It holds whatever the number of clones,
+so the groups the prior expects grow with that number rather than with
+its square. The default, Beta(1, 1), says nothing about how many
+clones have sampled relatives and lets the data
 decide. Only used with \code{clone_families = TRUE}.}
 }
 \value{
@@ -678,30 +661,31 @@ that sweep; \code{acceptance_rates} reports \code{clone_group_attempt} and
 Shared clones can be relatives rather than one strain: recombinant
 siblings that differ at several loci, which a shared clone, the same
 strain give or take rare differences, does not describe. With
-\code{clone_families = TRUE} shared clones with two or more carriers join
-clone families by a Chinese restaurant process with the family
-concentration \eqn{\delta}. A family has a family founder at each locus,
-drawn from the allele frequencies, and a clone's founder copies it with
-the family copying rate \eqn{\phi}, at most \code{family_copy_max}, and is
-otherwise a fresh draw. A clone alone in its family has the founders it
-has without families, and so does a clone carried by one sample, which
-is alone in its family until a second sample carries it: a family of
-such clones would be one clone by another name. The family founders are
-summed out, not sampled. \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds the posterior probability
-that two samples carry clones of one family.
+\code{clone_families = TRUE} clones join related groups by a Chinese
+restaurant process with the family concentration \eqn{\delta}. A group
+has a group table at each locus, a Dirichlet draw around its
+population's allele frequencies with the group drift \eqn{F}, at most
+\code{group_drift_max}, and each of its clones' founders is a draw from it. A
+sibship's two parental alleles at a locus are both in its table. A
+clone alone in its group has the founders it has without groups. Every
+clone with a carrier is in the group process, a clone carried by one
+sample included, so a group can hold samples that share no clone, as a
+small population of relatives does. The group tables are summed out,
+not sampled. \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds the posterior probability
+that two samples carry clones of one group.
 
 Besides moving one carrier at a time, the sampler proposes merging two
 clones of one population into one, or splitting a clone's carriers in
-two, with their families and founders, up to 20 times a sweep. This
+two, with their groups and founders, up to 20 times a sweep. This
 lets a clone that formed in pieces, each
 piece with its own founders, come together. \code{acceptance_rates} reports \code{clone_split_accept},
 \code{clone_split_attempt}, \code{clone_merge_accept} and \code{clone_merge_attempt}.
 
-A family, its clones and their carriers share one population. With
-\code{num_populations > 1} a family group (clones linked through carriers of
-several or through a family, with their carriers) changes population
-together, and the 512-class bound applies to its families' family
-founders too. Clone families are exploratory.
+A group, its clones and their carriers share one population. With
+\code{num_populations > 1} a linked group (related groups and clones linked
+through samples carrying clones of more than one, with their carriers)
+changes population together, its group tables drawn for the move, and
+the 512-class bound applies to it too. Clone families are exploratory.
 }
 
 \section{Initialization failure}{

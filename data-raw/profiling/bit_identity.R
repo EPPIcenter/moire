@@ -20,7 +20,7 @@ run_configurations <- function(lib, out) {
       locus_freq_alphas = replicate(8, rep(1, 5), simplify = FALSE),
       epsilon_pos = 0.01, epsilon_neg = 0.05,
       clone_sharing_fraction = 0.6, clone_concentration = 2,
-      clone_families = families, family_copying_rate = 0.6
+      clone_families = families, group_drift = 0.36
     )
   }
   d <- sim(FALSE)

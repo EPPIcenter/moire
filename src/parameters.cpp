@@ -84,15 +84,11 @@ Parameters::Parameters(const Rcpp::List &args)
     clone_formation_steps = static_cast<int>(std::floor(
         Rcpp::as<double>(args["clone_formation_fraction"]) * burnin));
     clone_families = UtilFunctions::r_to_bool(args["clone_families"]);
-    family_copy_alpha = UtilFunctions::r_to_float(args["family_copy_alpha"]);
-    family_copy_beta = UtilFunctions::r_to_float(args["family_copy_beta"]);
-    family_copy_max = UtilFunctions::r_to_float(args["family_copy_max"]);
     family_join_alpha = UtilFunctions::r_to_float(args["family_join_alpha"]);
     family_join_beta = UtilFunctions::r_to_float(args["family_join_beta"]);
-    family_urn = UtilFunctions::r_to_bool(args["family_urn"]);
-    family_drift_alpha = UtilFunctions::r_to_float(args["family_drift_alpha"]);
-    family_drift_beta = UtilFunctions::r_to_float(args["family_drift_beta"]);
-    family_drift_max = UtilFunctions::r_to_float(args["family_drift_max"]);
+    group_drift_alpha = UtilFunctions::r_to_float(args["group_drift_alpha"]);
+    group_drift_beta = UtilFunctions::r_to_float(args["group_drift_beta"]);
+    group_drift_max = UtilFunctions::r_to_float(args["group_drift_max"]);
 
     // Population structure
     num_populations = UtilFunctions::r_to_int(args["num_populations"]);
