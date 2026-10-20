@@ -1,5 +1,5 @@
 ---
-status: accepted for K = 1 (2026-10-19, ticket 12): related groups are what clone_families = TRUE fits; resolving ADR-0015's open item at K > 1 is open: targeted tempering (tickets 14, 15) crosses but does not make chains agree
+status: accepted for K = 1 (2026-10-19, ticket 12): related groups are what clone_families = TRUE fits; resolving ADR-0015's open item at K > 1 is open: targeted tempering (tickets 14, 15) crosses but does not make chains agree, and the exchange move (ticket 16) does not cross
 date: 2026-10-17
 ---
 
@@ -143,12 +143,17 @@ results below.
     groups, brings the fresh-against-continued near-duplicate excess back
     above the star's, or the shared drift sits at its cap on data with no
     families (ticket 07).
-- **The exchange move is parked, not merged.** It stays on
-  `park/population-family-exchange`. Under related groups a small
-  population of related samples and a family inside a larger population
-  are one state, a group, so a move between them has nothing to move
-  between. If related groups are dropped at the go or no-go (ticket 11),
-  the move is where ADR-0015's open item resumes.
+- **The exchange move, ported and opt-in** (amended 2026-10-20, ticket
+  16). First parked on `park/population-family-exchange`, on the grounds
+  that under related groups a small population of related samples and a
+  group inside a larger population are one state. Ticket 11 showed they
+  are two (each chain keeps the home it found first), and its option (b)
+  is this move: ported onto related groups as `group_exchange` (founders
+  from the urn with the group tables summed out, group drift F in place
+  of φ, clones carried once allowed), exact and off by default. As built
+  it does not cross on Zambezi (no absorb accepted in 35,000 attempts), so
+  it is not on whenever families and K > 1, as it would have been had the
+  gate passed. See "Ticket 16".
 
 The amendments: ADR-0004's overfitted mixture stands, but a population is
 read as broad structure at between-population drift; a related subset at
@@ -178,6 +183,7 @@ Each stage is an opt-in build checked before the next; tickets in
 | 12 | Readiness checks; the default founder law | ADR-0015's checks 1 to 6 rerun under related groups |
 | 13 | The COI and clone-count lean | Geweke and exact co-family calibration within 2 se |
 | 14 | Targeted parallel tempering | On Zambezi at K = 8, chains agree on where the 22- and 11-sample groups go |
+| 16 | The population-group exchange move | The same agreement, each fit within about 1.5x ticket 11's 30 minutes |
 
 ## Open, for review
 
@@ -1791,3 +1797,88 @@ or a release with probability one half each.
 (which now runs a build that has the move with `group_exchange = FALSE`)
 against `related-groups` at `5cfe03e`: 8 of 8 identical, the two targeted
 tempering configurations among them.
+
+**Simulation** (`kin_group.R`, KIN=population, the planted 11 at drift
+0.35 sharing clones, fraction 0.6, untempered, K = 8, 2,000 + 1,000 sweeps
+thinned by 5, fit seed 1 as ticket 14's untempered run, `GROUP_EXCHANGE=TRUE`;
+`/tmp/rg-16/kin/`). The planted group's state by chain, its share of the
+200 records and the switches between states:
+
+| Run | Chain 1 | Chain 2 | Chain 3 | Chain 4 | Minutes |
+|---|---|---|---|---|---|
+| Untempered, ticket 14 | population 1.00 (0) | group 0.56, other 0.44 | population 1.00 (0) | population 1.00 (0) | 3.3 |
+| Untempered with the move | population 1.00 (0) | population 1.00 (0) | population 1.00 (2) | group 1.00 (0) | 3.7 |
+| Targeted, likelihood, 1 to 0.9 (ticket 14) | group 0.28 (75) | 0 (0) | 0.65 (93) | 0.60 (81) | 21.2 |
+| Targeted, transmission, 1 to 0.8 (ticket 15) | group 0.79 (62) | 0.47 (105) | 0.96 (18) | 0.98 (6) | 18.5 |
+
+The move costs 12% here and changes nothing: absorbs accepted 5, 0, 0
+and 9 of about 1,250 attempts a chain (the fourth chain's 9 of 50, its
+small populations few), releases 1, 1, 0 and 5. In every recorded state
+of the chains holding the 11 as a population, 2 to 4 of its samples have
+no free slot (they carry the population's own clones up to
+`min(m, max_shared_clones)`), so an absorb of that population is blocked
+outright; 3,679 absorbs of five or more samples were blocked in a debug
+build of the same run.
+
+**Zambezi** (the gate: K = 8, urn, `zambezi_groups_fit.R` with
+`GROUP_EXCHANGE=TRUE`, 4 chains, 5,000 + 5,000 sweeps thinned by 5, 4
+cores, fresh chain seeds 12026; `/tmp/rg-16/zambezi/`).
+
+| Fit | Minutes | Absorbs accepted / attempted, by chain | Releases accepted / attempted, by chain |
+|---|---|---|---|
+| Cap 0.15, seed 12026 | 27.9 | 0/4,370, 0/4,360, 0/4,310, 0/4,430 | 0/4,380, 1/4,400, 0/4,440, 0/4,320 |
+| Uncapped, seed 12026 | 29.3 | 0/4,350, 0/4,380, 0/4,310, 0/4,330 | 1/4,400, 1/4,360, 0/4,440, 1/4,420 |
+
+Both fits run within ticket 11's 30 minutes (the move's cost is lost in
+the load). `zambezi_agreement.R`, share of the 1,000 records by chain:
+
+| Fit | 22-sample group | 11-sample group | χ² p |
+|---|---|---|---|
+| Cap 0.15 | population, population, group in a population, population (each 1.00) | population 0.99, group, group in a population, group (each 1.00) | 0 for every state |
+| Uncapped | population, group, population, population (each 1.00) | population, group, group 0.79 / group in a population 0.21, group | 0, but the 11's "group in a population" (p 0.17) |
+
+**The gate fails**: every chain holds each kin group in one state, as
+ticket 11's untempered chains did. The seed-13026 fits were stopped once
+the first fit had failed, since the gate cannot then pass.
+
+*Why it does not cross.* A debug build (`/tmp/rg-16/zpilot/`, a short
+uncapped fit, 3 chains of 1,500 + 500 sweeps: no acceptance in about
+4,900 attempts) printed the parts of each ratio. For absorbs of 10 to 25
+samples the log ratio was −430 to −1,000: the likelihood −90 to −560, the
+new clones' founder prior −100 to −430, the clone and group partitions
+−50 to −120, the table terms net −115 to −200 (how well the reverse
+release's proposal from the members scores the population's own table),
+the weights +20 to +125. The state an absorb proposes is far from the
+group state the chains hold. In ticket 11's capped seed-3026 chain 2,
+which holds the 22-sample group as a group of 24 carriers, the carriers
+hold 1.6 to 1.9 of its clones on average, about half hold two or more,
+and their mean COI is 3.3 (six recorded states). An absorb gives each
+sample exactly one clone, at the COI and latent genotypes it had as a
+population, and draws its other strains from the main population's
+table; and a release needs each carrier to hold exactly one clone of the
+group, so it never fires from that state. The barrier ticket 15 found in
+clone carriage is not crossed by one clone per sample.
+
+**Reading (recommendation; the decision is the user's).**
+
+- The move is correct (exact probes, round trip, planted errors, bit
+  identity off) and cheap, but as built it does not move kin groups on
+  Zambezi or on the simulation, so it stays opt-in and off by default
+  (`group_exchange = FALSE`), listed as exploratory. The ticket's default
+  (on whenever `clone_families = TRUE` and K > 1) applied only if the gate
+  passed.
+- ADR-0015's open item stays open at K > 1. Targeted tempering keeps its
+  role as the only thing that has moved these groups between homes on
+  Zambezi; the move does not replace it, and the two were not combined.
+- What would let the move reach the group state, none built (each changes
+  a decision of 2026-10-20, so for the user): (a) an absorb that gives
+  each moved sample from one clone up to its free slots, and a release
+  whose condition is "every moved sample carries at least one clone of
+  the group", which matches the state the chains hold; (b) the small
+  population's own clones and groups merged into the new group, so that
+  full slots no longer block an absorb; (c) the released population's
+  drift proposed near the moved samples' rather than from the prior. The
+  likelihood loss above says (a) is the first to try; with the COI and
+  latent genotypes fixed by the move, even (a) may need the within-host
+  moves to follow before the state is competitive, which would argue for
+  pairing it with targeted tempering rather than replacing it.

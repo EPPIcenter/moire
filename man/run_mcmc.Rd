@@ -492,10 +492,11 @@ decide. Only used with \code{clone_families = TRUE}.}
 population-group exchange move: one Metropolis-Hastings step that turns
 a population of related samples into a related group of a larger
 population, its samples each given a new clone of the group, or a
-group into a population of its own. Without it a chain keeps whichever
-of the two homes a kin group found first. Adds \verb{absorb_*} and
-\verb{release_*} counts to each chain's \code{acceptance_rates}. Only used with
-\code{clone_families = TRUE}.}
+group into a population of its own. Exploratory: it keeps the
+posterior, but on real data it rarely accepts, and chains still keep
+whichever of the two homes a kin group found first. Adds \verb{absorb_*}
+and \verb{release_*} counts to each chain's \code{acceptance_rates}. Only used
+with \code{clone_families = TRUE}.}
 }
 \value{
 List with elements:

@@ -331,10 +331,11 @@
 #'  population-group exchange move: one Metropolis-Hastings step that turns
 #'  a population of related samples into a related group of a larger
 #'  population, its samples each given a new clone of the group, or a
-#'  group into a population of its own. Without it a chain keeps whichever
-#'  of the two homes a kin group found first. Adds `absorb_*` and
-#'  `release_*` counts to each chain's `acceptance_rates`. Only used with
-#'  `clone_families = TRUE`.
+#'  group into a population of its own. Exploratory: it keeps the
+#'  posterior, but on real data it rarely accepts, and chains still keep
+#'  whichever of the two homes a kin group found first. Adds `absorb_*`
+#'  and `release_*` counts to each chain's `acceptance_rates`. Only used
+#'  with `clone_families = TRUE`.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and
