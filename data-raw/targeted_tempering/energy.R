@@ -28,7 +28,17 @@ res <- parallel::mclapply(betas, function(b) {
     tempered_samples = sim$sample_ids[S], tempering_terms = terms, seed = 11L, verbose = FALSE)
   L <- do.call(cbind, fit$chains[[1]]$data_llik)
   lS <- rowSums(L[, S])
-  out <- c(beta = b, l_S = mean(lS), sd_S = sd(lS))
+  chain <- fit$chains[[1]]
+  # Where the heat goes: S's mean COI, the share of S in its modal
+  # population, and the share of S carrying a clone, averaged over steps.
+  coi <- mean(do.call(cbind, chain$coi)[, S])
+  z <- moire:::label_matrix(chain)[, S, drop = FALSE]
+  together <- mean(apply(z, 1, function(x) max(tabulate(x)) / length(x)))
+  carriers <- mean(vapply(seq_along(chain$carried_clones[[1]]), function(t) {
+    mean(vapply(S, function(i) length(chain$carried_clones[[i]][[t]]) > 0, logical(1)))
+  }, numeric(1)))
+  out <- c(beta = b, l_S = mean(lS), sd_S = sd(lS), coi_S = coi,
+           together = together, carriers = carriers)
   if (terms == "transmission") {
     T <- do.call(cbind, fit$chains[[1]]$data_tx_llik)
     lT <- rowSums(T[, S])
@@ -36,4 +46,5 @@ res <- parallel::mclapply(betas, function(b) {
   }
   out
 }, mc.cores = cores)
-print(round(do.call(rbind, res), 1))
+res <- do.call(rbind, res)
+print(cbind(beta = res[, 1], round(res[, -1, drop = FALSE], 2)))
