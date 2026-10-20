@@ -334,15 +334,19 @@ class Chain
                                 std::vector<int> &labels, bool sample);
     void propose_split(int i, int j);
     void propose_merge(int i, int j);
+    struct CloneState;
     /// Applies a proposed (labels, tables, drift, weights) block for
     /// populations k and k2, decides by MH with `log_q_ratio` = log q(reverse)
     /// - log q(forward), and restores the state on rejection. Returns
-    /// acceptance.
+    /// acceptance. With `clones_before`, the proposal changed the affected
+    /// samples' clones too: their slot terms and the clone hyperprior are
+    /// rescored, and on rejection the clones are restored to it.
     bool accept_split_merge(int k, int k2, std::vector<int> const &affected,
                             std::vector<int> const &new_labels,
                             Tables p_k_new, Tables p_k2_new, float drift_k2_new,
                             std::vector<float> const &params_k2_new,
-                            std::vector<float> pi_new, float log_q_ratio);
+                            std::vector<float> pi_new, float log_q_ratio,
+                            CloneState *clones_before = nullptr);
     /// Beta shape of a population's co-transmission fraction given its
     /// members' (J, B); the prior's with no members.
     std::pair<float, float> omega_shape(std::vector<int> const &members) const;
@@ -1076,6 +1080,69 @@ class Chain
     int clone_split_accept{0};
     int clone_merge_attempt{0};
     int clone_merge_accept{0};
+    /// Population-group exchange, in population_family_exchange.cpp: a
+    /// Metropolis-Hastings move between a population of related samples
+    /// and a related group in a larger population (ADR-0016, ticket 16).
+    /// An absorb moves every sample of one population into a larger one
+    /// and seats each in a new clone of one new family; a release moves a
+    /// family's carriers to an empty population and drops the family's
+    /// clones. With clone families, params.group_exchange and K > 1, once
+    /// families have started.
+    void update_population_family_exchange(int iteration);
+    void propose_absorb();
+    void propose_release();
+    int absorb_attempt{0};
+    int absorb_accept{0};
+    int release_attempt{0};
+    int release_accept{0};
+    /// Sample i's tempered transmission terms under population `pop`'s
+    /// table with each founder added to those of the clones it carries but
+    /// `except` (or -1): [locus][allele], zeros at a missing locus.
+    CarrierRows exchange_rows(int sample, int pop, int except);
+    /// The absorb's new clones for `samples` (in order) under population
+    /// `pop`, given each sample's rows: the sequential allocation, each
+    /// sample joining a new clone so far by its carriers (the Chinese
+    /// restaurant process) or starting one by the clone concentration,
+    /// weighted by the clone's founders summed out under the table; then
+    /// each clone's founders in turn from the urn's predictive given the
+    /// clones before it, times its carriers' rows. `clone_of` (parallel to
+    /// `samples`, clones numbered by first carrier) and `founders`
+    /// ([clone][locus]) are drawn when `draw`, read otherwise. Returns the
+    /// log probability.
+    double exchange_clones(int pop, std::vector<int> const &samples,
+                           std::vector<CarrierRows> const &rows,
+                           std::vector<int> &clone_of,
+                           std::vector<std::vector<int>> &founders, bool draw);
+    /// Families in the family process (one or more clones).
+    int active_family_count() const;
+    /// A proposal the exchange takes instead of drawing its own, for the
+    /// round-trip probe (exchange_round_trip_probe), which also forces the
+    /// decision to accept. Unused otherwise.
+    struct ExchangeForce
+    {
+        int from{-1};  // absorb: the smaller population; release: the family
+        int to{-1};    // absorb: the larger population; release: the empty one
+        std::vector<int> clone_of;               // absorb's allocation
+        std::vector<std::vector<int>> founders;  // absorb's, per new clone
+        // The emptied (absorb) or filled (release) population's table.
+        Tables p_moved;
+        float drift{0.0f};
+        std::vector<float> pi;
+        std::vector<float> params;
+    };
+    ExchangeForce const *exchange_force_{nullptr};
+    bool force_accept_{false};
+    /// The last split-merge or exchange decision's log ratio, and what the
+    /// last exchange attempt chose, for the probes: whether it reached the
+    /// decision, its populations and family, and a release's allocation
+    /// and founders.
+    double last_split_merge_log_ratio_{0.0};
+    bool last_exchange_evaluated_{false};
+    int last_exchange_from_{-1};
+    int last_exchange_to_{-1};
+    int last_exchange_family_{-1};
+    std::vector<int> last_release_clone_of_{};
+    std::vector<std::vector<int>> last_release_founders_{};
 
     // Latent Genotypes
     std::vector<std::vector<std::vector<int>>> latent_genotypes_old{};
@@ -1462,6 +1529,9 @@ class Chain
     void calculate_drift_hyper_prior();
     /// log Beta(f | a, b) truncated to the drift bounds.
     float log_drift_density(float f, float a, float b);
+    /// A drift drawn from its prior, Beta(drift_a, drift_b) truncated to
+    /// the drift bounds.
+    float sample_drift_prior();
     /// Logit random-walk update of the ancestral table, one allele at a time
     /// (F-model with params.sample_ancestral only).
     void update_p_anc(int iteration);

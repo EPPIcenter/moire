@@ -45,6 +45,14 @@ tempered_choice_probe <- function(args, z, carriers, family, min_group, hold_fam
     .Call(`_moire_tempered_choice_probe`, args, z, carriers, family, min_group, hold_families)
 }
 
+exchange_probe <- function(args, coi, z, latent, movable, home, rho, gamma, eta, group_drift, xi, draws, repeats, home_table = NULL) {
+    .Call(`_moire_exchange_probe`, args, coi, z, latent, movable, home, rho, gamma, eta, group_drift, xi, draws, repeats, home_table)
+}
+
+exchange_round_trip_probe <- function(args, sweeps, trials, between) {
+    .Call(`_moire_exchange_round_trip_probe`, args, sweeps, trials, between)
+}
+
 lineage_law <- function(model, par) {
     .Call(`_moire_lineage_law`, model, par)
 }

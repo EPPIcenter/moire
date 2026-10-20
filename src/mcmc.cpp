@@ -314,6 +314,13 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
             // It merges the pieces a clone formed in; with families held,
             // it places the clones it makes in no family.
             run("clone_split_merge", [&] { chain.update_clone_split_merge(step); });
+            // A kin group between a population of its own and a group of a
+            // larger population; it runs once groups have started.
+            if (params.group_exchange and !forming_clones(step))
+            {
+                run("group_exchange",
+                    [&] { chain.update_population_family_exchange(step); });
+            }
         }
         run("founders", [&] { chain.update_founders(step); });
         run("clone_fill", [&] { chain.update_clone_fill(step); });
