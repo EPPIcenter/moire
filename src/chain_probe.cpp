@@ -484,14 +484,14 @@ class ChainProbe
         const auto drift0 = c.drift;
         const auto pi0 = c.pi;
         const double target0 = c.accepted_tempered_llik() + c.prior;
-        const auto params_of = [&](int k) {
-            std::vector<float> v;
+        std::vector<std::vector<float>> params0(c.params.num_populations);
+        for (int k = 0; k < c.params.num_populations; ++k)
+        {
             for (const auto *param : c.population_parameters_)
             {
-                v.push_back(param->value(c, k));
+                params0[k].push_back(param->value(c, k));
             }
-            return v;
-        };
+        }
         c.force_accept_ = true;
         c.exchange_force_ = nullptr;
         if (absorb_first)
@@ -528,7 +528,7 @@ class ChainProbe
         force.p_moved = p0[moved_pop];
         force.drift = drift0[moved_pop];
         force.pi = pi0;
-        force.params = params_of(moved_pop);
+        force.params = params0[moved_pop];
         c.exchange_force_ = &force;
         if (absorb_first)
         {
