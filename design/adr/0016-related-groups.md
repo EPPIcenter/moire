@@ -1803,6 +1803,39 @@ test-slow` 7,937 pass, 0 fail, 9.2 minutes.
 against `related-groups` at `5cfe03e`: 8 of 8 identical, the two targeted
 tempering configurations among them.
 
+**Geweke with the move on** (`geweke.R` with `NUM_POPULATIONS=2
+START=exact`, new here: the K = 1 setting with mixing weights Dir(1),
+labels, a fixed drift prior Beta(1, 9), a flat sampled ancestral table and
+population tables Dir(θ_k p_anc); a clone's carriers and a group's clones
+share a population, which the simulator enforces by rejection, as it
+rejects a repeated clone. 96 chains of 30,000 sweeps, seed offset 700,
+66 minutes on 3 to 4 cores; then the same seeds with `SKIP=group_exchange`;
+`/tmp/rg-16/geweke/`). At K = 1 the move never runs, so ticket 12's lean
+of about 1% in F and ξ there is unchanged by it.
+
+| Summary | Prior | Move on (z) | Move off (z) |
+|---|---|---|---|
+| F | 0.4501 | 0.4511 (+0.6) | 0.4505 (+0.2) |
+| ξ | 0.4766 | 0.4853 (+3.6) | 0.4852 (+3.7) |
+| ρ | 0.2232 | 0.2390 (+3.4) | 0.2326 (+2.3) |
+| filled slots | 9.52 | 10.25 (+3.8) | 9.88 (+2.3) |
+| shared clones | 1.93 | 2.05 (+3.8) | 2.00 (+2.7) |
+| groups of two or more clones | 0.625 | 0.660 (+4.1) | 0.654 (+4.0) |
+| occupied populations | 1.720 | 1.682 (−5.5) | 1.692 (−4.7) |
+| largest population | 26.51 | 26.87 (+4.4) | 26.81 (+5.0) |
+
+Every other summary is within |z| 2.6 in both runs. F shows no lean at
+K = 2 (against its exact mean 0.45, z +1.7 with the move). The leans in ξ,
+the clone counts and the population sizes are there with the move off
+too, so they are the K = 2 sampler's (or this new simulator's), not the
+move's: paired by seed, on against off differ by less than two standard
+errors in every summary (occupied populations −0.009, z −1.2; filled
+slots +0.37, z +1.5). The move does not change ticket 12's lean in F and
+ξ: at K = 2 F does not lean in either run, and ξ leans alike in both. The
+K = 2 leans themselves are not diagnosed here; ξ's and the clone counts'
+are ticket 12's and ticket 05's in sign, and the population-size lean
+(fewer occupied populations than the prior) is new and open.
+
 **Simulation** (`kin_group.R`, KIN=population, the planted 11 at drift
 0.35 sharing clones, fraction 0.6, untempered, K = 8, 2,000 + 1,000 sweeps
 thinned by 5, fit seed 1 as ticket 14's untempered run, `GROUP_EXCHANGE=TRUE`;
