@@ -5,6 +5,13 @@
 # between `home`, where each carries at most one clone, and the other
 # populations. Movables share alleles that `home_table` makes rare, so that
 # both homes hold mass: a population of their own, or a group of `home`.
+# A scenario with some fields replaced whole (modifyList would merge the
+# unnamed latent genotypes element by element).
+replace_fields <- function(x, fields) {
+  x[names(fields)] <- fields
+  x
+}
+
 exchange_scenarios <- function() {
   two <- list(
     num_populations = 2L, home = 1L, movable = c(4L, 5L, 6L),
@@ -12,7 +19,7 @@ exchange_scenarios <- function() {
     latent = list(list(0L, 0L), list(0L, 0L), list(0L, 1L), list(0L, 0L),
                   list(1L, 1L), list(1L, 1L), list(1L, 0L)),
     home_table = list(c(0.85, 0.15), c(0.85, 0.15)),
-    rho = 0.5, gamma = 1, eta = 0.1, group_drift = 0.5, xi = 0.5,
+    rho = 0.5, gamma = 2, eta = 0.1, group_drift = 0.5, xi = 0.5,
     options = list()
   )
   list(
@@ -21,7 +28,7 @@ exchange_scenarios <- function() {
     two_populations = two,
     # Two populations besides `home`: absorbs choose among pairs and
     # releases among empty populations.
-    three_populations = modifyList(two, list(
+    three_populations = replace_fields(two, list(
       num_populations = 3L, movable = c(3L, 4L), coi = rep(1L, 5),
       z = rep(1L, 5),
       latent = list(list(0L, 0L), list(0L, 0L), list(0L, 1L),
@@ -29,9 +36,9 @@ exchange_scenarios <- function() {
     )),
     # The drift prior truncated: a released population's drift is drawn
     # under it.
-    drift_cap = modifyList(two, list(options = list(max_population_drift = 0.15))),
+    drift_cap = replace_fields(two, list(options = list(max_population_drift = 0.05))),
     # Two strains and one slot each, so that the slot cap binds.
-    slot_cap = modifyList(two, list(
+    slot_cap = replace_fields(two, list(
       coi = c(1L, 1L, 1L, 1L, 2L, 2L, 2L),
       latent = list(list(0L, 0L), list(0L, 0L), list(0L, 1L), list(0L, 0L),
                     list(1L, c(0L, 1L)), list(1L, 1L), list(c(0L, 1L), 1L)),
@@ -39,7 +46,7 @@ exchange_scenarios <- function() {
     )),
     # Four samples: a release of both movables would leave `home` no
     # larger than the released population, so it is no absorb's reverse.
-    boundary = modifyList(two, list(
+    boundary = replace_fields(two, list(
       movable = c(2L, 3L), coi = rep(1L, 4), z = rep(1L, 4),
       latent = list(list(0L, 0L), list(0L, 1L), list(1L, 1L), list(1L, 1L))
     ))
