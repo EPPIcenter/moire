@@ -147,8 +147,7 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
   }
   ids <- mcmc_results$args$data$sample_ids
   n <- length(ids)
-  upper <- which(upper.tri(diag(n)), arr.ind = TRUE)
-  upper <- upper[order(upper[, 1], upper[, 2]), , drop = FALSE]
+  upper <- sample_pairs(n)
   families <- fit_model(mcmc_results)$clone_families
   populations <- population_count(mcmc_results) > 1
   pairs <- per_chain(mcmc_results, function(chains) {
@@ -221,6 +220,13 @@ family_populations <- function(summary, membership) {
   families
 }
 
+# Every pair of `n` samples once, as a two-column matrix of sample indices,
+# the first smaller, ordered by the first and then the second.
+sample_pairs <- function(n) {
+  upper <- which(upper.tri(diag(n)), arr.ind = TRUE)
+  upper[order(upper[, 1], upper[, 2]), , drop = FALSE]
+}
+
 # Steps of all `chains` in order, as (chain, step) pairs.
 chain_steps <- function(chains) {
   do.call(rbind, lapply(seq_along(chains), function(r) {
@@ -239,12 +245,19 @@ co_carriage_matrix <- function(chains, n, by_family = FALSE) {
 # carrying clones of one family (`by_family`) or one clone, or, with
 # `populations`, sharing a population other than the main one.
 related_matrix <- function(chains, n, by_family, populations) {
+  share_of_steps(chains, related_at_step(chains, n, by_family, populations))
+}
+
+# A function(chain, t, r) giving the logical [sample x sample] matrix of
+# pairs related by any route at step t of chain r of `chains`: the per-step
+# indicator that related_matrix() averages and summarize_kin_rates() bins.
+related_at_step <- function(chains, n, by_family, populations) {
   labels <- if (populations) lapply(chains, label_matrix)
-  share_of_steps(chains, function(chain, t, r) {
+  function(chain, t, r) {
     related <- step_co_carriage(chain, t, n, by_family)
     if (populations) related <- related | step_co_population(labels[[r]][t, ])
     related
-  })
+  }
 }
 
 # The share of steps at which each pair of samples shares a population other
