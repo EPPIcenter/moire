@@ -300,6 +300,17 @@ One of \(K\) latent groups, each with its own allele-frequency table. Not a
 geographic label.
 _Avoid_: cluster, subpopulation, deme, site
 
+**Sampling frame**:
+Where and how densely samples were taken. On structure that varies
+continuously over space, inferred populations and related groups follow it.
+_Avoid_: sampling design, sampling bias
+
+**Deme**:
+A local breeding unit of parasites in a real or simulated landscape, such
+as one cell of a stepping-stone lattice. Not a population: a fit's
+populations may split or join demes.
+_Avoid_: site (where samples were taken), population
+
 **Allele frequencies** (\(p_{kl\cdot}\)):
 A population's frequencies over the alleles at one locus.
 _Avoid_: AF table, prevalence (that is an empirical count ratio)

@@ -1,0 +1,255 @@
+---
+status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1 to 3 in progress
+date: 2026-10-22
+---
+
+# Inferred structure follows the sampling frame
+
+Amends [ADR-0004](0004-f-model-and-overfitted-mixture.md) (what a
+population is read as), [ADR-0012](0012-spatial-frequency-surface-and-ecoi-prior.md)
+(what the frequency surface can stand in for) and
+[ADR-0016](0016-related-groups.md) (what related groups take in). Parks the K > 1 work of ADR-0016's tickets 14 to 17.
+
+ADR-0016 found that a small population and a related group are two homes
+for one structure, and spent tickets 14 to 16 on moving chains between
+them at K > 1. Stepping back (design discussion, 2026-10-22): kinship and
+drift are one scale of shared ancestry, and the populations, groups and
+clones of the model are cuts along it. The practical question is
+structure that does not depend on where samples were taken. So we tested
+whether inferred structure follows the **Sampling frame** on a landscape
+with no discrete populations. It does, at either layer that can hold it:
+populations at K = 8 and related groups at K = 1. On such data neither
+reports structure or kinship, and which home a chain picks is a question
+about the sampling frame, not one worth a sampler move.
+
+## Evidence
+
+**Landscape.** `data-raw/sampling_frame/stepping_stone.R`: forward
+Wright-Fisher on a 10 x 10 lattice of demes 10 km apart, 100 haploid
+parasites a deme, migration 0.05 to the lattice neighbours, K-allele
+mutation at 10⁻³, 26 loci of 10 alleles, 4,000 generations. Isolation by
+distance only: F_ST 0.05 between neighbours rising to 0.10 at 90 km or
+more (the range of the Namibia satellites' drift, 0.05 to 0.12), He
+0.72, in a tuning run of 8 loci. On the true deme frequencies the first principal component holds 11
+to 15% of the variance, and half needs 8 to 9 components.
+
+**Data.** `data-raw/sampling_frame/sampling_frame.R`: 300 hosts from each
+of three replicate landscapes, COI zero-truncated Poisson at rate 1.5, ε⁺
+0.01, ε⁻ 0.05, no within-host relatedness, no shared clones. Two frames of
+one landscape: *even*, three hosts a deme; *uneven*, 150 hosts from one
+deme and its four neighbours (the dense site) and 150 spread over the
+other 95 demes.
+
+**Fits.** 3 chains each: K = 1, K = 8 and `spatial = TRUE` at 2,000 +
+1,000 sweeps thinned by 2 (1 to 3.5 minutes); related groups at K = 1
+(`clone_sharing = TRUE, clone_families = TRUE`) at 6,000 + 2,000 thinned by
+5 (17 to 22 minutes, at a load of about 19 on 14 cores). `run.sh` and
+`groups.sh` run them; fits in `/tmp/sf/out/`. Tables pool the three
+replicates; every replicate shows each pattern.
+
+**K = 8 populations tile the landscape, at a scale set by sampling
+density.** Populations of 5 or more samples by modal label over each
+chain's second half, sorted by their share of dense-site samples:
+
+| Frame | Kind | Count | Samples | Demes | Spread (km from centroid) |
+|---|---|---|---|---|---|
+| even | under 10% dense site | 56 | 37 | 15 | 14 |
+| even | mixed | 16 | 41 | 18 | 15 |
+| uneven | over 90% dense site | 30 | 36 | 2.2 | 1.3 |
+| uneven | mixed | 8 | 48 | 9.6 | 7.3 |
+| uneven | under 10% dense site | 34 | 36 | 21 | 20 |
+
+Every chain fills all eight populations in both frames. Co-population
+probability by distance:
+
+| Pairs | Same deme | 10 km | 51 to 80 km |
+|---|---|---|---|
+| dense site, even | 0.65 | 0.49 | |
+| dense site, uneven | 0.98 | 0.06 | |
+| sparse part, even | 0.84 | 0.71 | 0.009 |
+| sparse part, uneven | 0.84 | 0.78 | 0.11 |
+
+Where the sampling is dense, neighbouring demes go to different
+populations; where it is sparse, demes 50 to 80 km apart share one.
+
+**Related groups take in background drift, and follow the frame the same
+way.** With no kin in the data, every related-groups fit holds about 10 to 15
+groups that between them cover nearly every sample (230 to 306 carrier
+places per 300 samples over groups of 5 or more carriers, at posterior
+carriage 0.5), each holding 60 to 77% of its carriers' strains. Group
+drift F is 0.18 to 0.22 in all 18 chains (0.58 on Zambezi, ADR-0016
+ticket 11). Groups of 5 or more carriers:
+
+| Frame | Kind | Count | Carriers | Demes | Spread (km) |
+|---|---|---|---|---|---|
+| even | under 10% dense site | 29 | 27 | 12 | 13 |
+| even | mixed | 5 | 22 | 12 | 13 |
+| uneven | over 90% dense site | 8 | 35 | 2.3 | 1.0 |
+| uneven | mixed | 7 | 30 | 5.0 | 3.9 |
+| uneven | under 10% dense site | 15 | 19 | 11 | 14 |
+
+`post_related` (ADR-0016, ticket 02) by distance:
+
+| Pairs | Same deme | 10 km | 11 to 25 km |
+|---|---|---|---|
+| dense site, even | 0.34 | 0.21 | 0.09 |
+| dense site, uneven | 0.96 | 0.04 | 0.01 |
+| sparse part, even | 0.72 | 0.60 | 0.41 |
+| sparse part, uneven | 0.63 | 0.50 | 0.34 |
+
+The route-invariant summary is as frame-dependent as the labels, since it
+is read off the same partition.
+
+**The frequency surface does not represent neutral isolation by distance.**
+Mean frequency error (half the L1 distance to the sample's true deme
+table, averaged over loci; the related-groups fits' group tables are
+summed out, so their row reads only the population table):
+
+| Model | even: dense site / rest | uneven: dense site / rest | COI, mean absolute error (even / uneven) |
+|---|---|---|---|
+| K = 1 | 0.41 / 0.44 | 0.33 / 0.45 | 0.13 / 0.15 |
+| K = 8 | 0.36 / 0.35 | 0.14 / 0.38 | 0.14 / 0.17 |
+| spatial | 0.38 / 0.40 | 0.27 / 0.42 | 0.13 / 0.15 |
+| related groups | 0.40 / 0.44 | 0.36 / 0.45 | 0.08 / 0.09 |
+
+The surface's correlation length sits at 105 to 112 km (the lattice is
+127 km corner to corner), its "no cline" answer. One **Neutral score**
+fits one axis shared by every locus; under neutral drift each locus makes
+its own pattern, and the largest shared axis holds 11 to 15% of the
+variance.
+
+COI barely depends on the structure model. Related groups improve it, by
+giving each sample local frequencies, while being wrong as kinship.
+
+## Decision
+
+- **An inferred partition is not reported as structure.** On continuous
+  structure, populations at K > 1 report the sampling frame: their number,
+  sizes and boundaries follow where samples were taken, at even sampling
+  too. ADR-0004's overfitted mixture stands as a model for broad
+  structure the data separate, and as a nuisance model for local
+  frequencies (at the dense site it gives the best tables, 0.14). Its
+  populations are not read as demes, and its K is not read as a count of
+  them.
+- **The K > 1 homes question is parked.** Which home a kin group takes at
+  K > 1 depends on a partition that follows the sampling frame. Ticket 16
+  is done and its move stays opt-in (`group_exchange = FALSE`). Ticket 17
+  is not built. Targeted tempering stays opt-in. None is worked on until a
+  background model exists (below) that leaves populations only the broad
+  structure the data separate.
+- **Related groups' false positives are open**, and block `clone_families`
+  leaving "exploratory" (ADR-0016). Under background isolation by
+  distance, related groups at group drift about 0.2 hold nearly every
+  sample. Until this is resolved, `post_related` on real data is not read
+  as kinship without a check that the groups' drift is at kin level.
+- **ADR-0012's surface replaces populations only for clines shared across
+  loci**, such as admixture between sources. It does not stand in for
+  neutral isolation by distance.
+
+## Goals and estimands
+
+Decided with the user on 2026-10-22 and 2026-10-23.
+
+Studies come in two designs:
+
+- **Cross-sectional surveys**: infections in the community, many
+  asymptomatic, usually with household coordinates, at one time.
+- **Passive case detection at health facilities**: symptomatic cases over
+  time, located by facility.
+
+They ask about transmission intensity and its trend, foci, importation
+and connectivity. The summaries usually reported (clusters, the share of
+pairs that are related, the share of cases with a relative in the sample)
+depend on the sampling frame, on how deep the sampling was, or on allele
+frequencies estimated from the same samples. So MOIRE's outputs are:
+
+- **COI per host.**
+- **Close kin per pair**, with frequencies estimated jointly, so the kin
+  aren't absorbed into the reference they're measured against.
+- **Kin rates conditioned on pair covariates**: the probability that two
+  infections are close kin, given their distance, time apart, site, or any
+  covariate the user gives. These don't depend on how many pairs there are
+  at each value, and need no sampling fraction. The Ewens prior is
+  consistent with this: its prior probability that two samples share a
+  group is 1 / (1 + ξ) at any sample size.
+- **Background drift by site**, when sites are known.
+
+Case-level quantities (the number of kin a case has, the share of cases
+that are imported) need the number of infections by place and time.
+Surveys give that through prevalence, facilities through reported
+incidence, and studies know the sampling fraction only sometimes and
+imprecisely. So these quantities are computed after the fit, from the kin
+rates and epidemiological counts the analyst supplies with their
+uncertainty. They are not part of the genetic model.
+
+Relatedness from unlinked markers is always measured against some allele
+frequencies, and the choice sets its time depth. Close kin (r about 0.5
+or more) stay high under any reasonable reference, which only moves r by
+about the background drift (0.05 to 0.1 here). Middling relatedness
+doesn't. With known sites, the ancestral table is a mean over sites, not
+over samples, so a densely sampled site counts once.
+
+Further decisions:
+
+- **Kin means clones and full siblings.** Two full siblings from one cross
+  share a parent at each locus with probability one half, so a sibship's
+  group drift is about 0.5 or more. Half-siblings (about 0.25) are not kin
+  here; they overlap background drift.
+- **Data sets sometimes carry site labels or coordinates.** The model has
+  three tiers: no locations (K = 1 and kin); site labels (known sites and
+  kin); coordinates (known sites, a spatial kernel and kin). The first
+  tier has to stand on its own.
+- **A logistic-normal field is acceptable** for the spatial background, if
+  it's needed for the model to be feasible. The Dirichlet stays wherever
+  drift is read off (sites and groups).
+- **Time enters as a pair covariate** in the kin rates, which facility
+  data need from the start. A kernel on time for the background is a
+  later extension; nothing here should rule it out.
+- **Gates are on simulations only.** Real data (Zambezi, Namibia) have no
+  ground truth: their fits are interpreted, not held to earlier answers.
+
+## Next
+
+Steps 1 to 3 are being built (2026-10-31); step 4 and 5 are proposed.
+
+1. **A floor of 0.4 on group drift** (`group_drift_min`), so that a
+   related group means kin, not local drift. This is ticket 10's cap
+   applied to groups from below. In low-transmission settings kinship and
+   local drift are one continuum, so the floor is a definition, not a
+   finding. A chain of transmission over several cycles reads as several
+   groups. Gate, on simulations: on this landscape with no kin, the groups
+   go and `post_related` is near zero at every distance, in both frames;
+   with clones and full sibships planted, the planted pairs are recovered
+   at a rate that doesn't depend on the frame; COI is no worse than now.
+   Zambezi at K = 1 is refitted and interpreted.
+2. **A kin-rate summary**: `post_related` by distance, time lag, site, or
+   a user covariate.
+3. **Known sampling units as populations** (`population_labels`): labels
+   fixed to sites or clinics, with no label moves or split-merge, so there
+   is no partition prior to tile with. Dense sampling at a site then
+   sharpens its drift estimate rather than adding populations.
+4. **Covariance among sites decaying with distance**: an independent
+   logistic-normal field for each locus and allele, all sharing one kernel
+   whose variance and length give the isolation-by-distance curve, in
+   place of one neutral score. Each allele's field variance is scaled by
+   1 / (p(1 − p)) at its ancestral frequency, so that the field's drift
+   doesn't depend on frequency, as in the F-model, and the kernel reads
+   as F by distance. Only once a survey data set needs it.
+5. **Groups centred on the background** at their carriers' locations, so
+   that kin pairs by distance give a recent-connectivity curve alongside
+   the background one.
+
+## Considered options
+
+- **More sampler work at K > 1** (ticket 17's harness, option (a) of
+  ticket 16). It would let chains agree on a home, but the homes are
+  partitions that follow the sampling frame, so agreement would not make
+  them structure.
+- **A low-rank surface** (several neutral scores). It fits clines shared
+  across loci. At 8 to 9 components for half the variance here, it
+  approximates a per-locus field at a similar cost without its reading.
+
+## Not tested
+
+Kin planted on the landscape; landscapes outside F_ST 0.05 to 0.10; real
+coordinates; more than 300 samples; read counts.

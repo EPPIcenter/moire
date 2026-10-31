@@ -1,6 +1,6 @@
 # MOIRE-PS status
 
-Where each model feature stands on `moire-ps`, as of 2026-10-06. Decisions
+Where each model feature stands on `moire-ps`, as of 2026-10-22. Decisions
 are in `adr/` (indexed in `adr/README.md`); terms in `../GLOSSARY.md`; "build
 log" below is `history/moire-ps-build-log.md`. Update this file when a
 feature changes state.
@@ -10,7 +10,9 @@ feature changes state.
 - Population mixture with explicit labels; `num_populations` (default 1).
   ADR-0003. Label moves and `update_split_merge` in `src/chain.cpp`.
 - Overfitted mixture: `population_concentration = 0.01`, split-merge every
-  sweep. ADR-0004, ADR-0005.
+  sweep. ADR-0004, ADR-0005. On isolation by distance its populations
+  follow the sampling frame, at even sampling too (ADR-0017): read them as
+  local frequency tables, not as demes, and K not as a count of them.
 - Falush F-model with a sampled ancestor and a learned drift prior
   (`hierarchical_drift = TRUE`). ADR-0006. `Chain::update_drift`,
   `update_drift_hyper`.
@@ -35,7 +37,9 @@ feature changes state.
 - Co-transmission model, `co_transmission = TRUE`; ω_k is scored in the
   label moves since e2c2e26. ADR-0009.
 - Spatial frequency surface and spatial eCOI prior, `spatial = TRUE`
-  (requires `num_populations = 1`). ADR-0012 (proposed).
+  (requires `num_populations = 1`). ADR-0012 (proposed). Its one neutral
+  score fits a cline shared across loci, not neutral isolation by
+  distance (ADR-0017).
   `src/spatial_field.cpp`, `R/spatial.R`.
 - Low-drift population prior, `max_population_drift` (default 0.99, uncapped): the
   drift prior truncated to [1e-6, `max_population_drift`]. ADR-0016, tickets
@@ -80,7 +84,11 @@ feature changes state.
   population checks pass (23 of 24, 18 of 18). At K > 1 chains settle on
   one home per kin group (population, group, or group inside a broad
   population) and keep it; targeted tempering (tickets 14, 15) does not
-  make them agree at a practical cost. Stays exploratory. The star's history is in
+  make them agree at a practical cost; that work is parked (ADR-0017).
+  Stays exploratory. On a stepping-stone landscape with no kin, related
+  groups at group drift about 0.2 hold nearly every sample and follow the
+  sampling frame as K = 8's populations do (ADR-0017); this is open and
+  blocks leaving exploratory. The star's history is in
   `history/clone-families-star-status.md`.
 - Targeted parallel tempering, `targeted_tempering = TRUE` or
   `tempered_samples`: tempered chains heat only the tempered samples'
@@ -91,8 +99,8 @@ feature changes state.
   it. At K = 8 on Zambezi it moves the kin groups between a population
   and a related group where untempered chains never move, but at about
   ten times the cost per sweep the chains still disagree after 12,000
-  sweeps, so ADR-0015's open item stays open at
-  K > 1.
+  sweeps, so ADR-0015's open item stays open at K > 1. Work on it is
+  parked (ADR-0017).
 - Population-group exchange move, `group_exchange = TRUE` (with clone
   families and K > 1): an absorb turns a population into a related group
   of a larger one, each sample given a new clone of it; a release turns a
@@ -102,7 +110,8 @@ feature changes state.
   about 70,000 attempts and the chains still keep the home they found
   first, because the group state they hold has carriers with two or more
   of the group's clones, which one clone per sample does not reach.
-  Options for a next design are in ADR-0016, "Ticket 16".
+  Options for a next design are in ADR-0016, "Ticket 16"; work on them
+  (ticket 17) is parked (ADR-0017).
 
 ## Parked
 

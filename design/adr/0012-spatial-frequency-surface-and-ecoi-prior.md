@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: proposed; narrowed by ADR-0017 (2026-10-22): the one neutral score fits clines shared across loci, not neutral isolation by distance
 date: 2026-09-26
 ---
 
