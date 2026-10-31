@@ -798,7 +798,8 @@ test_that("without data the family moves sample their prior", {
 })
 
 test_that("without data the group drift samples its prior", {
-  # F / 0.9 ~ Beta(3, 2) (mean 0.54, sd 0.9 * 0.2 = 0.18). Without data the
+  # (F - 0.4) / (0.9 - 0.4) ~ Beta(3, 2) (mean 0.4 + 0.5 * 0.6 = 0.7, sd
+  # 0.5 * 0.2 = 0.1), on the default floor. Without data the
   # founders are prior draws given F, so F keeps its prior too, through
   # the group tables drawn each sweep and summed out by F's move.
   data <- clone_sim(num_samples = 20)
@@ -811,9 +812,10 @@ test_that("without data the group drift samples its prior", {
     burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
   )
   chain <- fit$chains[[1]]
+  expect_gt(min(chain$group_drift), 0.4)
   expect_lt(max(chain$group_drift), 0.9)
-  expect_equal(mean(chain$group_drift), 0.54, tolerance = 0.05)
-  expect_equal(sd(chain$group_drift), 0.18, tolerance = 0.05)
+  expect_equal(mean(chain$group_drift), 0.7, tolerance = 0.05)
+  expect_equal(sd(chain$group_drift), 0.1, tolerance = 0.05)
 })
 
 test_that("the population split-merge keeps the posterior with shared clones", {

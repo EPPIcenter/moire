@@ -127,13 +127,16 @@ class Parameters
     // another's family with the family joining rate xi ~
     // Beta(family_join_alpha, family_join_beta). A family's group table at
     // each locus is Dirichlet(theta p) with theta = (1 - F) / F, and its
-    // clones' founders are draws from it, where the group drift F /
-    // group_drift_max ~ Beta(group_drift_alpha, group_drift_beta).
+    // clones' founders are draws from it, where the group drift F, rescaled
+    // (F - group_drift_min) / (group_drift_max - group_drift_min), is
+    // Beta(group_drift_alpha, group_drift_beta). The floor keeps a group
+    // to kin (ADR-0017): clones and full siblings, not local drift.
     bool clone_families;
     float family_join_alpha;
     float family_join_beta;
     float group_drift_alpha;
     float group_drift_beta;
+    float group_drift_min;
     float group_drift_max;
     // The population-group exchange move (ADR-0016, ticket 16): with
     // K > 1, a population of related samples becomes a related group of a

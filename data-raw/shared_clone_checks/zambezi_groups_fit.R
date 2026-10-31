@@ -17,6 +17,7 @@
 # (data-raw/targeted_tempering/zambezi_kin_ids.R writes the plain 22 and
 # 11). Chain seeds are then seed + (i - 1) * PT_RUNGS. Ticket 15:
 # TEMPERING_TERMS sets tempering_terms ("likelihood" or "transmission").
+# ADR-0017: GROUP_DRIFT_MIN sets group_drift_min (unset, the default 0.4).
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -36,10 +37,13 @@ data <- load_long_form_data(long)
 
 # Ticket 16: GROUP_EXCHANGE=TRUE or FALSE in the environment sets
 # group_exchange; unset, the option is not passed.
-exchange <- if (nzchar(Sys.getenv("GROUP_EXCHANGE"))) {
+extra <- if (nzchar(Sys.getenv("GROUP_EXCHANGE"))) {
   list(group_exchange = as.logical(Sys.getenv("GROUP_EXCHANGE")))
 } else {
   list()
+}
+if (nzchar(Sys.getenv("GROUP_DRIFT_MIN"))) {
+  extra$group_drift_min <- as.numeric(Sys.getenv("GROUP_DRIFT_MIN"))
 }
 rungs <- as.integer(Sys.getenv("PT_RUNGS", "1"))
 tempering <- list()
@@ -64,7 +68,7 @@ fit <- do.call(run_mcmc, c(list(
   num_chains = chains, num_cores = cores,
   burnin = burnin, samples_per_chain = samples, thin = 5,
   seed = seed, verbose = TRUE
-), tempering, exchange))
+), tempering, extra))
 saveRDS(fit, fit_path)
 cat(sprintf("\nZambezi K = %d, related groups, max_population_drift %.2f: %d + %d sweeps, %.1f minutes\n",
             num_populations, max_drift, burnin, samples,

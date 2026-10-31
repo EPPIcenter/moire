@@ -310,13 +310,21 @@
 #'  [summarize_shared_clones()] adds the co-family probability of each pair
 #'  of samples and the posterior groups with their group share.
 #' @param group_drift_alpha,group_drift_beta Positive numeric. Beta prior on
-#'  \eqn{F / }`group_drift_max`, where the group drift \eqn{F} is how far a
+#'  the group drift \eqn{F} rescaled from \eqn{[}`group_drift_min`,
+#'  `group_drift_max`\eqn{]} onto \eqn{[0, 1]}, where \eqn{F} is how far a
 #'  group's table sits from its population's frequencies: the chance two
 #'  founders of one group share an allele by descent at a locus. The
-#'  default, Beta(2, 2), is centred on half the largest drift. Only used
+#'  default, Beta(2, 2), is centred midway between the bounds. Only used
 #'  with `clone_families = TRUE`.
-#' @param group_drift_max Number in \eqn{(0, 1]}. Largest group drift: the
-#'  prior on \eqn{F} is rescaled onto \eqn{[0,} `group_drift_max`\eqn{]}.
+#' @param group_drift_min Number in \eqn{[0,} `group_drift_max`\eqn{)}.
+#'  Smallest group drift, so that a related group holds close kin rather
+#'  than local drift. Two full siblings share a parent at a locus with
+#'  chance one half, so a sibship's drift is about 0.5 or more; the default
+#'  0.4 admits clones and full sibships and leaves half siblings (about
+#'  0.25) and drift between nearby places (0.05 to 0.1 in a
+#'  stepping-stone landscape, ADR-0017) to the population tables. Set 0 for
+#'  the unfloored prior. Only used with `clone_families = TRUE`.
+#' @param group_drift_max Number in \eqn{(0, 1]}. Largest group drift.
 #'  Clones of one group that share nearly every allele are one clone, which
 #'  the founder mismatch rate describes; the default 0.9 keeps groups from
 #'  standing in for clones. Only used with `clone_families = TRUE`.
@@ -482,9 +490,9 @@
 #' `clone_families = TRUE` clones join related groups by a Chinese
 #' restaurant process with the family concentration \eqn{\delta}. A group
 #' has a group table at each locus, a Dirichlet draw around its
-#' population's allele frequencies with the group drift \eqn{F}, at most
-#' `group_drift_max`, and each of its clones' founders is a draw from it. A
-#' sibship's two parental alleles at a locus are both in its table. A
+#' population's allele frequencies with the group drift \eqn{F}, between
+#' `group_drift_min` and `group_drift_max`, and each of its clones'
+#' founders is a draw from it. A sibship's two parental alleles at a locus are both in its table. A
 #' clone alone in its group has the founders it has without groups. Every
 #' clone with a carrier is in the group process, a clone carried by one
 #' sample included, so a group can hold samples that share no clone, as a
@@ -674,6 +682,7 @@ run_mcmc <-
            clone_families = FALSE,
            group_drift_alpha = 2,
            group_drift_beta = 2,
+           group_drift_min = 0.4,
            group_drift_max = 0.9,
            family_join_alpha = 1,
            family_join_beta = 1,

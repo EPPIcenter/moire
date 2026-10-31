@@ -189,6 +189,17 @@ test_that("clone families are their own part of the model, with their own option
   expect_identical(r$args$family_join_alpha, 1)
   expect_identical(r$args$family_join_beta, 1)
   expect_identical(r$args$group_drift_max, 0.9)
+  expect_identical(r$args$group_drift_min, 0.4)
+  expect_identical(
+    resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_drift_min = 0L)$args$group_drift_min,
+    0
+  )
+  for (bad in list(-0.1, 0.9, NA, c(0.1, 0.2), "0.4")) {
+    expect_error(
+      resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_drift_min = bad),
+      "`group_drift_min` must be a single number in \\[0, `group_drift_max`\\)"
+    )
+  }
   expect_error(
     resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_drift_max = 1.2),
     "`group_drift_max` must be a single number in \\(0, 1\\]"

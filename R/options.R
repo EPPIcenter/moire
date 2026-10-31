@@ -341,7 +341,8 @@ option_layers <- list(
     used = function(model) model$clone_families,
     without = "`clone_families = TRUE`",
     options = c("family_join_alpha", "family_join_beta", "group_drift_alpha",
-                "group_drift_beta", "group_drift_max", "group_exchange"),
+                "group_drift_beta", "group_drift_min", "group_drift_max",
+                "group_exchange"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
       args$group_exchange <- args$group_exchange && args$clone_families &&
@@ -352,6 +353,12 @@ option_layers <- list(
         args[[nm]] <- as.numeric(args[[nm]])
       }
       args$group_drift_max <- require_upper_bound(args$group_drift_max, "group_drift_max")
+      min <- args$group_drift_min
+      if (!is.numeric(min) || length(min) != 1L || is.na(min) || min < 0 ||
+        min >= args$group_drift_max) {
+        stop("`group_drift_min` must be a single number in [0, `group_drift_max`)")
+      }
+      args$group_drift_min <- as.numeric(min)
       args
     }
   ),

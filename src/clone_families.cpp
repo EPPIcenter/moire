@@ -51,12 +51,14 @@ void Chain::initialize_families()
         return;
     }
     // Clones start empty, so families do too, and the rates start at their
-    // prior means so that starting the layer spends no draws. F / F_max
-    // has the Beta prior.
+    // prior means so that starting the layer spends no draws. F, rescaled
+    // onto [F_min, F_max], has the Beta prior.
     family_joining_rate = params.family_join_alpha /
                           (params.family_join_alpha + params.family_join_beta);
-    urn_law.drift = params.group_drift_max * params.group_drift_alpha /
-                    (params.group_drift_alpha + params.group_drift_beta);
+    urn_law.drift = params.group_drift_min +
+                    (params.group_drift_max - params.group_drift_min) *
+                        params.group_drift_alpha /
+                        (params.group_drift_alpha + params.group_drift_beta);
     urn_law.held = false;
     urn_law.log_tables.clear();
     group_drift_var = 1.0f;
@@ -484,15 +486,17 @@ void Chain::update_group_drift(int iteration)
         return;
     }
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    // A logit random walk on F / F_max, which has the Beta prior, floored
-    // as the populations' drifts are.
+    // A logit random walk on u = (F - F_min) / (F_max - F_min), which has
+    // the Beta prior, with F floored as the populations' drifts are.
     constexpr float min_group_drift = 1e-6f;
-    const float drift_max = params.group_drift_max;
+    const float drift_min = params.group_drift_min;
+    const float drift_range = params.group_drift_max - drift_min;
+    const float min_u = std::max(min_sampled, (min_group_drift - drift_min) / drift_range);
     const auto prop_adj = sampler.sample_constrained(
-        urn_law.drift / drift_max, group_drift_var, min_group_drift / drift_max,
+        (urn_law.drift - drift_min) / drift_range, group_drift_var, min_u,
         max_fraction);
     const float prev = urn_law.drift;
-    urn_law.drift = drift_max * std::get<0>(prop_adj);
+    urn_law.drift = drift_min + drift_range * std::get<0>(prop_adj);
     // F enters only the founder prior and its own prior.
     for (int l = 0; l < num_loci; ++l)
     {

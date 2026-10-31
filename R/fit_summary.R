@@ -454,8 +454,9 @@ fit_series <- function(mcmc_results) {
     out <- add("group_drift", NA_integer_, NA_real_,
         lapply(chains, `[[`, "group_drift"),
         prior = function(p) {
-          # F / group_drift_max has the Beta prior.
-          args$group_drift_max *
+          # F rescaled onto [0, 1] from [group_drift_min, group_drift_max]
+          # has the Beta prior.
+          args$group_drift_min + (args$group_drift_max - args$group_drift_min) *
             stats::qbeta(p, args$group_drift_alpha, args$group_drift_beta)
         })
   }

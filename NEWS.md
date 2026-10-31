@@ -46,8 +46,9 @@
   the offspring of one cross, which a shared clone does not describe
   (ADR-0015, ADR-0016). A group has a group table at each locus, a
   Dirichlet draw around its population's allele frequencies at the group
-  drift F (prior Beta(2, 2) rescaled onto [0, `group_drift_max`], default
-  0.9, `group_drift_alpha`, `group_drift_beta`), and each of its clones'
+  drift F (prior Beta(2, 2) rescaled onto [`group_drift_min`,
+  `group_drift_max`], defaults 0.4 and 0.9, `group_drift_alpha`,
+  `group_drift_beta`), and each of its clones'
   founders is a draw from that table, so a sibship's two parental alleles
   at a locus both belong to it. Every clone with a carrier, a clone
   carried by one sample included, can join a group, so a group can hold
