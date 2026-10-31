@@ -1057,7 +1057,8 @@ class Chain
     /// Gibbs step on each clone's family, over every family of its
     /// population and a new one, the group tables summed out.
     void update_clone_families(int iteration);
-    /// Metropolis step on F, a logit random walk on F / group_drift_max,
+    /// Metropolis step on F, a logit random walk on F rescaled from
+    /// [group_drift_min, group_drift_max] onto [0, 1],
     /// with the group tables summed out.
     void update_group_drift(int iteration);
     /// Each family's group tables drawn from their exact

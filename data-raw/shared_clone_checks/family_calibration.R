@@ -39,7 +39,8 @@
 # - a group of two or more clones has a group table q ~ Dir(theta p) per
 #   locus, theta = (1 - F) / F, and its clones' founders are draws from q;
 #   a group of one has ADR-0014's founder, a table draw;
-# - F / group_drift_max ~ Beta(group_drift_alpha, group_drift_beta) and
+# - (F - group_drift_min) / (group_drift_max - group_drift_min) ~
+#   Beta(group_drift_alpha, group_drift_beta) and
 #   xi ~ Beta(family_join_alpha, family_join_beta).
 #
 # The clone-sharing setting is calibration.R's (30 samples, 10 loci of 5
@@ -48,7 +49,7 @@
 # changes their prior through the founders. xi is at its default Beta(1, 1),
 # which makes groups of two or more common here, where a draw has about 5
 # clones, 3 of them shared; F at run_mcmc()'s default, Beta(2, 2) on
-# [0, 0.9]. F is ranked on its rescaled scale, F / group_drift_max (ranks
+# [0.4, 0.9] (ADR-0017's floor). F is ranked on its rescaled scale (ranks
 # are unchanged by the rescaling), and reported as "drift". Fresh fits take
 # about three times the burn-in to settle (ADR-0016, ticket 04), so fits
 # here triple both burn-ins (BURNIN_FACTOR in the environment overrides the
@@ -101,7 +102,8 @@ prior <- list(
   clone_concentration_shape = 2, clone_concentration_rate = 1,
   founder_mismatch_alpha = 2, founder_mismatch_beta = 8,
   max_shared_clones = 2L,
-  group_drift_alpha = 2, group_drift_beta = 2, group_drift_max = 0.9,
+  group_drift_alpha = 2, group_drift_beta = 2, group_drift_min = 0.4,
+  group_drift_max = 0.9,
   family_join_alpha = 1, family_join_beta = 1
 )
 max_coi <- 40
@@ -114,8 +116,11 @@ thin <- 25
 burnin_factor <- as.numeric(Sys.getenv("BURNIN_FACTOR", 3))
 # The group drift, on the scale it is ranked on.
 rate_name <- "drift"
-true_rate <- function(truth) truth$drift / prior$group_drift_max
-chain_rate <- function(chain) chain$group_drift / prior$group_drift_max
+drift_scale <- function(f) {
+  (f - prior$group_drift_min) / (prior$group_drift_max - prior$group_drift_min)
+}
+true_rate <- function(truth) drift_scale(truth$drift)
+chain_rate <- function(chain) drift_scale(chain$group_drift)
 
 # One draw of Dir(alpha), through log Gamma draws, log G(a) = log G(a + 1) +
 # log(U) / a: at high F the shapes are small enough for G(a) to underflow.
@@ -160,8 +165,9 @@ draw_truth <- function() {
     if (all(!vapply(carried, anyDuplicated, integer(1)))) break
   }
   num_clones <- max(c(0L, seats))
-  drift <- prior$group_drift_max *
-    stats::rbeta(1, prior$group_drift_alpha, prior$group_drift_beta)
+  drift <- prior$group_drift_min +
+    (prior$group_drift_max - prior$group_drift_min) *
+      stats::rbeta(1, prior$group_drift_alpha, prior$group_drift_beta)
   xi <- stats::rbeta(1, prior$family_join_alpha, prior$family_join_beta)
   # Groups over every clone, at delta(n).
   n <- num_clones

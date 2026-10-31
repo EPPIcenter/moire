@@ -69,7 +69,9 @@ feature changes state.
   accepted for K = 1 at ticket 12, 2026-10-19; ADR-0015's partition prior,
   joining rate and clone formation stand). A group's clones draw their
   founders from its group table, a Dirichlet draw around its population's
-  frequencies at one learned group drift F on [0, 0.9]; every clone with
+  frequencies at one learned group drift F on [0.4, 0.9] (the floor,
+  `group_drift_min`, keeps groups to clones and full siblings, ADR-0017);
+  every clone with
   a carrier, carried once included, is in the group process; the tables
   are summed out except in the group-label move. `summarize_shared_clones()`
   reports `post_related` (the identified, route-invariant relatedness),

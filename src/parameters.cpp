@@ -91,6 +91,7 @@ Parameters::Parameters(const Rcpp::List &args)
     family_join_beta = UtilFunctions::r_to_float(args["family_join_beta"]);
     group_drift_alpha = UtilFunctions::r_to_float(args["group_drift_alpha"]);
     group_drift_beta = UtilFunctions::r_to_float(args["group_drift_beta"]);
+    group_drift_min = UtilFunctions::r_to_float(args["group_drift_min"]);
     group_drift_max = UtilFunctions::r_to_float(args["group_drift_max"]);
     group_exchange = UtilFunctions::r_to_bool(args["group_exchange"]);
 

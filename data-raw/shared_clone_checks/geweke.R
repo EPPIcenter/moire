@@ -112,8 +112,9 @@ if (num_populations > 1) {
       }, logical(1))
       if (all(one_population) && all(groups_whole)) break
     }
-    drift <- prior$group_drift_max *
-      stats::rbeta(1, prior$group_drift_alpha, prior$group_drift_beta)
+    drift <- prior$group_drift_min +
+      (prior$group_drift_max - prior$group_drift_min) *
+        stats::rbeta(1, prior$group_drift_alpha, prior$group_drift_beta)
     p_anc <- lapply(seq_len(num_loci), function(l) rdirichlet(rep(1, num_alleles)))
     population_drift <- vapply(seq_len(k), function(j) {
       stats::rbeta(1, population_prior$drift_alpha, population_prior$drift_beta)
