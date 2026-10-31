@@ -125,7 +125,7 @@ summarize_kin_rates <- function(mcmc_results, coordinates = NULL,
   pairs_in_bin <- tabulate(bins$bin, nrow(bins$rows))
 
   by_family <- fit_model(mcmc_results)$clone_families
-  populations <- population_count(mcmc_results) > 1
+  populations <- population_route(mcmc_results)
   out <- per_chain(mcmc_results, function(chains) {
     related <- related_at_step(chains, n, by_family, populations)
     steps <- chain_steps(chains)

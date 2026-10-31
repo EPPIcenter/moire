@@ -179,3 +179,23 @@ test_that("known sites recover their drift and the ancestral table", {
   expect_lt(res$ancestral_error[["fit"]], res$ancestral_error[["pooled"]])
   expect_lt(res$ancestral_error[["fit"]], res$ancestral_error[["large_site"]])
 })
+
+test_that("kin rates don't count sharing a known site as kinship", {
+  set.seed(3)
+  data <- moire::simulate_data(
+    coi_rate = 1.5, num_samples = 12, epsilon_pos = 0.01, epsilon_neg = 0.05,
+    locus_freq_alphas = rep(list(rep(1, 4)), 4)
+  )
+  fit <- moire::run_mcmc(
+    data, population_labels = rep(c("a", "b", "c"), each = 4),
+    clone_sharing = TRUE, burnin = 20, samples_per_chain = 20,
+    verbose = FALSE, seed = 1L
+  )
+  rates <- moire::summarize_kin_rates(fit, sites = rep(c("a", "b", "c"), each = 4))
+  pairs <- moire::summarize_shared_clones(fit)$pairs
+  same <- rates[rates$same_site, ]
+  i <- match(pairs$sample_1, data$sample_ids)
+  j <- match(pairs$sample_2, data$sample_ids)
+  expect_equal(same$post_kin_rate_mean,
+               mean(pairs$post_related[(i - 1) %/% 4 == (j - 1) %/% 4]))
+})

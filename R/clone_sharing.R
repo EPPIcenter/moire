@@ -149,9 +149,7 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
   n <- length(ids)
   upper <- sample_pairs(n)
   families <- fit_model(mcmc_results)$clone_families
-  # Two samples of one known site are not related by that.
-  populations <- population_count(mcmc_results) > 1 &&
-    !fit_model(mcmc_results)$fixed_labels
+  populations <- population_route(mcmc_results)
   pairs <- per_chain(mcmc_results, function(chains) {
     out <- data.frame(
       sample_1 = ids[upper[, 1]],
@@ -220,6 +218,13 @@ family_populations <- function(summary, membership) {
   families$population <- vapply(probs, function(p) as.integer(names(which.max(p))), integer(1))
   families$post_population <- vapply(probs, max, numeric(1))
   families
+}
+
+# Whether sharing a population other than the main one relates two samples:
+# at K > 1, unless the populations are known sites (`population_labels`),
+# since two samples of one site are not related by that.
+population_route <- function(mcmc_results) {
+  population_count(mcmc_results) > 1 && !isTRUE(fit_model(mcmc_results)$fixed_labels)
 }
 
 # Every pair of `n` samples once, as a two-column matrix of sample indices,
