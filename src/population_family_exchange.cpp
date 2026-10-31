@@ -78,7 +78,8 @@ int absorb_pairs(std::vector<int> const &sizes)
 void Chain::update_population_family_exchange(int iteration)
 {
     if (!params.group_exchange or !params.clone_families or
-        params.num_populations == 1 or !families_active())
+        params.num_populations == 1 or params.fixed_labels or
+        !families_active())
     {
         return;
     }

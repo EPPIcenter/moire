@@ -1146,7 +1146,7 @@ int Chain::move_clone_group(CloneGroup const &group, std::vector<float> &probs)
 void Chain::update_clone_groups(int iteration)
 {
     const int num_populations = params.num_populations;
-    if (!params.clone_sharing or num_populations == 1)
+    if (!params.clone_sharing or num_populations == 1 or params.fixed_labels)
     {
         return;
     }

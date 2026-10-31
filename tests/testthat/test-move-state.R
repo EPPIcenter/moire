@@ -78,6 +78,12 @@ configurations <- list(
     population_concentration = 1, population_coi = TRUE,
     sample_ancestral = TRUE, hierarchical_drift = TRUE
   ),
+  # Known sites: labels and weights fixed, groups within each site.
+  site_labels = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, population_coi = TRUE,
+    population_labels = rep(c("a", "b", "c"), length.out = 25)
+  ),
   # Drift piled against its bound, so the spare populations' tables are
   # drawn from Dirichlet concentrations near 0.003.
   drift_near_bound = list(

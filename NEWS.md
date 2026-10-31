@@ -9,6 +9,15 @@
 
 ## New Features
 
+* `run_mcmc(population_labels = )` takes one site label per sample (a
+  village or health facility) and makes each site a population whose
+  labels never change: no label move or split-merge runs, and
+  `num_populations` is the number of sites. Each site's allele
+  frequencies drift from the shared ancestral table, which is then a mean
+  over sites rather than over samples, so a densely sampled site counts
+  once. Works with `population_coi`, `clone_sharing` and `clone_families`
+  (related groups stay within a site). See "Known sites" in `?run_mcmc`.
+
 * `run_mcmc(clone_sharing = TRUE)` lets samples carry shared clones,
   strains that other samples also carry (ADR-0014). Each sample has up to
   `max_shared_clones` clone slots (3, and never more than its COI); slots

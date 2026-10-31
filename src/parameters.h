@@ -149,6 +149,11 @@ class Parameters
     std::vector<float> population_concentration;
     // Optional starting labels, 0-based, length num_samples; empty for random
     std::vector<int> initial_population_labels;
+    // The labels are known sites (population_labels): they stay at
+    // initial_population_labels and no move changes them, and with no
+    // partition to explain the mixing weights and their prior are not
+    // parameters. Weights hold each site's share of the samples.
+    bool fixed_labels;
     // Beta prior on each population's drift F_k from the ancestral table.
     // Only used when num_populations > 1.
     float drift_alpha;

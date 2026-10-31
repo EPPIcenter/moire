@@ -38,7 +38,7 @@ resolve_mcmc_args <- function(data, ...) {
   args$data <- data$data
   args$sample_ids <- data$sample_ids
   args$loci <- data$loci
-  args <- resolve_model_shape(args, data)
+  args <- resolve_model_shape(args, data, names(supplied))
   check_option_rules(args, changed)
   for (layer in option_layers) {
     if (!is.null(layer$resolve)) {
@@ -71,8 +71,10 @@ chain_args <- function(resolved, i) {
 }
 
 # The options that decide which parts of the model run, resolved before the
-# rules between options are checked.
-resolve_model_shape <- function(args, data) {
+# rules between options are checked. `supplied` names the options the call
+# gave.
+resolve_model_shape <- function(args, data, supplied = character(0)) {
+  args <- resolve_population_labels(args, supplied)
   num_populations <- as.integer(args$num_populations)
   if (length(num_populations) != 1L || is.na(num_populations) || num_populations < 1L) {
     stop("`num_populations` must be a single integer of at least 1")
@@ -96,6 +98,50 @@ resolve_model_shape <- function(args, data) {
   require_flag(args$spatial, "spatial")
   require_flag(args$clone_sharing, "clone_sharing")
   require_flag(args$clone_families, "clone_families")
+  args
+}
+
+# Known sites (`population_labels`) as populations: labels 1..K in the
+# order of the factor's levels or of the sorted distinct values, which set
+# `num_populations`. A named vector is matched to the samples by ID.
+resolve_population_labels <- function(args, supplied) {
+  labels <- args$population_labels
+  args$fixed_labels <- !is.null(labels)
+  if (is.null(labels)) {
+    args$sites <- NULL
+    return(args)
+  }
+  ids <- as.character(args$sample_ids)
+  if (!is.null(names(labels))) {
+    idx <- match(ids, names(labels))
+    if (anyNA(idx)) {
+      stop("`population_labels` has names, but not one for every sample ID")
+    }
+    labels <- labels[idx]
+  }
+  if (!(is.factor(labels) || is.character(labels) || is.numeric(labels)) ||
+    length(labels) != length(ids) || anyNA(labels)) {
+    stop(
+      "`population_labels` must be one site label per sample (integer, ",
+      "character or factor), with no missing values"
+    )
+  }
+  sites <- if (is.factor(labels)) {
+    levels(droplevels(labels))
+  } else {
+    as.character(sort(unique(labels), method = "radix"))
+  }
+  k <- length(sites)
+  if ("num_populations" %in% supplied &&
+    !identical(as.integer(args$num_populations), k)) {
+    stop(sprintf(
+      "`population_labels` has %d distinct sites, so `num_populations` is %d; drop `num_populations` or set it to %d",
+      k, k, k
+    ))
+  }
+  args$population_labels <- match(as.character(labels), sites)
+  args$sites <- sites
+  args$num_populations <- k
   args
 }
 
@@ -155,6 +201,12 @@ option_layers <- list(
         )
       }
       args$population_concentration <- as.numeric(concentration)
+      if (args$fixed_labels) {
+        args$initial_population_labels <- args$population_labels
+        args$split_merge_interval <- 0L
+        args$label_gibbs_interval <- 1L
+        args$label_gibbs_auto <- FALSE
+      }
       if (!is.null(args$initial_population_labels)) {
         labels <- as.integer(args$initial_population_labels)
         if (length(labels) != length(args$sample_ids) || anyNA(labels) ||
@@ -185,7 +237,9 @@ option_layers <- list(
         stop("`split_merge_interval` must be a single non-negative integer")
       }
       args$split_merge_interval <- split_merge_interval
-      if (identical(args$label_gibbs_interval, "auto")) {
+      if (args$fixed_labels) {
+        # Set above: no label move runs.
+      } else if (identical(args$label_gibbs_interval, "auto")) {
         args$label_gibbs_auto <- TRUE
         args$label_gibbs_interval <- 1L
       } else {
@@ -519,6 +573,9 @@ with_seed <- function(seed, expr) {
 # warning, since it changes nothing. `changed` names the options the call
 # set to something other than their default.
 check_option_rules <- function(args, changed) {
+  if (args$fixed_labels) {
+    check_fixed_label_rules(args, changed)
+  }
   if (args$co_transmission && !args$allow_relatedness) {
     stop(
       "`co_transmission = TRUE` models within-host relatedness through ",
@@ -562,6 +619,42 @@ check_option_rules <- function(args, changed) {
     warning(paste(notes, collapse = "\n"), call. = FALSE)
   }
   invisible(model)
+}
+
+# With known sites no move changes a label and the mixing weights are not
+# sampled, so the options of those moves, and a second source of labels,
+# are errors rather than notes.
+fixed_label_options <- c(
+  "initial_population_labels", "population_concentration",
+  "split_merge_interval", "label_gibbs_interval"
+)
+
+check_fixed_label_rules <- function(args, changed) {
+  given <- intersect(changed, fixed_label_options)
+  if (length(given)) {
+    stop(
+      paste0("`", given, "`", collapse = ", "),
+      if (length(given) == 1L) " acts" else " act",
+      " on population labels, which `population_labels` fixes; drop ",
+      if (length(given) == 1L) "it" else "them",
+      call. = FALSE
+    )
+  }
+  if (isTRUE(args$group_exchange)) {
+    stop(
+      "`group_exchange = TRUE` moves samples between populations, which ",
+      "`population_labels` fixes",
+      call. = FALSE
+    )
+  }
+  if (args$spatial && args$num_populations > 1L) {
+    stop(
+      "`spatial = TRUE` cannot be combined with more than one site in ",
+      "`population_labels`: the frequency surface replaces populations",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
 }
 
 # The options a call supplied with a value other than their default.

@@ -149,7 +149,9 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
   n <- length(ids)
   upper <- sample_pairs(n)
   families <- fit_model(mcmc_results)$clone_families
-  populations <- population_count(mcmc_results) > 1
+  # Two samples of one known site are not related by that.
+  populations <- population_count(mcmc_results) > 1 &&
+    !fit_model(mcmc_results)$fixed_labels
   pairs <- per_chain(mcmc_results, function(chains) {
     out <- data.frame(
       sample_1 = ids[upper[, 1]],

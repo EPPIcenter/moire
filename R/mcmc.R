@@ -111,7 +111,19 @@
 #' @param num_populations Positive integer. Number of latent populations, each
 #'  with its own allele-frequency table. Every sample carries a population
 #'  label that is resampled each sweep. With the default of 1 the model is the
-#'  single-population MOIRE model.
+#'  single-population MOIRE model. Set by `population_labels` when that is
+#'  given.
+#' @param population_labels Optional site labels, one per sample: an
+#'  integer, character or factor vector in the order of the data's sample
+#'  IDs, or named by sample ID. Each site becomes a population whose labels
+#'  never change, so `num_populations` is the number of sites. Sites are
+#'  numbered in the order of the factor's levels (unused levels dropped) or
+#'  of the sorted distinct values; `fit$sampler_args$sites` gives the names
+#'  in that order. See Known sites. Cannot be combined with
+#'  `initial_population_labels`, `population_concentration`,
+#'  `split_merge_interval`, `label_gibbs_interval` or `group_exchange =
+#'  TRUE`, which act on labels, nor with `spatial = TRUE` at more than one
+#'  site.
 #' @param population_concentration Positive numeric. Dirichlet concentration
 #'  on the population mixing weights, either a scalar shared by every
 #'  population or a vector of length `num_populations`. Small values make the
@@ -125,7 +137,8 @@
 #'  `1..num_populations` per sample, used as the starting partition. `NULL`
 #'  starts from uniformly random labels. A starting partition that reflects
 #'  prior knowledge (for example, collection site) helps the sampler find
-#'  structure; the labels are resampled from the first sweep on.
+#'  structure; the labels are resampled from the first sweep on. To keep
+#'  them, use `population_labels`.
 #' @param drift_alpha,drift_beta Positive numerics. Shape parameters of the
 #'  Beta prior on each population's drift \eqn{F_k} from the ancestral
 #'  allele-frequency table (see Population structure). With
@@ -410,6 +423,27 @@
 #' a seed. Each chain's `label_schedule` reports the interval in force and
 #' the two velocities.
 #'
+#' @section Known sites:
+#' When samples come from known sites (villages, health facilities),
+#' `population_labels` makes each site a population and fixes every
+#' sample's label to its site. No label move, split-merge move or
+#' population-group exchange runs, so there is no partition for the
+#' mixture to choose. Each site's allele frequencies are drawn from the
+#' shared ancestral table with that site's drift \eqn{F_k}, as in the
+#' F-model above. The ancestral table is then a mean over sites rather
+#' than over samples: a site with many samples pins down its own table
+#' and counts once in the ancestral one, and more samples at a site
+#' sharpen its drift rather than adding populations.
+#'
+#' The mixing weights do not enter the model. `population_weights` holds
+#' each site's share of the samples at every step, `population_membership`
+#' is 1 for the sample's site, and the parameter table has no weight rows.
+#' `population_coi = TRUE` gives each site its own mean COI. With
+#' `clone_sharing = TRUE`, a shared clone and its related group stay within
+#' one site, as they stay within one population, and
+#' [summarize_shared_clones()] does not count two samples of one site as
+#' related. `fit$model$fixed_labels` is `TRUE`.
+#'
 #' @section Spatial allele frequencies:
 #' With `spatial = TRUE` each sample has a coordinate and the allele
 #' frequencies at that coordinate come from a Gaussian process on a set of
@@ -638,6 +672,7 @@ run_mcmc <-
            max_runtime = Inf,
            seed = NULL,
            num_populations = 1,
+           population_labels = NULL,
            population_concentration = 0.01,
            initial_population_labels = NULL,
            drift_alpha = 1,
