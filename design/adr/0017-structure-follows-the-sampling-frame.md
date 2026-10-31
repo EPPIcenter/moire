@@ -227,7 +227,25 @@ Steps 1 to 3 are being built (2026-10-31); step 4 and 5 are proposed.
 3. **Known sampling units as populations** (`population_labels`): labels
    fixed to sites or clinics, with no label moves or split-merge, so there
    is no partition prior to tile with. Dense sampling at a site then
-   sharpens its drift estimate rather than adding populations.
+   sharpens its drift estimate rather than adding populations. **Built
+   (2026-10-31).** A `fixed_labels` sampler flag stops every move that
+   changes a label (the label pass, split-merge, the clone-group label
+   move, the group exchange). The mixing weights are not sampled: they
+   and their Dirichlet prior leave the target, and the fit records each
+   site's share of the samples in their place. Groups and clones stay
+   within a site, as within a population, and `post_related` drops the
+   population route, since sharing a site is not kinship. Recovery
+   (`data-raw/site_labels/`, 5 seeds; sites of 100, 10, 10 and 10 samples
+   at drift 0.25, 0.05, 0.10, 0.05; 24 loci of 6 alleles): 19 of 20 drift
+   intervals hold the truth, all 5 for the large site; the ancestral
+   table's error (half L1) is 0.12, against 0.28 for the sample-weighted
+   mean of the true site tables and 0.27 for a K = 1 fit, on every seed.
+   With an ancestral table more peaked than the flat Dirichlet prior
+   (one drawn at drift 0.5 from it), four sites do not outweigh the
+   prior: the ancestral table shrinks towards uniform, every site's
+   drift is inflated (0.05 read as 0.11 to 0.22), and the K = 1 table
+   is nearer the truth. A prior on the ancestral table matters with few
+   sites; it stays parked (status, "Parked").
 4. **Covariance among sites decaying with distance**: an independent
    logistic-normal field for each locus and allele, all sharing one kernel
    whose variance and length give the isolation-by-distance curve, in
