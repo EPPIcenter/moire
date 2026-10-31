@@ -90,6 +90,13 @@ feature changes state.
   sampling frame as K = 8's populations do (ADR-0017); this is open and
   blocks leaving exploratory. The star's history is in
   `history/clone-families-star-status.md`.
+- Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
+  step 2): `post_related` binned by distance, time apart, site or a
+  covariate of the user's, with an interval over the per-step rates. Built
+  2026-10-31. It reads the relatedness of the clone-sharing layers, so it
+  is as exploratory as they are, and on isolation by distance it carries
+  the related groups' false positives until the group drift floor (step 1)
+  lands.
 - Targeted parallel tempering, `targeted_tempering = TRUE` or
   `tempered_samples`: tempered chains heat only the tempered samples'
   likelihood (`tempering_terms = "likelihood"`, the default) or only their

@@ -392,6 +392,13 @@
   membership, mixing weights and occupancy, drift with the learned prior,
   mean COI by population, and the ancestral table; they and the
   allele-frequency summaries relabel first.
+* `summarize_kin_rates()` reports the kin rate, the share of pairs of
+  samples that are related (`post_related`), by pair covariates: distance
+  from `coordinates`, time apart from `dates`, same site or site pair from
+  `sites`, and covariates of your own, crossed. Its credible interval is
+  taken over the rate at each recorded step, not over pairs. Unlike the
+  share of all pairs that are related, it does not depend on how many
+  pairs were sampled at each covariate value (ADR-0017).
 
 ## Bug Fixes
 

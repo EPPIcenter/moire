@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1 to 3 in progress
+status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" step 2 built, steps 1 and 3 in progress
 date: 2026-10-22
 ---
 
@@ -210,7 +210,7 @@ Further decisions:
 
 ## Next
 
-Steps 1 to 3 are being built (2026-10-31); step 4 and 5 are proposed.
+Step 2 is built and steps 1 and 3 are being built (2026-10-31); steps 4 and 5 are proposed.
 
 1. **A floor of 0.4 on group drift** (`group_drift_min`), so that a
    related group means kin, not local drift. This is ticket 10's cap
@@ -223,7 +223,15 @@ Steps 1 to 3 are being built (2026-10-31); step 4 and 5 are proposed.
    at a rate that doesn't depend on the frame; COI is no worse than now.
    Zambezi at K = 1 is refitted and interpreted.
 2. **A kin-rate summary**: `post_related` by distance, time lag, site, or
-   a user covariate.
+   a user covariate. Built (2026-10-31): `summarize_kin_rates()`
+   (`R/kin_rates.R`) bins pairs by `coordinates` (kilometres), `dates`,
+   `sites` (same site, or the site pair) and `pair_covariates` (a data
+   frame of pairs or a function of the pair), crossed. Each bin's rate is
+   taken at every recorded step from the per-step relatedness that
+   `post_related` averages (`related_at_step()`), and its interval is
+   quantiles over the steps, pooling chains. Pairs with a missing
+   covariate or one outside the breaks are dropped and listed. Until step
+   1 lands, its rates carry the groups' false positives.
 3. **Known sampling units as populations** (`population_labels`): labels
    fixed to sites or clinics, with no label moves or split-merge, so there
    is no partition prior to tile with. Dense sampling at a site then

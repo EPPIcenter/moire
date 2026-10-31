@@ -472,3 +472,13 @@ _Avoid_: summary (ambiguous)
 **Parameter table**:
 One row per parameter and population.
 _Avoid_: summary (ambiguous)
+
+**Kin rate**:
+The probability that two samples are related (`post_related`, by any
+route), given pair covariates such as distance, time apart or site; as
+`summarize_kin_rates()` reports it, the share of a bin's pairs related at a
+recorded step, with its interval over the steps. It does not depend on how
+many pairs were sampled at each covariate value. Read as kinship only when
+the groups' drift is at kin level (ADR-0017).
+_Avoid_: relatedness rate (relatedness is within a sample), share of pairs
+related (over all pairs, which depends on the sampling frame), cluster rate
