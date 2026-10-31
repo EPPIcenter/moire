@@ -53,7 +53,8 @@ ran with:
 |---|---|---|
 | `within_host` | `"independent_strains"`, `"related_strains"`, `"co_transmission"` | `co_transmission`, `allow_relatedness`; named as the lineage-count laws in `src/lineage_law.h` |
 | `observation` | `"binary"`, `"counts"` | `count_observation`, resolved from the data when `NULL` |
-| `num_populations` | integer | `num_populations` |
+| `num_populations` | integer | `num_populations`, or the number of sites in `population_labels` |
+| `fixed_labels` | logical | `population_labels` given: each population is a known **Site** and no move changes a label (ADR-0017, "Next" step 3) |
 | `population_coi` | logical | `population_coi && num_populations > 1` |
 | `learned_drift_prior` | logical | K > 1 and `hierarchical_drift` |
 | `sampled_ancestor` | logical | K > 1 and `sample_ancestral` |
@@ -65,7 +66,7 @@ ran with:
 | `tempering_terms` | `"likelihood"`, `"transmission"`, `NA` | `tempering_terms` with targeted tempering, else `NA`: which part of a tempered sample's likelihood a tempered chain heats (ADR-0016, ticket 15) |
 
 | `thin` | integer | `thin`, at least 1 |
-| `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`) |
+| `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`); `NA` with `fixed_labels` |
 
 A fit is read only through the fields the current version writes:
 `fit_model()` refuses anything that is not a `moire_fit` with a `model`, and
@@ -92,6 +93,7 @@ Where the two differ:
 | `coordinates`, `knots` | as passed, `knots` may be `NULL` | matrices (km); also `spatial_x`/`_y`, `knot_x`/`_y` |
 | `spatial_length_range` | as passed, may be `NULL` | shortest and longest correlation length; also `spatial_ell_min`/`_max` |
 | `resistance_loci` | names or positions, may be `NULL` | 1-based positions |
+| `population_labels` | as passed, may be `NULL`, named, character or factor | integer 1..K in sample order, or `NULL`; also `sites` (the site names, population order: factor levels or sorted values), `fixed_labels`, and `initial_population_labels`, `split_merge_interval` (0) and `label_gibbs_auto` (`FALSE`) set to match |
 | `detection_reads`, `kappa_*` | as passed | numeric; plus `floor_fraction`, `floor_reads` from `args$data$detection_floor` |
 
 ## Chain fields
@@ -132,6 +134,24 @@ These fields are always present; with K = 1 they are empty (`list()` or
 | `population_drift_mean` | numeric over steps | **drift prior mean** | K > 1 and `hierarchical_drift = TRUE` |
 | `population_drift_concentration` | numeric over steps | **drift prior concentration** | same |
 | `ancestral_freqs` | list over loci of list over steps of numeric over alleles | **Ancestral frequencies** | K > 1 and `sample_ancestral = TRUE` |
+
+### Known sites (`population_labels`)
+
+With `model$fixed_labels`, population `k` is site `sampler_args$sites[k]`
+and the population fields change meaning:
+
+- `population_labels` is the same at every step: the site.
+- `population_membership` is the 0/1 indicator of the site at every step.
+- `population_weights` is each site's share of the samples at every step.
+  The weights are not sampled and they and their Dirichlet prior are left
+  out of `prior_*` and `posterior_*`; `fit_series()` gives them no row.
+- `acceptance_rates[[r]]` split, merge, label and (with clone sharing)
+  `clone_group_*` counts stay 0; `label_schedule[[r]]["gibbs_interval"]`
+  is 0.
+- `summarize_shared_clones()` drops the population route from
+  `post_related` and has no `post_co_population`: two samples of one site
+  are not related by that.
+- `relabel_populations()` finds the identity and changes nothing.
 
 Population-indexed fields are permuted by `relabel_chain()`:
 `population_labels` and `population_membership`, and every field

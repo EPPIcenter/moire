@@ -237,10 +237,25 @@ void Chain::initialize_populations()
 
     index_samples_by_population();
 
+    if (params.fixed_labels and num_populations > 1)
+    {
+        // Known sites: each sample's membership is its site, and the
+        // weights record each site's share of the samples; neither moves.
+        const std::vector<int> counts = population_counts();
+        for (std::size_t k = 0; k < num_populations; ++k)
+        {
+            pi[k] = static_cast<float>(counts[k]) / num_samples;
+        }
+        for (std::size_t i = 0; i < num_samples; ++i)
+        {
+            std::fill(membership[i].begin(), membership[i].end(), 0.0f);
+            membership[i][z[i]] = 1.0f;
+        }
+    }
     // A supplied partition is a state, so give it weights from their
     // conditional; under uniform weights the first label sweep would
     // scatter samples into populations the partition left empty.
-    if (num_populations > 1 and !params.initial_population_labels.empty())
+    else if (num_populations > 1 and !params.initial_population_labels.empty())
     {
         pi = sampler.sample_dirichlet(pi_proposal_shape(population_counts()),
                                       1e-12f);
@@ -1723,6 +1738,10 @@ int Chain::label_gibbs_interval_used() const
     {
         return 1;
     }
+    if (params.fixed_labels)
+    {
+        return 0;
+    }
     if (params.label_gibbs_auto)
     {
         return label_schedule_.use_mh ? label_mh_cadence : 1;
@@ -1758,7 +1777,7 @@ void Chain::decide_label_schedule()
 
 void Chain::update_z(int iteration)
 {
-    if (params.num_populations == 1)
+    if (params.num_populations == 1 or params.fixed_labels)
     {
         return;
     }
@@ -2001,7 +2020,7 @@ void Chain::update_z_gibbs()
 void Chain::update_pi(int iteration)
 {
     const int num_populations = params.num_populations;
-    if (num_populations == 1)
+    if (num_populations == 1 or params.fixed_labels)
     {
         return;
     }
@@ -2109,7 +2128,7 @@ void Chain::update_split_merge(int iteration)
 {
     const int num_populations = params.num_populations;
     const int num_samples = static_cast<int>(genotyping_data.num_samples);
-    if (num_populations == 1 or num_samples < 2)
+    if (num_populations == 1 or num_samples < 2 or params.fixed_labels)
     {
         return;
     }
@@ -3822,7 +3841,7 @@ float Chain::get_prior(int sample) {
     prior += coi_prior_new[sample];
     prior += eps_neg_prior_new[sample];
     prior += eps_pos_prior_new[sample];
-    if (params.num_populations > 1)
+    if (params.num_populations > 1 and !params.fixed_labels)
     {
         prior += std::log(pi[z[sample]]);
     }
@@ -4225,7 +4244,8 @@ void Chain::restore_p_prior(int pop, int locus)
 
 void Chain::calculate_population_prior()
 {
-    if (params.num_populations == 1)
+    // Fixed labels are data, not a draw from the mixture.
+    if (params.num_populations == 1 or params.fixed_labels)
     {
         population_prior_new = 0.0f;
         return;
@@ -4468,7 +4488,9 @@ std::vector<int> Chain::choose_tempered_samples(int min_group) const
 {
     const int num_samples = static_cast<int>(genotyping_data.num_samples);
     std::vector<char> chosen(num_samples, 0);
-    if (params.num_populations > 1)
+    // A sample outside the main population is a kin group's candidate home,
+    // unless the populations are known sites.
+    if (params.num_populations > 1 and !params.fixed_labels)
     {
         std::vector<int> size(params.num_populations, 0);
         for (const int k : z)

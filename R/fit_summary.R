@@ -412,7 +412,8 @@ fit_series <- function(mcmc_results) {
     out <- add("drift_prior_concentration", NA_integer_, NA_real_,
         lapply(chains, `[[`, "population_drift_concentration"))
   }
-  if (k_pop > 1L) {
+  # Known sites' weights are their share of the samples, not a parameter.
+  if (k_pop > 1L && !model$fixed_labels) {
     for (k in seq_len(k_pop)) {
       out <- add("weight", k, occupancy_fraction(chains, k),
           lapply(chains, function(chain) {

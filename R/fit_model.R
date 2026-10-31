@@ -16,6 +16,7 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
                                     mcmc_args$allow_relatedness),
     observation = if (isTRUE(mcmc_args$count_observation)) "counts" else "binary",
     num_populations = k,
+    fixed_labels = isTRUE(mcmc_args$fixed_labels),
     population_coi = isTRUE(mcmc_args$population_coi),
     learned_drift_prior = k > 1 && isTRUE(mcmc_args$hierarchical_drift),
     sampled_ancestor = k > 1 && isTRUE(mcmc_args$sample_ancestral),
@@ -30,7 +31,11 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
       NA_character_
     },
     thin = max(1L, as.integer(mcmc_args$thin)),
-    label_gibbs_interval = gibbs_interval_used(chains)
+    label_gibbs_interval = if (isTRUE(mcmc_args$fixed_labels)) {
+      NA_integer_
+    } else {
+      gibbs_interval_used(chains)
+    }
   )
 }
 

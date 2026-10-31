@@ -108,6 +108,7 @@ Parameters::Parameters(const Rcpp::List &args)
     label_gibbs_auto = UtilFunctions::r_to_bool(args["label_gibbs_auto"]);
     ancestral_offset = UtilFunctions::r_to_float(args["ancestral_offset"]);
     sample_ancestral = UtilFunctions::r_to_bool(args["sample_ancestral"]);
+    fixed_labels = UtilFunctions::r_to_bool(args["fixed_labels"]);
     // R passes 1-based labels or NULL.
     SEXP labels = args["initial_population_labels"];
     if (!Rf_isNull(labels))

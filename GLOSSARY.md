@@ -296,9 +296,16 @@ _Avoid_: family group (before ADR-0016), component, cluster, related group
 ### Populations
 
 **Population**:
-One of \(K\) latent groups, each with its own allele-frequency table. Not a
-geographic label.
+One of \(K\) groups of samples, each with its own allele-frequency table.
+Latent unless the populations are given as **Site**s; a latent population
+is not a geographic label.
 _Avoid_: cluster, subpopulation, deme, site
+
+**Site**:
+A place samples were taken from, known from the data, such as a village or
+a health facility. Given as `population_labels`, each site is a population
+whose labels never change.
+_Avoid_: location, clinic (one kind of site), deme
 
 **Sampling frame**:
 Where and how densely samples were taken. On structure that varies
