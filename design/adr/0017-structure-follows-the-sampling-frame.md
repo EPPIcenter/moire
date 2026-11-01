@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" step 2 built, steps 1 and 3 in progress
+status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1 to 3 built (step 1 fails its gate), step 1b proposed
 date: 2026-10-22
 ---
 
@@ -210,18 +210,81 @@ Further decisions:
 
 ## Next
 
-Step 2 is built and steps 1 and 3 are being built (2026-10-31); steps 4 and 5 are proposed.
+Steps 1 to 3 are built (2026-10-31); step 1 fails its gate, and step 1b, proposed, replaces it; steps 4 and 5 are proposed.
 
 1. **A floor of 0.4 on group drift** (`group_drift_min`), so that a
    related group means kin, not local drift. This is ticket 10's cap
-   applied to groups from below. In low-transmission settings kinship and
-   local drift are one continuum, so the floor is a definition, not a
-   finding. A chain of transmission over several cycles reads as several
-   groups. Gate, on simulations: on this landscape with no kin, the groups
-   go and `post_related` is near zero at every distance, in both frames;
-   with clones and full sibships planted, the planted pairs are recovered
-   at a rate that doesn't depend on the frame; COI is no worse than now.
-   Zambezi at K = 1 is refitted and interpreted.
+   applied to groups from below. Gate, on simulations: on this landscape
+   with no kin, the groups go and `post_related` is near zero at every
+   distance, in both frames; with clones and full sibships planted, the
+   planted pairs are recovered at a rate that doesn't depend on the
+   frame; COI is no worse than now. **Built (2026-10-31), and fails the
+   gate.** `data-raw/sampling_frame/planted_kin.R`: the three landscapes,
+   both frames, with no kin and with 35 hosts of 300 planted as clones
+   (sets of 2 to 4) and full sibships (3 to 8), each set the nearest
+   hosts to a seed host; K = 1 with related groups, 6,000 + 2,000 sweeps
+   thinned by 5, 3 chains (13 to 25 minutes). The Geweke test passes
+   (group drift z = 1.25). Over all 12 floored fits:
+
+   | Pairs | 0 to 5 km | 5 to 15 km | 15 to 30 km | 30 km or more |
+   |---|---|---|---|---|
+   | not kin, no kin planted | 0.44 to 0.68 | 0.20 to 0.39 | 0.01 to 0.20 | 0.03 or less |
+   | not kin, kin planted | 0.20 to 0.63 | 0.13 to 0.32 | 0.01 to 0.15 | 0.02 or less |
+   | planted clones | 1.00 | | | |
+   | planted full sibships | 0.97 to 1.00 | | | |
+
+   (mean `post_related`; ranges over frame and dense site or rest).
+   Group drift sits on the floor, 0.40 to 0.41, in every fit; the
+   unfloored fit of replicate 1 puts it at 0.26 with the same pattern.
+   COI improves (mean absolute error 0.06 to 0.10, against 0.13 to 0.15
+   without groups). Kin are found; so is background drift, in groups of
+   15 to 35 carriers. The floor cannot work: a higher group drift makes
+   a group's table freer, not tighter. The group table is a Dirichlet
+   draw summed out, a Pólya urn in which a founder starts a fresh line
+   with chance θ / (θ + n); that is a Dirichlet process, infinitely many
+   parents, and a large group follows its own counts at any F. Zambezi at
+   K = 1 (interpreted, not gated): group drift 0.60 to 0.62 with the floor
+   and without, the floor never binding; the same groups (24, 23, 17, 16
+   and 12 carriers) and 1,210 pairs above 0.5 either way.
+1b. **Kin as a few parents (proposed, 2026-10-31).** A related group has
+   M parent genomes, each drawn from its population's (or site's) table;
+   each clone of the group takes, at each locus, one parent's allele,
+   chosen uniformly, and the founder mismatch (rate η) replaces it with a
+   fresh draw. M = 2 is a full sibship, and also an inbred lineage, since
+   crosses within a lineage keep its two founders' alleles; each outcross
+   adds a parent, so M = 3 holds half-sibships, and two members share a
+   parent's allele at a locus with chance 1 / M. A group then carries at
+   most M alleles a locus, however large, which background drift cannot
+   meet without a mismatch for every extra allele. The parents and M are
+   summed out exactly: only the alleles a group's founders show, and one
+   "other" class, need enumerating (about k^M terms a locus, k the
+   alleles shown). This replaces the urn, group drift F and the group
+   tables; the posterior of M per group is reported as kin depth.
+   Evidence, in R with known founders and no observation error
+   (`data-raw/kin_parents/`):
+
+   - `separation.R`: groups drawn on the three landscapes as kin or as
+     unrelated strains, scored against the members being unrelated, with
+     the landscape's mean table. Under M = 2, every full sibship and
+     inbred lineage of 2 to 32 is favoured (median log ratio 9 to 40 a
+     member), and no background group of 8 or more from one deme or from
+     a deme and its neighbours is (median −11 to −28 a member); 28% of
+     unrelated pairs within one deme are favoured, but their total log
+     ratio's 95th centile, 3.9, is below the full-sib pairs' 5th, 9.4.
+     Under M = 3, 30 to 60% of single-deme background groups are
+     favoured; with the deme's own table (a known site) none are. The
+     urn at F = 0.2 favours every single-deme background group of 4 or
+     more.
+   - `group_alleles.R`: distinct founder alleles a locus inside the
+     fitted groups. Background groups show more as they grow: 1.5 for two
+     clones, 3.9 to 4.3 for 17 or more (6.2 to 6.7 at the worst locus).
+     Groups wholly of planted kin show 1.3 to 2.3. Zambezi's groups show
+     1.3 to 2.1 at every size up to 17 or more clones (4.7 at the worst
+     locus), as kin of two or so founders would (interpreted, not gated).
+
+   Open: M = 3 needs known sites to keep background out; parent-offspring
+   pairs (a sampled parent is not a draw of the law); unequal parental
+   shares in old inbred lineages; linked loci. Gate as step 1's.
 2. **A kin-rate summary**: `post_related` by distance, time lag, site, or
    a user covariate. Built (2026-10-31): `summarize_kin_rates()`
    (`R/kin_rates.R`) bins pairs by `coordinates` (kilometres), `dates`,
