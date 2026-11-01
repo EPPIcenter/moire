@@ -1,0 +1,25 @@
+#!/bin/bash
+# planted_kin.R's fits as a Slurm array on CoreHPC: task i fits row i of
+# the job list (<rep> <frame> <kin> <floor>, as planted_kin.sh writes
+# them), from the package source in $MOIRE_DIR/src, reading and writing
+# the data sets in $MOIRE_DIR/data, with moire built into $MOIRE_DIR/Rlib.
+# Submit from the package root with
+#
+#   chpc submit data-raw/sampling_frame/planted_kin_slurm.sh \
+#     --env MOIRE_DIR=<dir> --env MOIRE_JOBS=<job list in data/> \
+#     --chdir <dir> -- --array=1-<rows>
+#
+#SBATCH --job-name=moire-kin-fit
+#SBATCH --output=logs/%x-%A_%a.out
+#SBATCH --partition=cpu,community
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=1G
+#SBATCH --time=03:00:00
+
+set -euo pipefail
+module load CBI r/4.5.2
+export R_LIBS_USER=$MOIRE_DIR/Rlib
+read -r MOIRE_REP MOIRE_FRAME MOIRE_KIN MOIRE_FLOOR < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$MOIRE_DIR/data/$MOIRE_JOBS")
+cd "$MOIRE_DIR/src"
+Rscript data-raw/sampling_frame/planted_kin.R "$MOIRE_DIR/Rlib" "$MOIRE_DIR/data" \
+  fit "$MOIRE_REP" "$MOIRE_FRAME" "$MOIRE_KIN" "$MOIRE_FLOOR"

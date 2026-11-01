@@ -17,7 +17,8 @@
 # (data-raw/targeted_tempering/zambezi_kin_ids.R writes the plain 22 and
 # 11). Chain seeds are then seed + (i - 1) * PT_RUNGS. Ticket 15:
 # TEMPERING_TERMS sets tempering_terms ("likelihood" or "transmission").
-# ADR-0017: GROUP_DRIFT_MIN sets group_drift_min (unset, the default 0.4).
+# ADR-0017: GROUP_DRIFT_MIN sets group_drift_min (unset, the default 0.4);
+# GROUP_PARENTS (2 or 3) sets group_parents, the parent law.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -44,6 +45,9 @@ extra <- if (nzchar(Sys.getenv("GROUP_EXCHANGE"))) {
 }
 if (nzchar(Sys.getenv("GROUP_DRIFT_MIN"))) {
   extra$group_drift_min <- as.numeric(Sys.getenv("GROUP_DRIFT_MIN"))
+}
+if (nzchar(Sys.getenv("GROUP_PARENTS"))) {
+  extra$group_parents <- as.integer(Sys.getenv("GROUP_PARENTS"))
 }
 rungs <- as.integer(Sys.getenv("PT_RUNGS", "1"))
 tempering <- list()
