@@ -451,7 +451,8 @@ fit_series <- function(mcmc_results) {
         lapply(chains, `[[`, "founder_mismatch_rate"),
         prior = beta_prior(args$founder_mismatch_alpha, args$founder_mismatch_beta))
   }
-  if (isTRUE(model$clone_families)) {
+  # The parent law has no group drift (ADR-0017).
+  if (isTRUE(model$clone_families) && model$group_parents == 0L) {
     out <- add("group_drift", NA_integer_, NA_real_,
         lapply(chains, `[[`, "group_drift"),
         prior = function(p) {

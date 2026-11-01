@@ -434,15 +434,18 @@ double Chain::family_hyper_log_prior() const
     const double xi = family_joining_rate;
     res += family_partition_log_prior(clones, families, xi);
     // (F - F_min) / (F_max - F_min) ~ Beta(a, b), so F's density carries
-    // 1 / (F_max - F_min).
-    const double drift_min = params.group_drift_min;
-    const double drift_range = params.group_drift_max - drift_min;
-    const double u = (urn_law.drift - drift_min) / drift_range;
-    const double a = params.group_drift_alpha;
-    const double b = params.group_drift_beta;
-    res += (a - 1.0) * std::log(u) + (b - 1.0) * std::log1p(-u) +
-           std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b) -
-           std::log(drift_range);
+    // 1 / (F_max - F_min). The parent law has no F.
+    if (params.group_parents == 0)
+    {
+        const double drift_min = params.group_drift_min;
+        const double drift_range = params.group_drift_max - drift_min;
+        const double u = (urn_law.drift - drift_min) / drift_range;
+        const double a = params.group_drift_alpha;
+        const double b = params.group_drift_beta;
+        res += (a - 1.0) * std::log(u) + (b - 1.0) * std::log1p(-u) +
+               std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b) -
+               std::log(drift_range);
+    }
     const double ja = params.family_join_alpha;
     const double jb = params.family_join_beta;
     res += (ja - 1.0) * std::log(xi) + (jb - 1.0) * std::log1p(-xi) +

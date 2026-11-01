@@ -11,7 +11,8 @@
 #   Rscript data-raw/sampling_frame/planted_kin.R <lib> <out> summarize
 #
 # <kin> is planted or none (the landscape alone); <floor> is the
-# `group_drift_min` (0.4 is the default, 0 the unfloored prior).
+# `group_drift_min` (0.4 is the default, 0 the unfloored prior), or p2 or
+# p3 for ADR-0017's parent law with that many parents (`group_parents`).
 # planted_kin.sh runs the lot.
 
 a <- commandArgs(trailingOnly = TRUE)
@@ -154,7 +155,8 @@ fit_one <- function(rep, frame, kin, floor) {
   fit <- run_mcmc(
     data = sim, is_missing = sim$is_missing, verbose = TRUE,
     num_populations = 1L, clone_sharing = TRUE, clone_families = TRUE,
-    group_drift_min = as.numeric(floor),
+    group_drift_min = if (grepl("^p", floor)) 0.4 else as.numeric(floor),
+    group_parents = if (grepl("^p", floor)) as.integer(sub("^p", "", floor)) else 0L,
     burnin = as.integer(Sys.getenv("BURNIN", "6000")),
     samples_per_chain = as.integer(Sys.getenv("SAMPLES", "2000")), thin = 5L,
     num_chains = 3L, num_cores = 3L, seed = 100L + rep
@@ -192,7 +194,7 @@ summarize_all <- function() {
   rows <- list()
   pairs <- list()
   for (f in files) {
-    m <- regmatches(f, regexec("kinfit_r(\\d+)_(even|uneven)_(planted|none)_f([0-9.]+)\\.rds", f))[[1]]
+    m <- regmatches(f, regexec("kinfit_r(\\d+)_(even|uneven)_(planted|none)_f([0-9.]+|p[23])\\.rds", f))[[1]]
     rep <- as.integer(m[2]); frame <- m[3]; kin <- m[4]; floor <- m[5]
     x <- readRDS(file.path(out, f))
     sim <- readRDS(file.path(out, sprintf("kin_r%d_%s_%s.rds", rep, frame, kin)))

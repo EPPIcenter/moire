@@ -127,6 +127,18 @@
   chains still disagreed on how often. Exploratory, off by default; off,
   fits are unchanged.
 
+* `run_mcmc(clone_families = TRUE, group_parents = 2)` makes a related
+  group a set of two parent genomes (three with `group_parents = 3`, which
+  needs `population_labels`): each of its clones' founders at a locus is
+  one parent's allele, or at `parent_mismatch_rate` (0.02) a fresh draw
+  (ADR-0017, kin as a few parents). The parents are summed out. A group
+  then shows at most two alleles a locus however large it grows, as
+  clones, full sibships and lineages inbred among themselves do and local
+  drift does not, which the urn's group table, a free local table for a
+  large group at any drift, let related groups take in. Needs
+  `num_populations = 1` or `population_labels`. Exploratory; the default,
+  0, keeps the urn.
+
 * `run_mcmc(group_exchange = TRUE)`, with `clone_families = TRUE` and
   more than one population, adds a move between two homes of a kin
   group: a population of related samples is absorbed into a larger

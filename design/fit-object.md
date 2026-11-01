@@ -62,6 +62,7 @@ ran with:
 | `clone_sharing` | logical | `clone_sharing` |
 | `clone_families` | logical | `clone_families` (which needs `clone_sharing`) |
 | `group_exchange` | logical | `group_exchange` with clone families and K > 1: the **Group exchange move** runs (ADR-0016, ticket 16) |
+| `group_parents` | integer | `group_parents` with clone families, else 0: 0 for the urn's group tables, 2 or 3 for ADR-0017's parent law (a related group of that many parent genomes, summed out) |
 | `targeted_tempering` | logical | `targeted_tempering`, or `tempered_samples` given (ADR-0016, ticket 14) |
 | `tempering_terms` | `"likelihood"`, `"transmission"`, `NA` | `tempering_terms` with targeted tempering, else `NA`: which part of a tempered sample's likelihood a tempered chain heats (ADR-0016, ticket 15) |
 
@@ -241,7 +242,7 @@ families). Exploratory.
 | Field | Shape | Term | Notes |
 |---|---|---|---|
 | `clone_family` | list over steps of integer | **Related group** (the code's **Clone family**) | Element `c` is the group of the clone with id `c` at that step (the columns of `clone_founders`); groups are numbered 1, 2, ... with no gaps. Every clone with a carrier, carried once included, is in a group once clone formation ends; during it no group holds a clone, and each clone is alone in a group of its own, numbered after them. |
-| `group_drift` | numeric over steps | **Group drift** (F) | One value for every group. |
+| `group_drift` | numeric over steps | **Group drift** (F) | One value for every group. With `model$group_parents` above 0 the parent law has no F: the series holds its starting value and no summary reads it. |
 | `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n clones in groups. |
 
 Group numbers are as arbitrary as clone ids. The **Group table**s are

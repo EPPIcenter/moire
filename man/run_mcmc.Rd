@@ -88,6 +88,8 @@ run_mcmc(
   group_drift_alpha = 2,
   group_drift_beta = 2,
   group_drift_min = 0.4,
+  group_parents = 0L,
+  parent_mismatch_rate = 0.02,
   group_drift_max = 0.9,
   family_join_alpha = 1,
   family_join_beta = 1,
@@ -498,6 +500,26 @@ chance one half, so a sibship's drift is about 0.5 or more; the default
 0.25) and drift between nearby places (0.05 to 0.1 in a
 stepping-stone landscape, ADR-0017) to the population tables. Set 0 for
 the unfloored prior. Only used with \code{clone_families = TRUE}.}
+
+\item{group_parents}{0, 2 or 3. The founder law of related groups. 0,
+the default, is the group table above (a Pólya urn). 2 or 3 makes a
+related group a set of that many parent genomes, drawn from the
+population's (or site's) frequencies, and each of its clones' founder
+at a locus one parent's allele, chosen uniformly, or at rate
+\code{parent_mismatch_rate} a fresh draw (ADR-0017, kin as a few parents).
+A group then shows at most that many alleles a locus however large it
+grows, as clones, full sibships (2) and lineages inbred among
+themselves (2) do, and local drift does not; the parents are summed
+out, and the group drift and its options are unused. Needs
+\code{num_populations = 1} or \code{population_labels}; 3, which admits
+half-sibships, needs \code{population_labels}, since without known sites
+three parents also take in local drift. Exploratory. Only used with
+\code{clone_families = TRUE}.}
+
+\item{parent_mismatch_rate}{Number in \eqn{(0, 1)}. With \code{group_parents}
+2 or 3, the chance that a clone's founder at a locus is a fresh draw
+from the population's frequencies rather than a parent's allele:
+mutation, and the odd allele from outside the parents. Default 0.02.}
 
 \item{group_drift_max}{Number in \eqn{(0, 1]}. Largest group drift.
 Clones of one group that share nearly every allele are one clone, which

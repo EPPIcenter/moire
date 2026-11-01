@@ -138,6 +138,13 @@ class Parameters
     float group_drift_beta;
     float group_drift_min;
     float group_drift_max;
+    // The founder law of related groups (ADR-0017, kin as a few parents):
+    // 0 for the urn above; M = 2 or 3 for a group of M parent genomes drawn
+    // from the population's table, each clone taking one parent's allele
+    // at each locus, uniformly, replaced at rate parent_mismatch_rate by a
+    // fresh draw from the table. With parents, F and its prior are unused.
+    int group_parents;
+    float parent_mismatch_rate;
     // The population-group exchange move (ADR-0016, ticket 16): with
     // K > 1, a population of related samples becomes a related group of a
     // larger population, or a group a population of its own.

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 #include "mcmc_utils.h"
 
@@ -10,6 +11,10 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
                                          std::vector<int> const &founders,
                                          std::vector<double> *predictive) const
 {
+    if (parents > 0)
+    {
+        return parents_log_mass(table, founders, predictive);
+    }
     const std::size_t num_alleles = table.size();
     const int n = static_cast<int>(founders.size());
     if (n == 0 or (n == 1 and predictive == nullptr))
@@ -47,6 +52,140 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
         for (std::size_t a = 0; a < num_alleles; ++a)
         {
             (*predictive)[a] = (theta * table[a] + counts_[a]) / (theta * total + n);
+        }
+    }
+    return res;
+}
+
+double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
+                                       std::vector<int> const &founders,
+                                       std::vector<double> *predictive) const
+{
+    const std::size_t num_alleles = table.size();
+    const int n = static_cast<int>(founders.size());
+    double total = 0.0;
+    for (const float pa : table)
+    {
+        total += pa;
+    }
+    // A single founder has the table's chance, whatever the parents.
+    if (n <= 1)
+    {
+        if (predictive != nullptr)
+        {
+            predictive->resize(num_alleles);
+            for (std::size_t a = 0; a < num_alleles; ++a)
+            {
+                (*predictive)[a] = table[a] / total;
+            }
+        }
+        if (n == 0)
+        {
+            return 0.0;
+        }
+        if (predictive == nullptr)
+        {
+            return std::log(table[founders[0]] / total);
+        }
+    }
+    // The alleles shown, their counts and normalised masses; the parents'
+    // classes are these, then "other" (index k), of the rest's mass.
+    shown_.clear();
+    shown_counts_.clear();
+    for (const int a : founders)
+    {
+        auto it = std::find(shown_.begin(), shown_.end(), a);
+        if (it == shown_.end())
+        {
+            shown_.push_back(a);
+            shown_counts_.push_back(1);
+        }
+        else
+        {
+            ++shown_counts_[it - shown_.begin()];
+        }
+    }
+    const int k = static_cast<int>(shown_.size());
+    shown_p_.resize(k + 1);
+    double rest = 1.0;
+    for (int j = 0; j < k; ++j)
+    {
+        shown_p_[j] = table[shown_[j]] / total;
+        rest -= shown_p_[j];
+    }
+    shown_p_[k] = std::max(rest, 0.0);
+    const int M = parents;
+    const double eta = mismatch;
+    int num_tuples = 1;
+    for (int m = 0; m < M; ++m)
+    {
+        num_tuples *= k + 1;
+    }
+    tuple_log_.assign(num_tuples, 0.0);
+    tuple_.assign(k + 1, 0);
+    double peak = -std::numeric_limits<double>::infinity();
+    for (int t = 0; t < num_tuples; ++t)
+    {
+        // tuple_[j]: how many parents are in class j.
+        std::fill(tuple_.begin(), tuple_.end(), 0);
+        double w = 0.0;
+        int rem = t;
+        for (int m = 0; m < M; ++m)
+        {
+            const int j = rem % (k + 1);
+            rem /= k + 1;
+            ++tuple_[j];
+            w += std::log(shown_p_[j]);
+        }
+        for (int j = 0; j < k and std::isfinite(w); ++j)
+        {
+            w += shown_counts_[j] *
+                 std::log((1.0 - eta) * tuple_[j] / M + eta * shown_p_[j]);
+        }
+        tuple_log_[t] = w;
+        peak = std::max(peak, w);
+    }
+    double sum = 0.0;
+    for (const double w : tuple_log_)
+    {
+        sum += std::exp(w - peak);
+    }
+    const double res = peak + std::log(sum);
+    if (predictive != nullptr)
+    {
+        // One more founder, given the parents' posterior: a shown allele by
+        // the parents carrying it, any other by the parents in "other" in
+        // proportion to its mass, and the mismatch draw from the table.
+        predictive->resize(num_alleles);
+        double other = 0.0;
+        std::vector<double> carry(k, 0.0);
+        for (int t = 0; t < num_tuples; ++t)
+        {
+            const double post = std::exp(tuple_log_[t] - res);
+            int rem = t;
+            for (int m = 0; m < M; ++m)
+            {
+                const int j = rem % (k + 1);
+                rem /= k + 1;
+                if (j < k)
+                {
+                    carry[j] += post / M;
+                }
+                else
+                {
+                    other += post / M;
+                }
+            }
+        }
+        for (std::size_t a = 0; a < num_alleles; ++a)
+        {
+            const double pa = table[a] / total;
+            const double via_other = shown_p_[k] > 0.0 ? other * pa / shown_p_[k] : 0.0;
+            (*predictive)[a] = (1.0 - eta) * via_other + eta * pa;
+        }
+        for (int j = 0; j < k; ++j)
+        {
+            (*predictive)[shown_[j]] = (1.0 - eta) * carry[j] + eta * shown_p_[j];
         }
     }
     return res;

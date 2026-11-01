@@ -93,6 +93,8 @@ Parameters::Parameters(const Rcpp::List &args)
     group_drift_beta = UtilFunctions::r_to_float(args["group_drift_beta"]);
     group_drift_min = UtilFunctions::r_to_float(args["group_drift_min"]);
     group_drift_max = UtilFunctions::r_to_float(args["group_drift_max"]);
+    group_parents = UtilFunctions::r_to_int(args["group_parents"]);
+    parent_mismatch_rate = UtilFunctions::r_to_float(args["parent_mismatch_rate"]);
     group_exchange = UtilFunctions::r_to_bool(args["group_exchange"]);
 
     // Population structure

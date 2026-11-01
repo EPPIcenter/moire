@@ -73,18 +73,41 @@ struct FamilyGroupScore
 /// In the group-label move, given its families' group tables a family
 /// group's founders factorise over its parts, with one class per family: a
 /// clone's factor is its class's mass under its family's group table.
+///
+/// With `parents` set to M (2 or 3) the law is instead ADR-0017's kin as a
+/// few parents: a family has M parent genomes, drawn from the table, and
+/// each clone's founder at a locus is one parent's allele, chosen
+/// uniformly, or at rate `mismatch` a fresh draw from the table. The
+/// parents are summed out (parents_log_mass); F, the group tables and the
+/// group-label move, which holds them, are not used, so the chain allows
+/// parents only where that move never runs (K = 1 or known sites). Two
+/// founders of a family are then jointly p_x ((1 - r) p_y + r 1(x = y)),
+/// r = (1 - mismatch)^2 / M, the urn's pair at theta = 1 / r - 1, which
+/// theta() returns.
 class UrnFounderLaw
 {
    public:
     /// F, which the chain's Metropolis step moves.
     float drift{0.5f};
+    /// The number of parents M, or 0 for the urn.
+    int parents{0};
+    /// The parents' founder mismatch rate.
+    double mismatch{0.0};
     /// Whether the group tables are state.
     bool held{false};
     /// log q, [family][locus][allele], for each family of two or more
     /// clones while held; empty otherwise.
     std::vector<std::vector<std::vector<double>>> log_tables{};
 
-    double theta() const { return (1.0 - drift) / drift; }
+    double theta() const
+    {
+        if (parents > 0)
+        {
+            const double r = (1.0 - mismatch) * (1.0 - mismatch) / parents;
+            return 1.0 / r - 1.0;
+        }
+        return (1.0 - drift) / drift;
+    }
     /// log of the Dirichlet-multinomial of `founders` under `table`, and if
     /// `predictive` is given the urn's predictive of one more founder.
     double collapsed_log_mass(std::vector<float> const &table,
@@ -141,6 +164,12 @@ class UrnFounderLaw
                            std::vector<std::vector<int>> &clone_founders);
 
    private:
+    /// collapsed_log_mass under the parents: the sum over the parents'
+    /// alleles, each one of the alleles `founders` show or "other", of the
+    /// parents' table mass times each founder's chance given them.
+    double parents_log_mass(std::vector<float> const &table,
+                            std::vector<int> const &founders,
+                            std::vector<double> *predictive) const;
     /// The Dirichlet shape theta table + counts of `founders`.
     void table_shape(std::vector<float> const &table, std::vector<int> const &founders,
                      std::vector<double> &shape) const;
@@ -149,6 +178,11 @@ class UrnFounderLaw
     /// differences in float.
     void draw_relative(std::vector<double> const &log_weights);
     mutable std::vector<double> shape_{};
+    mutable std::vector<int> shown_{};
+    mutable std::vector<int> shown_counts_{};
+    mutable std::vector<double> shown_p_{};
+    mutable std::vector<double> tuple_log_{};
+    mutable std::vector<int> tuple_{};
     mutable std::vector<int> counts_{};
     std::vector<double> part_weights_{};
     std::vector<float> draw_weights_{};

@@ -104,7 +104,11 @@ prior <- list(
   max_shared_clones = 2L,
   group_drift_alpha = 2, group_drift_beta = 2, group_drift_min = 0.4,
   group_drift_max = 0.9,
-  family_join_alpha = 1, family_join_beta = 1
+  family_join_alpha = 1, family_join_beta = 1,
+  # ADR-0017's parent law: GROUP_PARENTS (2 or 3) in the environment draws
+  # each group's founders from that many parents instead of a group table.
+  group_parents = as.integer(Sys.getenv("GROUP_PARENTS", "0")),
+  parent_mismatch_rate = 0.02
 )
 max_coi <- 40
 max_eps <- 2
@@ -183,8 +187,17 @@ draw_truth <- function() {
     p <- freqs[[l]]
     founders[l, ] <- sample.int(num_alleles, num_clones, replace = TRUE, prob = p)
     for (g in which(sizes >= 2)) {
-      q <- rdirichlet((1 - drift) / drift * p)
       members <- which(family == g)
+      if (prior$group_parents > 0) {
+        parents <- sample.int(num_alleles, prior$group_parents, replace = TRUE, prob = p)
+        fresh <- stats::runif(length(members)) < prior$parent_mismatch_rate
+        founders[l, members] <- ifelse(
+          fresh, sample.int(num_alleles, length(members), replace = TRUE, prob = p),
+          parents[sample.int(prior$group_parents, length(members), replace = TRUE)]
+        )
+        next
+      }
+      q <- rdirichlet((1 - drift) / drift * p)
       founders[l, members] <- sample.int(num_alleles, length(members),
                                          replace = TRUE, prob = q)
     }

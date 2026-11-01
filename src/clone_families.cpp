@@ -59,6 +59,8 @@ void Chain::initialize_families()
                     (params.group_drift_max - params.group_drift_min) *
                         params.group_drift_alpha /
                         (params.group_drift_alpha + params.group_drift_beta);
+    urn_law.parents = params.group_parents;
+    urn_law.mismatch = params.parent_mismatch_rate;
     urn_law.held = false;
     urn_law.log_tables.clear();
     group_drift_var = 1.0f;
@@ -256,6 +258,7 @@ double Chain::new_clone_family_log_weights(int population)
     std::vector<int> index(family_clones.size(), -1);
     std::vector<int> sizes;
     std::vector<std::vector<double>> rows_of;
+    std::vector<std::vector<int>> members_of;
     for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
     {
         if (!in_family(c) or clone_population[c] != population)
@@ -269,8 +272,10 @@ double Chain::new_clone_family_log_weights(int population)
             new_family_options_.push_back(g);
             sizes.push_back(0);
             rows_of.emplace_back(num_loci, 0.0);
+            members_of.emplace_back();
         }
         ++sizes[index[g]];
+        members_of[index[g]].push_back(c);
         for (int l = 0; l < num_loci; ++l)
         {
             rows_of[index[g]][l] += std::exp(new_clone_rows_[l][clone_founders[c][l]]);
@@ -293,9 +298,29 @@ double Chain::new_clone_family_log_weights(int population)
     const double log_join = family_partition_log_prior(clones + 1, families, xi) - before;
     const double log_new = family_partition_log_prior(clones + 1, families + 1, xi) - before;
     std::vector<double> weights;
+    std::vector<double> pred;
     for (std::size_t o = 0; o < new_family_options_.size(); ++o)
     {
         double w = std::log(static_cast<double>(sizes[o])) + log_join;
+        if (urn_law.parents > 0)
+        {
+            // The parent law's predictive has no per-clone closed form:
+            // sum it against the carrier's row allele by allele.
+            auto const &members = members_of[o];
+            for (int l = 0; l < num_loci; ++l)
+            {
+                family_locus_log_mass(new_family_options_[o], p[population][l],
+                                      members, -1, l, &pred);
+                double mass = 0.0;
+                for (std::size_t a = 0; a < pred.size(); ++a)
+                {
+                    mass += pred[a] * std::exp(new_clone_rows_[l][a]);
+                }
+                w += new_clone_peak_[l] + std::log(mass);
+            }
+            weights.push_back(w);
+            continue;
+        }
         for (int l = 0; l < num_loci; ++l)
         {
             w += new_clone_peak_[l] +
@@ -339,14 +364,29 @@ int Chain::new_clone_in_family(int population)
             }
         }
     }
+    std::vector<double> pred;
+    std::vector<int> members;
+    for (int c = 0; urn_law.parents > 0 and g >= 0 and c < static_cast<int>(clone_family.size()); ++c)
+    {
+        if (c != id and in_family(c) and clone_family[c] == g)
+        {
+            members.push_back(c);
+        }
+    }
     for (int l = 0; l < num_loci; ++l)
     {
         auto const &table = p[population][l];
+        if (urn_law.parents > 0 and g >= 0)
+        {
+            family_locus_log_mass(g, table, members, -1, l, &pred);
+        }
         clone_log_weights_.resize(table.size());
         for (std::size_t a = 0; a < table.size(); ++a)
         {
             const double prior =
-                g >= 0 ? theta * table[a] + counts[l][a] : static_cast<double>(table[a]);
+                g < 0                  ? static_cast<double>(table[a])
+                : urn_law.parents > 0 ? pred[a]
+                                      : theta * table[a] + counts[l][a];
             clone_log_weights_[a] =
                 static_cast<float>(std::log(prior) + new_clone_rows_[l][a]);
         }
@@ -481,7 +521,7 @@ void Chain::update_clone_families(int iteration)
 
 void Chain::update_group_drift(int iteration)
 {
-    if (!families_active())
+    if (!families_active() or params.group_parents > 0)
     {
         return;
     }

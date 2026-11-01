@@ -53,6 +53,10 @@ exchange_round_trip_probe <- function(args, sweeps, trials, between) {
     .Call(`_moire_exchange_round_trip_probe`, args, sweeps, trials, between)
 }
 
+founder_law_probe <- function(table, founders, parents, mismatch, drift = 0.5) {
+    .Call(`_moire_founder_law_probe`, table, founders, parents, mismatch, drift)
+}
+
 lineage_law <- function(model, par) {
     .Call(`_moire_lineage_law`, model, par)
 }

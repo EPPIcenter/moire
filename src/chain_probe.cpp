@@ -3616,3 +3616,27 @@ Rcpp::List exchange_round_trip_probe(Rcpp::List args, int sweeps, int trials,
         Rcpp::Named("ratio_sum") = ratio_sum, Rcpp::Named("state") = state,
         Rcpp::Named("fresh") = fresh);
 }
+
+/// The founder law of related groups on its own (FamilyFounderLaw's
+/// collapsed_log_mass): the log mass of `founders` (1-based alleles) at a
+/// locus of table `table`, and the predictive of one more founder, under
+/// the parent law with `parents` M and `mismatch`, or the urn at `drift`
+/// with `parents` 0. For tests against data-raw/kin_parents/parent_law.R.
+// [[Rcpp::export]]
+Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders,
+                             int parents, double mismatch, double drift = 0.5)
+{
+    UrnFounderLaw law;
+    law.parents = parents;
+    law.mismatch = mismatch;
+    law.drift = static_cast<float>(drift);
+    for (int &a : founders)
+    {
+        --a;
+    }
+    std::vector<double> predictive;
+    const double mass = law.collapsed_log_mass(table, founders, &predictive);
+    return Rcpp::List::create(Rcpp::Named("log_mass") = mass,
+                              Rcpp::Named("predictive") = predictive,
+                              Rcpp::Named("theta") = law.theta());
+}

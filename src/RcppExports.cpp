@@ -233,6 +233,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// founder_law_probe
+Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders, int parents, double mismatch, double drift);
+RcppExport SEXP _moire_founder_law_probe(SEXP tableSEXP, SEXP foundersSEXP, SEXP parentsSEXP, SEXP mismatchSEXP, SEXP driftSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::vector<float> >::type table(tableSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type founders(foundersSEXP);
+    Rcpp::traits::input_parameter< int >::type parents(parentsSEXP);
+    Rcpp::traits::input_parameter< double >::type mismatch(mismatchSEXP);
+    Rcpp::traits::input_parameter< double >::type drift(driftSEXP);
+    rcpp_result_gen = Rcpp::wrap(founder_law_probe(table, founders, parents, mismatch, drift));
+    return rcpp_result_gen;
+END_RCPP
+}
 // lineage_law
 Rcpp::List lineage_law(std::string model, Rcpp::NumericVector par);
 RcppExport SEXP _moire_lineage_law(SEXP modelSEXP, SEXP parSEXP) {
@@ -407,6 +422,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_tempered_choice_probe", (DL_FUNC) &_moire_tempered_choice_probe, 6},
     {"_moire_exchange_probe", (DL_FUNC) &_moire_exchange_probe, 14},
     {"_moire_exchange_round_trip_probe", (DL_FUNC) &_moire_exchange_round_trip_probe, 4},
+    {"_moire_founder_law_probe", (DL_FUNC) &_moire_founder_law_probe, 5},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},

@@ -396,7 +396,7 @@ option_layers <- list(
     without = "`clone_families = TRUE`",
     options = c("family_join_alpha", "family_join_beta", "group_drift_alpha",
                 "group_drift_beta", "group_drift_min", "group_drift_max",
-                "group_exchange"),
+                "group_exchange", "group_parents", "parent_mismatch_rate"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
       args$group_exchange <- args$group_exchange && args$clone_families &&
@@ -413,6 +413,27 @@ option_layers <- list(
         stop("`group_drift_min` must be a single number in [0, `group_drift_max`)")
       }
       args$group_drift_min <- as.numeric(min)
+      parents <- args$group_parents
+      if (!is.numeric(parents) || length(parents) != 1L || is.na(parents) ||
+        !parents %in% c(0, 2, 3)) {
+        stop("`group_parents` must be 0 (the urn), 2 or 3")
+      }
+      args$group_parents <- as.integer(parents)
+      if (args$group_parents > 0L && args$num_populations > 1L && !args$fixed_labels) {
+        stop("`group_parents` needs `num_populations = 1` or `population_labels`: ",
+             "the move that changes a related group's population holds group ",
+             "tables, which the parent law does not have", call. = FALSE)
+      }
+      if (args$group_parents == 3L && !args$fixed_labels) {
+        stop("`group_parents = 3` needs `population_labels`: without known sites ",
+             "three parents take in background drift (ADR-0017)", call. = FALSE)
+      }
+      mismatch <- args$parent_mismatch_rate
+      if (!is.numeric(mismatch) || length(mismatch) != 1L || is.na(mismatch) ||
+        mismatch <= 0 || mismatch >= 1) {
+        stop("`parent_mismatch_rate` must be a single number in (0, 1)")
+      }
+      args$parent_mismatch_rate <- as.numeric(mismatch)
       args
     }
   ),
