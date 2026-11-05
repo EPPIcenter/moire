@@ -98,7 +98,13 @@ feature changes state.
   Stays exploratory. On a stepping-stone landscape with no kin, related
   groups at group drift about 0.2 hold nearly every sample and follow the
   sampling frame as K = 8's populations do (ADR-0017); this is open and
-  blocks leaving exploratory. The star's history is in
+  blocks leaving exploratory. `group_parents = 2` (or 3 with
+  `population_labels`) replaces the group table with that many parents
+  summed out (ADR-0017 step 1b, 2026-11-01); with the founder mismatch
+  rate held near 0 (`founder_mismatch_beta = 1e5`) it halves the false
+  kin, but it fails the gate too, and so do known sites, a tight prior on
+  ξ and 150 loci (ADR-0017, 2026-11-05). The fix proposed is a background
+  that resolves local drift (step 4). The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
   step 2): `post_related` binned by distance, time apart, site or a

@@ -462,7 +462,10 @@ carrier's strain lacks its clone's founder allele at a locus.
 \code{founder_mismatch_beta = NULL}, the default, depends on the model. With
 \code{clone_families = TRUE} it is 49: Beta(1, 49), with mean 0.02, makes a
 shared clone the same strain give or take rare differences, and leaves
-close relatives to related groups. With clone sharing alone it is 19:
+close relatives to related groups. With \code{group_parents} 2 or 3 as well
+it is 1e5, which holds \eqn{\eta} near 0: a looser prior lets a group's
+clones stray from its parents, and background drift then joins groups
+(ADR-0017). With clone sharing alone it is 19:
 Beta(1, 19), with mean 0.05, lets a shared clone hold close relatives,
 which would otherwise draw a population of their own. A value you give
 is used in either model. Only used with \code{clone_sharing = TRUE}.}

@@ -14,7 +14,13 @@
 # `group_drift_min` (0.4 is the default, 0 the unfloored prior), or p2 or
 # p3 for ADR-0017's parent law with that many parents (`group_parents`);
 # either may end in b<beta>, which sets `founder_mismatch_beta` (the
-# founder mismatch rate's prior Beta(1, beta)), e.g. p2b500.
+# founder mismatch rate's prior Beta(1, beta)), e.g. p2b500, then in
+# j<beta>, which sets `family_join_beta` (the joining rate's prior
+# Beta(1, beta)), e.g. p2b100000j99, and then in s<block>, which fits
+# known sites (`population_labels`): squares of <block> x <block> demes,
+# so s1 is the true deme (100 sites), s2 25 sites and s5 4, e.g. p2b100000s2.
+# NUM_LOCI in the environment (default 26) sets the landscape's loci; the
+# first 26 are the default landscape's. Use a separate <out> per value.
 # planted_kin.sh runs the lot.
 
 a <- commandArgs(trailingOnly = TRUE)
@@ -66,7 +72,8 @@ landscape_for <- function(rep) {
   # sampling_frame.R's seed and call, so the landscapes are the same.
   set.seed(1000L + rep)
   landscape <- simulate_landscape(side = side, size = 100L, migration = 0.05,
-                                  mutation = 1e-3, num_loci = 26L,
+                                  mutation = 1e-3,
+                                  num_loci = as.integer(Sys.getenv("NUM_LOCI", "26")),
                                   num_alleles = 10L, generations = 4000L)
   saveRDS(landscape, path)
   landscape
@@ -152,20 +159,34 @@ fit_name <- function(rep, frame, kin, floor) {
 }
 
 fit_one <- function(rep, frame, kin, floor) {
-  law <- sub("b[0-9]+$", "", floor)
-  mismatch_beta <- if (grepl("b[0-9]+$", floor)) as.numeric(sub(".*b", "", floor)) else NULL
+  block <- if (grepl("s[0-9]+$", floor)) as.integer(sub(".*s", "", floor)) else NA_integer_
+  spec <- sub("s[0-9]+$", "", floor)
+  join_beta <- if (grepl("j[0-9]+$", spec)) as.numeric(sub(".*j", "", spec)) else 1
+  spec <- sub("j[0-9]+$", "", spec)
+  law <- sub("b[0-9]+$", "", spec)
+  mismatch_beta <- if (grepl("b[0-9]+$", spec)) as.numeric(sub(".*b", "", spec)) else NULL
   sim <- readRDS(file.path(out, sprintf("kin_r%d_%s_%s.rds", rep, frame, kin)))
+  sites <- NULL
+  if (!is.na(block)) {
+    r <- (sim$demes - 1L) %/% side %/% block
+    c <- (sim$demes - 1L) %% side %/% block
+    sites <- as.integer(factor(r * side + c))
+    names(sites) <- sim$sample_ids
+  }
   t0 <- Sys.time()
-  fit <- run_mcmc(
+  populations <- if (is.null(sites)) list(num_populations = 1L) else
+    list(population_labels = sites)
+  fit <- do.call(run_mcmc, c(populations, list(
     data = sim, is_missing = sim$is_missing, verbose = TRUE,
-    num_populations = 1L, clone_sharing = TRUE, clone_families = TRUE,
+    clone_sharing = TRUE, clone_families = TRUE,
     group_drift_min = if (grepl("^p", law)) 0.4 else as.numeric(law),
     group_parents = if (grepl("^p", law)) as.integer(sub("^p", "", law)) else 0L,
     founder_mismatch_beta = mismatch_beta,
+    family_join_beta = join_beta,
     burnin = as.integer(Sys.getenv("BURNIN", "6000")),
     samples_per_chain = as.integer(Sys.getenv("SAMPLES", "2000")), thin = 5L,
     num_chains = 3L, num_cores = 3L, seed = 100L + rep
-  )
+  )))
   minutes <- as.numeric(difftime(Sys.time(), t0, units = "mins"))
   saveRDS(list(fit = fit, minutes = minutes),
           file.path(out, fit_name(rep, frame, kin, floor)))
@@ -179,8 +200,16 @@ distance_bin <- function(d) {
 
 # Per pair: distance, whether planted kin (and of which kind), whether both
 # at the dense site, and post_related.
+# post_related per pair, as summarize_shared_clones() gives it (K = 1, so
+# no population route), without its per-clone tables, which took about 6
+# of a fit's 6 minutes here.
 pair_table <- function(fit, sim) {
-  pairs <- summarize_shared_clones(fit)$pairs
+  n <- length(fit$args$data$sample_ids)
+  upper <- moire:::sample_pairs(n)
+  related <- moire:::related_matrix(fit$chains, n, TRUE, FALSE)[upper]
+  ids <- fit$args$data$sample_ids
+  pairs <- data.frame(sample_1 = ids[upper[, 1]], sample_2 = ids[upper[, 2]],
+                      post_related = related)
   i <- match(pairs$sample_1, sim$sample_ids)
   j <- match(pairs$sample_2, sim$sample_ids)
   d <- sqrt(rowSums((sim$coordinates[i, , drop = FALSE] -
@@ -199,7 +228,7 @@ summarize_all <- function() {
   rows <- list()
   pairs <- list()
   for (f in files) {
-    m <- regmatches(f, regexec("kinfit_r(\\d+)_(even|uneven)_(planted|none)_f((?:[0-9.]+|p[23])(?:b[0-9]+)?)\\.rds", f, perl = TRUE))[[1]]
+    m <- regmatches(f, regexec("kinfit_r(\\d+)_(even|uneven)_(planted|none)_f((?:[0-9.]+|p[23])(?:b[0-9]+)?(?:j[0-9]+)?(?:s[0-9]+)?)\\.rds", f, perl = TRUE))[[1]]
     rep <- as.integer(m[2]); frame <- m[3]; kin <- m[4]; floor <- m[5]
     x <- readRDS(file.path(out, f))
     sim <- readRDS(file.path(out, sprintf("kin_r%d_%s_%s.rds", rep, frame, kin)))

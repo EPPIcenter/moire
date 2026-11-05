@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1 to 3 built (step 1 fails its gate), step 1b proposed
+status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1, 1b, 2 and 3 built (steps 1 and 1b fail their gate); step 4 next
 date: 2026-10-22
 ---
 
@@ -210,7 +210,7 @@ Further decisions:
 
 ## Next
 
-Steps 1 to 3 are built (2026-10-31); step 1 fails its gate, and step 1b, proposed, replaces it; steps 4 and 5 are proposed.
+Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fail their gate. Step 4 is next; step 5 is proposed.
 
 1. **A floor of 0.4 on group drift** (`group_drift_min`), so that a
    related group means kin, not local drift. This is ticket 10's cap
@@ -285,6 +285,84 @@ Steps 1 to 3 are built (2026-10-31); step 1 fails its gate, and step 1b, propose
    Open: M = 3 needs known sites to keep background out; parent-offspring
    pairs (a sampled parent is not a draw of the law); unequal parental
    shares in old inbred lineages; linked loci. Gate as step 1's.
+
+   **Built (2026-11-01, `group_parents`), and fails the gate, as does
+   every variant tried on it (2026-11-01 to 2026-11-05).** All on
+   replicate 1 of `planted_kin.R`, both frames, with no kin and with kin
+   planted, as step 1's fits but run on CoreHPC (`planted_kin_slurm.sh`;
+   the floor argument's suffixes select each setting). Mean
+   `post_related`, ranges over frame and dense site or rest; η is the
+   posterior founder mismatch rate:
+
+   | Setting | not kin, 0 to 5 km, no kin planted | not kin, 5 to 15 km | planted clones | planted full sibships | COI, mean absolute error | η |
+   |---|---|---|---|---|---|---|
+   | urn, floor 0.4 (step 1) | 0.46 to 0.70 | 0.07 to 0.44 | 1.00 | 0.98 to 1.00 | 0.06 to 0.10 | |
+   | two parents | 0.47 to 0.53 | 0.11 to 0.35 | 1.00 | 0.99 | 0.06 to 0.10 | 0.21 to 0.36 |
+   | two parents, η ~ Beta(1, 500) | 0.35 to 0.44 | 0.06 to 0.24 | 1.00 | 0.98 to 0.99 | 0.07 to 0.10 | 0.09 to 0.26 |
+   | two parents, η ~ Beta(1, 10⁵) | 0.11 to 0.27 | 0.03 to 0.07 | 1.00 | 0.98 to 0.99 | 0.09 to 0.12 | 10⁻⁵ |
+   | two parents, `single_carrier_exact` | 0.52 to 0.54 | 0.08 to 0.36 | 1.00 | 0.99 | 0.06 to 0.10 | 0.40 to 0.46 |
+   | two parents, η ~ Beta(1, 10⁵), ξ ~ Beta(1, 99) | 0.10 to 0.24 | 0.02 to 0.07 | 1.00 | 0.98 | 0.09 to 0.12 | |
+   | two parents, η ~ Beta(1, 10⁵), ξ ~ Beta(1, 999) | 0.07 to 0.19 | 0.02 to 0.05 | 1.00 | 0.97 to 0.98 | 0.10 to 0.13 | |
+
+   - **The founder mismatch was the first leak.** At η 0.2 to 0.4 a
+     clone of a group may differ from both parents at a fifth of its loci
+     or more, so two parents no longer bound what a group shows. Holding
+     η near zero (Beta(1, 10⁵)) halves the false kin and keeps the kin;
+     every later setting but `single_carrier_exact` holds η so, and it
+     is the default with `group_parents` since 2026-11-05.
+   - **`single_carrier_exact`** (a clone carried by one host is that
+     host's strain, with no mismatch; the shared-clone moves pass the
+     exact-enumeration probe and Geweke with it) moves the leak into false
+     shared clones: η rises to 0.40 to 0.46 and dozens of clones are
+     carried by 2 to 11 hosts. Not kept; the code is on the branch
+     `single-carrier-exact` (65f39df).
+   - **The joining rate ξ** falls from 0.86 (Beta(1, 1)) to 0.57
+     (Beta(1, 99)) and 0.09 (Beta(1, 999)), and false kin by about a
+     quarter. The false pairs are joined by groups, not by shared clones
+     (0 to 5 km, even frame, no kin: 0.19 to 0.25 by any route, 0.004 to
+     0.015 by a shared clone), and at ξ 0.09 a landscape with no kin still
+     holds about 38 groups of 2 or more clones, median 3. The prior is
+     not the bottleneck: the data pay for each join.
+   - **Known sites** (`population_labels`, sites of b x b demes; two
+     parents, η ~ Beta(1, 10⁵), ξ ~ Beta(1, 1)):
+
+     | Sites | Hosts a site | not kin, 0 to 5 km, no kin planted | planted clones | planted full sibships | COI |
+     |---|---|---|---|---|---|
+     | none (K = 1) | 300 | 0.11 to 0.27 | 1.00 | 0.98 to 0.99 | 0.09 to 0.12 |
+     | 5 x 5 (4 sites) | about 75 | 0.07 to 0.14 | 0.6 to 1.0 | 0.92 to 0.98 | 0.10 to 0.14 |
+     | 2 x 2 (25) | about 12 | 0.00 to 0.03 | 0.8 to 1.0 | 0.58 to 0.66 | 0.12 to 0.16 |
+     | the deme (100) | about 3 | 0.00 | 0.4 to 0.5 | 0.00 to 0.02 | 0.17 to 0.24 |
+
+     Small sites take out the false kin and the kin with them: the
+     planted kin are neighbours, and a site's table fitted to its few
+     hosts explains the alleles they share.
+   - **150 loci** (`NUM_LOCI=150`; the landscape's first 26 loci are the
+     26 above). With known founders (`separation.R` on the 150-locus
+     landscape, pooled table, M = 2), full-sib pairs' 5th centile rises
+     from 9.4 to 89 and unrelated same-deme pairs' 95th from 3.9 to 11
+     (maximum 23); half-sib pairs' 5th centile is 22. The fits:
+
+     | Setting, 150 loci | not kin, 0 to 5 km, no kin planted | planted clones | planted full sibships | COI |
+     |---|---|---|---|---|
+     | K = 1 | 0.05 to 0.32 | 1.00 | 1.00 | 0.03 |
+     | K = 1, ξ ~ Beta(1, 99) or Beta(1, 999) | 0.05 to 0.33 | 1.00 | 1.00 | 0.02 to 0.03 |
+     | 2 x 2 sites | 0.03 to 0.19 | 0.6 to 1.0 | 0.52 to 0.87 | 0.03 to 0.05 |
+     | the deme | 0.00 | 0.5 to 0.6 | 0.19 to 0.79 | 0.06 to 0.09 |
+
+     COI is three to four times better and kin are sharper, but the
+     false kin stay. Joining costs a few log units whatever the gap
+     between kin and background, and the background's own pair evidence
+     grows with the loci too.
+
+   **Reading.** The false kin are structure finer than the model's
+   frequency tables. At K = 1 local drift has no table and groups take
+   it. With a table a site, drift within a site goes the same way, and
+   more loci make it visible: 2 x 2 sites hold false kin to 0.00 to 0.03
+   at 26 loci and 0.03 to 0.19 at 150, where the drift among a block's
+   four demes is resolved. With a table for every few hosts the tables
+   take the kin. No prior on the groups fixes this; the background has
+   to resolve drift at the scale it happens without a free table for each
+   handful of hosts. That is step 4. Half-siblings and M = 3 wait on it.
 2. **A kin-rate summary**: `post_related` by distance, time lag, site, or
    a user covariate. Built (2026-10-31): `summarize_kin_rates()`
    (`R/kin_rates.R`) bins pairs by `coordinates` (kilometres), `dates`,
@@ -323,7 +401,12 @@ Steps 1 to 3 are built (2026-10-31); step 1 fails its gate, and step 1b, propose
    place of one neutral score. Each allele's field variance is scaled by
    1 / (p(1 − p)) at its ancestral frequency, so that the field's drift
    doesn't depend on frequency, as in the F-model, and the kernel reads
-   as F by distance. Only once a survey data set needs it.
+   as F by distance. **Next (2026-11-05)**: step 1b's results make it
+   the background kin need, ahead of any survey data set (the coordinates
+   tier, and the first tier's only route to kin without false kin on
+   isolation by distance). It needs `spatial` and `clone_sharing` to run
+   together, which they don't yet. Gate as step 1's, on the 26- and
+   150-locus landscapes.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
@@ -340,5 +423,5 @@ Steps 1 to 3 are built (2026-10-31); step 1 fails its gate, and step 1b, propose
 
 ## Not tested
 
-Kin planted on the landscape; landscapes outside F_ST 0.05 to 0.10; real
-coordinates; more than 300 samples; read counts.
+Landscapes outside F_ST 0.05 to 0.10; real coordinates; more than 300
+samples; read counts. Step 1b's variants are on replicate 1 only.

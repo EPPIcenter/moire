@@ -372,7 +372,9 @@ option_layers <- list(
       }
       args$max_shared_clones <- max_shared_clones
       if (is.null(args$founder_mismatch_beta)) {
-        args$founder_mismatch_beta <- default_founder_mismatch_beta(args$clone_families)
+        args$founder_mismatch_beta <- default_founder_mismatch_beta(
+          args$clone_families, args$group_parents
+        )
       }
       for (nm in c(
         "clone_fill_alpha", "clone_fill_beta", "clone_concentration_shape",
@@ -490,11 +492,21 @@ require_upper_bound <- function(value, name) {
 # belong to families. With clone sharing alone a clone must hold close
 # relatives, mean 0.05: the tighter prior left them a spare population of
 # their own on one-population data.
+# With the parent law (`group_parents`) it is held near 0, mean 1e-5:
+# at the 0.2 to 0.4 a looser prior settles on, a group's clones stray from
+# its parents at a fifth of their loci or more, the parents no longer bound
+# the alleles a group shows, and background drift joins groups (ADR-0017,
+# step 1b).
+founder_mismatch_beta_with_parents <- 1e5
 founder_mismatch_beta_with_families <- 49
 founder_mismatch_beta_alone <- 19
 
-default_founder_mismatch_beta <- function(clone_families) {
-  if (isTRUE(clone_families)) {
+default_founder_mismatch_beta <- function(clone_families, group_parents = 0) {
+  parents <- isTRUE(clone_families) && is.numeric(group_parents) &&
+    length(group_parents) == 1L && !is.na(group_parents) && group_parents > 0
+  if (parents) {
+    founder_mismatch_beta_with_parents
+  } else if (isTRUE(clone_families)) {
     founder_mismatch_beta_with_families
   } else {
     founder_mismatch_beta_alone
