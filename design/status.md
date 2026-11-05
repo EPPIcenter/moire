@@ -104,7 +104,11 @@ feature changes state.
   rate held near 0 (`founder_mismatch_beta = 1e5`) it halves the false
   kin, but it fails the gate too, and so do known sites, a tight prior on
   ξ and 150 loci (ADR-0017, 2026-11-05). The fix proposed is a background
-  that resolves local drift (step 4). The star's history is in
+  that resolves local drift (step 4). Its first piece, `free_origin`
+  (with `population_labels` and `group_parents`), gives each related group
+  an origin site whose table its parents come from; `site_freqs` fixes the
+  sites' tables for validation. Exploratory; the exact probe passes
+  (`test-free-origin.R`). The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
   step 2): `post_related` binned by distance, time apart, site or a

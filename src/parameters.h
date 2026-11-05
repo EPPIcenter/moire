@@ -145,6 +145,16 @@ class Parameters
     // fresh draw from the table. With parents, F and its prior are unused.
     int group_parents;
     float parent_mismatch_rate;
+    // With known sites (fixed_labels) and the parent law: each related
+    // group, and each clone in no group, has an origin, a site drawn
+    // uniformly, whose table its founders are drawn from, whatever sites
+    // its carriers are at (ADR-0017, step 4). clone_population holds it.
+    bool free_origin;
+    // With known sites: each site's table fixed at site_freqs
+    // ([site][locus][allele]) instead of sampled. For validation against
+    // the true tables of a simulation.
+    bool fixed_site_freqs;
+    std::vector<std::vector<std::vector<float>>> site_freqs;
     // The population-group exchange move (ADR-0016, ticket 16): with
     // K > 1, a population of related samples becomes a related group of a
     // larger population, or a group a population of its own.

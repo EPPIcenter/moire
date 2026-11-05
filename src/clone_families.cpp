@@ -261,7 +261,8 @@ double Chain::new_clone_family_log_weights(int population)
     std::vector<std::vector<int>> members_of;
     for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
     {
-        if (!in_family(c) or clone_population[c] != population)
+        if (!in_family(c) or
+            (!params.free_origin and clone_population[c] != population))
         {
             continue;
         }
@@ -309,8 +310,9 @@ double Chain::new_clone_family_log_weights(int population)
             auto const &members = members_of[o];
             for (int l = 0; l < num_loci; ++l)
             {
-                family_locus_log_mass(new_family_options_[o], p[population][l],
-                                      members, -1, l, &pred);
+                family_locus_log_mass(new_family_options_[o],
+                                      p[clone_population[members[0]]][l], members,
+                                      -1, l, &pred);
                 double mass = 0.0;
                 for (std::size_t a = 0; a < pred.size(); ++a)
                 {
@@ -330,9 +332,32 @@ double Chain::new_clone_family_log_weights(int population)
         weights.push_back(w);
     }
     double w = log_new;
-    for (int l = 0; l < num_loci; ++l)
+    if (params.free_origin)
     {
-        w += new_clone_peak_[l] + std::log(new_clone_mass_[l]);
+        // A new family's origin, summed over the sites (drawn by
+        // new_clone_in_family).
+        origin_by_site_.assign(p.size(), 0.0);
+        for (std::size_t d = 0; d < p.size(); ++d)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                auto const &table = p[d][l];
+                double mass = 0.0;
+                for (std::size_t a = 0; a < table.size(); ++a)
+                {
+                    mass += table[a] * std::exp(new_clone_rows_[l][a]);
+                }
+                origin_by_site_[d] += new_clone_peak_[l] + std::log(mass);
+            }
+        }
+        w += origin_log_mass(origin_by_site_);
+    }
+    else
+    {
+        for (int l = 0; l < num_loci; ++l)
+        {
+            w += new_clone_peak_[l] + std::log(new_clone_mass_[l]);
+        }
     }
     new_family_options_.push_back(-1);
     weights.push_back(w);
@@ -346,6 +371,12 @@ int Chain::new_clone_in_family(int population)
     const double theta = urn_law.theta();
     int g = new_family_options_[sampler.sample_categorical_log(new_family_weights_,
                                                                clone_probs_)];
+    // With free origins its origin: its family's, or a new family's from
+    // its conditional. Otherwise its carrier's population.
+    if (params.free_origin)
+    {
+        population = g >= 0 ? family_population_[g] : draw_origin();
+    }
     const int id = claim_clone_id(population);
     // The founders from the family's predictive, (theta p_a + n_a), or the
     // table, times the carrier's row (normalised by the draw).
@@ -479,29 +510,53 @@ void Chain::update_clone_families(int iteration)
         clone_log_weights_.clear();
         for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
         {
-            if (family_clones[g] == 0 or family_population_[g] != k)
+            // With free origins any family, under its origin's table.
+            if (family_clones[g] == 0 or
+                (!params.free_origin and family_population_[g] != k))
             {
                 continue;
             }
+            const int kg = family_population_[g];
             double w = std::log(static_cast<double>(family_clones[g]));
             for (int l = 0; l < num_loci; ++l)
             {
-                family_locus_log_mass(g, p[k][l], family_members_[g], -1, l, &pred);
+                family_locus_log_mass(g, p[kg][l], family_members_[g], -1, l, &pred);
                 w += std::log(pred[clone_founders[c][l]]);
             }
             family_options_.push_back(g);
             clone_log_weights_.push_back(static_cast<float>(w));
         }
         double w = log_delta;
-        for (int l = 0; l < num_loci; ++l)
+        if (params.free_origin)
         {
-            w += std::log(static_cast<double>(p[k][l][clone_founders[c][l]]));
+            // A new family's origin, summed over the sites.
+            origin_by_site_.assign(p.size(), 0.0);
+            for (std::size_t d = 0; d < p.size(); ++d)
+            {
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    origin_by_site_[d] +=
+                        std::log(static_cast<double>(p[d][l][clone_founders[c][l]]));
+                }
+            }
+            w += origin_log_mass(origin_by_site_);
+        }
+        else
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                w += std::log(static_cast<double>(p[k][l][clone_founders[c][l]]));
+            }
         }
         family_options_.push_back(-1);
         clone_log_weights_.push_back(static_cast<float>(w));
 
         int g1 = family_options_[sampler.sample_categorical_log(
             clone_log_weights_, clone_probs_)];
+        if (params.free_origin)
+        {
+            clone_population[c] = g1 < 0 ? draw_origin() : family_population_[g1];
+        }
         if (g1 < 0)
         {
             g1 = free_family_id();
@@ -516,6 +571,103 @@ void Chain::update_clone_families(int iteration)
         save_founder_prior(l);
     }
     calculate_clone_hyper_prior();
+    prior = calc_new_prior();
+}
+
+int Chain::origin_count() const
+{
+    int res = 0;
+    for (const int n_g : family_clones)
+    {
+        res += n_g > 0;
+    }
+    for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
+    {
+        res += clone_carriers[c] > 0 and !in_family(c);
+    }
+    return res;
+}
+
+double Chain::origin_log_mass(std::vector<double> const &by_site)
+{
+    const double log_sites = std::log(static_cast<double>(p.size()));
+    origin_weights_.resize(by_site.size());
+    for (std::size_t d = 0; d < by_site.size(); ++d)
+    {
+        origin_weights_[d] = by_site[d] - log_sites;
+    }
+    return UtilFunctions::logSumExp(origin_weights_.begin(), origin_weights_.end());
+}
+
+int Chain::draw_origin()
+{
+    origin_draw_.assign(origin_weights_.begin(), origin_weights_.end());
+    return sampler.sample_categorical_log(origin_draw_, origin_probs_);
+}
+
+void Chain::update_clone_origins(int iteration)
+{
+    if (!params.free_origin)
+    {
+        return;
+    }
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const int sites = static_cast<int>(p.size());
+    if (params.clone_families)
+    {
+        collect_family_members();
+    }
+    origin_by_site_.resize(sites);
+    // Each family's origin from its founders' mass, the parents summed out,
+    // under each site's table: the founder prior is all an origin enters.
+    for (int g = 0; g < static_cast<int>(family_members_.size()) and params.clone_families; ++g)
+    {
+        auto const &members = family_members_[g];
+        if (members.empty())
+        {
+            continue;
+        }
+        for (int d = 0; d < sites; ++d)
+        {
+            double w = 0.0;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                w += family_locus_log_mass(g, p[d][l], members, -1, l, nullptr);
+            }
+            origin_by_site_[d] = w;
+        }
+        origin_log_mass(origin_by_site_);
+        const int d = draw_origin();
+        for (const int c : members)
+        {
+            clone_population[c] = d;
+        }
+        family_population_[g] = d;
+    }
+    // A clone in no family (families held): its founders from the table.
+    for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
+    {
+        if (clone_carriers[c] == 0 or in_family(c))
+        {
+            continue;
+        }
+        for (int d = 0; d < sites; ++d)
+        {
+            double w = 0.0;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                w += std::log(static_cast<double>(p[d][l][clone_founders[c][l]]));
+            }
+            origin_by_site_[d] = w;
+        }
+        origin_log_mass(origin_by_site_);
+        clone_population[c] = draw_origin();
+    }
+    for (int l = 0; l < num_loci; ++l)
+    {
+        calculate_founder_prior(l);
+        save_founder_prior(l);
+    }
     prior = calc_new_prior();
 }
 

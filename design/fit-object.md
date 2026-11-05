@@ -63,6 +63,8 @@ ran with:
 | `clone_families` | logical | `clone_families` (which needs `clone_sharing`) |
 | `group_exchange` | logical | `group_exchange` with clone families and K > 1: the **Group exchange move** runs (ADR-0016, ticket 16) |
 | `group_parents` | integer | `group_parents` with clone families, else 0: 0 for the urn's group tables, 2 or 3 for ADR-0017's parent law (a related group of that many parent genomes, summed out) |
+| `free_origin` | logical | `free_origin` with clone families: each related group has an origin, a site drawn uniformly, whose table its parents come from (ADR-0017, step 4); `clone_population` is then the origin, not the carriers' site |
+| `fixed_site_freqs` | logical | Whether `site_freqs` fixed the sites' tables (validation runs) |
 | `targeted_tempering` | logical | `targeted_tempering`, or `tempered_samples` given (ADR-0016, ticket 14) |
 | `tempering_terms` | `"likelihood"`, `"transmission"`, `NA` | `tempering_terms` with targeted tempering, else `NA`: which part of a tempered sample's likelihood a tempered chain heats (ADR-0016, ticket 15) |
 
@@ -242,6 +244,7 @@ families). Exploratory.
 | Field | Shape | Term | Notes |
 |---|---|---|---|
 | `clone_family` | list over steps of integer | **Related group** (the code's **Clone family**) | Element `c` is the group of the clone with id `c` at that step (the columns of `clone_founders`); groups are numbered 1, 2, ... with no gaps. Every clone with a carrier, carried once included, is in a group once clone formation ends; during it no group holds a clone, and each clone is alone in a group of its own, numbered after them. |
+| `clone_origin` | list over steps of integer | **Origin** of each clone's related group | Only with `model$free_origin`. Element `c` is the site (1-based, in the order of `population_labels`' sites) the group of clone `c` arose at, in the order of `clone_family`. |
 | `group_drift` | numeric over steps | **Group drift** (F) | One value for every group. With `model$group_parents` above 0 the parent law has no F: the series holds its starting value and no summary reads it. |
 | `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n clones in groups. |
 

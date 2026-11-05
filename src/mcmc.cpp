@@ -278,10 +278,14 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
     run("eps_neg", [&] { chain.update_eps_neg(step); });
     run("eps_pos", [&] { chain.update_eps_pos(step); });
     run("kappa", [&] { chain.update_kappa(step); });
-    run("p", [&] { chain.update_p(step); });
-    run("drift", [&] { chain.update_drift(step); });
-    run("drift_hyper", [&] { chain.update_drift_hyper(step); });
-    run("p_anc", [&] { chain.update_p_anc(step); });
+    // Known tables (site_freqs) stay put, and so does what only they inform.
+    if (!params.fixed_site_freqs)
+    {
+        run("p", [&] { chain.update_p(step); });
+        run("drift", [&] { chain.update_drift(step); });
+        run("drift_hyper", [&] { chain.update_drift_hyper(step); });
+        run("p_anc", [&] { chain.update_p_anc(step); });
+    }
     // The labels run through clone formation too: held at their random
     // start, they let the populations converge on the same mixed
     // frequencies, and freed, one drained into the other (ADR-0015,
@@ -321,6 +325,11 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
                 run("group_exchange",
                     [&] { chain.update_population_family_exchange(step); });
             }
+        }
+        // Each group's origin, and each clone's in no group (free_origin).
+        if (params.free_origin)
+        {
+            run("clone_origins", [&] { chain.update_clone_origins(step); });
         }
         run("founders", [&] { chain.update_founders(step); });
         run("clone_fill", [&] { chain.update_clone_fill(step); });
@@ -735,6 +744,20 @@ void MCMC::record_clone_families(Chain const &chain)
         }
     }
     clone_family_store.push_back(std::move(out));
+    // With free origins, each clone's origin (1-based site), in the same
+    // order.
+    if (params.free_origin)
+    {
+        std::vector<int> origin;
+        for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
+        {
+            if (chain.clone_carriers[c] > 0)
+            {
+                origin.push_back(chain.clone_population[c] + 1);
+            }
+        }
+        clone_origin_store.push_back(std::move(origin));
+    }
 }
 
 void MCMC::finalize()

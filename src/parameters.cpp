@@ -95,6 +95,18 @@ Parameters::Parameters(const Rcpp::List &args)
     group_drift_max = UtilFunctions::r_to_float(args["group_drift_max"]);
     group_parents = UtilFunctions::r_to_int(args["group_parents"]);
     parent_mismatch_rate = UtilFunctions::r_to_float(args["parent_mismatch_rate"]);
+    free_origin = args.containsElementNamed("free_origin") and
+                  UtilFunctions::r_to_bool(args["free_origin"]);
+    {
+        SEXP freqs = args.containsElementNamed("site_freqs")
+                         ? static_cast<SEXP>(args["site_freqs"])
+                         : R_NilValue;
+        fixed_site_freqs = !Rf_isNull(freqs);
+        if (fixed_site_freqs)
+        {
+            site_freqs = UtilFunctions::r_to_array_float(Rcpp::List(freqs));
+        }
+    }
     group_exchange = UtilFunctions::r_to_bool(args["group_exchange"]);
 
     // Population structure

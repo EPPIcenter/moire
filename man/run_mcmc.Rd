@@ -93,7 +93,9 @@ run_mcmc(
   group_drift_max = 0.9,
   family_join_alpha = 1,
   family_join_beta = 1,
-  group_exchange = FALSE
+  group_exchange = FALSE,
+  free_origin = FALSE,
+  site_freqs = NULL
 )
 }
 \arguments{
@@ -546,6 +548,18 @@ posterior, but on real data it rarely accepts, and chains still keep
 whichever of the two homes a kin group found first. Adds \verb{absorb_*}
 and \verb{release_*} counts to each chain's \code{acceptance_rates}. Only used
 with \code{clone_families = TRUE}.}
+
+\item{free_origin}{Logical. With \code{population_labels} and \code{group_parents}
+2 or 3, give each related group an origin, a site drawn uniformly,
+whose table its parents are drawn from, whatever sites its carriers are
+at, rather than tying a group and its carriers to one site. Exploratory
+(ADR-0017, step 4).}
+
+\item{site_freqs}{\code{NULL}, or with \code{population_labels} each site's allele
+frequencies, fixed rather than sampled: a list with one list per site
+(in the order of the sites' labels), each holding one frequency vector
+per locus. For validation on simulations, where the true tables are
+known.}
 }
 \value{
 List with elements:

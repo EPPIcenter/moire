@@ -200,6 +200,14 @@ void Chain::initialize_p()
             p_accept[k][j] = std::vector<int>(total_alleles, 0);
             p_attempt[k][j] = std::vector<int>(total_alleles, 0);
         }
+        // Known tables, for validation: no move changes them.
+        if (params.fixed_site_freqs)
+        {
+            for (std::size_t j = 0; j < num_loci; ++j)
+            {
+                p[k][j] = params.site_freqs[k][j];
+            }
+        }
     }
 };
 
@@ -4357,8 +4365,16 @@ void Chain::initialize_likelihood()
     if (params.clone_sharing)
     {
         count_clone_carriers();
-        // Families take their clones' populations.
-        index_clone_populations();
+        // Families take their clones' populations. With free origins a
+        // clone's population is its origin, part of the state.
+        if (params.free_origin)
+        {
+            clone_population.resize(clone_founders.size(), 0);
+        }
+        else
+        {
+            index_clone_populations();
+        }
         count_family_clones();
         for (int ii = 0; ii < num_samples; ++ii)
         {

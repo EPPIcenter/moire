@@ -403,6 +403,12 @@ void Chain::calculate_clone_hyper_prior()
     {
         clone_hyper_prior_ += family_hyper_log_prior();
     }
+    // Each origin, uniform over the sites.
+    if (params.free_origin)
+    {
+        clone_hyper_prior_ -=
+            origin_count() * std::log(static_cast<double>(p.size()));
+    }
 }
 
 double Chain::family_partition_log_prior(int n, int families, double xi) const
@@ -528,8 +534,9 @@ void Chain::update_clone_slots(int iteration)
             for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
             {
                 // Only clones of the sample's population: their carriers
-                // share it.
-                if (clone_carriers[c] == 0 or clone_population[c] != pop or
+                // share it. With free origins, any clone.
+                if (clone_carriers[c] == 0 or
+                    (!params.free_origin and clone_population[c] != pop) or
                     std::find(carried.begin(), carried.end(), c) != carried.end())
                 {
                     continue;
@@ -558,16 +565,25 @@ void Chain::update_clone_slots(int iteration)
             }
             else
             {
-                for (std::size_t l = 0; l < num_loci; ++l)
+                // With free origins, summed over its origin too.
+                const int sites = params.free_origin ? static_cast<int>(p.size()) : 1;
+                origin_by_site_.assign(sites, 0.0);
+                for (int d = 0; d < sites; ++d)
                 {
-                    const auto &logs = slot_log_tables_[pop][l];
-                    row.resize(logs.size());
-                    for (std::size_t a = 0; a < logs.size(); ++a)
+                    const int k = params.free_origin ? d : pop;
+                    for (std::size_t l = 0; l < num_loci; ++l)
                     {
-                        row[a] = logs[a] + clone_with_temp_ * clone_with_[l][a];
+                        const auto &logs = slot_log_tables_[k][l];
+                        row.resize(logs.size());
+                        for (std::size_t a = 0; a < logs.size(); ++a)
+                        {
+                            row[a] = logs[a] + clone_with_temp_ * clone_with_[l][a];
+                        }
+                        origin_by_site_[d] += log_sum_exp(row);
                     }
-                    new_lik += log_sum_exp(row);
                 }
+                new_lik = params.free_origin ? origin_log_mass(origin_by_site_)
+                                             : origin_by_site_[0];
             }
             clone_choices_.push_back(new_clone_choice);
             clone_log_weights_.push_back(static_cast<float>(
@@ -579,8 +595,9 @@ void Chain::update_clone_slots(int iteration)
             {
                 // It may take the id `held` has just freed, with new
                 // founders, so it is a change even then.
-                chosen = new_in_family ? new_clone_in_family(pop)
-                                       : new_clone_from_tables(pop);
+                chosen = new_in_family      ? new_clone_in_family(pop)
+                         : params.free_origin ? new_clone_from_tables(draw_origin())
+                                              : new_clone_from_tables(pop);
                 clones_changed = true;
                 changed = true;
             }

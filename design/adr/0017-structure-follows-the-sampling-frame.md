@@ -407,6 +407,33 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    isolation by distance). It needs `spatial` and `clone_sharing` to run
    together, which they don't yet. Gate as step 1's, on the 26- and
    150-locus landscapes.
+
+   Built in two stages (decided with the user, 2026-11-05). Stage 1, the
+   upper bound: per-site tables for related groups, then a fit with the
+   true deme tables fixed, which shows whether kin come out clean when the
+   background is right; if they don't, no fitted background can help and
+   the kin law is the next suspect. Stage 2: the field itself, only if
+   stage 1 passes.
+
+   **Origins (built 2026-11-05, `free_origin`).** With known sites and the
+   parent law, each related group has an origin, a site drawn uniformly
+   (prior 1 / D for each group, and for each clone outside the group
+   process while groups are held), and its parents come from the origin's
+   table whatever sites its carriers are at. An origin among the group's
+   carriers' sites was the first plan; its prior depends on the carriers,
+   so every join and leave would change it and the slot move would rescore
+   every candidate group under the joining host's table. A free origin
+   leaves the slot move as it was: a candidate clone may be any clone, and
+   a new clone's or new group's weight sums over the origins, one of which
+   is then drawn. A Gibbs step on each group's origin runs each sweep;
+   the clone split-merge stays within one origin. `clone_population` holds
+   the origin, and fits record it as `clone_origin`. `site_freqs` fixes the
+   sites' tables, for the upper bound. The exact-enumeration probe, its
+   states carrying their origins, passes for every clone move with groups
+   held and active (test-free-origin.R); with distinct site tables, a
+   uniform origin draw in place of the conditional fails every move that
+   draws one at p near 0. Fits with the true deme tables are running
+   (`planted_kin.R` suffixes o and t).
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.

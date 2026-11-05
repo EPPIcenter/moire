@@ -390,7 +390,9 @@ class ChainProbe
                         diff(c.clone_hyper_prior_, r.clone_hyper_prior_));
             e.add_fresh("clone_carriers",
                         mismatch(c.clone_carriers == r.clone_carriers));
-            e.add_fresh("clone_population", mismatch(carriers_share_labels()));
+            e.add_fresh("clone_population",
+                        mismatch(c.params.free_origin ? families_share_population()
+                                                      : carriers_share_labels()));
             // A filled clone slot is one of the m strains, and a sample
             // holds a clone at most once.
             bool slots_ok = true;
@@ -594,6 +596,7 @@ class ChainProbe
         if (families)
         {
             c.update_clone_families(iteration);
+            c.update_clone_origins(iteration);
         }
         if (split_merge)
         {
@@ -689,7 +692,8 @@ class ChainProbe
     static void put_clone_state(Chain &c,
                                 std::vector<std::vector<int>> const &carriers,
                                 std::vector<std::vector<int>> const &founders,
-                                std::vector<int> const &family, bool shuffle_ids)
+                                std::vector<int> const &family, bool shuffle_ids,
+                                std::vector<int> const &origin = {})
     {
         const int num_clones = static_cast<int>(carriers.size());
         std::vector<int> id(num_clones);
@@ -700,9 +704,16 @@ class ChainProbe
         }
         c.carried_clones.assign(c.z.size(), {});
         c.clone_founders.assign(num_clones, {});
+        // With free origins a clone's population is its origin, state that
+        // initialize_likelihood keeps.
+        c.clone_population.assign(num_clones, 0);
         for (int b = 0; b < num_clones; ++b)
         {
             c.clone_founders[id[b]] = founders[b];
+            if (!origin.empty())
+            {
+                c.clone_population[id[b]] = origin[b];
+            }
             for (const int i : carriers[b])
             {
                 c.carried_clones[i].push_back(id[b]);
@@ -1316,6 +1327,8 @@ class ChainProbe::CloneStateEnumeration
         std::vector<std::vector<int>> carriers;
         std::vector<std::vector<int>> founders;
         std::vector<int> family;
+        // With free origins, each clone's origin; empty otherwise.
+        std::vector<int> origin;
     };
 
     explicit CloneStateEnumeration(Chain &chain) : c(chain)
@@ -1357,7 +1370,7 @@ class ChainProbe::CloneStateEnumeration
         std::vector<std::string> parts;
         for (std::size_t b = 0; b < s.carriers.size(); ++b)
         {
-            parts.push_back(clone_key(s.carriers[b], s.founders[b]));
+            parts.push_back(part_key(s, b));
         }
         std::vector<std::string> families;
         if (!s.family.empty())
@@ -1425,6 +1438,10 @@ class ChainProbe::CloneStateEnumeration
             {
                 s.family.push_back(c.clone_family[k]);
             }
+            if (c.params.free_origin)
+            {
+                s.origin.push_back(c.clone_population[k]);
+            }
         }
         return s;
     }
@@ -1438,7 +1455,7 @@ class ChainProbe::CloneStateEnumeration
     /// order.
     void set_chain_state(State const &s, bool shuffle_ids = true)
     {
-        put_clone_state(c, s.carriers, s.founders, s.family, shuffle_ids);
+        put_clone_state(c, s.carriers, s.founders, s.family, shuffle_ids, s.origin);
     }
 
     /// log of the number of permutations of identical clones (same
@@ -1453,7 +1470,7 @@ class ChainProbe::CloneStateEnumeration
         std::vector<std::string> parts;
         for (int b = 0; b < n; ++b)
         {
-            parts.push_back(clone_key(s.carriers[b], s.founders[b]));
+            parts.push_back(part_key(s, b));
         }
         std::vector<int> perm(n);
         std::iota(perm.begin(), perm.end(), 0);
@@ -1482,6 +1499,16 @@ class ChainProbe::CloneStateEnumeration
     int positioned_states = 0;
 
    private:
+    static std::string part_key(State const &s, std::size_t b)
+    {
+        std::string res = clone_key(s.carriers[b], s.founders[b]);
+        if (!s.origin.empty())
+        {
+            res += "@" + std::to_string(s.origin[b]);
+        }
+        return res;
+    }
+
     static std::string clone_key(std::vector<int> carriers,
                                  std::vector<int> const &founders)
     {
@@ -1533,7 +1560,7 @@ class ChainProbe::CloneStateEnumeration
                 if (assign[q] == b)
                 {
                     ok = ok and slot_sample[q] != i and
-                         c.z[slot_sample[q]] == c.z[i];
+                         (c.params.free_origin or c.z[slot_sample[q]] == c.z[i]);
                 }
             }
             if (!ok)
@@ -1623,7 +1650,7 @@ class ChainProbe::CloneStateEnumeration
                     const int a = rem % c.genotyping_data.num_alleles[l];
                     rem /= c.genotyping_data.num_alleles[l];
                     s.founders[b][l] = a;
-                    if (!families)
+                    if (!families and !c.params.free_origin)
                     {
                         w += std::log(static_cast<double>(c.p[k][l][a]));
                     }
@@ -1653,6 +1680,11 @@ class ChainProbe::CloneStateEnumeration
             }
             for (auto const &family : family_partitions)
             {
+                if (c.params.free_origin)
+                {
+                    add_origins(s, family, families, w);
+                    continue;
+                }
                 // A family's clones share a population.
                 bool one_population = true;
                 for (int b = 0; families and one_population and b < num_blocks; ++b)
@@ -1676,6 +1708,64 @@ class ChainProbe::CloneStateEnumeration
                 ++positioned_states;
             }
         }
+    }
+
+    // With free origins: every origin of each family (or, while families
+    // are held, of each clone), each 1 / D, and the state's weight with its
+    // founders' table terms under those origins.
+    void add_origins(State &s, std::vector<int> const &family, bool families,
+                     double w)
+    {
+        const int num_blocks = static_cast<int>(s.carriers.size());
+        const int sites = static_cast<int>(c.p.size());
+        const int units =
+            families ? (num_blocks == 0
+                            ? 0
+                            : *std::max_element(family.begin(), family.end()) + 1)
+                     : num_blocks;
+        int combos = 1;
+        for (int u = 0; u < units; ++u)
+        {
+            combos *= sites;
+        }
+        s.family = family;
+        if (!families)
+        {
+            s.family.clear();
+        }
+        for (int t = 0; t < combos; ++t)
+        {
+            int rem = t;
+            std::vector<int> unit_origin(units);
+            for (int u = 0; u < units; ++u)
+            {
+                unit_origin[u] = rem % sites;
+                rem /= sites;
+            }
+            s.origin.assign(num_blocks, 0);
+            double wf = w - units * std::log(static_cast<double>(sites));
+            for (int b = 0; b < num_blocks; ++b)
+            {
+                s.origin[b] = unit_origin[families ? family[b] : b];
+                if (!families)
+                {
+                    for (std::size_t l = 0; l < c.genotyping_data.num_loci; ++l)
+                    {
+                        wf += std::log(
+                            static_cast<double>(c.p[s.origin[b]][l][s.founders[b][l]]));
+                    }
+                }
+            }
+            if (families)
+            {
+                wf += family_log_weight(s);
+            }
+            const std::string key = key_of(s);
+            log_weight[key].push_back(wf);
+            rep.emplace(key, s);
+            ++positioned_states;
+        }
+        s.origin.clear();
     }
 
     // Every partition of n clones into families, in restricted-growth form.
@@ -1729,7 +1819,7 @@ class ChainProbe::CloneStateEnumeration
             {
                 continue;
             }
-            const int k = c.z[s.carriers[b][0]];
+            const int k = s.origin.empty() ? c.z[s.carriers[b][0]] : s.origin[b];
             for (std::size_t l = 0; l < c.genotyping_data.num_loci; ++l)
             {
                 w += std::log(static_cast<double>(c.p[k][l][s.founders[b][l]]));
@@ -1745,12 +1835,27 @@ class ChainProbe::CloneStateEnumeration
             {
                 if (s.family[b] == g)
                 {
-                    k = c.z[s.carriers[b][0]];
+                    k = s.origin.empty() ? c.z[s.carriers[b][0]] : s.origin[b];
                 }
             }
             for (std::size_t l = 0; l < c.genotyping_data.num_loci; ++l)
             {
                 auto const &table = c.p[k][l];
+                // The parent law, through the chain's law (its mass is
+                // tested against enumeration in test-parent-law).
+                if (c.urn_law.parents > 0)
+                {
+                    std::vector<int> founders;
+                    for (int b = 0; b < n; ++b)
+                    {
+                        if (s.family[b] == g)
+                        {
+                            founders.push_back(s.founders[b][l]);
+                        }
+                    }
+                    w += c.urn_law.collapsed_log_mass(table, founders, nullptr);
+                    continue;
+                }
                 std::vector<int> counts(table.size(), 0);
                 for (int b = 0; b < n; ++b)
                 {

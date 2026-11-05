@@ -185,7 +185,7 @@ option_layers <- list(
       "drift_alpha", "drift_beta", "hierarchical_drift",
       "max_population_drift",
       "split_merge_interval", "label_gibbs_interval", "ancestral_offset",
-      "sample_ancestral", "population_coi"
+      "sample_ancestral", "population_coi", "site_freqs"
     ),
     resolve = function(args, data) {
       k <- args$num_populations
@@ -201,6 +201,7 @@ option_layers <- list(
         )
       }
       args$population_concentration <- as.numeric(concentration)
+      args$site_freqs <- resolve_site_freqs(args$site_freqs, args, data)
       if (args$fixed_labels) {
         args$initial_population_labels <- args$population_labels
         args$split_merge_interval <- 0L
@@ -398,7 +399,8 @@ option_layers <- list(
     without = "`clone_families = TRUE`",
     options = c("family_join_alpha", "family_join_beta", "group_drift_alpha",
                 "group_drift_beta", "group_drift_min", "group_drift_max",
-                "group_exchange", "group_parents", "parent_mismatch_rate"),
+                "group_exchange", "group_parents", "parent_mismatch_rate",
+                "free_origin"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
       args$group_exchange <- args$group_exchange && args$clone_families &&
@@ -436,6 +438,11 @@ option_layers <- list(
         stop("`parent_mismatch_rate` must be a single number in (0, 1)")
       }
       args$parent_mismatch_rate <- as.numeric(mismatch)
+      require_flag(args$free_origin, "free_origin")
+      if (args$free_origin && (!args$fixed_labels || args$group_parents == 0L)) {
+        stop("`free_origin` needs `population_labels` and `group_parents` 2 or 3",
+             call. = FALSE)
+      }
       args
     }
   ),
@@ -755,4 +762,31 @@ resolve_mcmc_seeds <- function(seed, num_chains, n_pt) {
     seed = seed,
     chain_seeds = seed + (seq_len(num_chains) - 1L) * seed_stride
   )
+}
+
+# Known site tables (`site_freqs`), for validation on simulations: one list
+# per site, in the order of `population_labels`' sites, of one frequency
+# vector per locus, normalised.
+resolve_site_freqs <- function(freqs, args, data) {
+  if (is.null(freqs)) {
+    return(NULL)
+  }
+  if (!args$fixed_labels) {
+    stop("`site_freqs` needs `population_labels`", call. = FALSE)
+  }
+  alleles <- vapply(data$data, function(x) length(x[[1]]), integer(1))
+  ok <- is.list(freqs) && length(freqs) == args$num_populations &&
+    all(vapply(freqs, function(site) {
+      is.list(site) && length(site) == length(alleles) &&
+        all(vapply(seq_along(site), function(l) {
+          f <- site[[l]]
+          is.numeric(f) && length(f) == alleles[l] && all(is.finite(f)) && all(f > 0)
+        }, logical(1)))
+    }, logical(1)))
+  if (!ok) {
+    stop("`site_freqs` must be a list of one list per site, each of one ",
+         "positive frequency vector per locus with one entry per allele",
+         call. = FALSE)
+  }
+  lapply(freqs, function(site) lapply(site, function(f) as.numeric(f / sum(f))))
 }

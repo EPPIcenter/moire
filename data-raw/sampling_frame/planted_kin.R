@@ -16,9 +16,13 @@
 # either may end in b<beta>, which sets `founder_mismatch_beta` (the
 # founder mismatch rate's prior Beta(1, beta)), e.g. p2b500, then in
 # j<beta>, which sets `family_join_beta` (the joining rate's prior
-# Beta(1, beta)), e.g. p2b100000j99, and then in s<block>, which fits
+# Beta(1, beta)), e.g. p2b100000j99, then in o, which gives each related
+# group a free origin (`free_origin`), and then in s<block>, which fits
 # known sites (`population_labels`): squares of <block> x <block> demes,
-# so s1 is the true deme (100 sites), s2 25 sites and s5 4, e.g. p2b100000s2.
+# so s1 is the true deme (100 sites), s2 25 sites and s5 4, e.g. p2b100000s2,
+# optionally followed by t, which fixes each site's table at its demes' true
+# mean table (`site_freqs`, floored at 0.005 an allele so that an allele only
+# genotyping error shows stays possible), e.g. p2b100000os1t.
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
 # first 26 are the default landscape's. Use a separate <out> per value.
 # planted_kin.sh runs the lot.
@@ -159,8 +163,12 @@ fit_name <- function(rep, frame, kin, floor) {
 }
 
 fit_one <- function(rep, frame, kin, floor) {
-  block <- if (grepl("s[0-9]+$", floor)) as.integer(sub(".*s", "", floor)) else NA_integer_
-  spec <- sub("s[0-9]+$", "", floor)
+  true_tables <- grepl("s[0-9]+t$", floor)
+  floor_spec <- sub("t$", "", floor)
+  block <- if (grepl("s[0-9]+$", floor_spec)) as.integer(sub(".*s", "", floor_spec)) else NA_integer_
+  spec <- sub("s[0-9]+$", "", floor_spec)
+  origin <- grepl("o$", spec)
+  spec <- sub("o$", "", spec)
   join_beta <- if (grepl("j[0-9]+$", spec)) as.numeric(sub(".*j", "", spec)) else 1
   spec <- sub("j[0-9]+$", "", spec)
   law <- sub("b[0-9]+$", "", spec)
@@ -173,9 +181,21 @@ fit_one <- function(rep, frame, kin, floor) {
     sites <- as.integer(factor(r * side + c))
     names(sites) <- sim$sample_ids
   }
+  site_freqs <- NULL
+  if (true_tables) {
+    # Each site's table: the mean of its sampled demes' true tables.
+    landscape <- landscape_for(rep)
+    site_freqs <- lapply(sort(unique(sites)), function(k) {
+      demes <- unique(sim$demes[sites == k])
+      lapply(landscape, function(p) {
+        f <- colMeans(p[demes, , drop = FALSE]) + 0.005
+        f / sum(f)
+      })
+    })
+  }
   t0 <- Sys.time()
   populations <- if (is.null(sites)) list(num_populations = 1L) else
-    list(population_labels = sites)
+    list(population_labels = sites, free_origin = origin, site_freqs = site_freqs)
   fit <- do.call(run_mcmc, c(populations, list(
     data = sim, is_missing = sim$is_missing, verbose = TRUE,
     clone_sharing = TRUE, clone_families = TRUE,
@@ -228,7 +248,7 @@ summarize_all <- function() {
   rows <- list()
   pairs <- list()
   for (f in files) {
-    m <- regmatches(f, regexec("kinfit_r(\\d+)_(even|uneven)_(planted|none)_f((?:[0-9.]+|p[23])(?:b[0-9]+)?(?:j[0-9]+)?(?:s[0-9]+)?)\\.rds", f, perl = TRUE))[[1]]
+    m <- regmatches(f, regexec("kinfit_r(\\d+)_(even|uneven)_(planted|none)_f((?:[0-9.]+|p[23])(?:b[0-9]+)?(?:j[0-9]+)?o?(?:s[0-9]+t?)?)\\.rds", f, perl = TRUE))[[1]]
     rep <- as.integer(m[2]); frame <- m[3]; kin <- m[4]; floor <- m[5]
     x <- readRDS(file.path(out, f))
     sim <- readRDS(file.path(out, sprintf("kin_r%d_%s_%s.rds", rep, frame, kin)))

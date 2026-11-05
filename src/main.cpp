@@ -282,6 +282,10 @@ Rcpp::List run_mcmc(Rcpp::List args)
     if (params.clone_families)
     {
         res.add("clone_family", mcmc.clone_family_store);
+        if (params.free_origin)
+        {
+            res.add("clone_origin", mcmc.clone_origin_store);
+        }
         res.add("group_drift", mcmc.group_drift_store);
         res.add("family_joining_rate", mcmc.family_joining_store);
     }

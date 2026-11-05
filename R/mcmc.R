@@ -358,6 +358,16 @@
 #'  2 or 3, the chance that a clone's founder at a locus is a fresh draw
 #'  from the population's frequencies rather than a parent's allele:
 #'  mutation, and the odd allele from outside the parents. Default 0.02.
+#' @param free_origin Logical. With `population_labels` and `group_parents`
+#'  2 or 3, give each related group an origin, a site drawn uniformly,
+#'  whose table its parents are drawn from, whatever sites its carriers are
+#'  at, rather than tying a group and its carriers to one site. Exploratory
+#'  (ADR-0017, step 4).
+#' @param site_freqs `NULL`, or with `population_labels` each site's allele
+#'  frequencies, fixed rather than sampled: a list with one list per site
+#'  (in the order of the sites' labels), each holding one frequency vector
+#'  per locus. For validation on simulations, where the true tables are
+#'  known.
 #' @param group_drift_max Number in \eqn{(0, 1]}. Largest group drift.
 #'  Clones of one group that share nearly every allele are one clone, which
 #'  the founder mismatch rate describes; the default 0.9 keeps groups from
@@ -744,7 +754,9 @@ run_mcmc <-
            group_drift_max = 0.9,
            family_join_alpha = 1,
            family_join_beta = 1,
-           group_exchange = FALSE) {
+           group_exchange = FALSE,
+           free_origin = FALSE,
+           site_freqs = NULL) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")

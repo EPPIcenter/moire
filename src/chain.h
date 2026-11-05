@@ -1057,6 +1057,24 @@ class Chain
     /// Gibbs step on each clone's family, over every family of its
     /// population and a new one, the group tables summed out.
     void update_clone_families(int iteration);
+    /// With free_origin (ADR-0017, step 4): a Gibbs step on the origin of
+    /// each family, given its clones' founders with the parents summed
+    /// out, and of each clone in no family (while families are held), from
+    /// the sites, uniformly a priori. Every clone of a family takes its
+    /// origin as its clone_population.
+    void update_clone_origins(int iteration);
+    /// With free_origin: log of (1 / D) times the sum over the D sites of
+    /// one new origin's mass, exp(by_site[d]), into origin_weights_
+    /// (by_site[d] plus log 1 / D), whose draw_origin() then samples.
+    double origin_log_mass(std::vector<double> const &by_site);
+    int draw_origin();
+    std::vector<double> origin_weights_{};
+    std::vector<double> origin_by_site_{};
+    std::vector<float> origin_draw_{};
+    std::vector<float> origin_probs_{};
+    /// With free_origin, the number of origins: families with clones and
+    /// clones with a carrier in no family, each with prior 1 / D.
+    int origin_count() const;
     /// Metropolis step on F, a logit random walk on F rescaled from
     /// [group_drift_min, group_drift_max] onto [0, 1],
     /// with the group tables summed out.
