@@ -432,8 +432,34 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    states carrying their origins, passes for every clone move with groups
    held and active (test-free-origin.R); with distinct site tables, a
    uniform origin draw in place of the conditional fails every move that
-   draws one at p near 0. Fits with the true deme tables are running
-   (`planted_kin.R` suffixes o and t).
+   draws one at p near 0.
+
+   **Stage 1 results (2026-11-06, replicate 1).** The upper bound passes.
+   With the true deme tables fixed and free origins (`p2b100000os1t`), no
+   pair that is not planted kin has a mean `post_related` above 0.001 at
+   any distance, in either frame, at 26 or 150 loci, where K = 1 gives
+   0.23 to 0.30 within 5 km at 26 loci and 0.25 to 0.32 at 150. Planted kin
+   are kept: at 150 loci clones 0.90 to 1.00 and siblings 0.97 to 1.00; at
+   26 loci clones 0.97 to 1.00 and siblings 0.94 (even) and 0.74 (uneven).
+   So kin come out clean when the background is right, and the false kin
+   at K = 1 are the background's, not the kin law's. Two further fits
+   separate the pieces:
+   - **Origin tied to the carriers' site** (true tables, `p2b100000s1t`):
+     no false kin, but kin are lost (clones 0.40 to 0.56, siblings 0.07
+     to 0.21). Planted kin sit a median 5 to 7 km apart, mostly in
+     neighbouring demes, and a group tied to one site can't hold them.
+     The free origin is what keeps them.
+   - **Free origin, deme tables fitted** (`p2b100000os1`, 26 loci): false
+     kin within 5 km at most 0.013, clones 1.00, siblings 0.86 (even) and
+     0.57 (uneven). With three hosts a deme, 100 fitted tables are noisy
+     and siblings pay for it, the uneven frame's thin demes most.
+   COI is worse with site tables, the true ones included: mean absolute
+   error 0.14 to 0.18 against 0.09 to 0.12 at K = 1 (26 loci), 0.04 to
+   0.05 against 0.03 (150 loci). Not yet explained; check it in stage 2.
+   Free origins cost 20 to 30 minutes a fit with fixed tables, 54 to 108
+   with fitted ones (26 loci; K = 1 takes about 140). Stage 2, the field,
+   goes ahead: it should give the fitted-table fit's clean background
+   without needing the demes known, and pool the thin sites' tables.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
