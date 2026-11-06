@@ -107,6 +107,15 @@ Parameters::Parameters(const Rcpp::List &args)
             site_freqs = UtilFunctions::r_to_array_float(Rcpp::List(freqs));
         }
     }
+    site_field = args.containsElementNamed("site_field") and
+                 UtilFunctions::r_to_bool(args["site_field"]);
+    if (site_field)
+    {
+        site_x = UtilFunctions::r_to_vector_float(args["site_x"]);
+        site_y = UtilFunctions::r_to_vector_float(args["site_y"]);
+        site_field_length_min = UtilFunctions::r_to_float(args["site_field_length_min"]);
+        site_field_length_max = UtilFunctions::r_to_float(args["site_field_length_max"]);
+    }
     group_exchange = UtilFunctions::r_to_bool(args["group_exchange"]);
 
     // Population structure

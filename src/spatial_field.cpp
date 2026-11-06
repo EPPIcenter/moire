@@ -1,6 +1,7 @@
 #include "spatial_field.h"
 
 #include "chain.h"
+#include "dense_linalg.h"
 
 #include <Rcpp.h>
 
@@ -11,45 +12,16 @@
 
 namespace
 {
+using dense::chol_multiply;
+using dense::chol_solve_lower;
+using dense::cholesky;
+using dense::log_det_chol;
+
 double sqr(double x) { return x * x; }
 
 double distance(double x0, double y0, double x1, double y1)
 {
     return std::sqrt(sqr(x0 - x1) + sqr(y0 - y1));
-}
-
-// Lower Cholesky of a row-major symmetric matrix. Returns false if it is
-// not positive definite.
-bool cholesky(std::vector<double> &a, int n)
-{
-    for (int i = 0; i < n; ++i)
-    {
-        for (int j = 0; j <= i; ++j)
-        {
-            double sum = a[i * n + j];
-            for (int k = 0; k < j; ++k)
-            {
-                sum -= a[i * n + k] * a[j * n + k];
-            }
-            if (i == j)
-            {
-                if (!(sum > 0.0))
-                {
-                    return false;
-                }
-                a[i * n + j] = std::sqrt(sum);
-            }
-            else
-            {
-                a[i * n + j] = sum / a[j * n + j];
-            }
-        }
-        for (int j = i + 1; j < n; ++j)
-        {
-            a[i * n + j] = 0.0;
-        }
-    }
-    return true;
 }
 
 std::vector<double> covariance(std::vector<double> const &knot_x,
@@ -72,22 +44,6 @@ std::vector<double> covariance(std::vector<double> const &knot_x,
     return c;
 }
 
-std::vector<double> chol_multiply(std::vector<double> const &lower,
-                                  std::vector<double> const &w)
-{
-    const int n = static_cast<int>(w.size());
-    std::vector<double> u(n, 0.0);
-    for (int i = 0; i < n; ++i)
-    {
-        double sum = 0.0;
-        for (int k = 0; k <= i; ++k)
-        {
-            sum += lower[i * n + k] * w[k];
-        }
-        u[i] = sum;
-    }
-    return u;
-}
 
 std::vector<double> knot_values_from_w(std::vector<double> const &knot_x,
                                        std::vector<double> const &knot_y,
@@ -203,32 +159,7 @@ void propose_pcn(std::vector<double> &w, float beta, Sampler &sampler)
     }
 }
 
-double log_det_chol(std::vector<double> const &lower, int n)
-{
-    double ld = 0.0;
-    for (int i = 0; i < n; ++i)
-    {
-        ld += std::log(lower[i * n + i]);
-    }
-    return ld;
-}
 
-std::vector<double> chol_solve_lower(std::vector<double> const &lower,
-                                     std::vector<double> const &u)
-{
-    const int n = static_cast<int>(u.size());
-    std::vector<double> w(n, 0.0);
-    for (int i = 0; i < n; ++i)
-    {
-        double sum = u[i];
-        for (int k = 0; k < i; ++k)
-        {
-            sum -= lower[i * n + k] * w[k];
-        }
-        w[i] = sum / lower[i * n + i];
-    }
-    return w;
-}
 
 // Independence proposal for the log length given knot values u = L(ell) w.
 // Equal-width bins on the log length, weighted by the Gaussian-process

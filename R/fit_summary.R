@@ -400,10 +400,15 @@ fit_series <- function(mcmc_results) {
         lapply(chains, function(chain) chain$mean_coi))
   }
 
-  if (k_pop > 1L) {
+  if (k_pop > 1L && !model$site_field) {
     for (k in seq_len(k_pop)) {
       out <- add("drift", k, occupancy_fraction(chains, k),
           lapply(chains, function(chain) chain$population_drift[[k]]))
+    }
+  }
+  if (model$site_field) {
+    for (nm in c("site_field_variance", "site_field_length", "site_field_nugget")) {
+      out <- add(nm, NA_integer_, NA_real_, lapply(chains, `[[`, nm))
     }
   }
   if (model$learned_drift_prior) {

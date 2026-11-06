@@ -368,6 +368,22 @@
 #'  (in the order of the sites' labels), each holding one frequency vector
 #'  per locus. For validation on simulations, where the true tables are
 #'  known.
+#' @param site_field Logical. With `population_labels`, give the sites'
+#'  tables a prior that lets nearby sites agree, in place of each site's
+#'  independent drift from the ancestral table: each site's log allele
+#'  frequencies are the ancestral table's plus a Gaussian process across
+#'  the sites, with an exponential kernel of a learned correlation length
+#'  and a learned nugget (a site's own drift), scaled so that its variance
+#'  reads as F. Needs `site_coordinates`. Each chain records
+#'  `site_field_variance`, `site_field_length` and `site_field_nugget`, and
+#'  the ancestral table in `ancestral_freqs`. Exploratory (ADR-0017, step 4).
+#' @param site_coordinates With `site_field = TRUE`, a numeric matrix with
+#'  one row per site and two columns, in kilometres: rows named by the
+#'  sites' labels, or in the order of the sites' labels.
+#' @param site_field_length_range `NULL`, or two positive numbers, the
+#'  shortest and longest correlation length, in kilometres; the length is
+#'  log-uniform between them. The default runs from half the shortest
+#'  distance between two sites to twice the longest.
 #' @param group_drift_max Number in \eqn{(0, 1]}. Largest group drift.
 #'  Clones of one group that share nearly every allele are one clone, which
 #'  the founder mismatch rate describes; the default 0.9 keeps groups from
@@ -756,7 +772,10 @@ run_mcmc <-
            family_join_beta = 1,
            group_exchange = FALSE,
            free_origin = FALSE,
-           site_freqs = NULL) {
+           site_freqs = NULL,
+           site_field = FALSE,
+           site_coordinates = NULL,
+           site_field_length_range = NULL) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")

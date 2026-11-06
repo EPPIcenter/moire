@@ -446,6 +446,18 @@ option_layers <- list(
       args
     }
   ),
+  site_field = list(
+    used = function(model) model$site_field,
+    without = "`site_field = TRUE`",
+    options = c("site_coordinates", "site_field_length_range"),
+    resolve = function(args, data) {
+      require_flag(args$site_field, "site_field")
+      if (!args$site_field) {
+        return(args)
+      }
+      resolve_site_field(args)
+    }
+  ),
   targeted_tempering = list(
     used = function(model) model$targeted_tempering,
     without = "`targeted_tempering = TRUE` or `tempered_samples`",
@@ -762,6 +774,61 @@ resolve_mcmc_seeds <- function(seed, num_chains, n_pt) {
     seed = seed,
     chain_seeds = seed + (seq_len(num_chains) - 1L) * seed_stride
   )
+}
+
+# The site field's arguments (ADR-0017, step 4): each site's coordinates,
+# matched to `population_labels`' sites, and the range of correlation
+# lengths.
+resolve_site_field <- function(args) {
+  if (!args$fixed_labels || args$num_populations < 2L) {
+    stop("`site_field` needs `population_labels` with two or more sites",
+         call. = FALSE)
+  }
+  if (!is.null(args$site_freqs)) {
+    stop("`site_field` and `site_freqs` both set the sites' tables; use one",
+         call. = FALSE)
+  }
+  coordinates <- args$site_coordinates
+  bad <- function() {
+    stop("`site_coordinates` must be a finite numeric matrix with one row per ",
+         "site and two columns, in kilometres, its rows named by the sites' ",
+         "labels or in their order", call. = FALSE)
+  }
+  if (is.null(coordinates)) {
+    stop("`site_field = TRUE` needs `site_coordinates`", call. = FALSE)
+  }
+  coordinates <- as.matrix(coordinates)
+  if (!is.numeric(coordinates) || ncol(coordinates) != 2L ||
+    nrow(coordinates) != args$num_populations || any(!is.finite(coordinates))) {
+    bad()
+  }
+  if (!is.null(rownames(coordinates))) {
+    idx <- match(args$sites, rownames(coordinates))
+    if (anyNA(idx)) {
+      bad()
+    }
+    coordinates <- coordinates[idx, , drop = FALSE]
+  }
+  distances <- as.numeric(stats::dist(coordinates))
+  if (!any(distances > 0)) {
+    stop("`site_coordinates` puts every site at one point", call. = FALSE)
+  }
+  range <- args$site_field_length_range
+  if (is.null(range)) {
+    range <- c(min(distances[distances > 0]) / 2, 2 * max(distances))
+  }
+  if (!is.numeric(range) || length(range) != 2L || any(!is.finite(range)) ||
+    range[1] <= 0 || range[1] >= range[2]) {
+    stop("`site_field_length_range` must be two positive numbers, shortest then longest",
+         call. = FALSE)
+  }
+  args$site_coordinates <- coordinates
+  args$site_field_length_range <- as.numeric(range)
+  args$site_x <- as.numeric(coordinates[, 1])
+  args$site_y <- as.numeric(coordinates[, 2])
+  args$site_field_length_min <- as.numeric(range[1])
+  args$site_field_length_max <- as.numeric(range[2])
+  args
 }
 
 # Known site tables (`site_freqs`), for validation on simulations: one list

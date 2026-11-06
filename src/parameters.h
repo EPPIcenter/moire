@@ -155,6 +155,15 @@ class Parameters
     // the true tables of a simulation.
     bool fixed_site_freqs;
     std::vector<std::vector<std::vector<float>>> site_freqs;
+    // With known sites: a Gaussian-process prior across the sites on their
+    // tables in place of the F-model (ADR-0017, step 4; site_field.h).
+    // site_x, site_y: each site's coordinates in km; the correlation
+    // length is log-uniform on [site_field_length_min, _max].
+    bool site_field;
+    std::vector<float> site_x;
+    std::vector<float> site_y;
+    float site_field_length_min;
+    float site_field_length_max;
     // The population-group exchange move (ADR-0016, ticket 16): with
     // K > 1, a population of related samples becomes a related group of a
     // larger population, or a group a population of its own.

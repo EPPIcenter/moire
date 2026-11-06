@@ -1226,6 +1226,10 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
     };
 
     std::vector<std::vector<double>> recorded;
+    // With the site field: its hyperparameters, locus 1's ancestral table's
+    // first entry and the first and last sites' locus 1 tables' first
+    // entries.
+    std::vector<std::vector<double>> field_rows;
     Rcpp::List data;
     Rcpp::List continued;
     int iteration = 0;
@@ -1239,6 +1243,13 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
             continue;
         }
         recorded.push_back(probe.summaries());
+        if (params.site_field)
+        {
+            auto const &f = probe.c.site_field();
+            field_rows.push_back({f.variance, f.length, f.nugget, probe.c.p_anc[0][0],
+                                  probe.c.p[0][0][0],
+                                  probe.c.p[params.num_populations - 1][0][0]});
+        }
         if (keep_data)
         {
             data.push_back(ChainProbe::observations());
@@ -1258,9 +1269,20 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
             continued.push_back(as_matrix(rows));
         }
     }
+    Rcpp::NumericMatrix field(static_cast<int>(field_rows.size()), 6);
+    for (int r = 0; r < field.nrow(); ++r)
+    {
+        for (int q = 0; q < 6; ++q)
+        {
+            field(r, q) = field_rows[r][q];
+        }
+    }
+    Rcpp::colnames(field) = Rcpp::CharacterVector::create(
+        "variance", "length", "nugget", "anc", "first_site", "last_site");
     return Rcpp::List::create(Rcpp::Named("summaries") = as_matrix(recorded),
                               Rcpp::Named("data") = data,
-                              Rcpp::Named("continued") = continued);
+                              Rcpp::Named("continued") = continued,
+                              Rcpp::Named("site_field") = field);
 }
 
 /// Runs `sweeps` sweeps of a single chain built from run_mcmc's argument

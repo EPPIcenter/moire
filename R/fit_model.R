@@ -18,8 +18,10 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     num_populations = k,
     fixed_labels = isTRUE(mcmc_args$fixed_labels),
     population_coi = isTRUE(mcmc_args$population_coi),
-    learned_drift_prior = k > 1 && isTRUE(mcmc_args$hierarchical_drift),
-    sampled_ancestor = k > 1 && isTRUE(mcmc_args$sample_ancestral),
+    learned_drift_prior = k > 1 && isTRUE(mcmc_args$hierarchical_drift) &&
+      !isTRUE(mcmc_args$site_field),
+    sampled_ancestor = k > 1 && (isTRUE(mcmc_args$sample_ancestral) ||
+      isTRUE(mcmc_args$site_field)),
     spatial = isTRUE(mcmc_args$spatial),
     clone_sharing = isTRUE(mcmc_args$clone_sharing),
     clone_families = isTRUE(mcmc_args$clone_families),
@@ -31,6 +33,7 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     },
     free_origin = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$free_origin),
     fixed_site_freqs = !is.null(mcmc_args$site_freqs),
+    site_field = isTRUE(mcmc_args$site_field),
     targeted_tempering = targeted,
     tempering_terms = if (targeted) {
       if (is.null(mcmc_args$tempering_terms)) "likelihood" else mcmc_args$tempering_terms

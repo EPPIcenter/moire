@@ -65,6 +65,7 @@ ran with:
 | `group_parents` | integer | `group_parents` with clone families, else 0: 0 for the urn's group tables, 2 or 3 for ADR-0017's parent law (a related group of that many parent genomes, summed out) |
 | `free_origin` | logical | `free_origin` with clone families: each related group has an origin, a site drawn uniformly, whose table its parents come from (ADR-0017, step 4); `clone_population` is then the origin, not the carriers' site |
 | `fixed_site_freqs` | logical | Whether `site_freqs` fixed the sites' tables (validation runs) |
+| `site_field` | logical | `site_field` with known sites: the sites' tables under a Gaussian-process prior across the sites, in place of the F-model (ADR-0017, step 4); no drift is sampled |
 | `targeted_tempering` | logical | `targeted_tempering`, or `tempered_samples` given (ADR-0016, ticket 14) |
 | `tempering_terms` | `"likelihood"`, `"transmission"`, `NA` | `tempering_terms` with targeted tempering, else `NA`: which part of a tempered sample's likelihood a tempered chain heats (ADR-0016, ticket 15) |
 
@@ -133,10 +134,13 @@ These fields are always present; with K = 1 they are empty (`list()` or
 
 | Field | Shape | Term | Present (non-empty) when |
 |---|---|---|---|
-| `population_drift` | list over populations of numeric over steps | **Drift** (F_k) | K > 1 |
+| `population_drift` | list over populations of numeric over steps | **Drift** (F_k) | K > 1, not `site_field` (empty lists there) |
 | `population_drift_mean` | numeric over steps | **drift prior mean** | K > 1 and `hierarchical_drift = TRUE` |
 | `population_drift_concentration` | numeric over steps | **drift prior concentration** | same |
-| `ancestral_freqs` | list over loci of list over steps of numeric over alleles | **Ancestral frequencies** | K > 1 and `sample_ancestral = TRUE` |
+| `ancestral_freqs` | list over loci of list over steps of numeric over alleles | **Ancestral frequencies** | K > 1 and `sample_ancestral = TRUE`, or `site_field` |
+| `site_field_variance` | numeric over steps | The site field's variance: F at distance 0 | `site_field` |
+| `site_field_length` | numeric over steps | The site field's correlation length, km | `site_field` |
+| `site_field_nugget` | numeric over steps | The share of the variance that is each site's own | `site_field` |
 
 ### Known sites (`population_labels`)
 

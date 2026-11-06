@@ -295,6 +295,12 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.add("population_weights", mcmc.pi_store);
     res.add("population_drift", mcmc.drift_store);
     res.add("ancestral_freqs", mcmc.p_anc_store);
+    if (params.site_field)
+    {
+        res.add("site_field_variance", mcmc.site_field_variance_store);
+        res.add("site_field_length", mcmc.site_field_length_store);
+        res.add("site_field_nugget", mcmc.site_field_nugget_store);
+    }
     res.add("population_drift_mean", mcmc.drift_mean_store);
     res.add("population_drift_concentration", mcmc.drift_conc_store);
     res.add("observed_coi", mcmc.genotyping_data.observed_coi);

@@ -95,7 +95,10 @@ run_mcmc(
   family_join_beta = 1,
   group_exchange = FALSE,
   free_origin = FALSE,
-  site_freqs = NULL
+  site_freqs = NULL,
+  site_field = FALSE,
+  site_coordinates = NULL,
+  site_field_length_range = NULL
 )
 }
 \arguments{
@@ -560,6 +563,25 @@ frequencies, fixed rather than sampled: a list with one list per site
 (in the order of the sites' labels), each holding one frequency vector
 per locus. For validation on simulations, where the true tables are
 known.}
+
+\item{site_field}{Logical. With \code{population_labels}, give the sites'
+tables a prior that lets nearby sites agree, in place of each site's
+independent drift from the ancestral table: each site's log allele
+frequencies are the ancestral table's plus a Gaussian process across
+the sites, with an exponential kernel of a learned correlation length
+and a learned nugget (a site's own drift), scaled so that its variance
+reads as F. Needs \code{site_coordinates}. Each chain records
+\code{site_field_variance}, \code{site_field_length} and \code{site_field_nugget}, and
+the ancestral table in \code{ancestral_freqs}. Exploratory (ADR-0017, step 4).}
+
+\item{site_coordinates}{With \code{site_field = TRUE}, a numeric matrix with
+one row per site and two columns, in kilometres: rows named by the
+sites' labels, or in the order of the sites' labels.}
+
+\item{site_field_length_range}{\code{NULL}, or two positive numbers, the
+shortest and longest correlation length, in kilometres; the length is
+log-uniform between them. The default runs from half the shortest
+distance between two sites to twice the longest.}
 }
 \value{
 List with elements:

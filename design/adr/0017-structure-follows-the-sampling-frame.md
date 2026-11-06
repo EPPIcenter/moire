@@ -460,6 +460,38 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    with fitted ones (26 loci; K = 1 takes about 140). Stage 2, the field,
    goes ahead: it should give the fitted-table fit's clean background
    without needing the demes known, and pool the thin sites' tables.
+
+   **The field (built 2026-11-06, `site_field`).** Built on known sites
+   rather than on each sample's coordinates: the sites are the sampled
+   locations (any grouping the user has), the free origins and the parent
+   law already run on them, and only the prior on the sites' tables
+   changes. Site d's table is softmax(log anc + g(d)), each locus and
+   allele's g an independent Gaussian process across the sites with
+   covariance s R, R = (1 − nugget) exp(−dist / length) + nugget I. The
+   scale is s = variance (1 − a) / a at the allele's ancestral frequency a,
+   the delta method's match to the F-model's Var p = F p (1 − p), so the
+   variance reads as F at distance 0; a is floored at 0.01 in the scale,
+   since at a = 1e-4 the delta method gives a log-scale s.d. of 100
+   √variance and leaves a rare allele's site frequencies free. Variance and
+   nugget are uniform, length log-uniform from half the shortest site
+   distance to twice the longest, the ancestral table flat Dirichlet.
+   (Step 4 above named 1 / (p (1 − p)), the logit scale's factor; on the
+   log scale the factor is (1 − p) / p.) The nugget is a site's own drift:
+   with three hosts a deme, local drift is real and an exponential kernel
+   alone would have to shorten its length to carry it. Moves: a random
+   walk on g at one site, rescored in O(sites) from cached R⁻¹g; a
+   Crank-Nicolson step on each locus and allele's whole field; each
+   hyperparameter twice, with g held (prior only) and with the whitened
+   field held (the tables move); the ancestral table twice, with the
+   tables held and with g held. The sweep-state probe is clean after every
+   move, alone and with clone sharing and free origins
+   (`test-site-field.R`). The Geweke check (`data-raw/site_field/geweke.R`,
+   four chains of 100,000 steps, 4 sites, 3 loci) keeps the prior of the
+   variance, length, nugget, an ancestral entry, two sites' entries and
+   their squared gap, with and without clone sharing: every |z| < 2 on
+   the spread of the chains' means. Gate fits (`planted_kin.R` suffix f:
+   p2b100000os1f, deme sites at their hosts' mean coordinates, at 26 and
+   150 loci; p2b100000os2f, 2 × 2 blocks, at 26) are running.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.

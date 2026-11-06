@@ -40,6 +40,10 @@ class MCMC
     std::vector<float> drift_conc_store{};
     // F-model with a sampled ancestral table only. [locus][step] -> table
     std::vector<std::vector<std::vector<float>>> p_anc_store{};
+    // Site field only. [step] -> variance, correlation length, nugget.
+    std::vector<double> site_field_variance_store{};
+    std::vector<double> site_field_length_store{};
+    std::vector<double> site_field_nugget_store{};
     std::vector<std::vector<std::vector<std::vector<int>>>> latent_genotypes_store{};
     std::vector<std::vector<float>> data_llik_store{};
     // Per-sample transmission log likelihood; with transmission tempering.

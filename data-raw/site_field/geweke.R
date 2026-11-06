@@ -1,0 +1,107 @@
+# Geweke (2004) check of the site field's moves (ADR-0017, step 4): a
+# successive-conditional chain (geweke_probe: a sweep given the data, then
+# fresh presence/absence data given the latent genotypes) keeps the joint,
+# so its field draws follow the field's prior. They are compared here with
+# draws from that prior, simulated directly: variance and nugget uniform,
+# length log-uniform, each locus's ancestral table flat Dirichlet, the
+# field a Gaussian process with covariance s R, every table's entries at
+# least 1e-12 (the support).
+#
+#   Rscript data-raw/site_field/geweke.R <lib> [steps] [clones|plain] [chains]
+#
+# Several independent chains (4 by default, run in parallel): a summary's
+# z uses the spread of the chains' means, which is honest about the slow
+# mixing of a successive-conditional chain where a batch-means error
+# within one chain is not.
+
+a <- commandArgs(trailingOnly = TRUE)
+lib <- a[1]
+steps <- if (length(a) >= 2) as.integer(a[2]) else 20000L
+clone_sharing <- length(a) >= 3 && a[3] == "clones"
+num_chains <- if (length(a) >= 4) as.integer(a[4]) else 4L
+suppressMessages(library(moire, lib.loc = lib))
+source("tests/testthat/helper-probe.R")
+
+set.seed(1)
+num_sites <- 4L
+alleles <- 3L
+data <- moire::simulate_data(
+  coi_rate = 1, num_samples = 12,
+  locus_freq_alphas = replicate(3, rep(1, alleles), simplify = FALSE),
+  epsilon_pos = 0.01, epsilon_neg = 0.1
+)
+labels <- setNames(rep(seq_len(num_sites), length.out = 12), data$sample_ids)
+coords <- cbind(c(0, 10, 0, 25), c(0, 0, 10, 25))
+range <- c(5, 60)
+extra <- if (clone_sharing) {
+  list(clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
+       free_origin = TRUE, max_coi = 4)
+} else {
+  list(max_coi = 4)
+}
+chains <- parallel::mclapply(seq_len(num_chains), function(i) {
+  args <- do.call(probe_args, c(list(data,
+    population_labels = labels, site_field = TRUE, site_coordinates = coords,
+    site_field_length_range = range, burnin = 2000, seed = 100L + i), extra))
+  res <- moire:::geweke_probe(args, burn = 2000L, sweeps = steps, thin = 5L)
+  as.data.frame(res$site_field)
+}, mc.cores = num_chains)
+
+# The prior, simulated.
+prior_draw <- function() {
+  d <- as.matrix(dist(coords))
+  repeat {
+    variance <- runif(1)
+    nugget <- runif(1)
+    length <- exp(runif(1, log(range[1]), log(range[2])))
+    r <- (1 - nugget) * exp(-d / length) + diag(nugget + 1e-8, num_sites)
+    lower <- t(chol(r))
+    ok <- TRUE
+    out <- NULL
+    for (l in 1:3) {
+      anc <- rgamma(alleles, 1)
+      anc <- anc / sum(anc)
+      if (any(anc < 1e-12)) {
+        ok <- FALSE
+        break
+      }
+      s <- variance * (1 - pmax(anc, 0.01)) / pmax(anc, 0.01)
+      g <- sapply(seq_len(alleles), function(a) sqrt(s[a]) * (lower %*% rnorm(num_sites)))
+      x <- sweep(g, 2, log(anc), "+")
+      p <- exp(x - apply(x, 1, max))
+      p <- p / rowSums(p)
+      if (any(p < 1e-12)) {
+        ok <- FALSE
+        break
+      }
+      if (l == 1) {
+        out <- c(variance = variance, length = length, nugget = nugget,
+                 anc = anc[1], first_site = p[1, 1], last_site = p[num_sites, 1])
+      }
+    }
+    if (ok) return(out)
+  }
+}
+set.seed(2)
+prior <- as.data.frame(t(replicate(20000, prior_draw())))
+# How far apart two sites' tables are, which the kernel and nugget set.
+site_gap <- function(x) within(x, site_gap <- (first_site - last_site)^2)
+prior <- site_gap(prior)
+chains <- lapply(chains, site_gap)
+
+# Per summary: means and quartiles of the chains against the prior's, the
+# standard error of the mean from the spread of the chains' means.
+report <- do.call(rbind, lapply(names(prior), function(nm) {
+  means <- vapply(chains, function(ch) mean(ch[[nm]]), numeric(1))
+  x <- unlist(lapply(chains, `[[`, nm))
+  y <- prior[[nm]]
+  se <- sqrt(var(means) / length(means) + var(y) / length(y))
+  data.frame(summary = nm, chain_mean = mean(x), prior_mean = mean(y),
+             z = (mean(x) - mean(y)) / se,
+             chain_spread = sd(means),
+             chain_q25 = unname(quantile(x, 0.25)), prior_q25 = unname(quantile(y, 0.25)),
+             chain_q75 = unname(quantile(x, 0.75)), prior_q75 = unname(quantile(y, 0.75)))
+}))
+cat(sprintf("%d chains of %d recorded steps, clone sharing %s\n",
+            num_chains, nrow(chains[[1]]), clone_sharing))
+print(report, digits = 3, row.names = FALSE)

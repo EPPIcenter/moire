@@ -15,6 +15,7 @@
 #include "population_parameter.h"
 #include "mcmc_utils.h"
 #include "sampler.h"
+#include "site_field.h"
 #include "spatial_field.h"
 #include "transmission_process.h"
 
@@ -384,6 +385,28 @@ class Chain
     void restore_loci(std::vector<int> const &loci);
     // Prior density of the spatial field. Zero unless params.spatial.
     double spatial_prior_{0.0};
+
+    // The site field (ADR-0017, step 4), in site_field.cpp: with known
+    // sites and params.site_field, a Gaussian-process prior across the
+    // sites on their tables, in place of the F-model. p[site] is derived
+    // from site_field_.g and p_anc.
+    void initialize_site_field();
+    /// Rebuild the kernel, the cached terms and the tables from the state.
+    void refresh_site_field();
+    void update_site_field(int iteration);
+    /// Site `site`'s table at `locus` into `out`; false if an entry is
+    /// below the floor.
+    bool site_field_table(int site, int locus, std::vector<float> &out) const;
+    /// Every site's table at `locus` into p; false if any is below the floor.
+    bool site_field_locus_tables(int locus);
+    void site_field_sites(int iteration);
+    void site_field_pcn(int iteration);
+    void site_field_hyper(int iteration, int which, bool transported);
+    void site_field_ancestor(int iteration, bool hold_tables);
+    SiteField site_field_{};
+    // The field's log prior with its hyperparameters'. Zero unless
+    // params.site_field.
+    double site_field_prior_{0.0};
 
     // Shared clones (ADR-0014), in clone_sharing.cpp. Everything here is
     // empty or zero unless params.clone_sharing, and nothing draws from the
@@ -1528,7 +1551,12 @@ class Chain
     /// Gibbs update of the mixing weights given the labels.
     void update_pi(int iteration);
     /// True when the correlated allele-frequency prior is in effect.
-    bool uses_f_model() const { return params.num_populations > 1; }
+    bool uses_f_model() const
+    {
+        return params.num_populations > 1 and !params.site_field;
+    }
+    /// The site field's state (params.site_field).
+    SiteField const &site_field() const { return site_field_; }
     /// One split-merge proposal on the labels (K > 1 only).
     void update_split_merge(int iteration);
     int split_attempt = 0;

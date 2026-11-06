@@ -54,13 +54,17 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     }
     z_store.resize(genotyping_data.num_samples);
     membership_store.resize(genotyping_data.num_samples);
-    if (params.num_populations > 1)
+    if (params.num_populations > 1 and !params.site_field)
     {
         drift_store.resize(params.num_populations);
         if (params.sample_ancestral)
         {
             p_anc_store.resize(genotyping_data.num_loci);
         }
+    }
+    if (params.site_field)
+    {
+        p_anc_store.resize(genotyping_data.num_loci);
     }
     latent_genotypes_store.resize(genotyping_data.num_samples);
     for (size_t i = 0; i < genotyping_data.num_samples; ++i)
@@ -564,6 +568,16 @@ void MCMC::sample(int step)
                         p_anc_store[ii].push_back(chain.p_anc[ii]);
                     }
                 }
+            }
+            if (params.site_field)
+            {
+                for (size_t ii = 0; ii < genotyping_data.num_loci; ++ii)
+                {
+                    p_anc_store[ii].push_back(chain.p_anc[ii]);
+                }
+                site_field_variance_store.push_back(chain.site_field().variance);
+                site_field_length_store.push_back(chain.site_field().length);
+                site_field_nugget_store.push_back(chain.site_field().nugget);
             }
 
             for (size_t jj = 0; jj < genotyping_data.num_samples; ++jj)

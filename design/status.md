@@ -109,8 +109,11 @@ feature changes state.
   an origin site whose table its parents come from; `site_freqs` fixes the
   sites' tables for validation. Exploratory; the exact probe passes
   (`test-free-origin.R`). With the true deme tables fixed it passes the
-  gate (no false kin, kin kept; ADR-0017 step 4, 2026-11-06), so the
-  spatial field (stage 2) is next. The star's history is in
+  gate (no false kin, kin kept; ADR-0017 step 4, 2026-11-06). Stage 2,
+  `site_field` (with `population_labels` and `site_coordinates`), puts a
+  Gaussian-process prior across the sites on their log frequencies in
+  place of the F-model (`src/site_field.cpp`); the Geweke check passes
+  (`data-raw/site_field/geweke.R`), and its gate fits are running. The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
   step 2): `post_related` binned by distance, time apart, site or a

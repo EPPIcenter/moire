@@ -209,6 +209,10 @@ void Chain::initialize_p()
             }
         }
     }
+    if (params.site_field)
+    {
+        initialize_site_field();
+    }
 };
 
 // Initialize labels and mixing weights. With one population nothing is drawn,
@@ -1569,6 +1573,11 @@ void Chain::update_p(int iteration)
     if (params.spatial)
     {
         update_spatial(iteration);
+        return;
+    }
+    if (params.site_field)
+    {
+        update_site_field(iteration);
         return;
     }
     for (int pop = 0; pop < params.num_populations; ++pop)
@@ -3656,6 +3665,10 @@ double Chain::calc_new_prior()
     {
         sum += spatial_prior_;
     }
+    if (params.site_field)
+    {
+        sum += site_field_prior_;
+    }
     sum += spatial_ecoi_log_prior_sum();
     if (params.clone_sharing)
     {
@@ -4271,6 +4284,11 @@ void Chain::initialize_likelihood()
 {
     const int num_samples = genotyping_data.num_samples;
     const int num_loci = genotyping_data.num_loci;
+
+    if (params.site_field)
+    {
+        refresh_site_field();
+    }
 
     obs_.reset(num_samples, num_loci);
     for (int i = 0; i < num_samples; ++i)
