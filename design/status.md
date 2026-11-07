@@ -113,7 +113,11 @@ feature changes state.
   `site_field` (with `population_labels` and `site_coordinates`), puts a
   Gaussian-process prior across the sites on their log frequencies in
   place of the F-model (`src/site_field.cpp`); the Geweke check passes
-  (`data-raw/site_field/geweke.R`), and its gate fits are running. The star's history is in
+  (`data-raw/site_field/geweke.R`). On replicate 1 of the gate it removes
+  the false kin (at most 0.023 within 5 km, against 0.23 to 0.32 at
+  K = 1) and keeps kin at 150 loci and with 2 × 2 block sites; at deme
+  sites with 26 loci it loses a sibship that fills a few thin neighbouring
+  sites (ADR-0017 step 4, 2026-11-07). COI error stays above K = 1's. The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
   step 2): `post_related` binned by distance, time apart, site or a

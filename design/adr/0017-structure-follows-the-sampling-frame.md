@@ -491,7 +491,46 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    their squared gap, with and without clone sharing: every |z| < 2 on
    the spread of the chains' means. Gate fits (`planted_kin.R` suffix f:
    p2b100000os1f, deme sites at their hosts' mean coordinates, at 26 and
-   150 loci; p2b100000os2f, 2 × 2 blocks, at 26) are running.
+   150 loci; p2b100000os2f, 2 × 2 blocks, at 26) follow.
+
+   **Stage 2 results (2026-11-07, replicate 1).** The background passes;
+   kin pass at 150 loci and with 2 × 2 blocks, and not at deme sites with
+   26 loci in the uneven frame.
+   - False kin. With deme sites (os1f) the mean `post_related` of pairs
+     that are not planted kin is at most 0.001 within 5 km (0.006 at any
+     distance) at 26 loci and at most 0.021 at 150, against 0.23 to 0.32 at K = 1. With 2 × 2
+     blocks (os2f, 26 loci) it is at most 0.023 within 5 km and at most
+     0.011 beyond.
+   - Kin. At 150 loci (os1f) clones are 0.96 and 1.00 and siblings 0.98 and
+     1.00, as with the true tables. At 26 loci clones are 0.91 and 0.87 and
+     siblings 0.88 (even, against 0.94 with the true tables) and 0.33
+     (uneven, against 0.74). With 2 × 2 blocks clones are 0.99 and 1.00
+     and siblings 0.86 and 0.95, above the true deme tables in the uneven
+     frame.
+   - Which kin are lost (uneven, planted, 26 loci; the three chains
+     agree). One sibship of eight sits in five neighbouring thin demes
+     that hold nine hosts in all; it is kept with the true tables (1.00)
+     and with the F-model's fitted tables (0.83), and lost under the field
+     (0.07): with length near 35 km the field reads the group as a local
+     frequency patch over those sites. Two sibships (three and five) in the
+     dense deme of 25 hosts are lost at deme sites with every table, the
+     true ones included (0.00 to 0.05), and kept with 2 × 2 blocks (1.00);
+     why the true tables lose them is not yet explained. Clones of three in
+     the dense deme 34 drop to 0.56 under the field alone.
+   - The field's posterior. Variance 0.22 to 0.26 at deme sites (0.16 to
+     0.18 with blocks), length 32 to 39 km (35 to 49 with blocks), nugget
+     0.003 to 0.07 at 26 loci and 0.02 to 0.13 at 150 (higher in the uneven
+     frame); the three chains agree in every fit.
+   - COI stays worse with site tables: mean absolute error 0.16 to 0.22 at
+     deme sites and 0.12 to 0.16 with blocks, against 0.09 to 0.12 at
+     K = 1 (26 loci); 0.04 to 0.06 against 0.03 at 150 loci. Still open.
+   - Cost: 31 to 65 minutes a fit at deme sites and 28 to 78 with blocks
+     (26 loci), 226 to 447 at 150 loci, against about 140 and 1,100 to
+     1,400 for K = 1.
+   So the field removes the background's false kin without the true
+   tables. At 26 loci, sites as fine as the demes let it absorb a sibship
+   that fills a few thin neighbouring sites; coarser sites (blocks) keep
+   it. Next: replicates 2 and 3, and the COI error.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
