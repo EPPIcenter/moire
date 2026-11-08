@@ -530,7 +530,65 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    So the field removes the background's false kin without the true
    tables. At 26 loci, sites as fine as the demes let it absorb a sibship
    that fills a few thin neighbouring sites; coarser sites (blocks) keep
-   it. Next: replicates 2 and 3, and the COI error.
+   it.
+
+   **Stage 2, replicates 2 and 3 and the 150-locus F-model and blocks
+   (2026-11-08).** Replicates 2 and 3 at 26 loci (os1, os1f, os2f; their
+   K = 1 baseline is the older `fp2` fit, without the mismatch prior, so
+   its false kin run higher than replicate 1's), and os1 and os2f on
+   replicate 1 at 150 loci. A kin set counts as lost when its pairs' mean
+   `post_related` is below 0.5; there are eight per fit.
+   - False kin within 5 km, replicates 1 to 3: os1f 0.000 in every fit,
+     os1 at most 0.006, os2f 0.001 to 0.029, against 0.11 to 0.24
+     (`p2b100000`) and 0.40 to 0.49 (`fp2`) at K = 1. At 150 loci os1f and
+     os1 are at most 0.002, and os2f is 0.107 in the even frame and 0.012
+     in the uneven one.
+   - Kin sets lost at 26 loci, by replicate (even / uneven): os1f 3/3,
+     3/2, 3/3; os1 2/3, 4/2, 5/2; os2f 2/0, 1/1, 1/0; K = 1 none. At 150
+     loci os1f loses none, os2f none, and os1 and the true tables one per
+     frame (a sibship of three or a clone of two alone in a deme of three
+     hosts).
+   - Which kin are lost at deme sites. Most fill their deme: a clone of two
+     or three, or a sibship of three, that is all or nearly all of a deme
+     of three hosts. The site's table then fits their alleles and nothing
+     is left for relatedness. The true tables keep these at 26 loci, so
+     the fitted tables absorb them. The rest are sibships of three to five
+     in the dense deme (25 hosts), lost under every deme-site table,
+     including the true ones; still not explained.
+   - Site size against loci. Blocks at 150 loci leave false kin in the
+     even frame (0.107), where deme sites have none: with that many loci
+     the drift between demes inside a block is resolved, and the block's
+     table cannot carry it, so deme-mates read as kin. At 26 loci blocks
+     are clean enough and keep kin. So sites must be fine enough for the
+     drift the loci resolve, and hold many more hosts than a kin set.
+   - Origins (replicate 1): at 150 loci the field's origin is 1.7 to
+     2.7 km from the true home and the F-model's 1.8 to 2.5, against 3.3 to
+     4.0 for the carriers' centroid; blocks 5.2 to 7.8. At 26 loci origins
+     are 6.1 to 7.1 km off with fitted tables, worse than the centroid
+     (4.2 to 4.8), and 1.8 to 2.5 with the true tables.
+   - Prediction at the 21 demes the uneven frame never samples
+     (replicate 1): root mean square error 0.101 to 0.103 for the field at
+     deme sites and 0.104 to 0.107 with blocks, against 0.113 to 0.117 for
+     the nearest site's table and 0.126 to 0.129 for the ancestral table.
+     The 90% intervals cover 0.87 to 0.92 of alleles present in the deme
+     (0.83 to 0.85 with blocks) and none of those absent from it, about a
+     third of entries, since the field is on the log scale.
+   - Import scores (replicate 1; held-out hosts scored against the
+     posterior mean tables, flagged as imported below 0.05 of mass within
+     7 km of the reported site). At 26 loci with the field, hosts moved
+     25 km or more are flagged 99 to 100% of the time and locals 2% (even)
+     and 16% (uneven); with the F-model's tables locals are flagged 15% and
+     27%. At 150 loci locals are flagged 7 to 34% under every fitted table
+     and 3 to 17% under the true tables: plugging in the mean tables is
+     overconfident at that many loci.
+   - Cost at 150 loci: os1 222 to 234 minutes, os1f 271 to 424, os2f 566
+     to 611, against 1,233 to 1,353 at K = 1.
+   So with free origins and fitted site tables the background's false kin
+   are gone in every replicate, and kin are kept when the sites hold many
+   more hosts than a kin set and are as fine as the drift the loci
+   resolve: blocks at 26 loci, deme sites at 150. Deme sites at 26 loci
+   lose two to five kin sets a fit. Next: the dense-deme sibships, the COI
+   error, and averaging import scores over table draws.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
