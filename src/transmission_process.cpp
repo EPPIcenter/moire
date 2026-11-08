@@ -32,7 +32,6 @@ TransmissionProcess::TransmissionProcess(int max_coi, bool point_mass_shortcut)
     log_terms_.assign(max_coi + 1, 0.0f);
     weights_.assign(max_coi + 1, 0.0);
     pow_total_.assign(max_coi + 1, 0.0);
-    spanning_memo_.resize(spanning_memo_slots);
 }
 
 std::vector<double> const &TransmissionProcess::spanning_of(int top)
@@ -50,8 +49,12 @@ std::vector<double> const &TransmissionProcess::spanning_of(int top)
         hash = (hash ^ bits) * fnv_prime;
     }
     hash ^= hash >> fnv_fold_shift;
+    if (spanning_memo_.slots.empty())
+    {
+        spanning_memo_.slots.resize(spanning_memo_slots);
+    }
     SpanningMemoEntry &entry =
-        spanning_memo_[hash & (spanning_memo_slots - 1)];
+        spanning_memo_.slots[hash & (spanning_memo_slots - 1)];
     if (entry.key == spanning_key_bits_)
     {
         if (entry.max_n >= top)

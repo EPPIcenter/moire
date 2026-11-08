@@ -158,7 +158,23 @@ class TransmissionProcess
     // the loci of a data set of thousands of samples, which a sweep's
     // eff-COI move asks for once each at fixed tables.
     static constexpr std::size_t spanning_memo_slots = 32768;
-    std::vector<SpanningMemoEntry> spanning_memo_{};
+    // A cache, so a copy starts empty rather than copying 32768 entries'
+    // vectors (about 65,000 allocations; the exact probes copy a chain for
+    // every state they score). It is allocated on first use.
+    struct SpanningMemo
+    {
+        std::vector<SpanningMemoEntry> slots;
+        SpanningMemo() = default;
+        SpanningMemo(SpanningMemo const &) {}
+        SpanningMemo(SpanningMemo &&) = default;
+        SpanningMemo &operator=(SpanningMemo const &)
+        {
+            slots.clear();
+            return *this;
+        }
+        SpanningMemo &operator=(SpanningMemo &&) = default;
+    };
+    SpanningMemo spanning_memo_{};
     std::vector<std::uint32_t> spanning_key_bits_{};
     std::vector<float> log_terms_{};
     std::vector<double> weights_{};
