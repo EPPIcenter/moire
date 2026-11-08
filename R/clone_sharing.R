@@ -336,7 +336,9 @@ posterior_clones <- function(chains, ids, locus_names, threshold,
     data.frame(clone = rep(c, length(who)), sample_id = ids[who],
                post_carriage = carriage[who, keep[c]], stringsAsFactors = FALSE)
   })
-  loci <- seq_along(chains[[1]]$clone_founders[[1]][, 1])
+  # From the locus names: a step's founder matrix has no column to read the
+  # loci from when that step holds no clone.
+  loci <- seq_along(locus_names)
   founder_rows <- lapply(seq_along(keep), function(c) {
     at <- which(!is.na(matched[, keep[c]]))
     drawn <- vapply(at, function(s) {
