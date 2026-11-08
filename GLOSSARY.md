@@ -53,6 +53,13 @@ The number of distinct lineages contributing alleles at one locus of a
 sample. Its law is the seam between within-host models.
 _Avoid_: strains at a locus, draws
 
+**Spanning probability**:
+The chance that \(d\) lineages, each carrying one of a latent genotype's
+alleles at their frequencies renormalised to the genotype, between them
+carry every one. Times the genotype's total frequency to the \(d\), it is the
+transmission term at lineage count \(d\).
+_Avoid_: coverage (that is sequencing depth), probability any missing
+
 **Effective COI** (eCOI, \(e\)):
 The mean of the lineage-count law, and the per-sample quantity the data
 identify.

@@ -9,14 +9,6 @@
 
 namespace
 {
-// Inclusion-exclusion in float can slightly overshoot 1 for large latent
-// genotypes (pam = 1 + 1e-5). Clamp so log1p(-pam) stays finite.
-float clamp_pam(float x)
-{
-    constexpr float max_pam = 1.f - std::numeric_limits<float>::epsilon();
-    return std::min(max_pam, std::max(0.f, x));
-}
-
 // Far enough from the double floor that every term of a linear sum kept
 // its precision.
 constexpr double min_linear = 1e-250;
@@ -82,15 +74,17 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     }
     if (law.trials == 0 and point_mass_shortcut_)
     {
-        const float pam = clamp_pam(prob_any_missing_(renormalised_, top));
-        return std::log1p(-pam) + log_total * top;
+        spanning_series_(renormalised_, top, latent_spanning_);
+        return static_cast<float>(std::log(latent_spanning_[top - 1])) +
+               log_total * top;
     }
 
-    // pam(d) for every lineage count the sum below reaches.
-    prob_any_missing_.vectorized(renormalised_, 1, top, pam_);
+    // The spanning probability at every lineage count the sum below
+    // reaches.
+    spanning_series_(renormalised_, top, latent_spanning_);
 
     // Sum over the lineage count d, in linear space in double:
-    // P(d) * (1 - pam(d)) * total^d, then one log. This is the quantity the
+    // P(d) * spanning(d) * total^d, then one log. This is the quantity the
     // log-space form computes, without a log and an exp per term.
     const double total = total_mass;
     pow_total_[0] = 1.0;
@@ -107,7 +101,7 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     double sum = 0.0;
     for (int d = top; d >= floor_d; --d)
     {
-        const double covered = 1.0 - clamp_pam(pam_[d - 1]);
+        const double covered = latent_spanning_[d - 1];
         sum += weights_[d - 1] * covered * pow_total_[d];
     }
     if (sum >= min_linear)
@@ -132,8 +126,9 @@ float TransmissionProcess::log_space(LineageLaw const &law, float log_total)
     for (size_t i = 0; i <= terms; ++i)
     {
         const float pr = log_binom(i, law.trials, log_fail, log_hit);
-        const float pam = clamp_pam(pam_[top - i - 1]);
-        const float i_res = std::log1p(-pam) + log_total * (top - i);
+        const float i_res =
+            static_cast<float>(std::log(latent_spanning_[top - i - 1])) +
+            log_total * (top - i);
         log_terms_[i] = pr + i_res;
     }
     return UtilFunctions::logSumExp(log_terms_.begin(),
@@ -146,7 +141,6 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
                                           double &offset)
 {
     const int num_alleles = static_cast<int>(latent.size());
-    constexpr float max_pam = 1.f - std::numeric_limits<float>::epsilon();
 
     renormalised_.clear();
     float total = 0.0f;
@@ -159,7 +153,7 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
     {
         v /= total;
     }
-    prob_any_missing_.vectorized(renormalised_, 1, max_coi_, pam_);
+    spanning_series_(renormalised_, max_coi_, latent_spanning_);
 
     // f(d) for d = num_alleles..max_coi in linear space, then scaled by its
     // maximum; the offset is the log of that maximum. One log per locus
@@ -175,8 +169,7 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
     for (int d = num_alleles; d <= max_coi_; ++d)
     {
         pow_total *= total;
-        const float pam = std::min(max_pam, std::max(0.f, pam_[d - 1]));
-        const double f = (1.0 - static_cast<double>(pam)) * pow_total;
+        const double f = latent_spanning_[d - 1] * pow_total;
         row[d - 1] = f;
         f_max = std::max(f_max, f);
     }
@@ -199,8 +192,7 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
     offset = -std::numeric_limits<double>::infinity();
     for (int d = num_alleles; d <= max_coi_; ++d)
     {
-        const float pam = std::min(max_pam, std::max(0.f, pam_[d - 1]));
-        const double logf = std::log1p(-static_cast<double>(pam)) + d * log_total;
+        const double logf = std::log(latent_spanning_[d - 1]) + d * log_total;
         row[d - 1] = logf;
         offset = std::max(offset, logf);
     }

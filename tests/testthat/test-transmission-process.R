@@ -93,8 +93,8 @@ test_that("an underflowing sum is taken in log space", {
 })
 
 test_that("large latent genotypes keep their precision", {
-  # Twelve latent alleles of equal frequency (the generating-function path
-  # of prob_any_missing): d draws within them cover all twelve with
+  # Twelve latent alleles of equal frequency (the power-series path of
+  # src/spanning_series.h): d lineages among them carry all twelve with
   # probability sum_j (-1)^j C(12, j) (1 - j / 12)^d.
   k <- 12
   freqs <- rep(1 / 15, 15)
@@ -103,6 +103,77 @@ test_that("large latent genotypes keep their precision", {
   expected <- vapply(k:20, function(d) cover(d) * (k / 15)^d, numeric(1))
   expect_equal(exp(res$offset) * res$factors[k:20], expected, tolerance = 1e-4)
   expect_equal(res$log_likelihood, log(expected[length(expected)]), tolerance = 1e-4)
+})
+
+# The spanning probability of `q` at lineage count d (each lineage carries
+# one allele at frequency q, and together they carry every one), by
+# dynamic programming over the set of alleles carried so far: every term
+# is positive, so it keeps its precision where inclusion-exclusion
+# cancels.
+span_by_sets <- function(q, d) {
+  k <- length(q)
+  state <- c(1, numeric(2^k - 1))
+  for (lineage in seq_len(d)) {
+    nxt <- numeric(2^k)
+    for (a in seq_len(k)) {
+      to <- bitwOr(0:(2^k - 1), 2^(a - 1)) + 1
+      nxt <- nxt + tabulate_weighted(to, state * q[a], 2^k)
+    }
+    state <- nxt
+  }
+  state[2^k]
+}
+tabulate_weighted <- function(index, weight, n) {
+  out <- numeric(n)
+  sums <- rowsum(weight, index)
+  out[as.integer(rownames(sums))] <- sums
+  out
+}
+
+test_that("uneven latent genotypes of five to ten alleles keep their precision", {
+  # The spanning probability of a latent genotype with rare alleles is far
+  # below float resolution (about 1e-9 at d = k for the eight rarest here),
+  # where inclusion-exclusion's alternating sum loses it.
+  freqs <- c(0.4, 0.2, 0.12, 0.08, 0.06, 0.05, 0.04, 0.025, 0.015, 0.01)
+  for (latent in list(6:10, 4:10, 3:10, 1:10)) {
+    k <- length(latent)
+    total <- sum(freqs[latent])
+    q <- freqs[latent] / total
+    d <- k:(k + 6)
+    expected <- vapply(d, function(x) span_by_sets(q, x), numeric(1)) * total^d
+    res <- probe(latent, freqs, list(base = 1, trials = 19, rate = 0.5),
+                 max_coi = 20)
+    expect_equal(res$offset + log(res$factors[d]), log(expected),
+                 tolerance = 1e-6)
+    law <- list(base = 1, trials = k + 5, rate = 0.5)
+    dd <- k:(k + 6)
+    expect_equal(probe(latent, freqs, law, max_coi = 20)$log_likelihood,
+                 log(sum(law_weight(law, dd) *
+                           vapply(dd, function(x) span_by_sets(q, x), numeric(1)) *
+                           total^dd)),
+                 tolerance = 1e-6)
+  }
+  # Two and three alleles against forty lineage counts, one of them rare:
+  # the recurrence over subsets of the latent alleles.
+  for (latent in list(c(1L, 10L), c(2L, 9L, 10L))) {
+    k <- length(latent)
+    q <- freqs[latent] / sum(freqs[latent])
+    res <- probe(latent, freqs, list(base = 1, trials = 39, rate = 0.5),
+                 max_coi = 40)
+    d <- k:40
+    expected <- vapply(d, function(x) span_by_sets(q, x), numeric(1)) *
+      sum(freqs[latent])^d
+    expect_equal(res$offset + log(res$factors[d]), log(expected),
+                 tolerance = 1e-6)
+  }
+  # Alleles near the frequency floor: the spanning probability at d = 5 is
+  # about 4e-13.
+  rare <- c(0.5, 0.3, 0.2 - 1.1e-6, 1e-6, 1e-7)
+  res <- probe(1:5, rare, list(base = 1, trials = 9, rate = 0.5), max_coi = 10)
+  expected <- vapply(5:10, function(x) span_by_sets(rare / sum(rare), x),
+                     numeric(1)) * sum(rare)^(5:10)
+  expect_equal(res$offset + log(res$factors[5:10]), log(expected),
+               tolerance = 1e-6)
 })
 
 # With founders: each founder is present with probability 1 - eta and then

@@ -165,9 +165,8 @@ feature changes state.
 - Full Namibia at K_max ≥ 20 (K_max = 8 saturated).
 - Beta-binomial lineage count for the dispersion misfit (ADR-0012 open
   questions).
-- Performance left on the table: binomial-weight recurrence, the
-  `k_ie_max` crossover in `src/prob_any_missing.cpp`, folding the float
-  eCOI sites onto `effective_coi()`.
+- Performance left on the table: binomial-weight recurrence, folding the
+  float eCOI sites onto `effective_coi()`.
 
 ## Dropped
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "lineage_law.h"
-#include "prob_any_missing.h"
+#include "spanning_series.h"
 
 #include <array>
 #include <cstdint>
@@ -13,10 +13,12 @@
 /// latent genotype when every draw lands in it and every allele of it is
 /// drawn, which has probability
 ///
-///   f(d) = (1 - pam(d)) total^d,
+///   f(d) = spanning(d) total^d,
 ///
-/// total the frequency mass of the latent alleles and pam(d) the chance
-/// that d draws renormalised to them miss one. A within-host model enters
+/// total the frequency mass of the latent alleles and spanning(d) the
+/// spanning probability: the chance that d lineages, each carrying one
+/// of the latent alleles at their renormalised frequencies, carry every
+/// one (src/spanning_series.h). A within-host model enters
 /// only as the lineage-count law that weights f(d) (ADR-0009).
 ///
 /// A sample carrying shared clones (ADR-0014) brings their founders F at
@@ -109,12 +111,12 @@ class TransmissionProcess
 
     int max_coi_;
     bool point_mass_shortcut_;
-    probAnyMissingFunctor prob_any_missing_;
+    SpanningSeries spanning_series_;
     LineageWeights lineage_weights_;
     // log(i!) for the binomial coefficients, as Sampler keeps them.
     std::array<float, 128> log_factorial_{};
     std::vector<float> renormalised_{};
-    std::vector<float> pam_{};
+    std::vector<double> latent_spanning_{};
     std::vector<float> log_terms_{};
     std::vector<double> weights_{};
     std::vector<double> pow_total_{};

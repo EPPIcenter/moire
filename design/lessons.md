@@ -64,9 +64,17 @@ learns something the next one would otherwise relearn.
 - The lineage law is evaluated in linear space: q = 0 or 1 gives log 0 and
   then NaN. Bit identity depends on the complement-index summation order.
   Slice 9.
-- Inclusion-exclusion loses precision as r → 1. The old branch gated on
-  Σ|term| / |Σ term| > 1e8 and fell back to log space; reconcile with
-  `prob_any_missing` deliberately. §2.2.
+- The spanning probability, the chance that d lineages carry every latent
+  allele, is computed by positive-term series in double
+  (`src/spanning_series.h`) and handed on as itself, not as
+  1 − P(an allele missing). Float inclusion-exclusion sums alternating
+  terms near one; with a few rare alleles the probability is far below
+  float resolution, and at five to ten latent alleles the transmission
+  term was off by up to 3.7 nats and jumped with rounding-level changes to
+  the frequencies. A float 1 − pam cannot hold a probability below about
+  1e-7 whatever computes pam. Test against a positive-term reference (the
+  dynamic program over the alleles carried so far in
+  `test-transmission-process.R`), not against inclusion-exclusion in R.
 - Drift is floored at 1e-6 because at `FLT_MIN` libc++'s gamma sampler
   never returns. The funnel at small F with no data is a test artefact.
   §5, F prior.
