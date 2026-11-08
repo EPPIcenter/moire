@@ -256,6 +256,34 @@ test_that("chains that disagree on effective COI are flagged", {
   expect_false(any(flags$sample_id == "S2" & grepl("split-R-hat", flags$reason)))
 })
 
+test_that("a sample whose COI sits at max_coi is flagged, one below it is not", {
+  n <- 100
+  # S1 at the cap in 5 of 100 draws, S2 never.
+  at_cap <- c(steps(95, 6), steps(5, 8))
+  fit <- fake_fit(list(chain_of(n, coi = list(at_cap, steps(n, 7)))),
+                  max_coi = 8)
+  flags <- quiet_check(fit, ess_min = 1)
+  cap <- flags[flags$parameter == "coi", ]
+  expect_identical(cap$sample_id, "S1")
+  expect_match(cap$reason, "max_coi \\(8\\) in 5.0% of draws")
+  expect_false(any(quiet_check(fit, ess_min = 1, max_coi_share = 0.1)$parameter == "coi"))
+  expect_error(check_fit(fit, max_coi_share = 1), "max_coi_share")
+})
+
+test_that("under co-transmission the cap is on inoculations plus co-transmitting ones", {
+  n <- 100
+  # S1's inoculations are 12 throughout but, with 8 co-transmitting, its
+  # strains sit at the cap of 20 in 10 of 100 draws; S2 stays below it.
+  chain <- chain_of(n, coi = list(steps(n, 12), steps(n, 12)),
+                    co_transmitting = list(c(steps(90, 3), steps(10, 8)),
+                                           steps(n, 3)),
+                    co_transmission_fraction = list(steps(n, 0.4)),
+                    co_transmission_duplication = steps(n, 0.5))
+  fit <- fake_fit(list(chain), co_transmission = TRUE, max_coi = 20)
+  flags <- quiet_check(fit, ess_min = 1)
+  expect_identical(flags$sample_id[flags$parameter == "coi"], "S1")
+})
+
 test_that("relabelling moves the co-transmission fraction with the labels", {
   chain <- list(
     population_labels = list(c(2L, 1L), c(2L, 1L)),

@@ -13,7 +13,8 @@ check_fit(
   min_occupancy = 0.5,
   lower_quantile = 0.025,
   upper_quantile = 0.975,
-  uncertain_pairs = 10
+  uncertain_pairs = 10,
+  max_coi_share = 0.01
 )
 
 \method{print}{moire_fit}(x, ...)
@@ -42,6 +43,9 @@ those with co-carriage nearest one half, to check for mixing. Pairs the
 chains place firmly together or apart carry little information on
 mixing, and checking every pair would flag some by chance alone.}
 
+\item{max_coi_share}{Flag a sample whose COI is at \code{max_coi} in more
+than this share of the retained draws.}
+
 \item{x}{A \code{moire_fit}, as returned by \code{\link[=run_mcmc]{run_mcmc()}}.}
 
 \item{...}{Ignored.}
@@ -62,7 +66,13 @@ unchanged either way: a flagged sample is still in it, and its effective COI is
 still there to quote. Printing a \code{moire_fit} runs this and
 then prints the size of the run.
 
-A sample is flagged only on its effective COI. COI, relatedness,
+A sample is also flagged when it sits at \code{max_coi} in more than
+\code{max_coi_share} of the draws: its COI, or under co-transmission its
+inoculations plus co-transmitting inoculations, which the cap bounds.
+The cap is then cutting its posterior off, and the fit should be rerun
+with a larger \code{max_coi}.
+
+Otherwise a sample is flagged only on its effective COI. COI, relatedness,
 evenness, recovered mass, and detected richness are not flagged on
 their own. False-positive and false-negative rates are per sample and are left to
 \code{\link[=summarize_epsilon_pos]{summarize_epsilon_pos()}} and \code{\link[=summarize_epsilon_neg]{summarize_epsilon_neg()}}; a

@@ -23,7 +23,7 @@ run_mcmc(
   mean_coi_scale = 10,
   max_eps_pos = 2,
   max_eps_neg = 2,
-  max_coi = 40,
+  max_coi = 20,
   record_latent_genotypes = FALSE,
   num_chains = 1,
   num_cores = 1,
@@ -159,7 +159,9 @@ distribution for relatedness prior}
 \item{max_eps_neg}{Numeric. Maximum allowed value for eps_neg}
 
 \item{max_coi}{Positive Numeric. Maximum COI; under co-transmission, the
-maximum strain count}
+maximum strain count. The eff-COI move's cost grows with it, so the
+default sits well above the COI of sampled infections; \code{\link[=check_fit]{check_fit()}}
+flags a sample whose COI reaches it.}
 
 \item{record_latent_genotypes}{Logical indicating whether or not to record
 the latent genotypes at each step of the MCMC. WARNING: This will increase

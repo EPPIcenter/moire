@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 namespace
@@ -12,6 +13,12 @@ namespace
 // Far enough from the double floor that every term of a linear sum kept
 // its precision.
 constexpr double min_linear = 1e-250;
+
+// The 64-bit FNV-1a parameters, and how far its high bits are folded down
+// before the low ones pick a memo slot.
+constexpr std::uint64_t fnv_offset_basis = 14695981039346656037ull;
+constexpr std::uint64_t fnv_prime = 1099511628211ull;
+constexpr int fnv_fold_shift = 29;
 }  // namespace
 
 TransmissionProcess::TransmissionProcess(int max_coi, bool point_mass_shortcut)
@@ -25,6 +32,98 @@ TransmissionProcess::TransmissionProcess(int max_coi, bool point_mass_shortcut)
     log_terms_.assign(max_coi + 1, 0.0f);
     weights_.assign(max_coi + 1, 0.0);
     pow_total_.assign(max_coi + 1, 0.0);
+    spanning_memo_.resize(spanning_memo_slots);
+}
+
+std::vector<double> const &TransmissionProcess::spanning_of(int top)
+{
+    // FNV-1a over the bits of the renormalised frequencies, its high bits
+    // folded into the low ones that pick the slot.
+    const std::size_t k = renormalised_.size();
+    spanning_key_bits_.resize(k);
+    std::uint64_t hash = fnv_offset_basis;
+    for (std::size_t j = 0; j < k; ++j)
+    {
+        std::uint32_t bits;
+        std::memcpy(&bits, &renormalised_[j], sizeof bits);
+        spanning_key_bits_[j] = bits;
+        hash = (hash ^ bits) * fnv_prime;
+    }
+    hash ^= hash >> fnv_fold_shift;
+    SpanningMemoEntry &entry =
+        spanning_memo_[hash & (spanning_memo_slots - 1)];
+    if (entry.key == spanning_key_bits_)
+    {
+        if (entry.max_n >= top)
+        {
+            return entry.spanning;
+        }
+    }
+    else
+    {
+        entry.key = spanning_key_bits_;
+    }
+    // spanning(n) for each n does not depend on how far the series runs, so
+    // an entry extended here, or one serving a shorter call, holds the
+    // values a fresh call would compute.
+    spanning_series_(renormalised_, top, entry.spanning);
+    entry.max_n = top;
+    return entry.spanning;
+}
+
+bool TransmissionProcess::lineage_coefficients(
+    std::vector<int> const &latent, std::vector<float> const &frequencies,
+    LineageLaw const &law, std::vector<double> &coef, int &floor_d, int &top)
+{
+    const int total_alleles = static_cast<int>(latent.size());
+    top = law.max_lineages();
+    if (total_alleles > top or (law.trials == 0 and point_mass_shortcut_))
+    {
+        return false;
+    }
+    float total_mass = 0;
+    renormalised_.resize(total_alleles);
+    for (int j = 0; j < total_alleles; j++)
+    {
+        renormalised_[j] = frequencies[latent[j]];
+        total_mass += renormalised_[j];
+    }
+    for (float &k : renormalised_)
+    {
+        k = k / total_mass;
+    }
+    const std::vector<double> &cov = spanning_of(top);
+    lineage_weights_.fill(law, weights_);
+    floor_d = std::max(law.base, total_alleles);
+    coef.resize(top);
+    for (int d = top; d >= floor_d; --d)
+    {
+        coef[d - 1] = weights_[d - 1] * cov[d - 1];
+    }
+    return true;
+}
+
+float TransmissionProcess::log_from_coefficients(
+    std::vector<double> const &coef, int floor_d, int top, float total_mass)
+{
+    // The powers and the descending sum exactly as log_likelihood forms
+    // them.
+    const double total = total_mass;
+    pow_total_[0] = 1.0;
+    for (int i = 1; i <= top; ++i)
+    {
+        pow_total_[i] = pow_total_[i - 1] * total;
+    }
+    double sum = 0.0;
+    for (int d = top; d >= floor_d; --d)
+    {
+        sum += coef[d - 1] * pow_total_[d];
+    }
+    if (sum >= min_linear)
+    {
+        return static_cast<float>(std::log(sum));
+    }
+    return std::numeric_limits<float>::quiet_NaN();
 }
 
 float TransmissionProcess::log_binom(int x, int size, float log_prob,
@@ -50,6 +149,19 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
                                           std::vector<float> const &frequencies,
                                           LineageLaw const &law)
 {
+    if (latent.size() == 1 and law.max_lineages() >= 1)
+    {
+        // Every lineage count covers one allele, so the sum over d is the
+        // law's generating function at the allele's frequency t: with
+        // d = base + Binom(trials, rate), E[t^d] = t^base (1 - rate (1 - t))^trials.
+        const double t = frequencies[latent[0]];
+        double log_lik = law.base * std::log(t);
+        if (law.trials > 0)
+        {
+            log_lik += law.trials * std::log1p(-law.rate * (1.0 - t));
+        }
+        return static_cast<float>(log_lik);
+    }
     float total_mass = 0;
     const size_t total_alleles = latent.size();
 
@@ -74,14 +186,13 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     }
     if (law.trials == 0 and point_mass_shortcut_)
     {
-        spanning_series_(renormalised_, top, latent_spanning_);
-        return static_cast<float>(std::log(latent_spanning_[top - 1])) +
-               log_total * top;
+        const std::vector<double> &cov = spanning_of(top);
+        return static_cast<float>(std::log(cov[top - 1])) + log_total * top;
     }
 
     // The spanning probability at every lineage count the sum below
     // reaches.
-    spanning_series_(renormalised_, top, latent_spanning_);
+    const std::vector<double> &cov = spanning_of(top);
 
     // Sum over the lineage count d, in linear space in double:
     // P(d) * spanning(d) * total^d, then one log. This is the quantity the
@@ -101,17 +212,18 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     double sum = 0.0;
     for (int d = top; d >= floor_d; --d)
     {
-        const double covered = latent_spanning_[d - 1];
+        const double covered = cov[d - 1];
         sum += weights_[d - 1] * covered * pow_total_[d];
     }
     if (sum >= min_linear)
     {
         return static_cast<float>(std::log(sum));
     }
-    return log_space(law, log_total);
+    return log_space(law, log_total, cov);
 }
 
-float TransmissionProcess::log_space(LineageLaw const &law, float log_total)
+float TransmissionProcess::log_space(LineageLaw const &law, float log_total,
+                                     std::vector<double> const &cov)
 {
     const size_t total_alleles = renormalised_.size();
     // The weight of d = top - i is Binom(i | trials, 1 - rate): i of the
@@ -127,7 +239,7 @@ float TransmissionProcess::log_space(LineageLaw const &law, float log_total)
     {
         const float pr = log_binom(i, law.trials, log_fail, log_hit);
         const float i_res =
-            static_cast<float>(std::log(latent_spanning_[top - i - 1])) +
+            static_cast<float>(std::log(cov[top - i - 1])) +
             log_total * (top - i);
         log_terms_[i] = pr + i_res;
     }
@@ -141,6 +253,28 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
                                           double &offset)
 {
     const int num_alleles = static_cast<int>(latent.size());
+    if (num_alleles == 1)
+    {
+        // One allele of frequency t: every lineage count spans it, f(d) =
+        // t^d is largest at d = 1, and the scaled factors are t^(d - 1).
+        // The same products the general path forms, without the series or
+        // the scan for the largest.
+        const float t = frequencies[latent[0]];
+        if (t >= min_linear)
+        {
+            row.resize(max_coi_);
+            const double total = t;
+            const double scale = 1.0 / total;
+            double pow_total = 1.0;
+            for (int d = 1; d <= max_coi_; ++d)
+            {
+                pow_total *= total;
+                row[d - 1] = pow_total * scale;
+            }
+            offset = std::log(total);
+            return offset;
+        }
+    }
 
     renormalised_.clear();
     float total = 0.0f;
@@ -153,7 +287,7 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
     {
         v /= total;
     }
-    spanning_series_(renormalised_, max_coi_, latent_spanning_);
+    const std::vector<double> &cov = spanning_of(max_coi_);
 
     // f(d) for d = num_alleles..max_coi in linear space, then scaled by its
     // maximum; the offset is the log of that maximum. One log per locus
@@ -169,7 +303,7 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
     for (int d = num_alleles; d <= max_coi_; ++d)
     {
         pow_total *= total;
-        const double f = latent_spanning_[d - 1] * pow_total;
+        const double f = cov[d - 1] * pow_total;
         row[d - 1] = f;
         f_max = std::max(f_max, f);
     }
@@ -192,7 +326,7 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
     offset = -std::numeric_limits<double>::infinity();
     for (int d = num_alleles; d <= max_coi_; ++d)
     {
-        const double logf = std::log(latent_spanning_[d - 1]) + d * log_total;
+        const double logf = std::log(cov[d - 1]) + d * log_total;
         row[d - 1] = logf;
         offset = std::max(offset, logf);
     }

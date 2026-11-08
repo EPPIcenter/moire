@@ -32,6 +32,59 @@ float Sampler::dbeta(float x, float alpha, float beta, bool return_log)
     return R::dbeta(x, alpha, beta, return_log);
 }
 
+Sampler::BetaLogTerms Sampler::beta_log_terms(float alpha, float beta)
+{
+    for (const auto &e : log_beta_cache_)
+    {
+        if (e.alpha == alpha and e.beta == beta)
+        {
+            return {alpha, beta, e.log_beta};
+        }
+    }
+    auto &slot = log_beta_cache_[log_beta_next_];
+    log_beta_next_ = (log_beta_next_ + 1) % log_beta_entries;
+    slot.alpha = alpha;
+    slot.beta = beta;
+    slot.log_beta = R::lbeta(alpha, beta);
+    return {alpha, beta, slot.log_beta};
+}
+
+float Sampler::log_dbeta(float x, float alpha, float beta)
+{
+    if (!(x > 0.0f and x < 1.0f))
+    {
+        return R::dbeta(x, alpha, beta, true);
+    }
+    const LogBetaEntry *entry = nullptr;
+    for (const auto &e : log_beta_cache_)
+    {
+        if (e.alpha == alpha and e.beta == beta)
+        {
+            entry = &e;
+            break;
+        }
+    }
+    if (entry == nullptr)
+    {
+        auto &slot = log_beta_cache_[log_beta_next_];
+        log_beta_next_ = (log_beta_next_ + 1) % log_beta_entries;
+        slot.alpha = alpha;
+        slot.beta = beta;
+        slot.log_beta = R::lbeta(alpha, beta);
+        entry = &slot;
+    }
+    double lp = -entry->log_beta;
+    if (alpha != 1.0f)
+    {
+        lp += (alpha - 1.0) * std::log(static_cast<double>(x));
+    }
+    if (beta != 1.0f)
+    {
+        lp += (beta - 1.0) * std::log1p(-static_cast<double>(x));
+    }
+    return static_cast<float>(lp);
+}
+
 float Sampler::dpois(int x, float mean, bool return_log)
 {
     return R::dpois(x, mean, return_log);
@@ -303,12 +356,12 @@ int Sampler::sample_coi_delta(float coi_prop_mean)
 
 float Sampler::get_epsilon_log_prior(float x, float alpha, float beta)
 {
-    return dbeta(x, alpha, beta, true);
+    return log_dbeta(x, alpha, beta);
 }
 
 float Sampler::get_relatedness_log_prior(float x, float alpha, float beta)
 {
-    return dbeta(x, alpha, beta, true);
+    return log_dbeta(x, alpha, beta);
 }
 
 float Sampler::sample_epsilon(float curr_epsilon, float variance)

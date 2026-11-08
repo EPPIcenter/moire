@@ -1,6 +1,7 @@
 #ifndef SAMPLER_H_
 #define SAMPLER_H_
 
+#include <cmath>
 #include <cstdint>
 #include <algorithm>
 
@@ -95,16 +96,72 @@ class Sampler
                         std::size_t to, std::size_t keep);
 
     float dbeta(float x, float alpha, float beta, bool return_log);
+    /// log dbeta from its closed form, (a - 1) log x + (b - 1) log(1 - x)
+    /// - log B(a, b), with log B kept for the last few (a, b): the priors
+    /// call it once per sample and per candidate COI with fixed
+    /// parameters, where R's dbeta recomputes the normaliser each time.
+    /// Defers to R at x = 0 or 1.
+    float log_dbeta(float x, float alpha, float beta);
+    /// log_dbeta's terms at one (alpha, beta), for a loop over x:
+    /// log_dbeta(x, terms) is log_dbeta(x, alpha, beta) for x in (0, 1).
+    struct BetaLogTerms
+    {
+        float alpha;
+        float beta;
+        double log_beta;
+    };
+    BetaLogTerms beta_log_terms(float alpha, float beta);
+    static float log_dbeta(float x, BetaLogTerms const &t)
+    {
+        double lp = -t.log_beta;
+        if (t.alpha != 1.0f)
+        {
+            lp += (t.alpha - 1.0) * std::log(static_cast<double>(x));
+        }
+        if (t.beta != 1.0f)
+        {
+            lp += (t.beta - 1.0) * std::log1p(-static_cast<double>(x));
+        }
+        return static_cast<float>(lp);
+    }
     float dpois(int x, float mean, bool return_log);
     float dbinom(int x, int size, float prob);
     /// dbinom with log(prob) and log(1 - prob) supplied, for loops over x.
     float dbinom_from_logs(int x, int size, float log_prob,
                            float log_not_prob);
     float dztpois(int x, float mean);
+    /// dztpois's terms in lambda, log(lambda) and log(e^lambda - 1), for a
+    /// loop over x at one lambda; dztpois(x, logs) is dztpois(x, lambda).
+    struct ZtpoisLogs
+    {
+        float log_lambda;
+        float log_norm;
+    };
+    ZtpoisLogs ztpois_logs(float lambda) const
+    {
+        return {std::log(lambda), std::log(std::exp(lambda) - 1)};
+    }
+    float dztpois(int x, ZtpoisLogs const &logs) const
+    {
+        return x * logs.log_lambda - logs.log_norm - lgamma_lut[x];
+    }
     float dgamma(float x, float shape, float scale, bool return_log);
     float rgamma(float alpha, float beta);
 
     explicit Sampler(std::uint32_t seed);
+
+  private:
+    struct LogBetaEntry
+    {
+        float alpha = -1.0f;
+        float beta = -1.0f;
+        double log_beta = 0.0;
+    };
+    // The priors in a sweep use a handful of (a, b) pairs: the error rates,
+    // relatedness and the co-transmission rates.
+    static constexpr int log_beta_entries = 4;
+    std::array<LogBetaEntry, log_beta_entries> log_beta_cache_{};
+    int log_beta_next_ = 0;
 };
 
 #endif  // SAMPLER_H_

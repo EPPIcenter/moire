@@ -3,6 +3,7 @@
 #ifndef CHAIN_H_
 #define CHAIN_H_
 
+#include <algorithm>
 #include <cstdint>
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
@@ -74,6 +75,50 @@ class Chain
     std::vector<float> p_prop_{};
     std::vector<float> p_prev_{};
     UtilFunctions::LogitSumScratch logit_sum_scratch_{};
+    // The per-sample moves (m, eff-COI, (J, B), error rates, evenness, the
+    // joint sample move) visit samples in index order. Each update reads and
+    // writes only its own sample's terms, so the order does not change the
+    // target; in order, the samples' term arrays and latent genotypes
+    // stream through the cache, where a shuffled order misses it at every
+    // sample once the data outgrow it.
+    std::vector<int> sample_order_{};
+    std::vector<int> const &samples_in_order();
+    // Per member of the population at the locus update_p is on, read from
+    // its latent genotype, law and error parameters, none of which update_p
+    // changes: its observation term, and its lineage sum as a polynomial in
+    // the latent mass (TransmissionProcess::lineage_coefficients), which
+    // serves every proposal on an allele outside its latent genotype.
+    // `fast` is false where the member is scored in full (missing,
+    // carrying shared clones, or a law the polynomial does not cover).
+    struct LocusMemberTerms
+    {
+        bool missing = false;
+        bool fast = false;
+        // The transmission term under the table being proposed.
+        float new_tx = 0.0f;
+        int floor_d = 0;
+        int top = 0;
+        float obs = 0.0f;
+        std::vector<double> coef;
+        // The latent alleles as bits, at loci of up to 64 alleles, for the
+        // per-proposal membership test; otherwise empty and searched.
+        std::uint64_t latent_bits = 0;
+        bool has_bits = false;
+        bool carries(std::vector<int> const &latent, int allele) const
+        {
+            if (has_bits)
+            {
+                return (latent_bits >> allele) & 1u;
+            }
+            return std::find(latent.begin(), latent.end(), allele) !=
+                   latent.end();
+        }
+    };
+    std::vector<LocusMemberTerms> p_member_terms_{};
+    void prepare_member_terms(int pop, int locus);
+    void refresh_member_terms(int pop, int locus, int allele);
+    double score_member_terms(int pop, int locus, int allele);
+    void write_member_terms(int pop, int locus);
     // Lineage-count weights for the eff-COI and (J, B) sums.
     LineageWeights lineage_weights_{};
 
@@ -85,6 +130,20 @@ class Chain
     // through ecoi_f_offset_sum_ are one sample's, current until any of
     // those moves.
     std::vector<std::vector<double>> ecoi_f_{};
+    // The loci whose factors have no closed form (more than one latent
+    // allele, or founders), and ecoi_f_ of those by draw count first,
+    // [(d - 1) * generic + g], zero below a locus's smallest draw count, so
+    // that the sums over d in eff_coi_log_marginal run across loci, which
+    // vectorizes, in the order each locus's own sum takes. ecoi_min_draw_
+    // is the smallest draw count any of them needs. ecoi_geo_u_ holds
+    // 1 - T for each of the others (one latent allele of frequency T, no
+    // founders), whose factors are T^(d - 1); -1 at generic and missing
+    // loci.
+    std::vector<int> ecoi_generic_{};
+    std::vector<double> ecoi_f_by_draws_{};
+    int ecoi_min_draw_{1};
+    std::vector<double> ecoi_geo_u_{};
+    std::vector<int> ecoi_geo_loci_{};
     std::vector<double> ecoi_f_offset_{};
     std::vector<int> ecoi_min_draws_{};
     // Largest latent genotype at any locus (m cannot go below it) and the
@@ -96,6 +155,8 @@ class Chain
     double ecoi_f_offset_sum_{0.0};
     // One candidate state's lineage weights, indexed [d - 1].
     std::vector<double> ecoi_w_{};
+    // The weight ecoi_w_ holds above each draw count, for stopping a sum.
+    std::vector<double> ecoi_w_tail_{};
     // The terms of a sample's sum over m at one value of e, indexed [m - 1]:
     // everything but the COI prior (tempered likelihood over loci, Beta prior
     // of r(e, m), Jacobian), -inf where m is not admissible; r(e, m); and the
@@ -108,7 +169,15 @@ class Chain
         int first_m{0};
         std::vector<double> log_rest{};
         std::vector<float> r{};
-        std::vector<std::vector<double>> lik{};
+        // Per m, the sums of the loci in `generic`, in that order, at
+        // [(m - 1) * generic.size() + g], one block. A
+        // locus not in it has one latent allele and no founders: its
+        // factors are T^(d - 1), so its sum is (1 - q u)^(m - 1) with
+        // u = 1 - T in geo_u and q = (e - 1) / (m - 1).
+        std::vector<double> lik{};
+        std::vector<int> generic{};
+        std::vector<double> geo_u{};
+        double e_minus_1{0.0};
         std::vector<double> offset{};
     };
     // ecoi_state_[i] describes sample i at its current e after
@@ -119,6 +188,13 @@ class Chain
     // clone moves included, runs between the two.
     // ecoi_prop_ is the proposal's.
     std::vector<EffCoiTerms> ecoi_state_{};
+    // log(n) for n = 0..max_coi (log_int_[0] unused), for the per-m terms.
+    std::vector<double> log_int_{};
+    // Scratch for eff_coi_log_sum: log_rest plus the COI prior, per m.
+    std::vector<double> ecoi_sum_terms_{};
+    // Set and save one genotyping term from its transmission part, with the
+    // observation part at the sample's latent genotype.
+    void commit_locus_term(int sample, int locus, double tx);
     EffCoiTerms ecoi_prop_{};
 
     /// A sample's (J, B) grid, everything but the ZTPois prior on J, left
@@ -176,8 +252,10 @@ class Chain
     double co_transmission_hyper_prior_{0.0};
     void initialize_co_transmission();
     /// Fill ecoi_f_ for `sample` from its latent genotypes and population
-    /// table; returns the smallest m any locus allows.
-    int eff_coi_locus_factors(int sample);
+    /// table; returns the smallest m any locus allows. Without full_rows, a
+    /// one-allele locus without founders keeps only its d = 1 factor (the
+    /// eff-COI move reads the rest in closed form, through ecoi_geo_u_).
+    int eff_coi_locus_factors(int sample, bool full_rows = true);
     /// Fill `out` for `sample` at effective COI `e` from ecoi_f_ and return
     /// the log of the m-summed target at the current mean_coi.
     double eff_coi_log_marginal(int sample, float e, int min_m,
@@ -990,12 +1068,31 @@ class Chain
     // only with transmission tempering (empty otherwise).
     std::vector<float> genotyping_tx_new{};
     std::vector<float> genotyping_tx_old{};
+    // Each genotyping term's transmission and observation parts as last
+    // set, live and accepted, so that a move changing only one side (the
+    // error rates and evenness touch only the observation part) rescores
+    // only that side. Written with the term, and saved and restored with
+    // it, so they hold exactly the floats a rescoring would.
+    std::vector<float> genotyping_tx_part_new{};
+    std::vector<float> genotyping_tx_part_old{};
+    std::vector<float> genotyping_obs_part_new{};
+    std::vector<float> genotyping_obs_part_old{};
     /// Set term `idx` to tx + obs, its transmission and observation parts.
     void set_genotype_term(std::size_t idx, float tx, float obs)
     {
         genotyping_llik_total_.set(genotyping_llik_new, genotyping_tx_new, idx,
                                    tx + obs, tx);
+        genotyping_tx_part_new[idx] = tx;
+        genotyping_obs_part_new[idx] = obs;
     }
+    /// Rescore a term's observation part, its transmission part kept: what
+    /// calculate_genotype_likelihood gives when only the sample's error
+    /// parameters or observation terms have changed.
+    void rescore_observation(int sample, int locus);
+    /// Rescore a term's transmission part, its observation part kept: what
+    /// calculate_genotype_likelihood gives when the latent genotype and the
+    /// error parameters are unchanged.
+    void rescore_transmission(int sample, int locus);
     // eps_neg, eps_pos, relatedness, coi, kappa, clone_slot
     RunningTotal sample_prior_total_{};
     RunningTotal f_model_prior_total_{};  // p_prior_new and drift_prior_new

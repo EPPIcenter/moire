@@ -51,6 +51,23 @@ learns something the next one would otherwise relearn.
   the truth, and the truth's mean against the prior's, before reading it as
   a bias. ADR-0016, ticket 13.
 
+- Judge a speed-up by effective draws per CPU second
+  (`data-raw/profiling/ess_per_second.R`), not by time per sweep
+  (`cpu_per_sweep.R`, which times CPU rather than wall clock, so a loaded
+  machine does not bias it). The first pair move for allele frequencies
+  halved the sweep's cost and cut the frequencies' effective sample size
+  six-fold.
+- Attribute time with the call graph (macOS `sample`, summed per function
+  over every call path), not by source line: in optimised builds the
+  lines of inlined loops land on the wrong statement.
+- On the full Namibia data the per-sample moves that visited samples in a
+  shuffled order cost twice as much per sample as at 300 samples, from
+  cache misses; in index order (`samples_in_order()`) they barely grow.
+- A prior-only check of a proposal is evidence only if it fails on a
+  planted error: dropping the pair move's partner-choice term moved three
+  statistics at five alleles by 3 to 5.6 standard errors
+  (`data-raw/profiling/allele_freq_prior.R`).
+
 ## Numerics
 
 - All MH decisions go through `mh_reject`. `sample_constrained` overflowed
@@ -114,6 +131,19 @@ learns something the next one would otherwise relearn.
   log Dir(q | θp) pins p_a: two populations from random labels fell to 10 of
   18 chains. Sum q out, and draw it only inside the move that needs it.
   ADR-0016, ticket 04.
+
+- Allele-frequency pair moves (two alleles trade mass, the rest stay
+  put, so only the samples holding either are rescored) need the partner
+  drawn by its frequency: with a uniform partner most pairs are two rare
+  alleles and the common ones barely move (effective sample size 45 of
+  2000 against 287 for the single-allele move); by frequency it is 288.
+  Half a proposal per allele cut it to 118. Delayed acceptance that scores
+  the one-allele samples first cut the cost by a third and the effective
+  sample size to 96: those samples alone do not predict the ratio. With
+  the partner by frequency the pair move matched the single-allele move,
+  with that move's samples rescored from per-sample polynomials in the
+  latent mass, in cost and in effective sample size, so `update_p` keeps
+  the single-allele move.
 
 ## Model findings
 

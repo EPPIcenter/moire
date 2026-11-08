@@ -62,7 +62,13 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #'  still there to quote. Printing a `moire_fit` runs this and
 #'  then prints the size of the run.
 #'
-#'  A sample is flagged only on its effective COI. COI, relatedness,
+#'  A sample is also flagged when it sits at `max_coi` in more than
+#'  `max_coi_share` of the draws: its COI, or under co-transmission its
+#'  inoculations plus co-transmitting inoculations, which the cap bounds.
+#'  The cap is then cutting its posterior off, and the fit should be rerun
+#'  with a larger `max_coi`.
+#'
+#'  Otherwise a sample is flagged only on its effective COI. COI, relatedness,
 #'  evenness, recovered mass, and detected richness are not flagged on
 #'  their own. False-positive and false-negative rates are per sample and are left to
 #'  [summarize_epsilon_pos()] and [summarize_epsilon_neg()]; a
@@ -105,6 +111,9 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 #'  chains place firmly together or apart carry little information on
 #'  mixing, and checking every pair would flag some by chance alone.
 #'
+#' @param max_coi_share Flag a sample whose COI is at `max_coi` in more
+#'  than this share of the retained draws.
+#'
 #' @return A data frame with one row per flagged sample or parameter and
 #'  per reason: `sample_id`, `parameter`, `population`, and `reason`. Empty
 #'  when nothing was flagged. Returned invisibly; the table is printed.
@@ -118,12 +127,17 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
 check_fit <- function(mcmc_results, ess_min = 50, rhat_max = 1.01,
                        prior_mass = 0.5, min_occupancy = 0.5,
                        lower_quantile = 0.025, upper_quantile = 0.975,
-                       uncertain_pairs = 10) {
+                       uncertain_pairs = 10, max_coi_share = 0.01) {
   check_fit_args(ess_min, rhat_max, prior_mass, min_occupancy,
                  lower_quantile, upper_quantile, uncertain_pairs)
+  if (length(max_coi_share) != 1L || !is.finite(max_coi_share) ||
+      max_coi_share < 0 || max_coi_share >= 1) {
+    stop("`max_coi_share` must be a single number in [0, 1)")
+  }
   mcmc_results <- align_fit(mcmc_results)
   flags <- rbind(
     sample_flags(mcmc_results, ess_min, rhat_max),
+    coi_cap_flags(mcmc_results, max_coi_share),
     parameter_flags(mcmc_results, ess_min, rhat_max, prior_mass,
                     min_occupancy, lower_quantile, upper_quantile),
     co_carriage_flags(mcmc_results, rhat_max, uncertain_pairs)
@@ -314,6 +328,35 @@ sample_flags <- function(mcmc_results, ess_min, rhat_max) {
     chains <- lapply(mcmc_results$chains, function(chain) sample_effective_coi(chain, s, model))
     for (reason in mixing_reasons(chains, ess_min, rhat_max)) {
       rows <- rbind(rows, flag_row(ids[[s]], "effective_coi", NA_integer_, reason))
+    }
+  }
+  rows
+}
+
+# A sample at max_coi in more than `max_coi_share` of the retained draws,
+# pooled over chains: its posterior is cut off by the cap. The cap bounds
+# COI, and under co-transmission the inoculations plus the co-transmitting
+# ones, which `coi` alone (the inoculations) reaches only when there are
+# none of the second.
+coi_cap_flags <- function(mcmc_results, max_coi_share) {
+  ids <- mcmc_results$args$data$sample_ids
+  max_coi <- mcmc_results$args$max_coi
+  co_transmission <- fit_model(mcmc_results)$within_host == "co_transmission"
+  capped <- function(chain, s) {
+    bound <- chain$coi[[s]]
+    if (co_transmission) {
+      bound <- bound + chain$co_transmitting[[s]]
+    }
+    bound >= max_coi
+  }
+  rows <- empty_flags()
+  for (s in seq_along(ids)) {
+    share <- mean(unlist(lapply(mcmc_results$chains, capped, s = s)))
+    if (share > max_coi_share) {
+      rows <- rbind(rows, flag_row(ids[[s]], "coi", NA_integer_, sprintf(
+        "at max_coi (%d) in %.1f%% of draws; refit with a larger max_coi",
+        as.integer(max_coi), 100 * share
+      )))
     }
   }
   rows

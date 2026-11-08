@@ -3,12 +3,64 @@
 #include "parameters.h"
 #include "sampler.h"
 
-#include <boost/math/special_functions/binomial.hpp>
-
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <limits>
+
+namespace
+{
+// log(n!) for the binomial coefficients of the latent proposal's density,
+// whose arguments are allele counts at a locus: 512 is past any panel's,
+// and std::lgamma serves beyond it.
+constexpr int log_factorial_size = 512;
+const std::array<double, log_factorial_size> log_factorial = [] {
+    std::array<double, log_factorial_size> t{};
+    for (int n = 1; n < log_factorial_size; ++n)
+    {
+        t[n] = t[n - 1] + std::log(static_cast<double>(n));
+    }
+    return t;
+}();
+
+double log_factorial_of(int n)
+{
+    return n < log_factorial_size ? log_factorial[n] : std::lgamma(n + 1.0);
+}
+
+double log_choose(int n, int k)
+{
+    return log_factorial_of(n) - log_factorial_of(k) - log_factorial_of(n - k);
+}
+
+// Binomial(n, q) by inverting its CDF from one uniform. The latent
+// proposal's success chances are an error rate over the allele count, so
+// the walk rarely passes k = 1: one uniform, not one per trial.
+int sample_binomial(Sampler &sampler, int n, float q)
+{
+    if (n <= 0)
+    {
+        return 0;
+    }
+    if (q >= 1.0f)
+    {
+        return n;
+    }
+    const double u = sampler.sample_unif();
+    const double odds = q / (1.0 - q);
+    double pmf = std::pow(1.0 - q, n);
+    double cdf = pmf;
+    int k = 0;
+    while (u > cdf and k < n)
+    {
+        pmf *= odds * (n - k) / (k + 1);
+        ++k;
+        cdf += pmf;
+    }
+    return k;
+}
+}  // namespace
 
 ObservationErrorTerms BinaryObservationModel::error_terms(
     const SampleErrorState &state, const Observation &obs,
@@ -119,17 +171,28 @@ float BinaryObservationModel::log_density_of_counts(
     const int fp_extra = false_positives - fp.lo;
     const int true_positives = obs_positives - false_positives;
 
-    float log_prob =
-        std::log(boost::math::binomial_coefficient<float>(fn_trials, fn_extra)) +
-        fn_extra * std::log(q_neg) + (fn_trials - fn_extra) * std::log(1 - q_neg);
-    log_prob +=
-        std::log(boost::math::binomial_coefficient<float>(fp_trials, fp_extra)) +
-        fp_extra * std::log(q_pos) + (fp_trials - fp_extra) * std::log(1 - q_pos);
-    log_prob -= std::log(boost::math::binomial_coefficient<float>(
-        obs_positives, true_positives));
-    log_prob -= std::log(boost::math::binomial_coefficient<float>(
-        obs_negatives, false_negatives));
-    return log_prob;
+    // A count of zero contributes nothing, even at a rate of zero.
+    double log_prob = log_choose(fn_trials, fn_extra) -
+                      log_choose(obs_positives, true_positives) -
+                      log_choose(obs_negatives, false_negatives) +
+                      log_choose(fp_trials, fp_extra);
+    if (fn_extra > 0)
+    {
+        log_prob += fn_extra * std::log(static_cast<double>(q_neg));
+    }
+    if (fn_trials - fn_extra > 0)
+    {
+        log_prob += (fn_trials - fn_extra) * std::log1p(-static_cast<double>(q_neg));
+    }
+    if (fp_extra > 0)
+    {
+        log_prob += fp_extra * std::log(static_cast<double>(q_pos));
+    }
+    if (fp_trials - fp_extra > 0)
+    {
+        log_prob += (fp_trials - fp_extra) * std::log1p(-static_cast<double>(q_pos));
+    }
+    return static_cast<float>(log_prob);
 }
 
 float BinaryObservationModel::sample_latent_genotype(
@@ -168,11 +231,8 @@ float BinaryObservationModel::sample_latent_genotype(
 
     const auto fn = false_negative_bounds(total_obs_positives,
                                           total_obs_negatives, max_lineages);
-    int total_false_negatives = fn.lo;
-    for (int ii = fn.lo; ii < fn.hi; ++ii)
-    {
-        total_false_negatives += (sampler.sample_unif() < q_neg);
-    }
+    const int total_false_negatives =
+        fn.lo + sample_binomial(sampler, fn.hi - fn.lo, q_neg);
 
     const auto fp = false_positive_bounds(total_obs_positives,
                                           total_false_negatives, max_lineages);
@@ -182,11 +242,8 @@ float BinaryObservationModel::sample_latent_genotype(
         latent.clear();
         return -std::numeric_limits<float>::infinity();
     }
-    int total_false_positives = fp.lo;
-    for (int ii = fp.lo; ii < fp.hi; ++ii)
-    {
-        total_false_positives += (sampler.sample_unif() < q_pos);
-    }
+    const int total_false_positives =
+        fp.lo + sample_binomial(sampler, fp.hi - fp.lo, q_pos);
     const int total_true_positives = total_obs_positives - total_false_positives;
 
     sampler.shuffle_prefix(latent, 0, total_obs_positives,

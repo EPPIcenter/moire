@@ -1,4 +1,6 @@
-# A speed-up that should leave the chains unchanged: runs clone sharing and
+# A speed-up that should leave the chains unchanged: runs the plain model
+# (K = 1, K = 3, known sites, co-transmission, and a Namibia subset whose
+# 6 to 35 allele loci reach both prob_any_missing paths), clone sharing and
 # clone families (related groups, the urn) at K = 1 and K = 3 (parallel
 # tempering on), and targeted tempering at K = 3 (S chosen by the rule, and
 # S given) with its default terms, against two builds, each in its own R
@@ -41,7 +43,20 @@ run_configurations <- function(lib, out) {
   # Targeted rungs near 1, so that swaps are accepted after S is frozen and
   # the tempered rungs reach the recorded chain.
   near_ladder <- list(pt_chains = c(1, 0.97, 0.94), adapt_temp = FALSE)
+  plain <- list(clone_sharing = FALSE)
+  long <- as.data.frame(moire::namibia_data)
+  nam <- load_long_form_data(
+    long[long$sample_id %in% unique(long$sample_id)[1:150],
+         c("sample_id", "locus", "allele")])
+  sites <- rep(c("a", "b", "c"), length.out = length(d$sample_ids))
   cfgs <- list(
+    plain_k1 = c(list(d), plain),
+    plain_k3_fixed = c(list(d), plain, k3, fixed),
+    plain_k3_auto = c(list(d), plain, k3),
+    plain_sites = c(list(d), plain, list(population_labels = sites)),
+    plain_cotrans = c(list(d), plain, list(co_transmission = TRUE)),
+    namibia_k1 = c(list(nam), plain),
+    namibia_k3_auto = c(list(nam), plain, k3),
     sharing_k1 = list(d),
     sharing_k3_fixed = c(list(d), k3, fixed),
     sharing_k3_auto = c(list(d), k3),
@@ -56,7 +71,9 @@ run_configurations <- function(lib, out) {
                        near_ladder)
   )
   res <- lapply(cfgs, function(cfg) {
-    fit <- do.call(run_mcmc, c(cfg, base[setdiff(names(base), names(cfg))]))
+    rest <- base[setdiff(names(base), names(cfg))]
+    if (isFALSE(cfg$clone_sharing)) rest$max_shared_clones <- NULL
+    fit <- do.call(run_mcmc, c(cfg, rest))
     fit$chains
   })
   saveRDS(res, out)

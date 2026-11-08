@@ -15,6 +15,24 @@ tempered_args <- function(data, tempered, temp = 0.3, ...) {
   args
 }
 
+# label_kernel_probe() checks the group conditional only at the related
+# groups its chain has formed, which depends on the chain's path. Run it on
+# the given seed and then the next ones until a group has been checked,
+# with the accuracy expectations in `check` on every run.
+label_probe_with_groups <- function(args, sweeps, check, attempts = 5L) {
+  first <- args$seed
+  for (k in seq_len(attempts)) {
+    args$seed <- first + k - 1L
+    res <- moire:::label_kernel_probe(args, sweeps = sweeps,
+                                      split_merge_attempts = 200)
+    check(res)
+    if (res$groups_checked > 0) {
+      break
+    }
+  }
+  res
+}
+
 tempering_probe_p_value <- function(count, prob) {
   expected <- prob * sum(count)
   big <- expected >= 5
@@ -249,15 +267,16 @@ test_that("the label moves score the tempered joint", {
     num_populations = 3, population_concentration = 1,
     clone_sharing = TRUE, clone_families = TRUE, max_coi = 8
   )
-  res <- moire:::label_kernel_probe(args, sweeps = 30, split_merge_attempts = 200)
-  expect_lt(res$start_drift, 1e-3)
-  expect_lt(res$mh_ratio, 1e-3)
-  expect_lt(res$gibbs_membership, 1e-4)
-  expect_lt(res$group_membership, 1e-4)
-  expect_lt(res$after_groups, 1e-3)
-  expect_lt(res$after_split_merge, 1e-3)
-  expect_gt(res$mh_accepts + res$split_accepts + res$merge_accepts +
-              res$group_moves, 0)
+  res <- label_probe_with_groups(args, sweeps = 30, check = function(res) {
+    expect_lt(res$start_drift, 1e-3)
+    expect_lt(res$mh_ratio, 1e-3)
+    expect_lt(res$gibbs_membership, 1e-4)
+    expect_lt(res$group_membership, 1e-4)
+    expect_lt(res$after_groups, 1e-3)
+    expect_lt(res$after_split_merge, 1e-3)
+    expect_gt(res$mh_accepts + res$split_accepts + res$merge_accepts +
+                res$group_moves, 0)
+  })
   expect_gt(res$groups_checked, 0)
 })
 
@@ -424,14 +443,14 @@ test_that("the label moves score the transmission-tempered joint", {
     num_populations = 3, population_concentration = 1,
     clone_sharing = TRUE, clone_families = TRUE, max_coi = 8
   )
-  # 60 sweeps: at 30 this chain has not yet formed a group to check.
-  res <- moire:::label_kernel_probe(args, sweeps = 60, split_merge_attempts = 200)
-  expect_lt(res$start_drift, 1e-3)
-  expect_lt(res$mh_ratio, 1e-3)
-  expect_lt(res$gibbs_membership, 1e-4)
-  expect_lt(res$group_membership, 1e-4)
-  expect_lt(res$after_groups, 1e-3)
-  expect_lt(res$after_split_merge, 1e-3)
+  res <- label_probe_with_groups(args, sweeps = 60, check = function(res) {
+    expect_lt(res$start_drift, 1e-3)
+    expect_lt(res$mh_ratio, 1e-3)
+    expect_lt(res$gibbs_membership, 1e-4)
+    expect_lt(res$group_membership, 1e-4)
+    expect_lt(res$after_groups, 1e-3)
+    expect_lt(res$after_split_merge, 1e-3)
+  })
   expect_gt(res$groups_checked, 0)
 })
 

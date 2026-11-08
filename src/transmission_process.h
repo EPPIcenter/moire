@@ -59,6 +59,27 @@ class TransmissionProcess
                          std::vector<int> const &founders,
                          double mismatch_rate);
 
+    /// The lineage sum of log_likelihood as a polynomial in the latent
+    /// mass: coef[d - 1] = P(d | law) spanning(d) for d = floor..top, so
+    /// that the likelihood is log sum_d coef[d - 1] total^d. The spanning
+    /// probability
+    /// depends only on the renormalised latent frequencies, which a change
+    /// to an allele outside the latent genotype, the others rescaled to
+    /// fill the simplex, leaves unchanged, so the coefficients serve every
+    /// such proposal and only the mass needs recomputing. Returns false,
+    /// with coef and floor_d unwritten, where log_likelihood takes another
+    /// path (too many latent alleles, or the point-mass shortcut).
+    bool lineage_coefficients(std::vector<int> const &latent,
+                              std::vector<float> const &frequencies,
+                              LineageLaw const &law, std::vector<double> &coef,
+                              int &floor_d, int &top);
+
+    /// log sum_d coef[d - 1] total^d for d = floor_d..top, summed as
+    /// log_likelihood sums it; NaN when the sum is below the linear floor,
+    /// where the caller should take log_likelihood instead.
+    float log_from_coefficients(std::vector<double> const &coef, int floor_d,
+                                int top, float total);
+
     /// f(d) for d = 1..max_coi into `row`, as exp(log f(d) - offset), zero
     /// below the latent genotype's size, and `offset` the largest log f(d).
     /// Returns log f(1): the latent genotype under a single lineage, -inf
@@ -105,7 +126,16 @@ class TransmissionProcess
 
     /// The lineage sum of log_likelihood in log space, for when the linear
     /// sum underflows.
-    float log_space(LineageLaw const &law, float log_total);
+    float log_space(LineageLaw const &law, float log_total,
+                    std::vector<double> const &cov);
+    /// spanning(n) for n = 1..top (at index n - 1) of the frequencies in
+    /// renormalised_, from the memo when it holds them. It is a
+    /// function of those frequencies alone, and many samples share a latent
+    /// genotype, so a move that scores every sample under one table
+    /// computes it once per distinct genotype. Keyed on the frequencies'
+    /// exact bits: an entry is never stale, only overwritten, and a hit
+    /// returns what a fresh call would.
+    std::vector<double> const &spanning_of(int top);
     /// log Binom(x | size, p) from log p and log(1 - p).
     float log_binom(int x, int size, float log_prob, float log_not_prob) const;
 
@@ -116,7 +146,20 @@ class TransmissionProcess
     // log(i!) for the binomial coefficients, as Sampler keeps them.
     std::array<float, 128> log_factorial_{};
     std::vector<float> renormalised_{};
-    std::vector<double> latent_spanning_{};
+    // The spanning memo: direct-mapped by a hash of the key; a collision
+    // overwrites. Entries keep their storage once warm.
+    struct SpanningMemoEntry
+    {
+        std::vector<std::uint32_t> key;
+        int max_n = 0;
+        std::vector<double> spanning;
+    };
+    // Enough for every distinct latent genotype of several alleles across
+    // the loci of a data set of thousands of samples, which a sweep's
+    // eff-COI move asks for once each at fixed tables.
+    static constexpr std::size_t spanning_memo_slots = 32768;
+    std::vector<SpanningMemoEntry> spanning_memo_{};
+    std::vector<std::uint32_t> spanning_key_bits_{};
     std::vector<float> log_terms_{};
     std::vector<double> weights_{};
     std::vector<double> pow_total_{};

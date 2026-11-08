@@ -363,6 +363,10 @@ class ChainProbe
         };
         both("genotyping_llik", c.genotyping_llik_new, c.genotyping_llik_old, r.genotyping_llik_new);
         both("genotyping_tx", c.genotyping_tx_new, c.genotyping_tx_old, r.genotyping_tx_new);
+        both("genotyping_tx_part", c.genotyping_tx_part_new, c.genotyping_tx_part_old,
+             r.genotyping_tx_part_new);
+        both("genotyping_obs_part", c.genotyping_obs_part_new, c.genotyping_obs_part_old,
+             r.genotyping_obs_part_new);
         both("eps_neg_prior", c.eps_neg_prior_new, c.eps_neg_prior_old, r.eps_neg_prior_new);
         both("eps_pos_prior", c.eps_pos_prior_new, c.eps_pos_prior_old, r.eps_pos_prior_new);
         both("kappa_prior", c.kappa_prior_new, c.kappa_prior_old, r.kappa_prior_new);
