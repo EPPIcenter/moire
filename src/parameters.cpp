@@ -86,6 +86,18 @@ Parameters::Parameters(const Rcpp::List &args)
         UtilFunctions::r_to_float(args["founder_mismatch_beta"]);
     clone_formation_steps = static_cast<int>(std::floor(
         Rcpp::as<double>(args["clone_formation_fraction"]) * burnin));
+    // R passes 0-based labels, -1 for none, or NULL.
+    for (auto [name, out] : {std::pair<const char *, std::vector<int> *>{
+                                 "initial_clones", &initial_clones},
+                             {"initial_families", &initial_families}})
+    {
+        SEXP given = args.containsElementNamed(name) ? SEXP(args[name])
+                                                     : R_NilValue;
+        if (!Rf_isNull(given))
+        {
+            *out = UtilFunctions::r_to_vector_int(given);
+        }
+    }
     clone_families = UtilFunctions::r_to_bool(args["clone_families"]);
     family_join_alpha = UtilFunctions::r_to_float(args["family_join_alpha"]);
     family_join_beta = UtilFunctions::r_to_float(args["family_join_beta"]);

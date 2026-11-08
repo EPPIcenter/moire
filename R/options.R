@@ -363,7 +363,7 @@ option_layers <- list(
       "max_shared_clones", "clone_fill_alpha", "clone_fill_beta",
       "clone_concentration_shape", "clone_concentration_rate",
       "founder_mismatch_alpha", "founder_mismatch_beta",
-      "clone_formation_fraction"
+      "clone_formation_fraction", "initial_clones"
     ),
     resolve = function(args, data) {
       max_shared_clones <- suppressWarnings(as.integer(args$max_shared_clones))
@@ -391,6 +391,17 @@ option_layers <- list(
         stop("`clone_formation_fraction` must be a single number in [0, 1)")
       }
       args$clone_formation_fraction <- as.numeric(fraction)
+      args$initial_clones <- resolve_start_labels(args$initial_clones, "initial_clones", args)
+      # Unused without the layers they start (a note says so).
+      args$initial_families <- if (args$clone_families) {
+        resolve_start_labels(args$initial_families, "initial_families", args)
+      }
+      if (!args$clone_sharing) {
+        args$initial_clones <- NULL
+      }
+      if (!is.null(args$initial_clones) || !is.null(args$initial_families)) {
+        args$clone_formation_fraction <- 0
+      }
       args
     }
   ),
@@ -400,7 +411,7 @@ option_layers <- list(
     options = c("family_join_alpha", "family_join_beta", "group_drift_alpha",
                 "group_drift_beta", "group_drift_min", "group_drift_max",
                 "group_exchange", "group_parents", "parent_mismatch_rate",
-                "free_origin"),
+                "free_origin", "initial_families"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
       args$group_exchange <- args$group_exchange && args$clone_families &&
@@ -443,6 +454,7 @@ option_layers <- list(
         stop("`free_origin` needs `population_labels` and `group_parents` 2 or 3",
              call. = FALSE)
       }
+      check_start_labels_populations(args)
       args
     }
   ),
@@ -671,6 +683,56 @@ check_option_rules <- function(args, changed) {
     warning(paste(notes, collapse = "\n"), call. = FALSE)
   }
   invisible(model)
+}
+
+# A starting label per sample (initial_clones, initial_families): in sample
+# order or named by sample ID, NA for none; returned as 0-based integer
+# codes with -1 for none, or NULL when not given.
+resolve_start_labels <- function(x, name, args) {
+  if (is.null(x)) {
+    return(NULL)
+  }
+  ids <- args$sample_ids
+  if (!is.null(names(x))) {
+    if (!all(ids %in% names(x)) && !all(names(x) %in% ids)) {
+      stop("`", name, "` is named, but not by the data's sample IDs")
+    }
+    x <- unname(x[match(ids, names(x))])
+  }
+  if (length(x) != length(ids) || !(is.atomic(x))) {
+    stop("`", name, "` must have one label per sample (NA for none)")
+  }
+  codes <- match(x, unique(x[!is.na(x)])) - 1L
+  codes[is.na(codes)] <- -1L
+  as.integer(codes)
+}
+
+# A starting clone's carriers, and a starting family's clones' carriers,
+# share a population unless families have free origins; at K > 1 that needs
+# known sites, since other labels start at random.
+check_start_labels_populations <- function(args) {
+  given <- Filter(Negate(is.null), args[c("initial_clones", "initial_families")])
+  if (!length(given) || args$num_populations == 1L) {
+    return(invisible())
+  }
+  if (!args$fixed_labels) {
+    stop("`", names(given)[1], "` at `num_populations` > 1 needs `population_labels`",
+         call. = FALSE)
+  }
+  if (args$free_origin) {
+    return(invisible())
+  }
+  for (nm in names(given)) {
+    codes <- given[[nm]]
+    at <- codes >= 0L
+    spans <- tapply(args$population_labels[at], codes[at], function(x) length(unique(x)) > 1L)
+    if (any(spans)) {
+      stop("`", nm, "` puts samples at different sites in one ",
+           if (nm == "initial_clones") "clone" else "family",
+           "; that needs `free_origin = TRUE`", call. = FALSE)
+    }
+  }
+  invisible()
 }
 
 # With known sites no move changes a label and the mixing weights are not

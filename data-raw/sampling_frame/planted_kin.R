@@ -24,7 +24,10 @@
 # mean table (`site_freqs`, floored at 0.005 an allele so that an allele only
 # genotyping error shows stays possible), e.g. p2b100000os1t, or by f, which
 # fits the sites' tables under the site field (`site_field`) with each site
-# at the mean of its hosts' coordinates, e.g. p2b100000os1f.
+# at the mean of its hosts' coordinates, e.g. p2b100000os1f. A final k
+# starts every chain at the planted kin (`initial_clones` for clone sets,
+# `initial_families` for sibships), with no clone formation, e.g.
+# p2b100000os1fk: whether a fit keeps kin it is given.
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
 # first 26 are the default landscape's. Use a separate <out> per value.
 # planted_kin.sh runs the lot.
@@ -165,6 +168,9 @@ fit_name <- function(rep, frame, kin, floor) {
 }
 
 fit_one <- function(rep, frame, kin, floor) {
+  start_kin <- grepl("k$", floor)
+  name <- floor
+  floor <- sub("k$", "", floor)
   true_tables <- grepl("s[0-9]+t$", floor)
   field <- grepl("s[0-9]+f$", floor)
   floor_spec <- sub("[tf]$", "", floor)
@@ -202,11 +208,18 @@ fit_one <- function(rep, frame, kin, floor) {
     # locations.
     site_coordinates <- apply(sim$coordinates, 2, function(x) tapply(x, sites, mean))
   }
+  start <- list()
+  if (start_kin) {
+    start <- list(
+      initial_clones = ifelse(sim$kin_kind %in% "clone", sim$kin_set, NA),
+      initial_families = ifelse(sim$kin_kind %in% "sibship", sim$kin_set, NA)
+    )
+  }
   t0 <- Sys.time()
   populations <- if (is.null(sites)) list(num_populations = 1L) else
     list(population_labels = sites, free_origin = origin, site_freqs = site_freqs,
          site_field = field, site_coordinates = site_coordinates)
-  fit <- do.call(run_mcmc, c(populations, list(
+  fit <- do.call(run_mcmc, c(populations, start, list(
     data = sim, is_missing = sim$is_missing, verbose = TRUE,
     clone_sharing = TRUE, clone_families = TRUE,
     group_drift_min = if (grepl("^p", law)) 0.4 else as.numeric(law),
@@ -219,8 +232,8 @@ fit_one <- function(rep, frame, kin, floor) {
   )))
   minutes <- as.numeric(difftime(Sys.time(), t0, units = "mins"))
   saveRDS(list(fit = fit, minutes = minutes),
-          file.path(out, fit_name(rep, frame, kin, floor)))
-  cat(sprintf("rep %d %s %s floor %s: %.1f minutes\n", rep, frame, kin, floor, minutes))
+          file.path(out, fit_name(rep, frame, kin, name)))
+  cat(sprintf("rep %d %s %s floor %s: %.1f minutes\n", rep, frame, kin, name, minutes))
 }
 
 distance_bin <- function(d) {
@@ -258,7 +271,7 @@ summarize_all <- function() {
   rows <- list()
   pairs <- list()
   for (f in files) {
-    m <- regmatches(f, regexec("kinfit_r(\\d+)_(even|uneven)_(planted|none)_f((?:[0-9.]+|p[23])(?:b[0-9]+)?(?:j[0-9]+)?o?(?:s[0-9]+[tf]?)?)\\.rds", f, perl = TRUE))[[1]]
+    m <- regmatches(f, regexec("kinfit_r(\\d+)_(even|uneven)_(planted|none)_f((?:[0-9.]+|p[23])(?:b[0-9]+)?(?:j[0-9]+)?o?(?:s[0-9]+[tf]?)?k?)\\.rds", f, perl = TRUE))[[1]]
     rep <- as.integer(m[2]); frame <- m[3]; kin <- m[4]; floor <- m[5]
     x <- readRDS(file.path(out, f))
     sim <- readRDS(file.path(out, sprintf("kin_r%d_%s_%s.rds", rep, frame, kin)))

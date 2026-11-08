@@ -318,6 +318,21 @@
 #'  is merged rather than kept as a group of near copies; each clone then
 #'  starts alone in a group. `0` holds nothing. Only used with
 #'  `clone_sharing = TRUE`.
+#' @param initial_clones,initial_families Optional starting state for
+#'  shared clones and related groups, to test whether a fit keeps a grouping
+#'  it is given (for example the planted kin of a simulation). Each is a
+#'  vector with one label per sample, in the data's sample order or named
+#'  by sample ID, `NA` for none. Samples with the same `initial_clones`
+#'  label start carrying one clone; a sample with an `initial_families`
+#'  label and no clone label starts with a clone of its own; clones whose
+#'  carriers share an `initial_families` label start in one related group,
+#'  and every other starting clone in a group of its own. Each founder
+#'  starts at the allele in its carriers' latent genotypes most frequent in
+#'  their table. Giving either skips clone formation
+#'  (`clone_formation_fraction` is set to 0). A group whose clones are at
+#'  different populations needs `free_origin`; it starts at the first
+#'  clone's. `initial_clones` needs `clone_sharing = TRUE`;
+#'  `initial_families` needs `clone_families = TRUE`.
 #' @param clone_families Logical. Let clones form related groups: clones
 #'  descended from recent common ancestors, such as recombinant siblings,
 #'  whose founders are draws from a group table drawn towards the
@@ -763,6 +778,8 @@ run_mcmc <-
            founder_mismatch_alpha = 1,
            founder_mismatch_beta = NULL,
            clone_formation_fraction = 0.25,
+           initial_clones = NULL,
+           initial_families = NULL,
            clone_families = FALSE,
            group_drift_alpha = 2,
            group_drift_beta = 2,

@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numeric>
 
 namespace
@@ -104,6 +105,167 @@ void Chain::initialize_clones()
         (params.founder_mismatch_alpha + params.founder_mismatch_beta);
     founder_mismatch_var = 1.0f;
     founder_mismatch_accept = 0;
+    if (!params.initial_clones.empty() or !params.initial_families.empty())
+    {
+        start_given_clones();
+    }
+}
+
+void Chain::start_given_clones()
+{
+    const int num_samples = static_cast<int>(genotyping_data.num_samples);
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    auto label_of = [](std::vector<int> const &labels, int i) {
+        return labels.empty() ? -1 : labels[i];
+    };
+    // Clones: one per clone label, and one for each sample with a family
+    // label alone. claim_clone_id skips ids with carriers, so count each
+    // carrier as it is placed.
+    std::map<int, int> clone_of_label;
+    std::vector<int> family_label_of_clone;
+    for (int i = 0; i < num_samples; ++i)
+    {
+        const int clone_label = label_of(params.initial_clones, i);
+        const int family_label = label_of(params.initial_families, i);
+        if (clone_label < 0 and family_label < 0)
+        {
+            continue;
+        }
+        int c = -1;
+        if (clone_label >= 0)
+        {
+            const auto found = clone_of_label.find(clone_label);
+            if (found != clone_of_label.end())
+            {
+                c = found->second;
+            }
+        }
+        if (c < 0)
+        {
+            c = claim_clone_id(z[i]);
+            if (clone_label >= 0)
+            {
+                clone_of_label[clone_label] = c;
+            }
+        }
+        family_label_of_clone.resize(clone_carriers.size(), -1);
+        if (family_label >= 0)
+        {
+            if (family_label_of_clone[c] >= 0 and
+                family_label_of_clone[c] != family_label)
+            {
+                Rcpp::stop("the carriers of one initial clone have different "
+                           "initial families");
+            }
+            family_label_of_clone[c] = family_label;
+        }
+        if (!params.free_origin and clone_population[c] != z[i])
+        {
+            Rcpp::stop("the carriers of one initial clone are at different "
+                       "populations; that needs free_origin");
+        }
+        carried_clones[i].push_back(c);
+        ++clone_carriers[c];
+    }
+    family_label_of_clone.resize(clone_carriers.size(), -1);
+
+    // Families: clones with one label together, every other clone alone.
+    // A family's clones share an origin: the first clone's population.
+    if (params.clone_families)
+    {
+        clone_family.assign(clone_carriers.size(), -1);
+        family_clones.clear();
+        family_population_.clear();
+        family_members_.clear();
+        std::map<int, int> family_of_label;
+        for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
+        {
+            if (clone_carriers[c] == 0)
+            {
+                continue;
+            }
+            const int label = family_label_of_clone[c];
+            int f = -1;
+            if (label >= 0)
+            {
+                const auto found = family_of_label.find(label);
+                if (found != family_of_label.end())
+                {
+                    f = found->second;
+                    if (!params.free_origin and
+                        family_population_[f] != clone_population[c])
+                    {
+                        Rcpp::stop("an initial family spans populations; that "
+                                   "needs free_origin");
+                    }
+                    clone_population[c] = family_population_[f];
+                }
+            }
+            if (f < 0)
+            {
+                f = free_family_id();
+                if (label >= 0)
+                {
+                    family_of_label[label] = f;
+                }
+            }
+            join_family(c, f);
+        }
+    }
+
+    // Founders: at each locus, the allele in every carrier's latent
+    // genotype (or, if none is, in any carrier's) that is most frequent in
+    // the clone's table.
+    std::vector<int> carriers;
+    std::vector<int> count;
+    for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
+    {
+        if (clone_carriers[c] == 0)
+        {
+            continue;
+        }
+        carriers.clear();
+        for (int i = 0; i < num_samples; ++i)
+        {
+            if (std::find(carried_clones[i].begin(), carried_clones[i].end(),
+                          c) != carried_clones[i].end())
+            {
+                carriers.push_back(i);
+            }
+        }
+        for (int l = 0; l < num_loci; ++l)
+        {
+            const auto &table = p[clone_population[c]][l];
+            count.assign(table.size(), 0);
+            int observed = 0;
+            for (const int i : carriers)
+            {
+                if (genotyping_data.is_missing(l, i))
+                {
+                    continue;
+                }
+                ++observed;
+                for (const int a : latent_genotypes_new[l][i])
+                {
+                    ++count[a];
+                }
+            }
+            const int most = *std::max_element(count.begin(), count.end());
+            int best = 0;
+            for (int a = 0; a < static_cast<int>(table.size()); ++a)
+            {
+                const bool candidate =
+                    observed == 0 or (most > 0 and count[a] == most);
+                const bool best_candidate =
+                    observed == 0 or (most > 0 and count[best] == most);
+                if (candidate and (!best_candidate or table[a] > table[best]))
+                {
+                    best = a;
+                }
+            }
+            clone_founders[c][l] = best;
+        }
+    }
 }
 
 double Chain::clone_slot_log_prior(int coi, int carried) const

@@ -581,6 +581,12 @@ class Chain
     FilledSlots count_filled_slots() const;
     /// Recount clone_carriers from carried_clones.
     void count_clone_carriers();
+    /// Start from the clones and families given in params.initial_clones
+    /// and initial_families: one clone per clone label (or per sample with
+    /// a family label alone), each founder at the allele of the carriers'
+    /// latent genotypes most frequent in the clone's table, and families as
+    /// labelled. Draws nothing.
+    void start_given_clones();
     /// Set clone_population from the carriers' labels (-1 for a free id).
     void index_clone_populations();
     using CloneGroup = ::CloneGroup;

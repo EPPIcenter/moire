@@ -121,6 +121,15 @@ class Parameters
     // clone_formation_fraction of it rounded down, hold clone families, so
     // that shared clones form before families can keep their pieces.
     int clone_formation_steps;
+    // Optional starting clones and related groups, one per sample, 0-based,
+    // -1 for none; empty when not given. Samples with the same
+    // initial_clones label start carrying one clone; a sample with an
+    // initial_families label and no clone label starts with a clone of its
+    // own; clones whose carriers share an initial_families label start in
+    // one family, and every other given clone in a family of its own. Set
+    // only with clone_formation_steps = 0, so families start at once.
+    std::vector<int> initial_clones;
+    std::vector<int> initial_families;
     // Related groups (ADR-0016; clone families, ADR-0015). The n clones with
     // a carrier join families by a Chinese restaurant process with
     // concentration delta = (n - 1)(1 - xi) / xi, so that a clone joins
