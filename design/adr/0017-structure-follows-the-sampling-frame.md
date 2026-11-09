@@ -589,6 +589,39 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    resolve: blocks at 26 loci, deme sites at 150. Deme sites at 26 loci
    lose two to five kin sets a fit. Next: the dense-deme sibships, the COI
    error, and averaging import scores over table draws.
+
+   **Stage 2, why deme sites lose kin at 26 loci (2026-11-09).** Two
+   checks on os1f at deme sites, 26 loci, replicates 1 to 3.
+   - Where the lost families sit in the field
+     (`data-raw/site_field/absorption_check.R`). At each family's sites
+     the field's deviation on the family's alleles is split into a part
+     kriged from the other sites, a shared smooth part and the nugget. The
+     nugget part is at most 0.06 prior sd. A lost family's total is about
+     1.1 sd, against about 1.0 for an unrelated host's own alleles at a
+     family-free site of the same size: the field gives a lost family no
+     more than it gives any host. What does differ is the chains: one
+     keeps a family that another drops.
+   - Fits started from the planted kin (`initial_clones`,
+     `initial_families`; floor suffix `k` in `planted_kin.R`) against
+     fresh fits, same data, three chains each. Fresh fits lose 18 of 48
+     kin sets, fits started from kin 13. The lost sets split in two:
+     - Seven sets are kept, in all three chains at about 1, when started
+       from kin, and lost or held by one chain of three when fresh: four
+       clones of three, a sibship of five and two others. The sampler does
+       not find these from a fresh start; started there, it keeps them.
+       This is mixing.
+     - Eleven sets are dropped by every chain from both starts: mostly
+       sibships of three or four, set 4 (a sibship of three) in all six
+       data sets, and the families spread over two or three demes in
+       replicate 1's even frame. Started from the truth, the chains leave
+       it. K = 1 and 150 loci keep these sets, so at 26 loci with deme-site
+       tables the posterior prefers the site table to a family for them.
+       This is the model, not the sampler.
+   So of the kin deme sites lose at 26 loci, about two fifths is mixing,
+   which a joint family/table move or more chains could recover, and
+   three fifths the posterior: deme-site tables with few loci leave too
+   little for a small sibship to explain. The field's false-kin result
+   does not change (0.000 to 0.001 within 5 km from both starts).
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
