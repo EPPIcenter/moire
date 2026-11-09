@@ -181,6 +181,8 @@ class Parameters
     // field and clone sharing, moves that change a clone's carriers and
     // their sites' tables together.
     bool kin_table_moves;
+    // Their shift's bound: delta ~ U(0, kin_table_shift).
+    float kin_table_shift;
 
     // Population structure
     int num_populations;

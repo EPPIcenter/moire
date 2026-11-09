@@ -101,7 +101,8 @@ run_mcmc(
   site_field = FALSE,
   site_coordinates = NULL,
   site_field_length_range = NULL,
-  kin_table_moves = FALSE
+  kin_table_moves = FALSE,
+  kin_table_shift = 2
 )
 }
 \arguments{
@@ -612,6 +613,11 @@ or up, so that kin a site's table has taken in can be formed, and kin
 formed can be dropped, in one step. Each chain's \code{acceptance_rates}
 gains \verb{kin_carrier_*}, \verb{kin_member_*} and \verb{kin_pair_*}. Exploratory
 (ADR-0017, step 4).}
+
+\item{kin_table_shift}{Number, 0 or more. With \code{kin_table_moves}, the
+largest shift: each move draws delta uniformly on (0, \code{kin_table_shift})
+and shifts a site's log frequencies by delta over its number of samples
+per carrier. 0 keeps the tables fixed through the moves. Default 2.}
 }
 \value{
 List with elements:

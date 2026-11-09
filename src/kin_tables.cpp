@@ -12,7 +12,7 @@
 // Each move here adds or removes carriers of a clone and, at each such
 // carrier's site d, shifts the site's field g_d at the clone's founder
 // alleles by -delta / n_d per carrier added, +delta / n_d per carrier
-// removed (n_d the samples at d, delta ~ U(0, kin_shift_max) drawn per
+// removed (n_d the samples at d, delta ~ U(0, kin_table_shift) drawn per
 // attempt). A shift is a translation, so it has unit Jacobian, and the
 // reverse move shifts back by the same delta. Three kinds, one drawn per
 // attempt:
@@ -41,7 +41,6 @@
 
 namespace
 {
-constexpr double kin_shift_max = 2.0;
 constexpr int kin_kind_carrier = 0;
 constexpr int kin_kind_member = 1;
 constexpr int kin_kind_pair = 2;
@@ -298,7 +297,7 @@ void Chain::kin_carrier_attempt()
         return;
     }
     ++kin_attempt[kin_kind_carrier];
-    const double delta = sampler.sample_unif() * kin_shift_max;
+    const double delta = sampler.sample_unif() * params.kin_table_shift;
     CloneState saved = save_clone_state();
     auto &held = carried_clones[i];
     if (leave)
@@ -407,7 +406,7 @@ void Chain::kin_member_attempt()
         return;
     }
     const bool birth = sampler.sample_unif() < 0.5;
-    const double delta = sampler.sample_unif() * kin_shift_max;
+    const double delta = sampler.sample_unif() * params.kin_table_shift;
     std::vector<KinShift> shifts;
     FieldSave field;
     if (birth)
@@ -618,7 +617,7 @@ void Chain::kin_pair_attempt()
 {
     const int num_samples = static_cast<int>(genotyping_data.num_samples);
     const bool birth = sampler.sample_unif() < 0.5;
-    const double delta = sampler.sample_unif() * kin_shift_max;
+    const double delta = sampler.sample_unif() * params.kin_table_shift;
     std::vector<KinShift> shifts;
     FieldSave field;
     if (birth)

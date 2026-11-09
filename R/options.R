@@ -461,7 +461,8 @@ option_layers <- list(
   site_field = list(
     used = function(model) model$site_field,
     without = "`site_field = TRUE`",
-    options = c("site_coordinates", "site_field_length_range", "kin_table_moves"),
+    options = c("site_coordinates", "site_field_length_range", "kin_table_moves",
+                "kin_table_shift"),
     resolve = function(args, data) {
       require_flag(args$site_field, "site_field")
       if (!args$site_field) {
@@ -471,6 +472,11 @@ option_layers <- list(
       if (args$kin_table_moves && !isTRUE(args$clone_sharing)) {
         stop("`kin_table_moves` needs `clone_sharing = TRUE`", call. = FALSE)
       }
+      shift <- args$kin_table_shift
+      if (!is.numeric(shift) || length(shift) != 1L || is.na(shift) || shift < 0) {
+        stop("`kin_table_shift` must be a single number, 0 or more", call. = FALSE)
+      }
+      args$kin_table_shift <- as.numeric(shift)
       resolve_site_field(args)
     }
   ),
