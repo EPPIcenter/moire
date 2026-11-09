@@ -100,7 +100,8 @@ run_mcmc(
   site_freqs = NULL,
   site_field = FALSE,
   site_coordinates = NULL,
-  site_field_length_range = NULL
+  site_field_length_range = NULL,
+  kin_table_moves = FALSE
 )
 }
 \arguments{
@@ -602,6 +603,15 @@ sites' labels, or in the order of the sites' labels.}
 shortest and longest correlation length, in kilometres; the length is
 log-uniform between them. The default runs from half the shortest
 distance between two sites to twice the longest.}
+
+\item{kin_table_moves}{Logical. With \code{site_field = TRUE} and clone
+sharing, add moves that change which samples share a clone or a related
+group together with their sites' tables: a carrier added or removed
+shifts its site's log frequencies at the clone's founder alleles down
+or up, so that kin a site's table has taken in can be formed, and kin
+formed can be dropped, in one step. Each chain's \code{acceptance_rates}
+gains \verb{kin_carrier_*}, \verb{kin_member_*} and \verb{kin_pair_*}. Exploratory
+(ADR-0017, step 4).}
 }
 \value{
 List with elements:

@@ -330,6 +330,11 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
                     [&] { chain.update_population_family_exchange(step); });
             }
         }
+        // Kin and their sites' tables together (site field).
+        if (params.kin_table_moves)
+        {
+            run("kin_tables", [&] { chain.update_kin_tables(step); });
+        }
         // Each group's origin, and each clone's in no group (free_origin).
         if (params.free_origin)
         {

@@ -7,7 +7,12 @@
 # field a Gaussian process with covariance s R, every table's entries at
 # least 1e-12 (the support).
 #
-#   Rscript data-raw/site_field/geweke.R <lib> [steps] [clones|plain] [chains]
+#   Rscript data-raw/site_field/geweke.R <lib> [steps] [plain|clones|kin] [chains] [out.rds]
+#
+# `kin` is `clones` with the kin-table moves (`kin_table_moves`). With
+# out.rds, the chains' field draws and state summaries are saved, so that
+# the clone summaries of `clones` and `kin` runs can be compared: both keep
+# the same joint, so they should agree.
 #
 # Several independent chains (4 by default, run in parallel): a summary's
 # z uses the spread of the chains' means, which is honest about the slow
@@ -17,8 +22,10 @@
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
 steps <- if (length(a) >= 2) as.integer(a[2]) else 20000L
-clone_sharing <- length(a) >= 3 && a[3] == "clones"
+mode <- if (length(a) >= 3) a[3] else "plain"
+clone_sharing <- mode %in% c("clones", "kin")
 num_chains <- if (length(a) >= 4) as.integer(a[4]) else 4L
+out_file <- if (length(a) >= 5) a[5] else NA
 suppressMessages(library(moire, lib.loc = lib))
 source("tests/testthat/helper-probe.R")
 
@@ -35,7 +42,7 @@ coords <- cbind(c(0, 10, 0, 25), c(0, 0, 10, 25))
 range <- c(5, 60)
 extra <- if (clone_sharing) {
   list(clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
-       free_origin = TRUE, max_coi = 4)
+       free_origin = TRUE, max_coi = 4, kin_table_moves = mode == "kin")
 } else {
   list(max_coi = 4)
 }
@@ -44,8 +51,10 @@ chains <- parallel::mclapply(seq_len(num_chains), function(i) {
     population_labels = labels, site_field = TRUE, site_coordinates = coords,
     site_field_length_range = range, burnin = 2000, seed = 100L + i), extra))
   res <- moire:::geweke_probe(args, burn = 2000L, sweeps = steps, thin = 5L)
-  as.data.frame(res$site_field)
+  list(field = as.data.frame(res$site_field), summaries = as.data.frame(res$summaries))
 }, mc.cores = num_chains)
+if (!is.na(out_file)) saveRDS(chains, out_file)
+chains <- lapply(chains, `[[`, "field")
 
 # The prior, simulated.
 prior_draw <- function() {
@@ -102,6 +111,6 @@ report <- do.call(rbind, lapply(names(prior), function(nm) {
              chain_q25 = unname(quantile(x, 0.25)), prior_q25 = unname(quantile(y, 0.25)),
              chain_q75 = unname(quantile(x, 0.75)), prior_q75 = unname(quantile(y, 0.75)))
 }))
-cat(sprintf("%d chains of %d recorded steps, clone sharing %s\n",
-            num_chains, nrow(chains[[1]]), clone_sharing))
+cat(sprintf("%d chains of %d recorded steps, mode %s\n",
+            num_chains, nrow(chains[[1]]), mode))
 print(report, digits = 3, row.names = FALSE)

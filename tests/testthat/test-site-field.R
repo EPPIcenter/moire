@@ -20,14 +20,15 @@ site_field_coords <- cbind(c(0, 10, 20, 0, 10), c(0, 0, 0, 10, 10))
 
 # Each move leaves every cached term equal to its fresh rescore (the field's
 # R^{-1} g and quadratic forms, the tables derived from it, the likelihood
-# and founder terms that read the tables), alone and with clone sharing and
-# free origins.
+# and founder terms that read the tables), alone, with clone sharing and
+# free origins, and with the kin-table moves.
 test_that("the site field's moves keep the state consistent", {
   data <- site_field_data()
-  for (clones in c(FALSE, TRUE)) {
-    extra <- if (clones) {
+  for (clones in c("none", "clones", "kin_tables")) {
+    extra <- if (clones != "none") {
       list(clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
-           free_origin = TRUE, max_coi = 6)
+           free_origin = TRUE, max_coi = 6,
+           kin_table_moves = clones == "kin_tables")
     } else {
       list()
     }
@@ -36,6 +37,7 @@ test_that("the site field's moves keep the state consistent", {
       site_coordinates = site_field_coords, burnin = 20), extra))
     res <- moire:::sweep_state_probe(args, sweeps = 30)
     expect_true("p" %in% res$move)
+    if (clones == "kin_tables") expect_true("kin_tables" %in% res$move)
     bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
     expect_identical(nrow(bad), 0L, label = paste(bad$move, collapse = ", "))
   }

@@ -461,11 +461,15 @@ option_layers <- list(
   site_field = list(
     used = function(model) model$site_field,
     without = "`site_field = TRUE`",
-    options = c("site_coordinates", "site_field_length_range"),
+    options = c("site_coordinates", "site_field_length_range", "kin_table_moves"),
     resolve = function(args, data) {
       require_flag(args$site_field, "site_field")
       if (!args$site_field) {
         return(args)
+      }
+      require_flag(args$kin_table_moves, "kin_table_moves")
+      if (args$kin_table_moves && !isTRUE(args$clone_sharing)) {
+        stop("`kin_table_moves` needs `clone_sharing = TRUE`", call. = FALSE)
       }
       resolve_site_field(args)
     }

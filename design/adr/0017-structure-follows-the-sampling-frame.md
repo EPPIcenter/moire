@@ -622,6 +622,39 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    three fifths the posterior: deme-site tables with few loci leave too
    little for a small sibship to explain. The field's false-kin result
    does not change (0.000 to 0.001 within 5 km from both starts).
+   - What holds the mixing sets apart
+     (`data-raw/site_field/kin_table_states.R`). The site tables. On the
+     family's alleles, the centred log(p / anc) at its sites is, for the
+     sibship of five in replicate 2's even frame, 1.61 in fresh draws
+     where the family is dropped, 1.26 in fresh draws where it is formed,
+     and 1.10 to 1.16 from the kin start; for the clone of three in
+     replicate 3's uneven frame, 2.26 to 2.42 fresh (never formed) and
+     1.67 to 1.71 from the kin start. Fresh chains form the sibship about
+     half the time and drop it again (12 to 17 switches a chain); from
+     the kin start no chain drops it. A fresh chain forms the family under
+     a table that has taken in its alleles, which leaves the family little
+     to explain, and the table moves back only slowly; started from kin,
+     the table never takes them in. Founders, COI and the clone rates do
+     not differ enough to matter (the fill rate is 0.03 to 0.05 fresh and
+     0.05 to 0.06 from kin, as it follows the clone count). The absorption
+     check above missed this because it compared lost families with
+     unrelated hosts, not with the same family held.
+   - Coarser sites and the posterior share. Of the eleven sets every
+     deme-site chain drops, the 2 × 2 blocks (os2f) keep seven, every
+     uneven-frame one among them; the four they drop too are sibships of
+     three or four filling demes of three hosts in the even frame, which
+     K = 1 keeps.
+   - The move (`kin_table_moves`, `src/kin_tables.cpp`). Metropolis-Hastings
+     moves that add or remove a clone's carriers and, at each such
+     carrier's site, shift the field at the clone's founder alleles by
+     -delta / n_d (added) or +delta / n_d (removed), delta ~ U(0, 2), n_d
+     the samples at the site: a carrier joins or leaves a clone; a sample
+     gains or drops its own clone in a related group; two samples form a
+     clone of their own, or one with two carriers dissolves. The cached
+     terms match a fresh rescore (`test-site-field.R`), and the Geweke
+     check (`data-raw/site_field/geweke.R ... kin`) keeps the field's
+     prior (|z| at most 1.1) and the clone summaries of the run without
+     the moves (|z| at most 1.5).
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.

@@ -1225,6 +1225,77 @@ class Chain
     int clone_split_accept{0};
     int clone_merge_attempt{0};
     int clone_merge_accept{0};
+    /// Kin-table moves, in kin_tables.cpp (ADR-0017, step 4): with the site
+    /// field and params.kin_table_moves, Metropolis-Hastings moves that add
+    /// or remove a clone's carriers together with a shift of each such
+    /// carrier's site table at the clone's founders. Kinds: carrier (0),
+    /// member (1), pair (2).
+    void update_kin_tables(int iteration);
+    int kin_attempt[3]{};
+    int kin_accept[3]{};
+
+   private:
+    struct KinShift
+    {
+        int site;
+        int locus;
+        int allele;
+        double amount;
+    };
+    struct FieldSave
+    {
+        struct Entry
+        {
+            int locus;
+            int allele;
+            std::vector<double> g;
+            std::vector<double> precision_g;
+            double quad;
+            double term;
+        };
+        struct Table
+        {
+            int site;
+            int locus;
+            std::vector<float> table;
+        };
+        std::vector<Entry> entries;
+        std::vector<Table> tables;
+        double prior{0.0};
+    };
+    bool carries(int sample, int clone) const;
+    int slot_capacity(int sample) const;
+    /// Shift entries for clone's founders at site: amount / (samples at site).
+    void add_kin_shift(std::vector<KinShift> &shifts, int clone, int site,
+                       double amount) const;
+    /// Apply the shifts to the field, its cached terms and the tables,
+    /// saving what they change; false if a table entry falls below the floor.
+    bool shift_site_field(std::vector<KinShift> const &shifts, FieldSave &save);
+    void restore_site_field(FieldSave &save);
+    /// The samples at the given sites.
+    std::vector<int> kin_affected(std::vector<int> sites) const;
+    bool accept_kin_proposal(std::vector<int> const &affected,
+                             std::vector<int> const &slot_samples, CloneState saved,
+                             FieldSave &field, double log_q_ratio);
+    void reject_kin_shift(CloneState saved, FieldSave &field);
+    void kin_carrier_attempt();
+    void kin_member_attempt();
+    void kin_pair_attempt();
+    /// log q of clone's founders drawn from family's predictive times the
+    /// sample's row (clone left out of both); draws them if draw.
+    double kin_member_founders(int sample, int family, int clone, bool draw);
+    /// The sample's clones carried by it alone in family.
+    std::vector<int> kin_alone_in(int sample, int family) const;
+    double kin_partner_log_prob(int i, int j) const;
+    double kin_pair_log_prob(int i, int j) const;
+    int kin_draw_partner(int i);
+    /// Clones with two carriers, alone in their family or in none.
+    std::vector<int> kin_pair_clones() const;
+    /// log q of clone's origin (free origins) and founders given samples i
+    /// and j's rows (clone left out); draws them if draw.
+    double kin_pair_founders(int i, int j, int clone, bool draw);
+
+   public:
     /// Population-group exchange, in population_family_exchange.cpp: a
     /// Metropolis-Hastings move between a population of related samples
     /// and a related group in a larger population (ADR-0016, ticket 16).

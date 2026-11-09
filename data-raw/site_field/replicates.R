@@ -6,7 +6,8 @@
 dirs <- commandArgs(trailingOnly = TRUE)
 model_of <- c(p2 = "K1 (old fp2)", p2b100000 = "K1", p2b100000os1 = "os1",
               p2b100000os1t = "os1t", p2b100000os1f = "os1f", p2b100000os2f = "os2f",
-              p2b100000os1fk = "os1f from kin", p2b100000os2fk = "os2f from kin")
+              p2b100000os1fk = "os1f from kin", p2b100000os2fk = "os2f from kin",
+              p2b100000os1fx = "os1f kin moves", p2b100000os2fx = "os2f kin moves")
 for (d in dirs) {
   s <- readRDS(file.path(d, "kin_summary.rds"))
   p <- s$pairs[s$pairs$floor %in% names(model_of), ]

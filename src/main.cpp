@@ -162,6 +162,15 @@ Rcpp::List run_mcmc(Rcpp::List args)
         {
             rates.add("founder_mismatch_accept", chain.founder_mismatch_accept);
         }
+        if (params.kin_table_moves)
+        {
+            rates.add("kin_carrier_accept", chain.kin_accept[0]);
+            rates.add("kin_carrier_attempt", chain.kin_attempt[0]);
+            rates.add("kin_member_accept", chain.kin_accept[1]);
+            rates.add("kin_member_attempt", chain.kin_attempt[1]);
+            rates.add("kin_pair_accept", chain.kin_accept[2]);
+            rates.add("kin_pair_attempt", chain.kin_attempt[2]);
+        }
         if (params.clone_sharing and params.num_populations > 1)
         {
             rates.add("clone_group_attempt", chain.clone_group_attempts);
