@@ -226,6 +226,7 @@ double Chain::new_clone_family_log_weights(int population)
     // (theta sum_a p_a e^(x_a) + sum_c e^(x_(F_c))) / (theta T + n): one
     // term per clone, not per allele.
     new_clone_rows_.resize(num_loci);
+    new_clone_exp_.resize(num_loci);
     new_clone_peak_.resize(num_loci);
     new_clone_mass_.resize(num_loci);
     new_clone_total_.resize(num_loci);
@@ -233,7 +234,9 @@ double Chain::new_clone_family_log_weights(int population)
     {
         auto const &table = p[population][l];
         auto &rows = new_clone_rows_[l];
+        auto &exps = new_clone_exp_[l];
         rows.resize(table.size());
+        exps.resize(table.size());
         double peak = -std::numeric_limits<double>::infinity();
         for (std::size_t a = 0; a < table.size(); ++a)
         {
@@ -245,7 +248,8 @@ double Chain::new_clone_family_log_weights(int population)
         for (std::size_t a = 0; a < table.size(); ++a)
         {
             rows[a] -= peak;
-            mass += table[a] * std::exp(rows[a]);
+            exps[a] = std::exp(rows[a]);
+            mass += table[a] * exps[a];
             total += table[a];
         }
         new_clone_peak_[l] = peak;
@@ -279,7 +283,7 @@ double Chain::new_clone_family_log_weights(int population)
         members_of[index[g]].push_back(c);
         for (int l = 0; l < num_loci; ++l)
         {
-            rows_of[index[g]][l] += std::exp(new_clone_rows_[l][clone_founders[c][l]]);
+            rows_of[index[g]][l] += new_clone_exp_[l][clone_founders[c][l]];
         }
     }
 
@@ -316,7 +320,7 @@ double Chain::new_clone_family_log_weights(int population)
                 double mass = 0.0;
                 for (std::size_t a = 0; a < pred.size(); ++a)
                 {
-                    mass += pred[a] * std::exp(new_clone_rows_[l][a]);
+                    mass += pred[a] * new_clone_exp_[l][a];
                 }
                 w += new_clone_peak_[l] + std::log(mass);
             }
@@ -345,7 +349,7 @@ double Chain::new_clone_family_log_weights(int population)
                 double mass = 0.0;
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
-                    mass += table[a] * std::exp(new_clone_rows_[l][a]);
+                    mass += table[a] * new_clone_exp_[l][a];
                 }
                 origin_by_site_[d] += new_clone_peak_[l] + std::log(mass);
             }

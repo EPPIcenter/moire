@@ -715,10 +715,11 @@ class Chain
     int new_clone_in_family(int population);
     std::vector<float> new_family_weights_{};
     std::vector<int> new_family_options_{};
-    /// Per locus: clone_with_'s tempered row less its peak, [locus][allele];
-    /// the peak; and the table's total and its mass under the row's
-    /// exponential.
+    /// Per locus: clone_with_'s tempered row less its peak, [locus][allele],
+    /// and its exponential; the peak; and the table's total and its mass
+    /// under the row's exponential.
     std::vector<std::vector<double>> new_clone_rows_{};
+    std::vector<std::vector<double>> new_clone_exp_{};
     std::vector<double> new_clone_peak_{};
     std::vector<double> new_clone_mass_{};
     std::vector<double> new_clone_total_{};
