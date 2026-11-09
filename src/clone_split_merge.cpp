@@ -66,10 +66,12 @@ void Chain::update_clone_split_merge(int iteration)
         filled += n_c;
     }
     const int attempts = std::min(max_clone_split_merge_attempts, filled / 2);
+    open_family_predictives();
     for (int t = 0; t < attempts; ++t)
     {
         clone_split_merge_attempt();
     }
+    close_family_predictives();
 }
 
 Chain::CloneState Chain::save_clone_state() const
@@ -87,6 +89,14 @@ void Chain::restore_clone_state(CloneState state)
     clone_family = std::move(state.clone_family);
     family_clones = std::move(state.family_clones);
     family_population_ = std::move(state.family_population);
+    // Every family a proposal changed went through join_family or
+    // leave_family, so forgetting those again covers the restored state.
+    const std::vector<int> forgotten = family_predictive_forgotten_;
+    for (const int g : forgotten)
+    {
+        forget_family_predictive(g);
+    }
+    clear_forgotten_families();
 }
 
 std::vector<int> Chain::clone_carrier_samples(int clone) const
@@ -327,10 +337,13 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         in_process >= 1
             ? std::log(family_concentration_at(in_process + 1, family_joining_rate))
             : 0.0;
-    std::vector<std::vector<std::vector<double>>> prior(options.size(),
-                                                        CarrierRows(num_loci));
+    // Each option's log founder prior per locus, [option * num_loci +
+    // locus]: a family's from the cache of predictives, sized first so that
+    // the references stay valid, a new family's the table's log.
+    reserve_family_predictives(static_cast<int>(family_clones.size()));
+    place_new_log_table_.resize(num_loci);
+    std::vector<std::vector<double> const *> prior(options.size() * num_loci);
     std::vector<double> weight(options.size());
-    std::vector<double> pred;
     std::vector<double> terms;
     for (std::size_t o = 0; o < options.size(); ++o)
     {
@@ -340,24 +353,22 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         for (int l = 0; l < num_loci; ++l)
         {
             const auto &table = p[k][l];
-            auto &log_prior = prior[o][l];
             if (options[o] < 0)
             {
-                log_prior.resize(table.size());
+                auto &log_table = place_new_log_table_[l];
+                log_table.resize(table.size());
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
-                    log_prior[a] = std::log(static_cast<double>(table[a]));
+                    log_table[a] = std::log(static_cast<double>(table[a]));
                 }
+                prior[o * num_loci + l] = &log_table;
             }
             else
             {
-                family_locus_log_mass(options[o], table, members[o], -1, l, &pred);
-                log_prior.resize(pred.size());
-                for (std::size_t a = 0; a < pred.size(); ++a)
-                {
-                    log_prior[a] = std::log(pred[a]);
-                }
+                prior[o * num_loci + l] =
+                    &family_log_predictive(options[o], table, members[o], l);
             }
+            auto const &log_prior = *prior[o * num_loci + l];
             terms.resize(table.size());
             for (std::size_t a = 0; a < table.size(); ++a)
             {
@@ -385,7 +396,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
     double log_q = weight[chosen] - log_sum_exp(weight);
     for (int l = 0; l < num_loci; ++l)
     {
-        auto const &log_prior = prior[chosen][l];
+        auto const &log_prior = *prior[chosen * num_loci + l];
         terms.resize(log_prior.size());
         for (std::size_t a = 0; a < log_prior.size(); ++a)
         {
@@ -482,6 +493,10 @@ void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
     // Apply: the second piece moves to a new clone id, then each piece
     // takes its family and founders, the first anchor's first.
     const int other = claim_clone_id(k);
+    if (clone_family[other] >= 0)
+    {
+        forget_family_predictive(clone_family[other]);
+    }
     clone_family[other] = -1;
     for (int q = 0; q < n; ++q)
     {
@@ -643,6 +658,7 @@ bool Chain::accept_clone_proposal(std::vector<int> const &carriers,
     {
         accept_llik(new_llik);
         prior = new_prior;
+        clear_forgotten_families();
     }
     for (const int s : carriers)
     {

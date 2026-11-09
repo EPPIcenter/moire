@@ -133,17 +133,14 @@ std::vector<double> const &Chain::family_predictive(int family,
                               &family_predictive_scratch_);
         return family_predictive_scratch_;
     }
-    if (family >= static_cast<int>(family_predictives_.size()))
-    {
-        family_predictives_.resize(family + 1);
-        family_predictive_filled_.resize(family + 1);
-    }
+    reserve_family_predictives(family + 1);
     auto &filled = family_predictive_filled_[family];
     auto &pred = family_predictives_[family];
     if (filled.empty())
     {
         filled.assign(genotyping_data.num_loci, 0);
         pred.resize(genotyping_data.num_loci);
+        family_log_predictives_[family].resize(genotyping_data.num_loci);
     }
     if (!filled[locus])
     {
@@ -153,12 +150,52 @@ std::vector<double> const &Chain::family_predictive(int family,
     return pred[locus];
 }
 
+std::vector<double> const &Chain::family_log_predictive(int family,
+                                                         std::vector<float> const &table,
+                                                         std::vector<int> const &members,
+                                                         int locus)
+{
+    auto const &pred = family_predictive(family, table, members, locus);
+    if (!family_predictives_open_)
+    {
+        family_log_predictive_scratch_.resize(pred.size());
+        for (std::size_t a = 0; a < pred.size(); ++a)
+        {
+            family_log_predictive_scratch_[a] = std::log(pred[a]);
+        }
+        return family_log_predictive_scratch_;
+    }
+    auto &filled = family_predictive_filled_[family][locus];
+    auto &logs = family_log_predictives_[family][locus];
+    if (!(filled & 2))
+    {
+        logs.resize(pred.size());
+        for (std::size_t a = 0; a < pred.size(); ++a)
+        {
+            logs[a] = std::log(pred[a]);
+        }
+        filled |= 2;
+    }
+    return logs;
+}
+
+void Chain::reserve_family_predictives(int families)
+{
+    if (families > static_cast<int>(family_predictives_.size()))
+    {
+        family_predictives_.resize(families);
+        family_log_predictives_.resize(families);
+        family_predictive_filled_.resize(families);
+    }
+}
+
 void Chain::open_family_predictives()
 {
     for (auto &filled : family_predictive_filled_)
     {
         std::fill(filled.begin(), filled.end(), 0);
     }
+    family_predictive_forgotten_.clear();
     family_predictives_open_ = true;
 }
 
@@ -169,11 +206,14 @@ void Chain::close_family_predictives()
 
 void Chain::forget_family_predictive(int family)
 {
-    if (family_predictives_open_ and
-        family < static_cast<int>(family_predictive_filled_.size()))
+    if (family_predictives_open_)
     {
-        auto &filled = family_predictive_filled_[family];
-        std::fill(filled.begin(), filled.end(), 0);
+        family_predictive_forgotten_.push_back(family);
+        if (family < static_cast<int>(family_predictive_filled_.size()))
+        {
+            auto &filled = family_predictive_filled_[family];
+            std::fill(filled.begin(), filled.end(), 0);
+        }
     }
 }
 
