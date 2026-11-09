@@ -604,7 +604,7 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    - Fits started from the planted kin (`initial_clones`,
      `initial_families`; floor suffix `k` in `planted_kin.R`) against
      fresh fits, same data, three chains each. Fresh fits lose 18 of 48
-     kin sets, fits started from kin 13. The lost sets split in two:
+     kin sets, fits started from kin 11. The lost sets split in two:
      - Seven sets are kept, in all three chains at about 1, when started
        from kin, and lost or held by one chain of three when fresh: four
        clones of three, a sibship of five and two others. The sampler does
@@ -616,7 +616,9 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
        replicate 1's even frame. Started from the truth, the chains leave
        it. K = 1 and 150 loci keep these sets, so at 26 loci with deme-site
        tables the posterior prefers the site table to a family for them.
-       This is the model, not the sampler.
+       This looked like the model, not the sampler; the review and
+       ablation below weaken that (chains sit at 0 or 1 from either start,
+       and a kin start can drop a set in burn-in and not re-form it).
    So of the kin deme sites lose at 26 loci, about two fifths is mixing,
    which a joint family/table move or more chains could recover, and
    three fifths the posterior: deme-site tables with few loci leave too
@@ -657,7 +659,7 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      the moves (|z| at most 1.5).
    - Fresh fits with the moves (floor `p2b100000os1fx`, same data and
      seeds). They lose 12 of 48 kin sets, against 18 fresh without the
-     moves and 13 from the kin start; false kin within 5 km stay at 0.000
+     moves and 11 from the kin start; false kin within 5 km stay at 0.000
      to 0.001, COI error and minutes are unchanged (36 to 49). Of the
      seven mixing sets, 14 of 21 chain-sets hold them (post_related near
      1), against 3 of 21 without the moves and 21 of 21 from kin; the
@@ -668,6 +670,29 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      drawn uniformly and nearly all such pairs are not kin. Next: draw
      partners and clones by the samples' allele sharing in the data, a
      fixed proposal that keeps the move exact.
+   - Review and ablation (2026-11-09). A review (Claude Fable 5.2) found
+     the moves reversible as written, and pointed out that a kin start
+     also skips clone formation (`clone_formation_fraction = 0`): fresh
+     fits hold families for the first quarter of burn-in while the field
+     runs, so only the tables can take in sibling sharing then. Two more
+     sets of six fits: fresh without the formation hold (floor
+     `p2b100000os1fn`), and the moves with no table shift
+     (`p2b100000os1fx0`, `kin_table_shift = 0`). Kin sets lost of 48:
+     fresh 18, kin start 11, moves 12, moves without the shift 12, no
+     formation hold 12. Chain-sets holding the seven mixing sets, of 21:
+     fresh 3, kin start 21, moves 14, no shift 13, no hold 16; holding
+     the other eleven, of 33: fresh 1, kin start 0, moves 2, no shift 2,
+     no hold 4. False kin, COI error and minutes do not change. So the
+     table shift adds nothing measurable, and dropping the formation hold
+     alone does as well as the moves: the hold is most of what kept fresh
+     chains from the kin. The gap that is left (16 of 21 against 21 of
+     21) is still mixing, chains holding a set at 0 or 1. And the eleven
+     sets are not all the posterior's: without the hold some chains keep
+     them (set 1 of replicate 1's even frame in two of three).
+     Next: no formation hold by default with known sites (ADR-0015's
+     reason for the hold was free labels); with it, the moves without the
+     shift and with partners drawn by allele sharing, and a move that
+     forms a sibship's group at once.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
