@@ -655,6 +655,19 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      check (`data-raw/site_field/geweke.R ... kin`) keeps the field's
      prior (|z| at most 1.1) and the clone summaries of the run without
      the moves (|z| at most 1.5).
+   - Fresh fits with the moves (floor `p2b100000os1fx`, same data and
+     seeds). They lose 12 of 48 kin sets, against 18 fresh without the
+     moves and 13 from the kin start; false kin within 5 km stay at 0.000
+     to 0.001, COI error and minutes are unchanged (36 to 49). Of the
+     seven mixing sets, 14 of 21 chain-sets hold them (post_related near
+     1), against 3 of 21 without the moves and 21 of 21 from kin; the
+     eleven posterior sets stay dropped. The chains still disagree, each
+     holding a set at 0 or 1: the moves find more of the kin state but
+     rarely, accepting about 1 attempt in 10,000 (carrier 0 to 3e-5,
+     member 1e-4 to 2e-4, pair 0 to 2e-4), since partners and clones are
+     drawn uniformly and nearly all such pairs are not kin. Next: draw
+     partners and clones by the samples' allele sharing in the data, a
+     fixed proposal that keeps the move exact.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
