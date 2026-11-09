@@ -1925,6 +1925,7 @@ void Chain::update_p_for_population(int pop, int iteration)
     for (const auto j : indices)
     {
         prepare_member_terms(pop, j);
+        index_founder_terms(j);
         const int k = p_pop[j].size();
         int rep = k;
         while (--rep >= 0)
@@ -1997,7 +1998,7 @@ void Chain::update_p_for_population(int pop, int iteration)
                 new_llik = calc_new_likelihood();
             }
             calculate_p_prior(pop, j);
-            calculate_founder_prior(j);
+            calculate_founder_prior(j, pop);
 
             const double new_prior = calc_new_prior();
             const double new_post = tempered_llik(new_llik) + new_prior;
@@ -2030,6 +2031,7 @@ void Chain::update_p_for_population(int pop, int iteration)
                 refresh_member_terms(pop, j, idx);
                 save_p_prior(pop, j);
                 save_founder_prior(j);
+                keep_founder_terms(j);
                 ++p_accept_pop[j][idx];
             }
 

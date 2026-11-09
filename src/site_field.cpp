@@ -312,6 +312,7 @@ void Chain::site_field_sites(int iteration)
         for (const int l : loci)
         {
             const int k = static_cast<int>(p[d][l].size());
+            index_founder_terms(l);
             for (int rep = 0; rep < k; ++rep)
             {
                 const int a = sampler.sample_random_int(0, k - 1);
@@ -336,7 +337,7 @@ void Chain::site_field_sites(int iteration)
                 {
                     calculate_genotype_likelihood(i, l);
                 }
-                calculate_founder_prior(l);
+                calculate_founder_prior(l, d);
                 site_field_prior_ += term_new - term_old;
                 const double new_llik = calc_new_likelihood();
                 const double new_prior = calc_new_prior();
@@ -360,6 +361,7 @@ void Chain::site_field_sites(int iteration)
                         save_genotype_likelihood(i, l);
                     }
                     save_founder_prior(l);
+                    keep_founder_terms(l);
                     f.quad[l][a] = q_new;
                     f.term[l][a] = term_new;
                     auto &pg = f.precision_g[l][a];

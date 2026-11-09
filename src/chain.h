@@ -548,6 +548,21 @@ class Chain
     void restore_clone_slot_prior(int sample);
     /// sum over clones of log p[locus][founder] into founder_prior_new.
     void calculate_founder_prior(int locus);
+    /// The founder prior's terms at a locus: a family's
+    /// (family_locus_log_mass of its members, collected) and a clone's in
+    /// no family (log p of its founder), each under its population's table.
+    double family_founder_term(int family, int locus);
+    double lone_founder_term(int clone, int locus) const;
+    /// For a move that changes one population's table at a time: index the
+    /// founder prior's terms at a locus into founder_terms_ before the
+    /// move's proposals there; calculate_founder_prior(locus, population)
+    /// then rescores only the terms of that population, under its proposed
+    /// table, and sums every term as calculate_founder_prior does, giving
+    /// the same total; keep_founder_terms keeps them when the proposal is
+    /// accepted (a rejected one restores founder_prior_new alone).
+    void index_founder_terms(int locus);
+    void calculate_founder_prior(int locus, int population);
+    void keep_founder_terms(int locus);
     void save_founder_prior(int locus);
     void restore_founder_prior(int locus);
     /// The partition of filled slots under the Chinese restaurant process
@@ -1129,6 +1144,22 @@ class Chain
     // The founders as draws from the population table, per locus.
     std::vector<float> founder_prior_new{};
     std::vector<float> founder_prior_old{};
+    // Per locus, the founder prior's terms in calculate_founder_prior's
+    // order: each term's value, its population (the origin), and its unit
+    // (a family id, or -1 - c for clone c in no family); `proposed` holds
+    // them under a proposed table. They read the tables, the founders,
+    // the families, the clones' populations and the founder law, so they
+    // are valid only inside update_p_for_population and site_field_sites,
+    // which change one table at a time and index them (index_founder_terms)
+    // before proposing at a locus.
+    struct FounderTerms
+    {
+        std::vector<double> value{};
+        std::vector<double> proposed{};
+        std::vector<int> origin{};
+        std::vector<int> unit{};
+    };
+    std::vector<FounderTerms> founder_terms_{};
     // calculate_clone_hyper_prior's sum; added in calc_new_prior.
     double clone_hyper_prior_{0.0};
     /// Gibbs step on every clone slot of every sample, over each shared
