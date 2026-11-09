@@ -463,8 +463,29 @@ void Chain::calculate_founder_prior(int locus)
 double Chain::family_founder_term(int family, int locus)
 {
     auto const &members = family_members_[family];
-    return family_locus_log_mass(family, p[clone_population[members[0]]][locus],
-                                 members, -1, locus, nullptr);
+    auto const &table = p[clone_population[members[0]]][locus];
+    if (!family_predictives_open_)
+    {
+        return family_locus_log_mass(family, table, members, -1, locus, nullptr);
+    }
+    // While the cache of predictives is open, from it: members are
+    // collected in id order, as the moves that open it pass them.
+    reserve_family_predictives(family + 1);
+    auto &filled = family_predictive_filled_[family];
+    if (filled.empty())
+    {
+        filled.assign(genotyping_data.num_loci, 0);
+        family_predictives_[family].resize(genotyping_data.num_loci);
+        family_log_predictives_[family].resize(genotyping_data.num_loci);
+    }
+    auto &terms = family_terms_[family];
+    terms.resize(genotyping_data.num_loci);
+    if (!(filled[locus] & 4))
+    {
+        terms[locus] = family_locus_log_mass(family, table, members, -1, locus, nullptr);
+        filled[locus] |= 4;
+    }
+    return terms[locus];
 }
 
 double Chain::lone_founder_term(int clone, int locus) const

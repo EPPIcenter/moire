@@ -142,10 +142,10 @@ std::vector<double> const &Chain::family_predictive(int family,
         pred.resize(genotyping_data.num_loci);
         family_log_predictives_[family].resize(genotyping_data.num_loci);
     }
-    if (!filled[locus])
+    if (!(filled[locus] & 1))
     {
         family_locus_log_mass(family, table, members, -1, locus, &pred[locus]);
-        filled[locus] = 1;
+        filled[locus] |= 1;
     }
     return pred[locus];
 }
@@ -185,6 +185,7 @@ void Chain::reserve_family_predictives(int families)
     {
         family_predictives_.resize(families);
         family_log_predictives_.resize(families);
+        family_terms_.resize(families);
         family_predictive_filled_.resize(families);
     }
 }

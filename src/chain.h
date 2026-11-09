@@ -691,7 +691,8 @@ class Chain
                                  int locus, std::vector<double> *predictive);
     std::vector<int> family_founders_{};
     /// family_locus_log_mass's predictive for every clone of `members`, in
-    /// that order, and its log (family_log_predictive), cached per family
+    /// that order, and its log (family_log_predictive), and the family's
+    /// founder prior term (family_founder_term), cached per family
     /// and locus while a move has the cache open (open_family_predictives
     /// to close_family_predictives); with it closed, computed afresh. The
     /// predictive reads the family's members and their founders, the table
@@ -720,7 +721,9 @@ class Chain
     bool family_predictives_open_{false};
     std::vector<std::vector<std::vector<double>>> family_predictives_{};  // [family][locus]
     std::vector<std::vector<std::vector<double>>> family_log_predictives_{};  // [family][locus]
-    // Per family and locus: 1, the predictive is filled; 2, its log too.
+    // Per family and locus, bits: 1, the predictive is filled; 2, its log;
+    // 4, the founder prior term.
+    std::vector<std::vector<double>> family_terms_{};  // [family][locus]
     std::vector<std::vector<char>> family_predictive_filled_{};  // [family][locus]
     std::vector<int> family_predictive_forgotten_{};
     std::vector<double> family_predictive_scratch_{};
