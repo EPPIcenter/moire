@@ -687,6 +687,26 @@ class Chain
                                  std::vector<int> const &clones, int except,
                                  int locus, std::vector<double> *predictive);
     std::vector<int> family_founders_{};
+    /// family_locus_log_mass's predictive for every clone of `members`, in
+    /// that order, cached per family and locus while a move has the cache
+    /// open (open_family_predictives to close_family_predictives); with it
+    /// closed, computed afresh. The predictive reads the family's members
+    /// and their founders, the table and the founder law (F, the parents'
+    /// mismatch rate, held group tables). The slot and family moves, which
+    /// open it, change none of these but through join_family and
+    /// leave_family, which forget the family's entries, and they pass a
+    /// family's members in one order throughout.
+    std::vector<double> const &family_predictive(int family,
+                                                 std::vector<float> const &table,
+                                                 std::vector<int> const &members,
+                                                 int locus);
+    void open_family_predictives();
+    void close_family_predictives();
+    void forget_family_predictive(int family);
+    bool family_predictives_open_{false};
+    std::vector<std::vector<std::vector<double>>> family_predictives_{};  // [family][locus]
+    std::vector<std::vector<char>> family_predictive_filled_{};  // [family][locus]
+    std::vector<double> family_predictive_scratch_{};
     /// The population of each family id, from its clones' (-1 for a free
     /// id); join_family sets it for the family a clone joins.
     void index_family_populations();

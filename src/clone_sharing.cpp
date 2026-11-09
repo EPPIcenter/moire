@@ -712,6 +712,7 @@ void Chain::update_clone_slots(int iteration)
     // The move is Gibbs and reads no founder prior, so the founder prior is
     // rescored once, after the last sample, if any sample's clones changed.
     bool any_clones_changed = false;
+    open_family_predictives();
     slot_log_tables_.resize(p.size());
     for (std::size_t k = 0; k < p.size(); ++k)
     {
@@ -858,6 +859,7 @@ void Chain::update_clone_slots(int iteration)
         }
         any_clones_changed = any_clones_changed or clones_changed;
     }
+    close_family_predictives();
     if (any_clones_changed)
     {
         for (std::size_t l = 0; l < num_loci; ++l)
