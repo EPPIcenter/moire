@@ -510,6 +510,14 @@ void Chain::index_founder_terms(int locus)
     terms.proposed = terms.value;
 }
 
+void Chain::index_all_founder_terms()
+{
+    for (int l = 0; l < static_cast<int>(genotyping_data.num_loci); ++l)
+    {
+        index_founder_terms(l);
+    }
+}
+
 void Chain::calculate_founder_prior(int locus, int population)
 {
     if (!params.clone_sharing)

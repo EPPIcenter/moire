@@ -554,13 +554,16 @@ class Chain
     double family_founder_term(int family, int locus);
     double lone_founder_term(int clone, int locus) const;
     /// For a move that changes one population's table at a time: index the
-    /// founder prior's terms at a locus into founder_terms_ before the
-    /// move's proposals there; calculate_founder_prior(locus, population)
+    /// founder prior's terms at a locus (index_all_founder_terms: every
+    /// locus) into founder_terms_ before the move's proposals there, and
+    /// again after any change to a table outside them;
+    /// calculate_founder_prior(locus, population)
     /// then rescores only the terms of that population, under its proposed
     /// table, and sums every term as calculate_founder_prior does, giving
     /// the same total; keep_founder_terms keeps them when the proposal is
     /// accepted (a rejected one restores founder_prior_new alone).
     void index_founder_terms(int locus);
+    void index_all_founder_terms();
     void calculate_founder_prior(int locus, int population);
     void keep_founder_terms(int locus);
     void save_founder_prior(int locus);
@@ -1169,9 +1172,9 @@ class Chain
     // (a family id, or -1 - c for clone c in no family); `proposed` holds
     // them under a proposed table. They read the tables, the founders,
     // the families, the clones' populations and the founder law, so they
-    // are valid only inside update_p_for_population and site_field_sites,
-    // which change one table at a time and index them (index_founder_terms)
-    // before proposing at a locus.
+    // are valid only inside update_p (F-model) and site_field_sites, which
+    // change one table at a time, index them once at the start, and keep a
+    // proposal's terms when it is accepted.
     struct FounderTerms
     {
         std::vector<double> value{};

@@ -305,6 +305,9 @@ void Chain::site_field_sites(int iteration)
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     std::vector<int> loci(num_loci);
     std::iota(loci.begin(), loci.end(), 0);
+    // The founder prior's terms, indexed once for the move: each site's
+    // proposals rescore and keep their own.
+    index_all_founder_terms();
     for (int d = 0; d < n; ++d)
     {
         const auto &members = samples_by_population_[d];
@@ -312,7 +315,6 @@ void Chain::site_field_sites(int iteration)
         for (const int l : loci)
         {
             const int k = static_cast<int>(p[d][l].size());
-            index_founder_terms(l);
             for (int rep = 0; rep < k; ++rep)
             {
                 const int a = sampler.sample_random_int(0, k - 1);
