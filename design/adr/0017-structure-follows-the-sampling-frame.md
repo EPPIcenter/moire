@@ -724,6 +724,26 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      cheaper checks for that are fixed true tables (`site_freqs`) from the
      kin start against fresh, and, once a group move exists, the ratio of
      its birth and death acceptance on the planted sets.
+   - The sib kind with no hold (2026-11-09). Fable also pointed out that
+     no kin move could start a sibship: a pair birth makes one shared
+     clone, which a founder mismatch rate held near 0 cannot stretch over
+     siblings, and a member birth only adds to a group that exists. The
+     sib kind gives two hosts a clone each, the two a new related group of
+     their own, each locus's two founders drawn jointly from the group's
+     founder mass times both hosts' rows (partners drawn as for the pair
+     kind, uniformly). Six fits with the moves, no table shift and no hold
+     (floor `p2b100000os1fx0n`, built after the perf merge, run locally):
+     11 of 48 sets lost, as from the kin start; chain-sets holding the
+     seven mixing sets 20 of 21 (kin start 21, no hold alone 16); the
+     other eleven 1 of 33; chain-sets held in all 111 of 144 (kin start
+     110). The sib kind accepts 85 to 274 times a chain, the pair kind 5
+     to 120, the carrier kind never. Planted-pair calibration is as
+     before: pairs called above 0.95 are all kin, pairs under 0.05 are
+     0.01% kin, the lowest of the arms. So fresh chains now reach the kin
+     state's answer; what is left lost is the same eleven sets the kin
+     start drops. Each fit took 10 to 17 minutes on four local cores
+     against 37 to 54 on the cluster; the no-hold fit rerun on the new
+     build is bit-identical to the cluster's.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
