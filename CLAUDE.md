@@ -25,8 +25,9 @@ which builds `Parameters`, runs the sweep in `src/mcmc.cpp` over `Chain`
 
 - `make test-file F=populations` runs `tests/testthat/test-populations.R`;
   `make test` runs the suite over 8 processes (`TESTTHAT_CPUS`), about
-  3.5 minutes, bounded by `test-clone-slot-conditional.R`; one after
-  another the files take about 12. After changing a sampler
+  2 minutes; one after another the files take about 12. Keep each file
+  under about 100 seconds so that none bounds the run (split it, as
+  `test-clone-slot-conditional*.R` is). After changing a sampler
   move, its gate is the state probe in `make test` (`test-move-state.R`,
   `sweep_state_probe`) and the feature's Geweke check under `data-raw/`.
   The old slow recovery tests are in `data-raw/slow_checks/` (`run.R`):

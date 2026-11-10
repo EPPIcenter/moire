@@ -744,6 +744,22 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      start drops. Each fit took 10 to 17 minutes on four local cores
      against 37 to 54 on the cluster; the no-hold fit rerun on the new
      build is bit-identical to the cluster's.
+   - True tables (2026-11-09). Fits with each deme's table fixed at the
+     truth (`site_freqs`), no hold, fresh (`p2b100000os1tn`) and from the
+     kin (`p2b100000os1tk`), six of each, 4 minutes a fit. Sets held by a
+     majority of chains, of 48: field kin start 37, true-table kin start
+     39. Of the eleven sets the field loses from the kin, eight are lost
+     from the kin under the true tables too (no more than one chain of
+     three holds any): the five weakest (2.5 to 14 nats under the oracle,
+     mostly sibships of three in one deme) and three sibships of four and
+     five at 23 to 36 nats. They are beyond 26 loci, whatever the tables.
+     Three are the field's cost, kept from the kin under the true tables:
+     a clone pair across two demes, a sibship across three, and (two
+     chains of three) a sibship of five in one deme. True-table fits from
+     a fresh start hold 32, losing one-deme clones the true-table kin
+     start keeps (three chains against none), because `kin_table_moves`,
+     and the sib kind with it, needs the site field. Next: let the kin
+     moves (at shift 0) run with any clone sharing.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
