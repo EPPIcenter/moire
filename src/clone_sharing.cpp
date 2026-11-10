@@ -444,12 +444,9 @@ void Chain::calculate_founder_prior(int locus)
         collect_family_members();
         for (int f = 0; f < static_cast<int>(family_members_.size()); ++f)
         {
-            auto const &members = family_members_[f];
-            if (!members.empty())
+            if (!family_members_[f].empty())
             {
-                res += family_locus_log_mass(
-                    f, p[clone_population[members[0]]][locus], members, -1, locus,
-                    nullptr);
+                res += family_founder_term(f, locus);
             }
         }
     }
@@ -457,11 +454,116 @@ void Chain::calculate_founder_prior(int locus)
     {
         if (clone_carriers[c] > 0 and !in_family(static_cast<int>(c)))
         {
-            const auto &table = p[clone_population[c]][locus];
-            res += std::log(static_cast<double>(table[clone_founders[c][locus]]));
+            res += lone_founder_term(static_cast<int>(c), locus);
         }
     }
     founder_prior_total_.set(founder_prior_new, locus, static_cast<float>(res));
+}
+
+double Chain::family_founder_term(int family, int locus)
+{
+    auto const &members = family_members_[family];
+    auto const &table = p[clone_population[members[0]]][locus];
+    if (!family_predictives_open_)
+    {
+        return family_locus_log_mass(family, table, members, -1, locus, nullptr);
+    }
+    // While the cache of predictives is open, from it: members are
+    // collected in id order, as the moves that open it pass them.
+    reserve_family_predictives(family + 1);
+    auto &filled = family_predictive_filled_[family];
+    if (filled.empty())
+    {
+        filled.assign(genotyping_data.num_loci, 0);
+        family_predictives_[family].resize(genotyping_data.num_loci);
+        family_log_predictives_[family].resize(genotyping_data.num_loci);
+    }
+    auto &terms = family_terms_[family];
+    terms.resize(genotyping_data.num_loci);
+    if (!(filled[locus] & 4))
+    {
+        terms[locus] = family_locus_log_mass(family, table, members, -1, locus, nullptr);
+        filled[locus] |= 4;
+    }
+    return terms[locus];
+}
+
+double Chain::lone_founder_term(int clone, int locus) const
+{
+    const auto &table = p[clone_population[clone]][locus];
+    return std::log(static_cast<double>(table[clone_founders[clone][locus]]));
+}
+
+void Chain::index_founder_terms(int locus)
+{
+    if (!params.clone_sharing)
+    {
+        return;
+    }
+    // calculate_founder_prior's terms, in its order.
+    founder_terms_.resize(genotyping_data.num_loci);
+    auto &terms = founder_terms_[locus];
+    terms.value.clear();
+    terms.origin.clear();
+    terms.unit.clear();
+    if (params.clone_families)
+    {
+        collect_family_members();
+        for (int f = 0; f < static_cast<int>(family_members_.size()); ++f)
+        {
+            if (!family_members_[f].empty())
+            {
+                terms.value.push_back(family_founder_term(f, locus));
+                terms.origin.push_back(clone_population[family_members_[f][0]]);
+                terms.unit.push_back(f);
+            }
+        }
+    }
+    for (std::size_t c = 0; c < clone_founders.size(); ++c)
+    {
+        if (clone_carriers[c] > 0 and !in_family(static_cast<int>(c)))
+        {
+            terms.value.push_back(lone_founder_term(static_cast<int>(c), locus));
+            terms.origin.push_back(clone_population[c]);
+            terms.unit.push_back(-1 - static_cast<int>(c));
+        }
+    }
+    terms.proposed = terms.value;
+}
+
+void Chain::index_all_founder_terms()
+{
+    for (int l = 0; l < static_cast<int>(genotyping_data.num_loci); ++l)
+    {
+        index_founder_terms(l);
+    }
+}
+
+void Chain::calculate_founder_prior(int locus, int population)
+{
+    if (!params.clone_sharing)
+    {
+        return;
+    }
+    auto &terms = founder_terms_[locus];
+    double res = 0.0;
+    for (std::size_t t = 0; t < terms.value.size(); ++t)
+    {
+        const int unit = terms.unit[t];
+        terms.proposed[t] = terms.origin[t] != population ? terms.value[t]
+                            : unit >= 0 ? family_founder_term(unit, locus)
+                                        : lone_founder_term(-1 - unit, locus);
+        res += terms.proposed[t];
+    }
+    founder_prior_total_.set(founder_prior_new, locus, static_cast<float>(res));
+}
+
+void Chain::keep_founder_terms(int locus)
+{
+    if (params.clone_sharing)
+    {
+        founder_terms_[locus].value = founder_terms_[locus].proposed;
+    }
 }
 
 void Chain::save_founder_prior(int locus)
@@ -636,6 +738,10 @@ void Chain::update_clone_slots(int iteration)
     auto indices = std::vector<int>(genotyping_data.num_samples);
     std::iota(indices.begin(), indices.end(), 0);
     sampler.shuffle_vec(indices);
+    // The move is Gibbs and reads no founder prior, so the founder prior is
+    // rescored once, after the last sample, if any sample's clones changed.
+    bool any_clones_changed = false;
+    open_family_predictives();
     slot_log_tables_.resize(p.size());
     for (std::size_t k = 0; k < p.size(); ++k)
     {
@@ -780,13 +886,15 @@ void Chain::update_clone_slots(int iteration)
         {
             commit_clone_sample(i);
         }
-        if (clones_changed)
+        any_clones_changed = any_clones_changed or clones_changed;
+    }
+    close_family_predictives();
+    if (any_clones_changed)
+    {
+        for (std::size_t l = 0; l < num_loci; ++l)
         {
-            for (std::size_t l = 0; l < num_loci; ++l)
-            {
-                calculate_founder_prior(static_cast<int>(l));
-                save_founder_prior(static_cast<int>(l));
-            }
+            calculate_founder_prior(static_cast<int>(l));
+            save_founder_prior(static_cast<int>(l));
         }
     }
     calculate_clone_hyper_prior();

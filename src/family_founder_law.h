@@ -181,6 +181,8 @@ class UrnFounderLaw
     mutable std::vector<int> shown_{};
     mutable std::vector<int> shown_counts_{};
     mutable std::vector<double> shown_p_{};
+    mutable std::vector<double> log_shown_p_{};
+    mutable std::vector<double> log_given_{};
     mutable std::vector<double> tuple_log_{};
     mutable std::vector<int> tuple_{};
     mutable std::vector<int> counts_{};

@@ -122,6 +122,102 @@ double Chain::family_locus_log_mass(int family, std::vector<float> const &table,
                                        predictive);
 }
 
+std::vector<double> const &Chain::family_predictive(int family,
+                                                     std::vector<float> const &table,
+                                                     std::vector<int> const &members,
+                                                     int locus)
+{
+    if (!family_predictives_open_)
+    {
+        family_locus_log_mass(family, table, members, -1, locus,
+                              &family_predictive_scratch_);
+        return family_predictive_scratch_;
+    }
+    reserve_family_predictives(family + 1);
+    auto &filled = family_predictive_filled_[family];
+    auto &pred = family_predictives_[family];
+    if (filled.empty())
+    {
+        filled.assign(genotyping_data.num_loci, 0);
+        pred.resize(genotyping_data.num_loci);
+        family_log_predictives_[family].resize(genotyping_data.num_loci);
+    }
+    if (!(filled[locus] & 1))
+    {
+        family_locus_log_mass(family, table, members, -1, locus, &pred[locus]);
+        filled[locus] |= 1;
+    }
+    return pred[locus];
+}
+
+std::vector<double> const &Chain::family_log_predictive(int family,
+                                                         std::vector<float> const &table,
+                                                         std::vector<int> const &members,
+                                                         int locus)
+{
+    auto const &pred = family_predictive(family, table, members, locus);
+    if (!family_predictives_open_)
+    {
+        family_log_predictive_scratch_.resize(pred.size());
+        for (std::size_t a = 0; a < pred.size(); ++a)
+        {
+            family_log_predictive_scratch_[a] = std::log(pred[a]);
+        }
+        return family_log_predictive_scratch_;
+    }
+    auto &filled = family_predictive_filled_[family][locus];
+    auto &logs = family_log_predictives_[family][locus];
+    if (!(filled & 2))
+    {
+        logs.resize(pred.size());
+        for (std::size_t a = 0; a < pred.size(); ++a)
+        {
+            logs[a] = std::log(pred[a]);
+        }
+        filled |= 2;
+    }
+    return logs;
+}
+
+void Chain::reserve_family_predictives(int families)
+{
+    if (families > static_cast<int>(family_predictives_.size()))
+    {
+        family_predictives_.resize(families);
+        family_log_predictives_.resize(families);
+        family_terms_.resize(families);
+        family_predictive_filled_.resize(families);
+    }
+}
+
+void Chain::open_family_predictives()
+{
+    for (auto &filled : family_predictive_filled_)
+    {
+        std::fill(filled.begin(), filled.end(), 0);
+    }
+    family_predictive_forgotten_.clear();
+    family_predictives_open_ = true;
+}
+
+void Chain::close_family_predictives()
+{
+    family_predictives_open_ = false;
+}
+
+void Chain::forget_family_predictive(int family)
+{
+    if (family_predictives_open_)
+    {
+        family_predictive_forgotten_.push_back(family);
+        if (family < static_cast<int>(family_predictive_filled_.size()))
+        {
+            auto &filled = family_predictive_filled_[family];
+            std::fill(filled.begin(), filled.end(), 0);
+        }
+    }
+}
+
 void Chain::collect_family_members()
 {
     family_members_.resize(family_clones.size());
@@ -159,10 +255,12 @@ void Chain::leave_family(int clone)
     const int g = clone_family[clone];
     --family_clones[g];
     clone_family[clone] = -1;
+    forget_family_predictive(g);
 }
 
 void Chain::join_family(int clone, int family)
 {
+    forget_family_predictive(family);
     clone_family[clone] = family;
     ++family_clones[family];
     family_population_[family] = clone_population[clone];
@@ -226,6 +324,7 @@ double Chain::new_clone_family_log_weights(int population)
     // (theta sum_a p_a e^(x_a) + sum_c e^(x_(F_c))) / (theta T + n): one
     // term per clone, not per allele.
     new_clone_rows_.resize(num_loci);
+    new_clone_exp_.resize(num_loci);
     new_clone_peak_.resize(num_loci);
     new_clone_mass_.resize(num_loci);
     new_clone_total_.resize(num_loci);
@@ -233,7 +332,9 @@ double Chain::new_clone_family_log_weights(int population)
     {
         auto const &table = p[population][l];
         auto &rows = new_clone_rows_[l];
+        auto &exps = new_clone_exp_[l];
         rows.resize(table.size());
+        exps.resize(table.size());
         double peak = -std::numeric_limits<double>::infinity();
         for (std::size_t a = 0; a < table.size(); ++a)
         {
@@ -245,7 +346,8 @@ double Chain::new_clone_family_log_weights(int population)
         for (std::size_t a = 0; a < table.size(); ++a)
         {
             rows[a] -= peak;
-            mass += table[a] * std::exp(rows[a]);
+            exps[a] = std::exp(rows[a]);
+            mass += table[a] * exps[a];
             total += table[a];
         }
         new_clone_peak_[l] = peak;
@@ -279,7 +381,7 @@ double Chain::new_clone_family_log_weights(int population)
         members_of[index[g]].push_back(c);
         for (int l = 0; l < num_loci; ++l)
         {
-            rows_of[index[g]][l] += std::exp(new_clone_rows_[l][clone_founders[c][l]]);
+            rows_of[index[g]][l] += new_clone_exp_[l][clone_founders[c][l]];
         }
     }
 
@@ -299,7 +401,6 @@ double Chain::new_clone_family_log_weights(int population)
     const double log_join = family_partition_log_prior(clones + 1, families, xi) - before;
     const double log_new = family_partition_log_prior(clones + 1, families + 1, xi) - before;
     std::vector<double> weights;
-    std::vector<double> pred;
     for (std::size_t o = 0; o < new_family_options_.size(); ++o)
     {
         double w = std::log(static_cast<double>(sizes[o])) + log_join;
@@ -310,13 +411,13 @@ double Chain::new_clone_family_log_weights(int population)
             auto const &members = members_of[o];
             for (int l = 0; l < num_loci; ++l)
             {
-                family_locus_log_mass(new_family_options_[o],
-                                      p[clone_population[members[0]]][l], members,
-                                      -1, l, &pred);
+                auto const &pred =
+                    family_predictive(new_family_options_[o],
+                                      p[clone_population[members[0]]][l], members, l);
                 double mass = 0.0;
                 for (std::size_t a = 0; a < pred.size(); ++a)
                 {
-                    mass += pred[a] * std::exp(new_clone_rows_[l][a]);
+                    mass += pred[a] * new_clone_exp_[l][a];
                 }
                 w += new_clone_peak_[l] + std::log(mass);
             }
@@ -345,7 +446,7 @@ double Chain::new_clone_family_log_weights(int population)
                 double mass = 0.0;
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
-                    mass += table[a] * std::exp(new_clone_rows_[l][a]);
+                    mass += table[a] * new_clone_exp_[l][a];
                 }
                 origin_by_site_[d] += new_clone_peak_[l] + std::log(mass);
             }
@@ -395,7 +496,6 @@ int Chain::new_clone_in_family(int population)
             }
         }
     }
-    std::vector<double> pred;
     std::vector<int> members;
     for (int c = 0; urn_law.parents > 0 and g >= 0 and c < static_cast<int>(clone_family.size()); ++c)
     {
@@ -407,16 +507,17 @@ int Chain::new_clone_in_family(int population)
     for (int l = 0; l < num_loci; ++l)
     {
         auto const &table = p[population][l];
-        if (urn_law.parents > 0 and g >= 0)
-        {
-            family_locus_log_mass(g, table, members, -1, l, &pred);
-        }
+        // The family's members share its population, so this is the
+        // predictive new_clone_family_log_weights took.
+        auto const *pred = urn_law.parents > 0 and g >= 0
+                               ? &family_predictive(g, table, members, l)
+                               : nullptr;
         clone_log_weights_.resize(table.size());
         for (std::size_t a = 0; a < table.size(); ++a)
         {
             const double prior =
                 g < 0                  ? static_cast<double>(table[a])
-                : urn_law.parents > 0 ? pred[a]
+                : urn_law.parents > 0 ? (*pred)[a]
                                       : theta * table[a] + counts[l][a];
             clone_log_weights_[a] =
                 static_cast<float>(std::log(prior) + new_clone_rows_[l][a]);
@@ -493,7 +594,7 @@ void Chain::update_clone_families(int iteration)
     const int n = static_cast<int>(order.size());
     const double log_delta =
         n >= 2 ? std::log(family_concentration_at(n, family_joining_rate)) : 0.0;
-    std::vector<double> pred;
+    open_family_predictives();
 
     for (const int c : order)
     {
@@ -520,7 +621,7 @@ void Chain::update_clone_families(int iteration)
             double w = std::log(static_cast<double>(family_clones[g]));
             for (int l = 0; l < num_loci; ++l)
             {
-                family_locus_log_mass(g, p[kg][l], family_members_[g], -1, l, &pred);
+                auto const &pred = family_predictive(g, p[kg][l], family_members_[g], l);
                 w += std::log(pred[clone_founders[c][l]]);
             }
             family_options_.push_back(g);
@@ -564,6 +665,7 @@ void Chain::update_clone_families(int iteration)
         join_family(c, g1);
         family_members_[g1].push_back(c);
     }
+    close_family_predictives();
 
     for (int l = 0; l < num_loci; ++l)
     {

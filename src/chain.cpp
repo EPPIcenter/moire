@@ -1773,6 +1773,9 @@ void Chain::update_p(int iteration)
         update_site_field(iteration);
         return;
     }
+    // The founder prior's terms, indexed once for the move: each
+    // population's proposals rescore and keep their own.
+    index_all_founder_terms();
     for (int pop = 0; pop < params.num_populations; ++pop)
     {
         update_p_for_population(pop, iteration);
@@ -1915,6 +1918,8 @@ void Chain::update_p_for_population(int pop, int iteration)
     if (members.empty() and uses_f_model())
     {
         draw_empty_population_from_prior(pop);
+        // Its tables changed outside the indexed proposals.
+        index_all_founder_terms();
         return;
     }
 
@@ -1997,7 +2002,7 @@ void Chain::update_p_for_population(int pop, int iteration)
                 new_llik = calc_new_likelihood();
             }
             calculate_p_prior(pop, j);
-            calculate_founder_prior(j);
+            calculate_founder_prior(j, pop);
 
             const double new_prior = calc_new_prior();
             const double new_post = tempered_llik(new_llik) + new_prior;
@@ -2030,6 +2035,7 @@ void Chain::update_p_for_population(int pop, int iteration)
                 refresh_member_terms(pop, j, idx);
                 save_p_prior(pop, j);
                 save_founder_prior(j);
+                keep_founder_terms(j);
                 ++p_accept_pop[j][idx];
             }
 

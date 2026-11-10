@@ -548,6 +548,24 @@ class Chain
     void restore_clone_slot_prior(int sample);
     /// sum over clones of log p[locus][founder] into founder_prior_new.
     void calculate_founder_prior(int locus);
+    /// The founder prior's terms at a locus: a family's
+    /// (family_locus_log_mass of its members, collected) and a clone's in
+    /// no family (log p of its founder), each under its population's table.
+    double family_founder_term(int family, int locus);
+    double lone_founder_term(int clone, int locus) const;
+    /// For a move that changes one population's table at a time: index the
+    /// founder prior's terms at a locus (index_all_founder_terms: every
+    /// locus) into founder_terms_ before the move's proposals there, and
+    /// again after any change to a table outside them;
+    /// calculate_founder_prior(locus, population)
+    /// then rescores only the terms of that population, under its proposed
+    /// table, and sums every term as calculate_founder_prior does, giving
+    /// the same total; keep_founder_terms keeps them when the proposal is
+    /// accepted (a rejected one restores founder_prior_new alone).
+    void index_founder_terms(int locus);
+    void index_all_founder_terms();
+    void calculate_founder_prior(int locus, int population);
+    void keep_founder_terms(int locus);
     void save_founder_prior(int locus);
     void restore_founder_prior(int locus);
     /// The partition of filled slots under the Chinese restaurant process
@@ -672,6 +690,46 @@ class Chain
                                  std::vector<int> const &clones, int except,
                                  int locus, std::vector<double> *predictive);
     std::vector<int> family_founders_{};
+    /// family_locus_log_mass's predictive for every clone of `members`, in
+    /// that order, and its log (family_log_predictive), and the family's
+    /// founder prior term (family_founder_term), cached per family
+    /// and locus while a move has the cache open (open_family_predictives
+    /// to close_family_predictives); with it closed, computed afresh. The
+    /// predictive reads the family's members and their founders, the table
+    /// and the founder law (F, the parents' mismatch rate, held group
+    /// tables). The slot, family and clone split-merge moves, which open
+    /// it, change none of these but through join_family and leave_family,
+    /// which forget the family's entries, and restore_clone_state, which
+    /// forgets every family forgotten since the last restore or
+    /// clear_forgotten_families; and they pass a family's members in one
+    /// order throughout.
+    std::vector<double> const &family_predictive(int family,
+                                                 std::vector<float> const &table,
+                                                 std::vector<int> const &members,
+                                                 int locus);
+    std::vector<double> const &family_log_predictive(int family,
+                                                     std::vector<float> const &table,
+                                                     std::vector<int> const &members,
+                                                     int locus);
+    void open_family_predictives();
+    void close_family_predictives();
+    void forget_family_predictive(int family);
+    /// Size the cache for family ids below `families`, so that references
+    /// into it stay valid while those are read.
+    void reserve_family_predictives(int families);
+    void clear_forgotten_families() { family_predictive_forgotten_.clear(); }
+    bool family_predictives_open_{false};
+    std::vector<std::vector<std::vector<double>>> family_predictives_{};  // [family][locus]
+    std::vector<std::vector<std::vector<double>>> family_log_predictives_{};  // [family][locus]
+    // Per family and locus, bits: 1, the predictive is filled; 2, its log;
+    // 4, the founder prior term.
+    std::vector<std::vector<double>> family_terms_{};  // [family][locus]
+    std::vector<std::vector<char>> family_predictive_filled_{};  // [family][locus]
+    std::vector<int> family_predictive_forgotten_{};
+    std::vector<double> family_predictive_scratch_{};
+    std::vector<double> family_log_predictive_scratch_{};
+    /// place_clone's new-family option: log of the table, [locus][allele].
+    std::vector<std::vector<double>> place_new_log_table_{};
     /// The population of each family id, from its clones' (-1 for a free
     /// id); join_family sets it for the family a clone joins.
     void index_family_populations();
@@ -715,10 +773,11 @@ class Chain
     int new_clone_in_family(int population);
     std::vector<float> new_family_weights_{};
     std::vector<int> new_family_options_{};
-    /// Per locus: clone_with_'s tempered row less its peak, [locus][allele];
-    /// the peak; and the table's total and its mass under the row's
-    /// exponential.
+    /// Per locus: clone_with_'s tempered row less its peak, [locus][allele],
+    /// and its exponential; the peak; and the table's total and its mass
+    /// under the row's exponential.
     std::vector<std::vector<double>> new_clone_rows_{};
+    std::vector<std::vector<double>> new_clone_exp_{};
     std::vector<double> new_clone_peak_{};
     std::vector<double> new_clone_mass_{};
     std::vector<double> new_clone_total_{};
@@ -1128,6 +1187,22 @@ class Chain
     // The founders as draws from the population table, per locus.
     std::vector<float> founder_prior_new{};
     std::vector<float> founder_prior_old{};
+    // Per locus, the founder prior's terms in calculate_founder_prior's
+    // order: each term's value, its population (the origin), and its unit
+    // (a family id, or -1 - c for clone c in no family); `proposed` holds
+    // them under a proposed table. They read the tables, the founders,
+    // the families, the clones' populations and the founder law, so they
+    // are valid only inside update_p (F-model) and site_field_sites, which
+    // change one table at a time, index them once at the start, and keep a
+    // proposal's terms when it is accepted.
+    struct FounderTerms
+    {
+        std::vector<double> value{};
+        std::vector<double> proposed{};
+        std::vector<int> origin{};
+        std::vector<int> unit{};
+    };
+    std::vector<FounderTerms> founder_terms_{};
     // calculate_clone_hyper_prior's sum; added in calc_new_prior.
     double clone_hyper_prior_{0.0};
     /// Gibbs step on every clone slot of every sample, over each shared

@@ -121,6 +121,22 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
     {
         num_tuples *= k + 1;
     }
+    // The logs the tuples take: log shown_p_[j], and for a shown allele the
+    // chance of a founder given c of the M parents carry it, c = 0..M.
+    log_shown_p_.resize(k + 1);
+    log_given_.resize(k * (M + 1));
+    for (int j = 0; j <= k; ++j)
+    {
+        log_shown_p_[j] = std::log(shown_p_[j]);
+    }
+    for (int j = 0; j < k; ++j)
+    {
+        for (int c = 0; c <= M; ++c)
+        {
+            log_given_[j * (M + 1) + c] =
+                std::log((1.0 - eta) * c / M + eta * shown_p_[j]);
+        }
+    }
     tuple_log_.assign(num_tuples, 0.0);
     tuple_.assign(k + 1, 0);
     double peak = -std::numeric_limits<double>::infinity();
@@ -135,12 +151,11 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
             const int j = rem % (k + 1);
             rem /= k + 1;
             ++tuple_[j];
-            w += std::log(shown_p_[j]);
+            w += log_shown_p_[j];
         }
         for (int j = 0; j < k and std::isfinite(w); ++j)
         {
-            w += shown_counts_[j] *
-                 std::log((1.0 - eta) * tuple_[j] / M + eta * shown_p_[j]);
+            w += shown_counts_[j] * log_given_[j * (M + 1) + tuple_[j]];
         }
         tuple_log_[t] = w;
         peak = std::max(peak, w);
