@@ -32,8 +32,8 @@ the sweep in `mcmc.cpp`, or adds a cache:
 - a new move runs inside `MCMC::sweep`, and a new cached term or saved copy
   is added to `ChainProbe::state_error()`, so `test-move-state.R` checks it
   after every move (ADR-0013);
-- `make test-slow` passes, since the recovery tests are skipped by `make
-  test`.
+- a changed sampler move passes its Geweke check under `data-raw/`, and
+  the checks in `data-raw/slow_checks/` that cover the changed code pass.
 
 ## Options
 

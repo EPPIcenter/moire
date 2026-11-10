@@ -124,30 +124,6 @@ test_that("the assay read floor hides minors at low depth, not at high depth", {
   expect_lt(extra_deep, extra_shallow / 2)
 })
 
-test_that("within-host evenness is recovered", {
-  skip_unless_slow()
-  sim <- cnt_sim(kappa = 1, n = 80L, loci = 50L)
-  fit <- cnt_fit(sim, burnin = 600, samples = 600)
-  ch <- fit$chains[[1]]
-  kappa <- exp(ch$evenness_log_mean)
-  expect_gt(quantile(kappa, 0.975), 1)
-  expect_lt(quantile(kappa, 0.025), 1)
-  # Per-sample draws move, rather than sitting where they started.
-  expect_gt(stats::sd(ch$within_host_evenness[[1]]), 0)
-})
-
-test_that("an even host and an uneven one are told apart", {
-  skip_unless_slow()
-  low <- cnt_fit(cnt_sim(kappa = 0.3, seed = 7L))
-  high <- cnt_fit(cnt_sim(kappa = 3, seed = 7L))
-  k_low <- exp(mean(low$chains[[1]]$evenness_log_mean))
-  k_high <- exp(mean(high$chains[[1]]$evenness_log_mean))
-  expect_lt(k_low, k_high)
-  # The gap is the point: the reads distinguish these hosts, which
-  # presence/absence data cannot.
-  expect_gt(k_high / k_low, 3)
-})
-
 test_that("Dirichlet recovered mass matches the two-strain simplex", {
   rec1 <- moire:::dirichlet_recovered(0.5, 1, c(0.01, 0.2))
   expect_equal(rec1$mass, 1)
@@ -183,22 +159,4 @@ test_that("summarize_recovered_mass needs the count model", {
   expect_true(all(rec$post_detected_richness_mean >= 1))
   split <- moire::summarize_recovered_mass(fit, merge_chains = FALSE)
   expect_equal(split$chain, rep(1L, nrow(split)))
-})
-
-test_that("the counts identify the false-positive rate better", {
-  skip_unless_slow()
-  # A reported allele carrying a third of a locus's reads is a lineage,
-  # and one carrying 1% might be noise. The presence/absence model cannot
-  # see the difference. With a flat prior the counts pull closer to the
-  # simulated 0.01; the package defaults already pin both models there.
-  sim <- cnt_sim(kappa = 1, n = 80L, loci = 50L, seed = 11L)
-  count <- cnt_fit(sim, eps_pos_alpha = 1, eps_pos_beta = 1,
-                   eps_neg_alpha = 1, eps_neg_beta = 1)
-  binary <- cnt_fit(sim, count_observation = FALSE,
-                    eps_pos_alpha = 1, eps_pos_beta = 1,
-                    eps_neg_alpha = 1, eps_neg_beta = 1)
-  err <- function(f) {
-    abs(mean(sapply(f$chains[[1]]$eps_pos, mean)) - 0.01)
-  }
-  expect_lt(err(count), err(binary))
 })

@@ -40,7 +40,8 @@ learns something the next one would otherwise relearn.
   carried once in groups the enumerations grew by one to two orders of
   magnitude (five alike samples: 772,819 states, minutes to enumerate),
   and enumeration set `make test`'s time. Check a smaller scenario against
-  the planted error before moving a large one under `make test-slow`.
+  the planted error before moving a large one under `MOIRE_SLOW_TESTS`
+  (`data-raw/slow_checks/run.R`).
   ADR-0016, ticket 12.
 - Compare a Geweke summary with its exact prior mean where there is one
   (F / F_max and ξ have Beta priors): the simulator's own estimate adds

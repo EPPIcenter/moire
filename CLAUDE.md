@@ -24,10 +24,14 @@ which builds `Parameters`, runs the sweep in `src/mcmc.cpp` over `Chain`
 ## Working
 
 - `make test-file F=populations` runs `tests/testthat/test-populations.R`;
-  `make test` runs the suite (about 2 minutes). `make test-slow` adds the
-  recovery tests (`skip_unless_slow()`, about 9 more minutes): run it after
-  changing a sampler move or an observation model. `src/Makevars` rebuilds
-  every object when a header changes.
+  `make test` runs the suite over 8 processes (`TESTTHAT_CPUS`), about
+  3.5 minutes, bounded by `test-clone-slot-conditional.R`; one after
+  another the files take about 12. After changing a sampler
+  move, its gate is the state probe in `make test` (`test-move-state.R`,
+  `sweep_state_probe`) and the feature's Geweke check under `data-raw/`.
+  The old slow recovery tests are in `data-raw/slow_checks/` (`run.R`):
+  run the ones covering code you change, not on every change.
+  `src/Makevars` rebuilds every object when a header changes.
 - Real-data fits run for minutes to hours: start them in the background
   with `verbose = TRUE` and read the progress before deciding a run is stuck.
 - Keep reusable validation scripts (calibration, comparisons against

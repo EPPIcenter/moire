@@ -102,44 +102,6 @@ test_that("the clone moves keep the clone posterior with clone families", {
   }
 })
 
-# The family concentration grows with the clones, (n - 1)(1 - xi) / xi, so
-# the partition's prior is not the Chinese restaurant process's sequential
-# one: a clone entering the family process changes the weight of the
-# partition already there. Here three samples of two strains each share a
-# different clone pairwise, putting weight on three shared clones. Under
-# the star this went red (p about 1e-22) on a clone's entry weighted at a
-# fixed delta(n + 1), and on the family step using delta(n + 1) for
-# delta(n). The new clone's Ewens ratio is in make test through the
-# carried-once scenario below, so this runs under make test-slow.
-test_that("the clone moves keep the clone posterior as shared clones enter the family process", {
-  skip_unless_slow()
-  set.seed(1)
-  data <- moire::simulate_data(
-    coi_rate = 1, num_samples = 3, locus_freq_alphas = list(rep(1, 3)),
-    epsilon_pos = 0.01, epsilon_neg = 0.1
-  )
-  args <- probe_args(data,
-    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
-  )
-  # The slot move's error is in the few transitions into three shared
-  # clones, so it takes more draws to see.
-  draws <- c(slots = 120000L, families = 40000L, split_merge = 40000L, all = 40000L)
-  for (move in names(draws)) {
-    res <- moire:::clone_slot_probe(args,
-      coi = c(2L, 2L, 2L), z = c(0L, 0L, 0L),
-      latent = list(list(c(0L, 1L)), list(c(0L, 2L)), list(c(1L, 2L))),
-      rho = 0.95, gamma = 2, eta = 0.05, draws = draws[[move]], move = move,
-      xi = 0.6
-    )
-    families <- sub(".*\\|", "", res$key)
-    shared <- lengths(regmatches(families, gregexpr("\\+", families)))
-    expect_gt(sum(res$prob[shared == 3L]), 0.05)
-    expect_lt(res$joint_spread, 1e-3)
-    expect_identical(res$outside, 0L)
-    expect_gt(slot_probe_p_value(res), 1e-4)
-  }
-})
-
 # The chain does not keep clone ids exchangeable: a new clone takes the
 # lowest free id. So each move must keep the posterior from exact draws
 # whose ids follow the state's own order, not only from random ids. The
@@ -169,7 +131,8 @@ test_that("the clone moves keep the clone posterior whatever the clone ids", {
 # Goes red on the slot move offering a group of the other population (p
 # 2e-5, and 10,437 draws outside the support; "all" 8e-46) and on the
 # family step doing so (p 9e-142). "all" includes the clone split-merge,
-# which may merge only clones of one population. Under make test-slow, the
+# which may merge only clones of one population. With MOIRE_SLOW_TESTS=true
+# (data-raw/slow_checks/run.R), the
 # first two samples hold two slots each, so that two shared clones there
 # can form one group or two (756,028 states, about four minutes to
 # enumerate, for the same planted errors red at p 1e-5 and 2e-122).
@@ -219,7 +182,8 @@ test_that("the clone moves keep the clone posterior with clone families in two p
 # clones carried once in groups the enumeration grows fast, so make test
 # runs three alike samples (32,131 states), red (p about 0) on the split
 # leaving out its allocation's probability and on the merge leaving out
-# the anchors' probability after it. make test-slow adds four alike
+# the anchors' probability after it. MOIRE_SLOW_TESTS=true
+# (data-raw/slow_checks/run.R) adds four alike
 # (772,819 states) and the pairs, red under the star on the merge's
 # reverse placing the second piece without the first in its family; the
 # carried-once scenario below runs the split-merge on the pairs in make
@@ -363,7 +327,8 @@ test_that("with families held, the clone moves keep clone sharing alone's poster
 # the joint carries the COI prior, the slots COI makes (one at COI 1, two
 # above), the founder-aware transmission terms and the observation terms.
 # The COI move and the latent-genotype move run alone, and with the clone
-# moves under make test-slow. Goes red (p below 1e-16 on the COI move alone,
+# moves with MOIRE_SLOW_TESTS=true
+# (data-raw/slow_checks/run.R). Goes red (p below 1e-16 on the COI move alone,
 # 1e-10 with all moves) on the COI move leaving the slot term at the old
 # COI, and (p below 1e-250) on the latent move dropping its proposal ratio.
 test_that("the COI and latent-genotype moves keep the joint with the clone state", {

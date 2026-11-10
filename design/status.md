@@ -40,7 +40,8 @@ feature changes state.
   Runs with `population_coi`, clone sharing and clone families (groups
   stay within a site) and targeted tempering; not with `spatial = TRUE` at
   more than one site. Recovery on simulated uneven sites in
-  `data-raw/site_labels/`; the slow test is in `test-site-labels.R`.
+  `data-raw/site_labels/`; the slow test is in
+  `data-raw/slow_checks/test-site-labels.R`.
 - Per-population mean COI, `population_coi = TRUE`. ADR-0008.
 - Co-transmission model, `co_transmission = TRUE`; ω_k is scored in the
   label moves since e2c2e26. ADR-0009.
