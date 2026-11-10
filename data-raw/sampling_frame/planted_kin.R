@@ -31,7 +31,10 @@
 # any k) adds the kin-table moves (`kin_table_moves`), e.g. p2b100000os1fx;
 # x0 adds them with no table shift (`kin_table_shift = 0`). An n after
 # that (before any k) skips clone formation (`clone_formation_fraction =
-# 0`), e.g. p2b100000os1fn.
+# 0`; otherwise 0.25, the default before ADR-0017 made it 0 with known
+# sites), e.g. p2b100000os1fn, or with the moves p2b100000os1fx0n. The
+# moves include the sib kind (two hosts' clones as a new related group)
+# from 2026-11-09.
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
 # first 26 are the default landscape's. Use a separate <out> per value.
 # planted_kin.sh runs the lot.
@@ -217,7 +220,9 @@ fit_one <- function(rep, frame, kin, floor) {
     # locations.
     site_coordinates <- apply(sim$coordinates, 2, function(x) tapply(x, sites, mean))
   }
-  start <- if (no_hold) list(clone_formation_fraction = 0) else list()
+  # The hold is given either way: with known sites its default became 0
+  # (ADR-0017), and the earlier floors were fitted with 0.25.
+  start <- list(clone_formation_fraction = if (no_hold) 0 else 0.25)
   if (start_kin) {
     start <- list(
       initial_clones = ifelse(sim$kin_kind %in% "clone", sim$kin_set, NA),

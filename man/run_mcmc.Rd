@@ -83,7 +83,7 @@ run_mcmc(
   clone_concentration_rate = 0.01,
   founder_mismatch_alpha = 1,
   founder_mismatch_beta = NULL,
-  clone_formation_fraction = 0.25,
+  clone_formation_fraction = NULL,
   initial_clones = NULL,
   initial_families = NULL,
   clone_families = FALSE,
@@ -485,8 +485,11 @@ is used in either model. Only used with \code{clone_sharing = TRUE}.}
 from its start, during which, with clone families, no clone joins a
 group and the group moves wait, so that a clone that forms in pieces
 is merged rather than kept as a group of near copies; each clone then
-starts alone in a group. \code{0} holds nothing. Only used with
-\code{clone_sharing = TRUE}.}
+starts alone in a group. \code{0} holds nothing. \code{NULL}, the default, is 0
+with \code{population_labels} and 0.25 otherwise: with known sites the
+labels never move, and holding the groups leaves the sites' tables to
+absorb sibships that the groups then fail to take back (ADR-0017). Only
+used with \code{clone_sharing = TRUE}.}
 
 \item{initial_clones, initial_families}{Optional starting state for
 shared clones and related groups, to test whether a fit keeps a grouping

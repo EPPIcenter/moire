@@ -689,10 +689,41 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      21) is still mixing, chains holding a set at 0 or 1. And the eleven
      sets are not all the posterior's: without the hold some chains keep
      them (set 1 of replicate 1's even frame in two of three).
-     Next: no formation hold by default with known sites (ADR-0015's
-     reason for the hold was free labels); with it, the moves without the
-     shift and with partners drawn by allele sharing, and a move that
-     forms a sibship's group at once.
+     Next: no formation hold by default with known sites; with it, the
+     moves without the shift and with partners drawn by allele sharing,
+     and a move that forms a sibship's group at once.
+   - No hold with known sites (2026-11-09). ADR-0014's hold froze free
+     labels; ADR-0015 kept it on families alone because without it
+     co-family calibration failed at K = 1 (pairs called 0.3 to 0.5 were
+     76% one family). With known sites the labels never move, and on the
+     planted-kin fits pairs binned by posterior related probability
+     (`data-raw/site_field/kin_calibration.R`) show no such lean without
+     the hold: every pair called above 0.95 is planted kin in every arm,
+     and the middle bins hold few pairs (0.2 to 0.4: 13 pairs, 31% kin
+     without the hold; 32 pairs, 81% kin with it, which leans the other
+     way). So `clone_formation_fraction` now defaults to 0 with
+     `population_labels` and stays 0.25 otherwise, and
+     `kin_table_shift` defaults to 0, where the moves rescore only the
+     samples whose clones change.
+   - Oracle evidence (2026-11-09). A second review (Claude Fable 5.2)
+     asked whether the eleven sets lost from the kin start are simply
+     beyond the data's power. `data-raw/site_field/oracle_kin_bf.R` takes
+     each planted set's log likelihood ratio, kin against unrelated, under
+     the true deme tables with no genotyping error, from the members'
+     true allele sets (their other strains drawn from their demes). It
+     ranges from 2.5 to 239 nats. Every set above 36 nats is kept by every
+     kin-start chain; all eleven lost are at or below 36, but so are eight
+     kept, and the lost include sibships of three to five at 20 to 35
+     nats. Seven of the eleven lie in one deme. Under the true tables
+     that is ample evidence; the model does not know the tables, and a
+     deme's table is estimated from its three or so hosts, kin included,
+     so a one-deme sibship is nearly confounded with its deme's table.
+     That fits coarser sites keeping seven of the eleven: the oracle
+     bounds the evidence, the model's is less by what the table can take
+     in. It does not settle that the eleven are the posterior; Fable's
+     cheaper checks for that are fixed true tables (`site_freqs`) from the
+     kin start against fresh, and, once a group move exists, the ratio of
+     its birth and death acceptance on the planted sets.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.

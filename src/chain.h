@@ -1304,10 +1304,10 @@ class Chain
     /// field and params.kin_table_moves, Metropolis-Hastings moves that add
     /// or remove a clone's carriers together with a shift of each such
     /// carrier's site table at the clone's founders. Kinds: carrier (0),
-    /// member (1), pair (2).
+    /// member (1), pair (2), sib (3).
     void update_kin_tables(int iteration);
-    int kin_attempt[3]{};
-    int kin_accept[3]{};
+    int kin_attempt[4]{};
+    int kin_accept[4]{};
 
    private:
     struct KinShift
@@ -1337,6 +1337,7 @@ class Chain
         std::vector<Entry> entries;
         std::vector<Table> tables;
         double prior{0.0};
+        bool saved{false};  // set by shift_site_field; restore needs it
     };
     bool carries(int sample, int clone) const;
     int slot_capacity(int sample) const;
@@ -1369,6 +1370,13 @@ class Chain
     /// log q of clone's origin (free origins) and founders given samples i
     /// and j's rows (clone left out); draws them if draw.
     double kin_pair_founders(int i, int j, int clone, bool draw);
+    void kin_sib_attempt();
+    /// Related groups of two clones, each carried by one sample, two samples.
+    std::vector<int> kin_sib_families() const;
+    /// log q of clones ci and cj's origin (free origins) and founders, the
+    /// pair (i, j)'s with i < j, as one new family given i and j's rows
+    /// (both clones left out); draws them if draw.
+    double kin_sib_founders(int i, int j, int ci, int cj, int family, bool draw);
 
    public:
     /// Population-group exchange, in population_family_exchange.cpp: a

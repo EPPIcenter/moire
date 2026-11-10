@@ -26,6 +26,12 @@
 //     or in none while families are held), or such a clone with two
 //     carriers dissolves; its origin and founders are drawn from their
 //     conditional given both samples' rows.
+//   sib:     (families active) two samples each gain a clone of their own,
+//     the two clones a new related group of their own, or such a group
+//     dissolves: siblings, which one shared clone cannot stand for when
+//     the founder mismatch rate is held near 0. Each locus's two founders
+//     are drawn jointly from the group's founder mass times both rows.
+//     The sib kind shifts no table.
 //
 // A drawn clone's founders and origin are scored on the tables of the state
 // without it, in both directions, so a birth and the death that reverses it
@@ -44,6 +50,7 @@ namespace
 constexpr int kin_kind_carrier = 0;
 constexpr int kin_kind_member = 1;
 constexpr int kin_kind_pair = 2;
+constexpr int kin_kind_sib = 3;
 
 double log_sum_exp(std::vector<double> const &x)
 {
@@ -60,7 +67,7 @@ void Chain::update_kin_tables(int iteration)
     const int attempts = std::max(1, static_cast<int>(genotyping_data.num_samples) / 4);
     for (int t = 0; t < attempts; ++t)
     {
-        const int kind = sampler.sample_random_int(0, 2);
+        const int kind = sampler.sample_random_int(0, 3);
         if (kind == kin_kind_carrier)
         {
             kin_carrier_attempt();
@@ -72,9 +79,13 @@ void Chain::update_kin_tables(int iteration)
                 kin_member_attempt();
             }
         }
-        else
+        else if (kind == kin_kind_pair)
         {
             kin_pair_attempt();
+        }
+        else if (families_active())
+        {
+            kin_sib_attempt();
         }
     }
 }
@@ -93,6 +104,10 @@ int Chain::slot_capacity(int sample) const
 void Chain::add_kin_shift(std::vector<KinShift> &shifts, int clone, int site,
                           double amount) const
 {
+    if (amount == 0.0)
+    {
+        return;  // kin_table_shift = 0: the tables stay as they are
+    }
     const double per = amount / static_cast<double>(samples_by_population_[site].size());
     for (int l = 0; l < static_cast<int>(genotyping_data.num_loci); ++l)
     {
@@ -105,6 +120,7 @@ bool Chain::shift_site_field(std::vector<KinShift> const &shifts, FieldSave &sav
     auto &f = site_field_;
     const int n = f.num_sites;
     save.prior = site_field_prior_;
+    save.saved = true;
     save.entries.clear();
     save.tables.clear();
     for (auto const &s : shifts)
@@ -157,6 +173,10 @@ bool Chain::shift_site_field(std::vector<KinShift> const &shifts, FieldSave &sav
 
 void Chain::restore_site_field(FieldSave &save)
 {
+    if (!save.saved)
+    {
+        return;  // no shift was applied (the sib kind)
+    }
     auto &f = site_field_;
     for (auto &e : save.entries)
     {
@@ -190,7 +210,10 @@ bool Chain::accept_kin_proposal(std::vector<int> const &affected,
                                 FieldSave &field, double log_q_ratio)
 {
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    for (const int s : affected)
+    // Without a shift the tables stay put, so only the samples whose clones
+    // changed have new likelihoods.
+    auto const &rescored = field.tables.empty() ? slot_samples : affected;
+    for (const int s : rescored)
     {
         for (int l = 0; l < num_loci; ++l)
         {
@@ -221,7 +244,7 @@ bool Chain::accept_kin_proposal(std::vector<int> const &affected,
         accept_llik(new_llik);
         prior = new_prior;
     }
-    for (const int s : affected)
+    for (const int s : rescored)
     {
         for (int l = 0; l < num_loci; ++l)
         {
@@ -692,5 +715,226 @@ void Chain::kin_pair_attempt()
                             log_pair + log_q - log_pick))
     {
         ++kin_accept[kin_kind_pair];
+    }
+}
+
+// ---------------------------------------------------------------------------
+// sib: two samples each gain a clone carried by it alone, the two a new
+// related group of their own, or such a group dissolves. A birth draws the
+// pair as the pair kind does; the clones' origin (free origins) from the
+// samples' rows taken apart under each site's table, and then each locus's
+// two founders jointly. The founders are drawn for the pair in sample
+// order, so the birth that a death reverses has one density. A death draws
+// such a group uniformly.
+
+std::vector<int> Chain::kin_sib_families() const
+{
+    // The carrier of each clone carried once.
+    std::vector<int> owner(clone_carriers.size(), -1);
+    for (int s = 0; s < static_cast<int>(carried_clones.size()); ++s)
+    {
+        for (const int c : carried_clones[s])
+        {
+            owner[c] = s;
+        }
+    }
+    std::vector<int> count(family_clones.size(), 0);
+    std::vector<int> first(family_clones.size(), -1);
+    std::vector<char> ok(family_clones.size(), 1);
+    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    {
+        if (!in_family(c))
+        {
+            continue;
+        }
+        const int g = clone_family[c];
+        ++count[g];
+        if (clone_carriers[c] != 1)
+        {
+            ok[g] = 0;
+        }
+        else if (first[g] < 0)
+        {
+            first[g] = c;
+        }
+        else if (owner[first[g]] == owner[c])
+        {
+            ok[g] = 0;
+        }
+    }
+    std::vector<int> res;
+    for (int g = 0; g < static_cast<int>(count.size()); ++g)
+    {
+        if (count[g] == 2 and ok[g])
+        {
+            res.push_back(g);
+        }
+    }
+    return res;
+}
+
+double Chain::kin_sib_founders(int i, int j, int ci, int cj, int family, bool draw)
+{
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const int sites = static_cast<int>(p.size());
+    const CarrierRows a = carrier_rows(i, ci);
+    const CarrierRows b = carrier_rows(j, cj);
+    std::vector<double> terms;
+    double log_q = 0.0;
+    int origin = z[i];
+    if (params.free_origin)
+    {
+        origin_by_site_.assign(sites, 0.0);
+        for (int d = 0; d < sites; ++d)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                auto const &table = p[d][l];
+                terms.resize(table.size());
+                for (std::size_t x = 0; x < table.size(); ++x)
+                {
+                    terms[x] = std::log(static_cast<double>(table[x])) + a[l][x];
+                }
+                origin_by_site_[d] += log_sum_exp(terms);
+                for (std::size_t x = 0; x < table.size(); ++x)
+                {
+                    terms[x] = std::log(static_cast<double>(table[x])) + b[l][x];
+                }
+                origin_by_site_[d] += log_sum_exp(terms);
+            }
+        }
+        const double total = origin_log_mass(origin_by_site_);
+        if (draw)
+        {
+            origin = draw_origin();
+        }
+        else
+        {
+            origin = clone_population[ci];
+        }
+        log_q += origin_weights_[origin] - total;
+    }
+    if (draw)
+    {
+        clone_population[ci] = origin;
+        clone_population[cj] = origin;
+    }
+    std::vector<double> pred;
+    std::vector<int> one(1);
+    for (int l = 0; l < num_loci; ++l)
+    {
+        auto const &table = p[origin][l];
+        const int k = static_cast<int>(table.size());
+        // terms[x * k + y]: log of the group's founder mass at (x, y), the
+        // first founder's mass times the second's predictive given it.
+        terms.resize(static_cast<std::size_t>(k) * k);
+        for (int x = 0; x < k; ++x)
+        {
+            one[0] = x;
+            const double first = family_law().locus_log_mass(family, l, table, one, &pred);
+            for (int y = 0; y < k; ++y)
+            {
+                terms[x * k + y] = first + std::log(pred[y]) + a[l][x] + b[l][y];
+            }
+        }
+        int pick;
+        if (draw)
+        {
+            clone_log_weights_.assign(terms.begin(), terms.end());
+            pick = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
+            clone_founders[ci][l] = pick / k;
+            clone_founders[cj][l] = pick % k;
+        }
+        else
+        {
+            pick = clone_founders[ci][l] * k + clone_founders[cj][l];
+        }
+        log_q += terms[pick] - log_sum_exp(terms);
+    }
+    return log_q;
+}
+
+void Chain::kin_sib_attempt()
+{
+    const int num_samples = static_cast<int>(genotyping_data.num_samples);
+    FieldSave field;  // the sib kind shifts no table
+    if (sampler.sample_unif() < 0.5)
+    {
+        const int draw_i = sampler.sample_random_int(0, num_samples - 1);
+        const int draw_j = kin_draw_partner(draw_i);
+        if (draw_j < 0)
+        {
+            return;
+        }
+        const int i = std::min(draw_i, draw_j);
+        const int j = std::max(draw_i, draw_j);
+        if (carried_count(i) >= slot_capacity(i) or carried_count(j) >= slot_capacity(j))
+        {
+            return;
+        }
+        ++kin_attempt[kin_kind_sib];
+        const double log_pair = kin_pair_log_prob(i, j);
+        CloneState saved = save_clone_state();
+        const int ci = claim_clone_id(z[i]);
+        clone_carriers[ci] = 1;  // so that the second claim takes another id
+        const int cj = claim_clone_id(z[i]);
+        clone_carriers[cj] = 1;
+        const int f = free_family_id();
+        const double log_q = kin_sib_founders(i, j, ci, cj, f, true);
+        carried_clones[i].push_back(ci);
+        carried_clones[j].push_back(cj);
+        join_family(ci, f);
+        join_family(cj, f);
+        const double log_pick = -std::log(static_cast<double>(kin_sib_families().size()));
+        if (accept_kin_proposal({}, {i, j}, std::move(saved), field,
+                                log_pick - log_pair - log_q))
+        {
+            ++kin_accept[kin_kind_sib];
+        }
+        return;
+    }
+    const auto groups = kin_sib_families();
+    if (groups.empty())
+    {
+        return;
+    }
+    ++kin_attempt[kin_kind_sib];
+    const int f = groups[sampler.sample_random_int(0, static_cast<int>(groups.size()) - 1)];
+    const double log_pick = -std::log(static_cast<double>(groups.size()));
+    int ci = -1;
+    int cj = -1;
+    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    {
+        if (in_family(c) and clone_family[c] == f)
+        {
+            (ci < 0 ? ci : cj) = c;
+        }
+    }
+    int i = clone_carrier_samples(ci)[0];
+    int j = clone_carrier_samples(cj)[0];
+    if (i > j)
+    {
+        std::swap(i, j);
+        std::swap(ci, cj);
+    }
+    const double log_pair = kin_pair_log_prob(i, j);
+    CloneState saved = save_clone_state();
+    for (const auto &[s, c] : {std::pair{i, ci}, std::pair{j, cj}})
+    {
+        auto &held = carried_clones[s];
+        held.erase(std::find(held.begin(), held.end(), c));
+        clone_carriers[c] = 0;
+        leave_family(c);
+    }
+    if (!std::isfinite(log_pair))
+    {
+        reject_kin_shift(std::move(saved), field);
+        return;
+    }
+    const double log_q = kin_sib_founders(i, j, ci, cj, f, false);
+    if (accept_kin_proposal({}, {i, j}, std::move(saved), field,
+                            log_pair + log_q - log_pick))
+    {
+        ++kin_accept[kin_kind_sib];
     }
 }

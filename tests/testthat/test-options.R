@@ -247,6 +247,17 @@ test_that("clone families need clone sharing, and work with several populations"
 test_that("clone formation takes a fraction of burn-in, and only with clone sharing", {
   data <- options_data()
   expect_identical(resolve(data, clone_sharing = TRUE)$args$clone_formation_fraction, 0.25)
+  # Known sites hold nothing unless asked.
+  sites <- rep(1:2, 6)
+  expect_identical(
+    resolve(data, clone_sharing = TRUE, population_labels = sites)$args$clone_formation_fraction,
+    0
+  )
+  expect_identical(
+    resolve(data, clone_sharing = TRUE, population_labels = sites,
+            clone_formation_fraction = 0.25)$args$clone_formation_fraction,
+    0.25
+  )
   expect_identical(
     resolve(data, clone_sharing = TRUE, clone_formation_fraction = 0)$args$clone_formation_fraction,
     0

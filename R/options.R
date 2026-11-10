@@ -386,6 +386,11 @@ option_layers <- list(
         args[[nm]] <- as.numeric(args[[nm]])
       }
       fraction <- args$clone_formation_fraction
+      if (is.null(fraction)) {
+        # With known sites the labels never move and the sites' tables, not
+        # families, hold the sibships the hold keeps out (ADR-0017, step 4).
+        fraction <- if (is.null(args$population_labels)) 0.25 else 0
+      }
       if (!is.numeric(fraction) || length(fraction) != 1L || is.na(fraction) ||
         fraction < 0 || fraction >= 1) {
         stop("`clone_formation_fraction` must be a single number in [0, 1)")

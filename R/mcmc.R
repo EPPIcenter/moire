@@ -316,8 +316,11 @@
 #'  from its start, during which, with clone families, no clone joins a
 #'  group and the group moves wait, so that a clone that forms in pieces
 #'  is merged rather than kept as a group of near copies; each clone then
-#'  starts alone in a group. `0` holds nothing. Only used with
-#'  `clone_sharing = TRUE`.
+#'  starts alone in a group. `0` holds nothing. `NULL`, the default, is 0
+#'  with `population_labels` and 0.25 otherwise: with known sites the
+#'  labels never move, and holding the groups leaves the sites' tables to
+#'  absorb sibships that the groups then fail to take back (ADR-0017). Only
+#'  used with `clone_sharing = TRUE`.
 #' @param initial_clones,initial_families Optional starting state for
 #'  shared clones and related groups, to test whether a fit keeps a grouping
 #'  it is given (for example the planted kin of a simulation). Each is a
@@ -412,7 +415,9 @@
 #' @param kin_table_shift Number, 0 or more. With `kin_table_moves`, the
 #'  largest shift: each move draws delta uniformly on (0, `kin_table_shift`)
 #'  and shifts a site's log frequencies by delta over its number of samples
-#'  per carrier. 0 keeps the tables fixed through the moves. Default 2.
+#'  per carrier. 0, the default, keeps the tables fixed through the moves,
+#'  which then rescore only the samples whose clones change: on planted kin
+#'  the shift kept no more kin than 0 did (ADR-0017).
 #' @param group_drift_max Number in \eqn{(0, 1]}. Largest group drift.
 #'  Clones of one group that share nearly every allele are one clone, which
 #'  the founder mismatch rate describes; the default 0.9 keeps groups from
@@ -789,7 +794,7 @@ run_mcmc <-
            clone_concentration_rate = 0.01,
            founder_mismatch_alpha = 1,
            founder_mismatch_beta = NULL,
-           clone_formation_fraction = 0.25,
+           clone_formation_fraction = NULL,
            initial_clones = NULL,
            initial_families = NULL,
            clone_families = FALSE,
@@ -808,7 +813,7 @@ run_mcmc <-
            site_coordinates = NULL,
            site_field_length_range = NULL,
            kin_table_moves = FALSE,
-           kin_table_shift = 2) {
+           kin_table_shift = 0) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")
