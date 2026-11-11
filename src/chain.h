@@ -697,11 +697,12 @@ class Chain
     /// to close_family_predictives); with it closed, computed afresh. The
     /// predictive reads the family's members and their founders, the table
     /// and the founder law (F, the parents' mismatch rate, held group
-    /// tables). The slot, family and clone split-merge moves, which open
-    /// it, change none of these but through join_family and leave_family,
-    /// which forget the family's entries, and restore_clone_state, which
-    /// forgets every family forgotten since the last restore or
-    /// clear_forgotten_families; and they pass a family's members in one
+    /// tables). The slot, family, clone split-merge and kin-table moves,
+    /// which open it, change none of these but through join_family and
+    /// leave_family, which forget the family's entries, restore_clone_state,
+    /// which forgets every family forgotten since the last restore or
+    /// clear_forgotten_families, and the kin-table moves' table shift
+    /// (forget_shifted_tables); and they pass a family's members in one
     /// order throughout.
     std::vector<double> const &family_predictive(int family,
                                                  std::vector<float> const &table,
@@ -1348,6 +1349,17 @@ class Chain
     /// saving what they change; false if a table entry falls below the floor.
     bool shift_site_field(std::vector<KinShift> const &shifts, FieldSave &save);
     void restore_site_field(FieldSave &save);
+    /// Forget what is cached from the tables of the sites whose tables
+    /// `save` holds: their families' founder terms (family_predictive) and
+    /// their log tables (kin_log_table).
+    void forget_shifted_tables(FieldSave const &save);
+    /// log of a site's table, [locus][allele], for the pair and sib kinds'
+    /// sums over a clone's origin: filled on first use in a call of
+    /// update_kin_tables, and again after a shift or its restore changes
+    /// the site's table (forget_shifted_tables). Reads p.
+    std::vector<std::vector<double>> const &kin_log_table(int site);
+    std::vector<std::vector<std::vector<double>>> kin_log_tables_{};
+    std::vector<char> kin_log_filled_{};
     /// The samples at the given sites.
     std::vector<int> kin_affected(std::vector<int> sites) const;
     bool accept_kin_proposal(std::vector<int> const &affected,

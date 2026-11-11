@@ -70,6 +70,10 @@ void Chain::update_kin_tables(int iteration)
         return;
     }
     const int attempts = std::max(1, static_cast<int>(genotyping_data.num_samples) / 4);
+    // An attempt changes at most two families, so the founder prior takes
+    // the other families' terms from the cache.
+    open_family_predictives();
+    kin_log_filled_.assign(p.size(), 0);
     for (int t = 0; t < attempts; ++t)
     {
         const int kind = sampler.sample_random_int(0, 3);
@@ -93,6 +97,7 @@ void Chain::update_kin_tables(int iteration)
             kin_sib_attempt();
         }
     }
+    close_family_predictives();
 }
 
 bool Chain::carries(int sample, int clone) const
@@ -173,7 +178,29 @@ bool Chain::shift_site_field(std::vector<KinShift> const &shifts, FieldSave &sav
     {
         ok = site_field_table(t.site, t.locus, p[t.site][t.locus]) and ok;
     }
+    forget_shifted_tables(save);
     return ok;
+}
+
+void Chain::forget_shifted_tables(FieldSave const &save)
+{
+    int last = -1;
+    for (auto const &t : save.tables)
+    {
+        if (t.site == last)
+        {
+            continue;  // a site's tables are saved together
+        }
+        last = t.site;
+        kin_log_filled_[t.site] = 0;
+        for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
+        {
+            if (family_clones[g] > 0 and family_population_[g] == t.site)
+            {
+                forget_family_predictive(g);
+            }
+        }
+    }
 }
 
 void Chain::restore_site_field(FieldSave &save)
@@ -195,6 +222,28 @@ void Chain::restore_site_field(FieldSave &save)
         p[t.site][t.locus] = std::move(t.table);
     }
     site_field_prior_ = save.prior;
+    forget_shifted_tables(save);
+}
+
+std::vector<std::vector<double>> const &Chain::kin_log_table(int site)
+{
+    kin_log_tables_.resize(p.size());
+    auto &logs = kin_log_tables_[site];
+    if (!kin_log_filled_[site])
+    {
+        logs.resize(p[site].size());
+        for (std::size_t l = 0; l < logs.size(); ++l)
+        {
+            auto const &table = p[site][l];
+            logs[l].resize(table.size());
+            for (std::size_t x = 0; x < table.size(); ++x)
+            {
+                logs[l][x] = std::log(static_cast<double>(table[x]));
+            }
+        }
+        kin_log_filled_[site] = 1;
+    }
+    return logs;
 }
 
 std::vector<int> Chain::kin_affected(std::vector<int> sites) const
@@ -248,6 +297,7 @@ bool Chain::accept_kin_proposal(std::vector<int> const &affected,
     {
         accept_llik(new_llik);
         prior = new_prior;
+        clear_forgotten_families();
     }
     for (const int s : rescored)
     {
@@ -595,13 +645,13 @@ double Chain::kin_pair_founders(int i, int j, int clone, bool draw)
         origin_by_site_.assign(sites, 0.0);
         for (int d = 0; d < sites; ++d)
         {
+            auto const &logs = kin_log_table(d);
             for (int l = 0; l < num_loci; ++l)
             {
-                auto const &table = p[d][l];
-                terms.resize(table.size());
-                for (std::size_t x = 0; x < table.size(); ++x)
+                terms.resize(logs[l].size());
+                for (std::size_t x = 0; x < terms.size(); ++x)
                 {
-                    terms[x] = std::log(static_cast<double>(table[x])) + rows[l][x];
+                    terms[x] = logs[l][x] + rows[l][x];
                 }
                 origin_by_site_[d] += log_sum_exp(terms);
             }
@@ -622,13 +672,13 @@ double Chain::kin_pair_founders(int i, int j, int clone, bool draw)
     {
         clone_population[clone] = origin;
     }
+    auto const &logs = kin_log_table(origin);
     for (int l = 0; l < num_loci; ++l)
     {
-        auto const &table = p[origin][l];
-        terms.resize(table.size());
-        for (std::size_t x = 0; x < table.size(); ++x)
+        terms.resize(logs[l].size());
+        for (std::size_t x = 0; x < terms.size(); ++x)
         {
-            terms[x] = std::log(static_cast<double>(table[x])) + rows[l][x];
+            terms[x] = logs[l][x] + rows[l][x];
         }
         if (draw)
         {
@@ -792,18 +842,18 @@ double Chain::kin_sib_founders(int i, int j, int ci, int cj, int family, bool dr
         origin_by_site_.assign(sites, 0.0);
         for (int d = 0; d < sites; ++d)
         {
+            auto const &logs = kin_log_table(d);
             for (int l = 0; l < num_loci; ++l)
             {
-                auto const &table = p[d][l];
-                terms.resize(table.size());
-                for (std::size_t x = 0; x < table.size(); ++x)
+                terms.resize(logs[l].size());
+                for (std::size_t x = 0; x < terms.size(); ++x)
                 {
-                    terms[x] = std::log(static_cast<double>(table[x])) + a[l][x];
+                    terms[x] = logs[l][x] + a[l][x];
                 }
                 origin_by_site_[d] += log_sum_exp(terms);
-                for (std::size_t x = 0; x < table.size(); ++x)
+                for (std::size_t x = 0; x < terms.size(); ++x)
                 {
-                    terms[x] = std::log(static_cast<double>(table[x])) + b[l][x];
+                    terms[x] = logs[l][x] + b[l][x];
                 }
                 origin_by_site_[d] += log_sum_exp(terms);
             }
