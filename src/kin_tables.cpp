@@ -9,6 +9,11 @@
 // moves change the kin one carrier at a time under a fixed table, and the
 // field moves change the table under fixed kin, so neither crosses.
 //
+// The moves need clone sharing, not the site field: without it, or with
+// kin_table_shift = 0, they shift no table and score on the populations'
+// tables as they stand, which lets them form kin in one step under fixed
+// tables (site_freqs) or any population model too.
+//
 // Each move here adds or removes carriers of a clone and, at each such
 // carrier's site d, shifts the site's field g_d at the clone's founder
 // alleles by -delta / n_d per carrier added, +delta / n_d per carrier

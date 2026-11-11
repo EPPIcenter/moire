@@ -758,8 +758,21 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      chains of three) a sibship of five in one deme. True-table fits from
      a fresh start hold 32, losing one-deme clones the true-table kin
      start keeps (three chains against none), because `kin_table_moves`,
-     and the sib kind with it, needs the site field. Next: let the kin
-     moves (at shift 0) run with any clone sharing.
+     and the sib kind with it, needed the site field.
+     `kin_table_moves` now needs only clone sharing; without the site
+     field it shifts no table and scores on the tables as they stand
+     (`kin_table_shift` still needs the field). Its state probe at K = 1,
+     at K = 3 with free labels, and at known sites with free origins is
+     clean, and a 12-chain Geweke check at K = 1 with families has every
+     |z| below 1.5. True-table fits from a fresh start with the moves and
+     no hold (p2b100000os1tx0n) hold 41 of 48 sets, against 32 without
+     the moves and 39 from the kin, in about 5 minutes a fit against 4.
+     Every set the kin start holds they hold, bar a sibship of four in one
+     deme (22.7 nats, one chain of three from the kin). They lose the
+     five weakest (2.5 to 14 nats) and, unlike the fresh fits without the
+     moves (two chains of three), a sibship of three in one deme at 20.7
+     nats. So under true tables the sampler finds what the data hold from
+     a fresh start; the field's three losses are its own.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.

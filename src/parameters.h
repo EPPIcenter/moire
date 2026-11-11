@@ -177,9 +177,9 @@ class Parameters
     // K > 1, a population of related samples becomes a related group of a
     // larger population, or a group a population of its own.
     bool group_exchange;
-    // Kin-table moves (ADR-0017, step 4; kin_tables.cpp): with the site
-    // field and clone sharing, moves that change a clone's carriers and
-    // their sites' tables together.
+    // Kin-table moves (ADR-0017, step 4; kin_tables.cpp): with clone
+    // sharing, moves that form or dissolve kin in one step, shifting their
+    // sites' tables with them under the site field.
     bool kin_table_moves;
     // Their shift's bound: delta ~ U(0, kin_table_shift).
     float kin_table_shift;

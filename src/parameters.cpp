@@ -129,9 +129,12 @@ Parameters::Parameters(const Rcpp::List &args)
         site_field_length_max = UtilFunctions::r_to_float(args["site_field_length_max"]);
     }
     group_exchange = UtilFunctions::r_to_bool(args["group_exchange"]);
-    kin_table_moves = site_field and args.containsElementNamed("kin_table_moves") and
+    kin_table_moves = clone_sharing and args.containsElementNamed("kin_table_moves") and
                       UtilFunctions::r_to_bool(args["kin_table_moves"]);
-    kin_table_shift = kin_table_moves ? UtilFunctions::r_to_float(args["kin_table_shift"]) : 0.0f;
+    // The shift moves the site field, so it needs one.
+    kin_table_shift = kin_table_moves and site_field
+                          ? UtilFunctions::r_to_float(args["kin_table_shift"])
+                          : 0.0f;
 
     // Population structure
     num_populations = UtilFunctions::r_to_int(args["num_populations"]);

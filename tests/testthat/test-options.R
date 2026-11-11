@@ -273,3 +273,14 @@ test_that("clone formation takes a fraction of burn-in, and only with clone shar
     "`clone_formation_fraction` has no effect without `clone_sharing = TRUE`"
   )
 })
+
+test_that("the kin moves need clone sharing, not the site field; their shift needs the field", {
+  data <- options_data()
+  expect_true(resolve(data, clone_sharing = TRUE, kin_table_moves = TRUE)$args$kin_table_moves)
+  expect_error(resolve(data, clone_sharing = TRUE, kin_table_moves = NA),
+               "`kin_table_moves` must be TRUE or FALSE")
+  expect_warning(resolve(data, kin_table_moves = TRUE),
+                 "`kin_table_moves` has no effect without `clone_sharing = TRUE`")
+  expect_warning(resolve(data, clone_sharing = TRUE, kin_table_moves = TRUE, kin_table_shift = 2),
+                 "`kin_table_shift` has no effect without `site_field = TRUE`")
+})

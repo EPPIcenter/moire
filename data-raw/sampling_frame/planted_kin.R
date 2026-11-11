@@ -27,13 +27,14 @@
 # at the mean of its hosts' coordinates, e.g. p2b100000os1f. A final k
 # starts every chain at the planted kin (`initial_clones` for clone sets,
 # `initial_families` for sibships), with no clone formation, e.g.
-# p2b100000os1fk: whether a fit keeps kin it is given. An x after f (before
-# any k) adds the kin-table moves (`kin_table_moves`), e.g. p2b100000os1fx;
+# p2b100000os1fk: whether a fit keeps kin it is given. An x after f or t
+# (before any k) adds the kin-table moves (`kin_table_moves`), e.g.
+# p2b100000os1fx; with t, as p2b100000os1tx0n, they shift no table;
 # x0 adds them with no table shift (`kin_table_shift = 0`). An n after
 # that (before any k) skips clone formation (`clone_formation_fraction =
 # 0`; otherwise 0.25, the default before ADR-0017 made it 0 with known
 # sites), e.g. p2b100000os1fn, p2b100000os1tn with true tables, or with
-# the moves p2b100000os1fx0n. The
+# the moves p2b100000os1fx0n or p2b100000os1tx0n. The
 # moves include the sib kind (two hosts' clones as a new related group)
 # from 2026-11-09.
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
@@ -179,10 +180,10 @@ fit_one <- function(rep, frame, kin, floor) {
   start_kin <- grepl("k$", floor)
   name <- floor
   floor <- sub("k$", "", floor)
-  no_hold <- grepl("([ft]|fx0?)n$", floor)
+  no_hold <- grepl("[ft](x0?)?n$", floor)
   floor <- sub("n$", "", floor)
-  no_shift <- grepl("fx0$", floor)
-  kin_tables <- grepl("fx0?$", floor)
+  no_shift <- grepl("[ft]x0$", floor)
+  kin_tables <- grepl("[ft]x0?$", floor)
   floor <- sub("x0?$", "", floor)
   true_tables <- grepl("s[0-9]+t$", floor)
   field <- grepl("s[0-9]+f$", floor)
@@ -234,7 +235,7 @@ fit_one <- function(rep, frame, kin, floor) {
   populations <- if (is.null(sites)) list(num_populations = 1L) else
     list(population_labels = sites, free_origin = origin, site_freqs = site_freqs,
          site_field = field, site_coordinates = site_coordinates,
-         kin_table_moves = kin_tables, kin_table_shift = if (no_shift) 0 else 2)
+         kin_table_moves = kin_tables, kin_table_shift = if (no_shift || !field) 0 else 2)
   fit <- do.call(run_mcmc, c(populations, start, list(
     data = sim, is_missing = sim$is_missing, verbose = TRUE,
     clone_sharing = TRUE, clone_families = TRUE,

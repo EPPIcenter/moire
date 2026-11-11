@@ -363,9 +363,10 @@ option_layers <- list(
       "max_shared_clones", "clone_fill_alpha", "clone_fill_beta",
       "clone_concentration_shape", "clone_concentration_rate",
       "founder_mismatch_alpha", "founder_mismatch_beta",
-      "clone_formation_fraction", "initial_clones"
+      "clone_formation_fraction", "initial_clones", "kin_table_moves"
     ),
     resolve = function(args, data) {
+      require_flag(args$kin_table_moves, "kin_table_moves")
       max_shared_clones <- suppressWarnings(as.integer(args$max_shared_clones))
       if (length(max_shared_clones) != 1L || is.na(max_shared_clones) ||
         max_shared_clones < 1L || max_shared_clones != args$max_shared_clones) {
@@ -466,16 +467,11 @@ option_layers <- list(
   site_field = list(
     used = function(model) model$site_field,
     without = "`site_field = TRUE`",
-    options = c("site_coordinates", "site_field_length_range", "kin_table_moves",
-                "kin_table_shift"),
+    options = c("site_coordinates", "site_field_length_range", "kin_table_shift"),
     resolve = function(args, data) {
       require_flag(args$site_field, "site_field")
       if (!args$site_field) {
         return(args)
-      }
-      require_flag(args$kin_table_moves, "kin_table_moves")
-      if (args$kin_table_moves && !isTRUE(args$clone_sharing)) {
-        stop("`kin_table_moves` needs `clone_sharing = TRUE`", call. = FALSE)
       }
       shift <- args$kin_table_shift
       if (!is.numeric(shift) || length(shift) != 1L || is.na(shift) || shift < 0) {

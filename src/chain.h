@@ -1300,10 +1300,10 @@ class Chain
     int clone_split_accept{0};
     int clone_merge_attempt{0};
     int clone_merge_accept{0};
-    /// Kin-table moves, in kin_tables.cpp (ADR-0017, step 4): with the site
-    /// field and params.kin_table_moves, Metropolis-Hastings moves that add
-    /// or remove a clone's carriers together with a shift of each such
-    /// carrier's site table at the clone's founders. Kinds: carrier (0),
+    /// Kin-table moves, in kin_tables.cpp (ADR-0017, step 4): with clone
+    /// sharing and params.kin_table_moves, Metropolis-Hastings moves that
+    /// add or remove a clone's carriers, under the site field together with
+    /// a shift of each such carrier's site table at the clone's founders. Kinds: carrier (0),
     /// member (1), pair (2), sib (3).
     void update_kin_tables(int iteration);
     int kin_attempt[4]{};

@@ -102,7 +102,7 @@ run_mcmc(
   site_coordinates = NULL,
   site_field_length_range = NULL,
   kin_table_moves = FALSE,
-  kin_table_shift = 2
+  kin_table_shift = 0
 )
 }
 \arguments{
@@ -608,19 +608,23 @@ shortest and longest correlation length, in kilometres; the length is
 log-uniform between them. The default runs from half the shortest
 distance between two sites to twice the longest.}
 
-\item{kin_table_moves}{Logical. With \code{site_field = TRUE} and clone
-sharing, add moves that change which samples share a clone or a related
-group together with their sites' tables: a carrier added or removed
-shifts its site's log frequencies at the clone's founder alleles down
-or up, so that kin a site's table has taken in can be formed, and kin
-formed can be dropped, in one step. Each chain's \code{acceptance_rates}
-gains \verb{kin_carrier_*}, \verb{kin_member_*} and \verb{kin_pair_*}. Exploratory
-(ADR-0017, step 4).}
+\item{kin_table_moves}{Logical. With clone sharing, add moves that
+form or dissolve kin in one step: a sample joins or leaves a shared
+clone, gains or drops a clone of a related group, two samples form a
+clone of their own, or two samples each gain a clone and the two form a
+related group (siblings). With \code{site_field = TRUE} and
+\code{kin_table_shift} above 0, a carrier added or removed also shifts its
+site's log frequencies at the clone's founder alleles. Each chain's
+\code{acceptance_rates} gains \verb{kin_carrier_*}, \verb{kin_member_*}, \verb{kin_pair_*}
+and \verb{kin_sib_*}. Exploratory (ADR-0017, step 4).}
 
-\item{kin_table_shift}{Number, 0 or more. With \code{kin_table_moves}, the
+\item{kin_table_shift}{Number, 0 or more. With \code{site_field = TRUE} and
+\code{kin_table_moves}, the
 largest shift: each move draws delta uniformly on (0, \code{kin_table_shift})
 and shifts a site's log frequencies by delta over its number of samples
-per carrier. 0 keeps the tables fixed through the moves. Default 2.}
+per carrier. 0, the default, keeps the tables fixed through the moves,
+which then rescore only the samples whose clones change: on planted kin
+the shift kept no more kin than 0 did (ADR-0017).}
 }
 \value{
 List with elements:
