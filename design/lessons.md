@@ -68,6 +68,38 @@ learns something the next one would otherwise relearn.
   planted error: dropping the pair move's partner-choice term moved three
   statistics at five alleles by 3 to 5.6 standard errors
   (`data-raw/profiling/allele_freq_prior.R`).
+- Profile the configuration a fit runs, not one of them. With known
+  sites and free origins the clone moves' time went to sums over a clone's
+  origin; on Zambezi under the urn it went to a log per family and locus
+  in the slot move and a log-sum-exp per family and locus in the clone
+  split-merge, which the first profile did not show
+  (`data-raw/profiling/kin_moves.R`, `sweep_moves.R`).
+- A sum over alleles taken for many tables against one row of log
+  weights (a clone's founders summed against every site's table, or every
+  family's predictive) costs a log and an exp per term in log space.
+  Exponentiate the row once, less its peak, sum in linear space, and
+  multiply the loci's masses, with a log only when the product nears the
+  ends of a double's range (`src/origin_tables.h`): 5 to 10 times cheaper,
+  the same to rounding.
+- Identical chains do not show that such a sum kept its precision: the
+  clone moves draw from weights held in single precision, so every chain
+  of `bit_identity.R` stayed identical through four rounding-level
+  changes. Test the function against the direct sum
+  (`test-origin-tables.R`).
+- Keeping the last exponentials of a row whose alleles mostly share one
+  value cost more than taking them: the branch mispredicts where the
+  values alternate, and `exp` takes about as long as the miss.
+- When `bit_identity.R` reports a difference, compare the chains field
+  by field before concluding that the draws moved. A slot move that
+  skipped transmission evaluations changed the automatic-schedule
+  configurations only in the recorded `label_schedule` (switches per
+  evaluation); a build that still added the skipped evaluations to the
+  count was identical in every configuration.
+- Build `src/` with one test file (`make test-file`) before `make test`
+  after a source change. The suite's 8 processes each build it at once
+  and can leave a `moire.so` without its registered routines (`object
+  '_moire_...' not found` in every probe test); `make clean` and one test
+  file put it right.
 
 ## Numerics
 

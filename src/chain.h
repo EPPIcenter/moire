@@ -702,9 +702,10 @@ class Chain
     /// and the founder law (F, the parents' mismatch rate, held group
     /// tables). The slot, family, clone split-merge and kin-table moves,
     /// which open it, change none of these but through join_family and
-    /// leave_family, which forget the family's entries, restore_clone_state,
-    /// which forgets every family forgotten since the last restore or
-    /// clear_forgotten_families, and the kin-table moves' table shift
+    /// leave_family, which forget the family's entries, restore_clone_state
+    /// and restore_kin_state, which forget every family forgotten since
+    /// the last restore or clear_forgotten_families, and the kin-table
+    /// moves' table shift
     /// (forget_shifted_tables); and they pass a family's members in one
     /// order throughout.
     std::vector<double> const &family_predictive(int family,
@@ -1377,8 +1378,8 @@ class Chain
     /// `save` holds: their families' founder terms (family_predictive),
     /// their log tables (kin_log_table) and their copy in origin_tables_.
     void forget_shifted_tables(FieldSave const &save);
-    /// log of a site's table, [locus][allele], for the pair and sib kinds'
-    /// founders at their clone's origin: filled on first use in a call of
+    /// log of a site's table, [locus][allele], for the pair kind's
+    /// founders at its clone's origin: filled on first use in a call of
     /// update_kin_tables, and again after a shift or its restore changes
     /// the site's table (forget_shifted_tables). Reads p.
     std::vector<std::vector<double>> const &kin_log_table(int site);

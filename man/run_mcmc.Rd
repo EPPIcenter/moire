@@ -617,7 +617,7 @@ form a related group (siblings). With \code{site_field = TRUE} and
 site's log frequencies at the clone's founder alleles. Each chain's
 \code{acceptance_rates} gains \verb{kin_carrier_*}, \verb{kin_member_*}, \verb{kin_pair_*}
 and \verb{kin_sib_*}. They let fits form kin from a fresh start that the
-one-carrier clone moves reach only slowly; they add about a third to a
+one-carrier clone moves reach only slowly; they add up to a sixth to a
 sweep's time (ADR-0017, step 4).}
 
 \item{kin_table_shift}{Number, 0 or more. With \code{site_field = TRUE} and

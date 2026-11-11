@@ -413,7 +413,7 @@
 #'  site's log frequencies at the clone's founder alleles. Each chain's
 #'  `acceptance_rates` gains `kin_carrier_*`, `kin_member_*`, `kin_pair_*`
 #'  and `kin_sib_*`. They let fits form kin from a fresh start that the
-#'  one-carrier clone moves reach only slowly; they add about a third to a
+#'  one-carrier clone moves reach only slowly; they add up to a sixth to a
 #'  sweep's time (ADR-0017, step 4).
 #' @param kin_table_shift Number, 0 or more. With `site_field = TRUE` and
 #'  `kin_table_moves`, the largest shift: each move draws delta uniformly on

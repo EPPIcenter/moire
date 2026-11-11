@@ -70,14 +70,16 @@ void Chain::update_kin_tables(int iteration)
         return;
     }
     const int attempts = std::max(1, static_cast<int>(genotyping_data.num_samples) / 4);
-    // An attempt changes at most two families, so the founder prior takes
-    // the other families' terms from the cache.
+    // The cache serves the founder prior of an attempt that shifts a
+    // table, which is summed afresh.
     open_family_predictives();
     kin_log_filled_.assign(p.size(), 0);
     if (params.free_origin)
     {
         origin_tables_.fill(p);
     }
+    // The founder prior's sums in the current state, which an attempt
+    // changes by the terms of the families it changes.
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     kin_founder_prior_.resize(num_loci);
     for (int l = 0; l < num_loci; ++l)
