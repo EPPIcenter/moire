@@ -440,13 +440,14 @@ double Chain::new_clone_family_log_weights(int population)
             weights.push_back(w + peaks + masses.log());
             continue;
         }
+        LogProduct with_row;
+        LogProduct without;
         for (int l = 0; l < num_loci; ++l)
         {
-            w += new_clone_peak_[l] +
-                 std::log(theta * new_clone_mass_[l] + rows_of[o][l]) -
-                 std::log(theta * new_clone_total_[l] + sizes[o]);
+            with_row.multiply(theta * new_clone_mass_[l] + rows_of[o][l]);
+            without.multiply(theta * new_clone_total_[l] + sizes[o]);
         }
-        weights.push_back(w);
+        weights.push_back(w + peaks + with_row.log() - without.log());
     }
     double w = log_new;
     if (params.free_origin)

@@ -4,19 +4,19 @@
 #include <cstddef>
 #include <vector>
 
-/// The log of a product of factors between zero and about one, taking a
-/// log only when the running product nears underflow rather than one per
-/// factor.
+/// The log of a product of factors, each at least zero, taking a log only
+/// when the running product nears the ends of a double's range rather than
+/// one per factor.
 class LogProduct
 {
    public:
     void multiply(double factor)
     {
         const double next = product_ * factor;
-        if (next < min_product)
+        if (next < min_product or next > max_product)
         {
-            // Too small to carry on, or to have kept its precision: take
-            // the logs of both parts and start again.
+            // Too small or too large to carry on, or to have kept its
+            // precision: take the logs of both parts and start again.
             logs_ += std::log(product_) + std::log(factor);
             product_ = 1.0;
         }
@@ -28,10 +28,11 @@ class LogProduct
     double log() const { return logs_ + std::log(product_); }
 
    private:
-    // The product stays at or above this, far enough from the smallest
-    // normal double (2.2e-308) that a running product times a factor below
-    // it is caught before either underflows.
+    // The product stays within these, far enough from the smallest and
+    // largest normal doubles (2.2e-308, 1.8e308) that a running product
+    // times a factor beyond them is caught before either leaves the range.
     static constexpr double min_product = 1e-150;
+    static constexpr double max_product = 1e150;
     double product_{1.0};
     double logs_{0.0};
 };

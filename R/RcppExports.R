@@ -61,6 +61,10 @@ origin_log_mass_probe <- function(tables, rows, refill = 0L) {
     .Call(`_moire_origin_log_mass_probe`, tables, rows, refill)
 }
 
+log_product_probe <- function(factors) {
+    .Call(`_moire_log_product_probe`, factors)
+}
+
 lineage_law <- function(model, par) {
     .Call(`_moire_lineage_law`, model, par)
 }

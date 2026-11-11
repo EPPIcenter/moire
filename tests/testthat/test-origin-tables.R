@@ -74,3 +74,13 @@ test_that("a refilled site takes its new tables", {
   expect_identical(moire:::origin_log_mass_probe(s$tables, s$rows, refill = 2),
                    moire:::origin_log_mass_probe(s$tables, s$rows))
 })
+
+test_that("the log of a product is the sum of the logs at any size", {
+  set.seed(5)
+  for (factors in list(stats::runif(40), 10^stats::runif(300, -60, 0),
+                       10^stats::runif(300, 0, 60), 10^stats::runif(300, -200, 200),
+                       c(1e-300, 1e-300, 1e300, 1e300, 3), 1e-320, numeric(0))) {
+    expect_equal(moire:::log_product_probe(factors), sum(log(factors)), tolerance = 1e-13)
+  }
+  expect_identical(moire:::log_product_probe(c(0.5, 0, 2)), -Inf)
+})

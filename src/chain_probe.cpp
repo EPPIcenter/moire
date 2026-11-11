@@ -3813,3 +3813,16 @@ std::vector<double> origin_log_mass_probe(Rcpp::List tables, Rcpp::List rows,
     origin.add_row_log_mass(log_rows, by_site);
     return by_site;
 }
+
+/// LogProduct on its own: the log of the product of `factors`. For tests
+/// against the sum of their logs.
+// [[Rcpp::export]]
+double log_product_probe(std::vector<double> factors)
+{
+    LogProduct product;
+    for (const double x : factors)
+    {
+        product.multiply(x);
+    }
+    return product.log();
+}
