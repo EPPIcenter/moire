@@ -46,8 +46,8 @@
 # clone; the drifts, tables, F and founders are drawn after. Summaries add
 # the occupied populations and the largest one's size. Use START=exact.
 #
-# KIN=true adds the kin moves (`kin_table_moves`, src/kin_tables.cpp) on the
-# populations' tables, without the site field (ADR-0017).
+# The kin moves (`kin_table_moves`, src/kin_tables.cpp) run, as they do
+# by default with clone sharing (ADR-0017); KIN=false leaves them out.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -216,7 +216,7 @@ chain_args <- function(data, burnin) {
     list(data, is_missing = data$is_missing, clone_sharing = TRUE,
          clone_families = families, allow_relatedness = FALSE, max_coi = max_coi,
          burnin = burnin, samples_per_chain = sweeps, thin = thin,
-         kin_table_moves = Sys.getenv("KIN", "") == "true"),
+         kin_table_moves = Sys.getenv("KIN", "true") == "true"),
     sampler_prior,
     if (num_populations > 1) {
       c(list(num_populations = num_populations, group_exchange = families),

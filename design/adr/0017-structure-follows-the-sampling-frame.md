@@ -772,7 +772,8 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      five weakest (2.5 to 14 nats) and, unlike the fresh fits without the
      moves (two chains of three), a sibship of three in one deme at 20.7
      nats. So under true tables the sampler finds what the data hold from
-     a fresh start; the field's three losses are its own.
+     a fresh start; the field's three losses are its own. The moves are
+     now on by default with clone sharing (`kin_table_moves = TRUE`).
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.

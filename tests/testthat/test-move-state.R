@@ -28,12 +28,12 @@ expect_clean_state <- function(args) {
     expect_true(all(c("clone_slots", "founders", "clone_fill", "clone_concentration",
                       "founder_mismatch") %in% res$move))
     if (isTRUE(args$num_populations > 1)) expect_true("clone_groups" %in% res$move)
+    expect_identical("kin_tables" %in% res$move, isTRUE(args$kin_table_moves))
   }
   if (isTRUE(args$clone_families)) {
     expect_true(all(c("clone_families", "clone_split_merge", "group_drift",
                       "family_joining") %in% res$move))
   }
-  if (isTRUE(args$kin_table_moves)) expect_true("kin_tables" %in% res$move)
   expect_clean_moves(res)
 }
 
@@ -85,21 +85,19 @@ configurations <- list(
     clone_families = TRUE, max_coi = 8, population_coi = TRUE,
     population_labels = rep(c("a", "b", "c"), length.out = 25)
   ),
-  # The kin moves without the site field: the tables they score on are the
-  # populations' (ADR-0017).
-  kin_moves = list(
-    .clones = 0.6, clone_sharing = TRUE, max_coi = 8, kin_table_moves = TRUE
+  # Clone sharing runs the kin moves by default (ADR-0017); here without.
+  no_kin_moves = list(
+    .clones = 0.6, clone_sharing = TRUE, max_coi = 8, kin_table_moves = FALSE
   ),
   kin_moves_populations = list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
     clone_families = TRUE, max_coi = 8, num_populations = 3,
-    population_concentration = 1, kin_table_moves = TRUE
+    population_concentration = 1
   ),
   kin_moves_sites = list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
     clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
-    population_labels = rep(c("a", "b", "c"), length.out = 25),
-    kin_table_moves = TRUE
+    population_labels = rep(c("a", "b", "c"), length.out = 25)
   ),
   # Drift piled against its bound, so the spare populations' tables are
   # drawn from Dirichlet concentrations near 0.003.
