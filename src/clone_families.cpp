@@ -355,12 +355,15 @@ double Chain::new_clone_family_log_weights(int population)
         new_clone_total_[l] = total;
     }
 
-    // Each family of the population, by its clones' rows.
+    // Each family of the population: under the parent law its clones,
+    // under the urn its clones' rows.
+    const bool parent_law = urn_law.parents > 0;
     new_family_options_.clear();
-    std::vector<int> index(family_clones.size(), -1);
-    std::vector<int> sizes;
-    std::vector<std::vector<double>> rows_of;
-    std::vector<std::vector<int>> members_of;
+    new_family_index_.assign(family_clones.size(), -1);
+    auto &sizes = new_family_sizes_;
+    auto &rows_of = new_family_rows_;
+    auto &members_of = new_family_members_;
+    sizes.clear();
     for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
     {
         if (!in_family(c) or
@@ -368,20 +371,29 @@ double Chain::new_clone_family_log_weights(int population)
         {
             continue;
         }
-        const int g = clone_family[c];
-        if (index[g] < 0)
+        int &o = new_family_index_[clone_family[c]];
+        if (o < 0)
         {
-            index[g] = static_cast<int>(new_family_options_.size());
-            new_family_options_.push_back(g);
+            o = static_cast<int>(new_family_options_.size());
+            new_family_options_.push_back(clone_family[c]);
             sizes.push_back(0);
-            rows_of.emplace_back(num_loci, 0.0);
-            members_of.emplace_back();
+            if (o == static_cast<int>(members_of.size()))
+            {
+                members_of.emplace_back();
+                rows_of.emplace_back();
+            }
+            members_of[o].clear();
+            rows_of[o].assign(parent_law ? 0 : num_loci, 0.0);
         }
-        ++sizes[index[g]];
-        members_of[index[g]].push_back(c);
+        ++sizes[o];
+        if (parent_law)
+        {
+            members_of[o].push_back(c);
+            continue;
+        }
         for (int l = 0; l < num_loci; ++l)
         {
-            rows_of[index[g]][l] += new_clone_exp_[l][clone_founders[c][l]];
+            rows_of[o][l] += new_clone_exp_[l][clone_founders[c][l]];
         }
     }
 
@@ -400,13 +412,14 @@ double Chain::new_clone_family_log_weights(int population)
     const double before = family_partition_log_prior(clones, families, xi);
     const double log_join = family_partition_log_prior(clones + 1, families, xi) - before;
     const double log_new = family_partition_log_prior(clones + 1, families + 1, xi) - before;
-    std::vector<double> weights;
+    auto &weights = new_family_log_weights_;
+    weights.clear();
     const double peaks =
         std::accumulate(new_clone_peak_.begin(), new_clone_peak_.end(), 0.0);
     for (std::size_t o = 0; o < new_family_options_.size(); ++o)
     {
         double w = std::log(static_cast<double>(sizes[o])) + log_join;
-        if (urn_law.parents > 0)
+        if (parent_law)
         {
             // The parent law's predictive has no per-clone closed form:
             // sum it against the carrier's row allele by allele.

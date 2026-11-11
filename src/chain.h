@@ -775,6 +775,15 @@ class Chain
     int new_clone_in_family(int population);
     std::vector<float> new_family_weights_{};
     std::vector<int> new_family_options_{};
+    /// Scratch for those weights: each family id's place among the options
+    /// (-1 for none), and per option its size, its clones (the parent law)
+    /// or its clones' summed row exponentials per locus (the urn), and its
+    /// log weight.
+    std::vector<int> new_family_index_{};
+    std::vector<int> new_family_sizes_{};
+    std::vector<std::vector<int>> new_family_members_{};
+    std::vector<std::vector<double>> new_family_rows_{};
+    std::vector<double> new_family_log_weights_{};
     /// Per locus: clone_with_'s tempered row less its peak, [locus][allele],
     /// and its exponential; the peak; and the table's total and its mass
     /// under the row's exponential.
