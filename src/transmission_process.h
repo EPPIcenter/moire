@@ -178,7 +178,11 @@ class TransmissionProcess
     SpanningMemo spanning_memo_{};
     std::vector<std::uint32_t> spanning_key_bits_{};
     std::vector<float> log_terms_{};
+    // P(d) under weights_law_, the law of the last call: a chain scores one
+    // sample at many loci and founder sets in a row.
+    void fill_weights(LineageLaw const &law);
     std::vector<double> weights_{};
+    LineageLaw weights_law_{0, -1, 0.0};
     std::vector<double> pow_total_{};
     // Founder-aware scratch: log f_F(d), the log terms of each d by present
     // founders and their largest, each founder's position in the latent

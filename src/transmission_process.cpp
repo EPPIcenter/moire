@@ -96,7 +96,7 @@ bool TransmissionProcess::lineage_coefficients(
         k = k / total_mass;
     }
     const std::vector<double> &cov = spanning_of(top);
-    lineage_weights_.fill(law, weights_);
+    fill_weights(law);
     floor_d = std::max(law.base, total_alleles);
     coef.resize(top);
     for (int d = top; d >= floor_d; --d)
@@ -206,7 +206,7 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     {
         pow_total_[i] = pow_total_[i - 1] * total;
     }
-    lineage_weights_.fill(law, weights_);
+    fill_weights(law);
     // Descending d, the order the weights were summed in before the law was
     // factored out. Stops at the larger of the law's floor and
     // total_alleles: below the first the weights are not written, and below
@@ -342,6 +342,17 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
         row[d - 1] = std::exp(row[d - 1] - offset);
     }
     return log_one_lineage;
+}
+
+void TransmissionProcess::fill_weights(LineageLaw const &law)
+{
+    if (law.base == weights_law_.base and law.trials == weights_law_.trials and
+        law.rate == weights_law_.rate)
+    {
+        return;
+    }
+    lineage_weights_.fill(law, weights_);
+    weights_law_ = law;
 }
 
 const double *TransmissionProcess::fill_coverage(unsigned present, int max_n)
@@ -499,16 +510,46 @@ bool TransmissionProcess::founder_linear_factors(
     std::vector<int> const &founders, double mismatch_rate, int top)
 {
     const int num_founders = static_cast<int>(founders.size());
-    const double latent_mass = prepare_founders(latent, frequencies, founders);
+    // Every term is positive, so the linear sum keeps its precision until
+    // it nears the floor.
+    founder_f_.assign(top, 0.0);
     pow_mass_.resize(top + 1);
     pow_mass_[0] = 1.0;
+    if (latent.size() == 1)
+    {
+        // One latent allele: a fresh draw is it with its frequency, and a
+        // present founder must be it, so with n of the founders at the
+        // allele, t of them present,
+        //   f_F(d) = sum_t C(n, t) (1 - eta)^t eta^(|F| - t) mass^(d - t).
+        const double mass = frequencies[latent[0]];
+        for (int n = 1; n <= top; ++n)
+        {
+            pow_mass_[n] = pow_mass_[n - 1] * mass;
+        }
+        const int at_allele =
+            static_cast<int>(std::count(founders.begin(), founders.end(), latent[0]));
+        double choose = 1.0;
+        for (int t = 0; t <= std::min(at_allele, top); ++t)
+        {
+            double weight = choose;
+            for (int f = 0; f < num_founders; ++f)
+            {
+                weight *= f < t ? 1.0 - mismatch_rate : mismatch_rate;
+            }
+            for (int d = std::max(t, 1); d <= top; ++d)
+            {
+                founder_f_[d - 1] += weight * pow_mass_[d - t];
+            }
+            choose = choose * (at_allele - t) / (t + 1);
+        }
+        const double f_max = *std::max_element(founder_f_.begin(), founder_f_.end());
+        return f_max >= min_linear and founder_f_[0] >= min_linear;
+    }
+    const double latent_mass = prepare_founders(latent, frequencies, founders);
     for (int n = 1; n <= top; ++n)
     {
         pow_mass_[n] = pow_mass_[n - 1] * latent_mass;
     }
-    // Every term is positive, so the linear sum keeps its precision until
-    // it nears the floor.
-    founder_f_.assign(top, 0.0);
     for (unsigned present = 0; present < (1u << num_founders); ++present)
     {
         int num_present = 0;
@@ -539,11 +580,7 @@ bool TransmissionProcess::founder_linear_factors(
         }
     }
     const double f_max = *std::max_element(founder_f_.begin(), founder_f_.end());
-    if (f_max < min_linear)
-    {
-        return false;
-    }
-    return latent.size() != 1 or founder_f_[0] >= min_linear;
+    return f_max >= min_linear;
 }
 
 void TransmissionProcess::founder_log_factors(
@@ -627,7 +664,7 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     {
         return -std::numeric_limits<float>::infinity();
     }
-    lineage_weights_.fill(law, weights_);
+    fill_weights(law);
     if (founder_linear_factors(latent, frequencies, founders, mismatch_rate, top))
     {
         double sum = 0.0;
