@@ -991,7 +991,18 @@ void Chain::family_group_classes(FamilyGroupLayout const &layout, int locus,
 
 void Chain::score_family_group(FamilyGroupLayout const &layout, int locus, int k,
                                FamilyGroupClasses const &classes,
-                               FamilyGroupScore &out)
+                               FamilyGroupScore &out, bool carriers_scored)
+{
+    if (!carriers_scored)
+    {
+        score_family_group_carriers(layout, locus, k, classes, out);
+    }
+    family_law().score_family_group(layout, locus, p[k][locus], classes, out);
+}
+
+void Chain::score_family_group_carriers(FamilyGroupLayout const &layout, int locus,
+                                        int k, FamilyGroupClasses const &classes,
+                                        FamilyGroupScore &out)
 {
     const auto &table = p[k][locus];
     const int num_parts = static_cast<int>(layout.parts.size());
@@ -1028,19 +1039,11 @@ void Chain::score_family_group(FamilyGroupLayout const &layout, int locus, int k
         {
             class_log_mass(cl.alleles[r], cl.rest[r], out.log_mass[h][r]);
         }
-        std::vector<std::vector<int>> held(part.samples.size());
-        for (std::size_t s = 0; s < part.samples.size(); ++s)
-        {
-            for (const int c : carried_clones[part.samples[s]])
-            {
-                held[s].push_back(static_cast<int>(
-                    std::find(part.clones.begin(), part.clones.end(), c) -
-                    part.clones.begin()));
-            }
-        }
+        auto const &held = family_group_held_[h];
         carrier_class_terms(part.samples, held, cl, locus, table);
         out.tx[h].assign(cl.configurations, 0.0);
-        std::vector<int> clone_class(num_clones, 0);
+        auto &clone_class = group_digit_;
+        clone_class.assign(num_clones, 0);
         for (int t = 0; t < cl.configurations; ++t)
         {
             int rem = t;
@@ -1061,24 +1064,75 @@ void Chain::score_family_group(FamilyGroupLayout const &layout, int locus, int k
             out.tx[h][t] = sum_temp() * tx;
         }
     }
-
-    family_law().score_family_group(layout, locus, table, classes, out);
 }
 
-void Chain::urn_population_log_weights(CloneGroup const &group,
-                                       FamilyGroupLayout const &layout,
-                                       std::vector<double> &out)
+void Chain::urn_population_log_weights(
+    CloneGroup const &group, FamilyGroupLayout const &layout, std::vector<double> &out,
+    std::vector<std::vector<int>> const *founders_before)
 {
     const int num_populations = params.num_populations;
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const int num_samples = static_cast<int>(group.samples.size());
+    // Each carrier's transmission term at each locus under each population,
+    // [(k * carriers + s) * loci + l], kept from the call without
+    // `founders_before`; the call with it rescores a term only where one of
+    // the carrier's clones has a new founder.
+    auto &terms = group_carrier_tx_;
+    auto &changed = group_carrier_changed_;
+    if (founders_before == nullptr)
+    {
+        terms.resize(static_cast<std::size_t>(num_populations) * num_samples * num_loci);
+    }
+    else
+    {
+        changed.assign(static_cast<std::size_t>(num_samples) * num_loci, 0);
+        for (int s = 0; s < num_samples; ++s)
+        {
+            for (std::size_t q = 0; q < group.clones.size(); ++q)
+            {
+                if (!carries(group.samples[s], group.clones[q]))
+                {
+                    continue;
+                }
+                auto const &now = clone_founders[group.clones[q]];
+                auto const &before = (*founders_before)[q];
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    changed[s * num_loci + l] |= now[l] != before[l];
+                }
+            }
+        }
+    }
     out.assign(num_populations, 0.0);
     for (int k = 0; k < num_populations; ++k)
     {
         double w = 0.0;
-        for (const int i : group.samples)
+        for (int s = 0; s < num_samples; ++s)
         {
+            const int i = group.samples[s];
+            float *const kept =
+                terms.data() + (static_cast<std::size_t>(k) * num_samples + s) * num_loci;
+            // The carrier's transmission_llik under p[k].
+            float tx = 0.0f;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                if (genotyping_data.is_missing(l, i))
+                {
+                    continue;
+                }
+                if (founders_before == nullptr)
+                {
+                    kept[l] = sample_transmission(i, l, p[k][l]);
+                    tx += kept[l];
+                }
+                else
+                {
+                    tx += changed[s * num_loci + l] ? sample_transmission(i, l, p[k][l])
+                                                    : kept[l];
+                }
+            }
             w += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k) +
-                 sample_temp(i) * transmission_llik(i, p[k]);
+                 sample_temp(i) * tx;
         }
         for (int l = 0; l < num_loci; ++l)
         {
@@ -1110,7 +1164,8 @@ void Chain::urn_population_log_weights(CloneGroup const &group,
 
 double Chain::urn_group_log_mass(CloneGroup const &group, FamilyGroupLayout const &layout,
                                  std::vector<FamilyGroupClasses> const &classes, int k,
-                                 std::vector<FamilyGroupScore> &scores)
+                                 std::vector<FamilyGroupScore> &scores,
+                                 bool carriers_scored)
 {
     double res = 0.0;
     for (const int i : group.samples)
@@ -1119,7 +1174,8 @@ double Chain::urn_group_log_mass(CloneGroup const &group, FamilyGroupLayout cons
     }
     for (std::size_t l = 0; l < classes.size(); ++l)
     {
-        score_family_group(layout, static_cast<int>(l), k, classes[l], scores[l]);
+        score_family_group(layout, static_cast<int>(l), k, classes[l], scores[l],
+                           carriers_scored);
         res += scores[l].total;
     }
     return res;
@@ -1130,7 +1186,8 @@ int Chain::move_urn_family_group(CloneGroup const &group, std::vector<float> &pr
     const int num_populations = params.num_populations;
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     const FamilyGroupLayout layout = family_group_layout(group);
-    std::vector<FamilyGroupClasses> classes(num_loci);
+    auto &classes = family_group_classes_;
+    classes.resize(num_loci);
     for (int l = 0; l < num_loci; ++l)
     {
         family_group_classes(layout, l, classes[l]);
@@ -1139,9 +1196,17 @@ int Chain::move_urn_family_group(CloneGroup const &group, std::vector<float> &pr
             return -1;
         }
     }
+    // Each part's carriers' clones as positions in the part.
+    family_group_held_.resize(layout.parts.size());
+    for (std::size_t h = 0; h < layout.parts.size(); ++h)
+    {
+        held_positions(layout.parts[h], family_group_held_[h]);
+    }
     const int k = clone_population[group.clones[0]];
-    std::vector<FamilyGroupScore> scores(num_loci);
-    const double log_mass_from = urn_group_log_mass(group, layout, classes, k, scores);
+    auto &scores = family_group_scores_;
+    scores.resize(num_loci);
+    const double log_mass_from =
+        urn_group_log_mass(group, layout, classes, k, scores, false);
 
     // The population, proposed from its conditional given the founders.
     std::vector<double> rho_from;
@@ -1174,7 +1239,10 @@ int Chain::move_urn_family_group(CloneGroup const &group, std::vector<float> &pr
     {
         founders_from.push_back(clone_founders[c]);
     }
-    const double log_mass_to = urn_group_log_mass(group, layout, classes, j, scores);
+    // In the same population the carriers' terms stand, and only the new
+    // group tables are scored.
+    const double log_mass_to =
+        urn_group_log_mass(group, layout, classes, j, scores, j == k);
     for (int l = 0; l < num_loci; ++l)
     {
         family_law().draw_family_group(layout, l, p[j][l], classes[l], scores[l],
@@ -1184,7 +1252,7 @@ int Chain::move_urn_family_group(CloneGroup const &group, std::vector<float> &pr
     // The reverse: the population from its conditional given the new
     // founders, the old tables from theirs under it.
     std::vector<double> rho_to;
-    urn_population_log_weights(group, layout, rho_to);
+    urn_population_log_weights(group, layout, rho_to, &founders_from);
     double log_reverse = 0.0;
     for (int f = 0; f < num_families; ++f)
     {

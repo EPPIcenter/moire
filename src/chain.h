@@ -614,12 +614,30 @@ class Chain
     std::vector<CloneGroup> find_clone_groups() const;
     void group_locus_classes(CloneGroup const &group, int locus,
                              GroupLocusClasses &out) const;
+    /// Each of the group's carriers' clones as positions in the group's
+    /// clones, into `held`.
+    void held_positions(CloneGroup const &group,
+                        std::vector<std::vector<int>> &held) const;
     /// log weight of every joint founder class of the group's clones at a
     /// locus under population k: the founders' table mass and the carriers'
-    /// tempered transmission terms. Returns their log sum.
-    double group_locus_log_weights(CloneGroup const &group, int locus, int k,
-                                   GroupLocusClasses const &classes,
+    /// tempered transmission terms (`held` from held_positions). Returns
+    /// their log sum.
+    double group_locus_log_weights(CloneGroup const &group,
+                                   std::vector<std::vector<int>> const &held, int locus,
+                                   int k, GroupLocusClasses const &classes,
                                    std::vector<double> &out);
+    // Scratch for the group-label move, kept between groups: a group's
+    // classes per locus, its carriers' clones, its class weights per
+    // population and locus, a locus's class masses and a joint class's
+    // digits; the alleles a clone's carriers show; and the group's founders
+    // before the move.
+    std::vector<GroupLocusClasses> group_classes_{};
+    std::vector<std::vector<int>> group_held_{};
+    std::vector<std::vector<std::vector<double>>> group_log_weights_{};
+    std::vector<std::vector<double>> group_log_mass_{};
+    std::vector<int> group_digit_{};
+    mutable std::vector<char> group_seen_{};
+    std::vector<std::vector<int>> group_founders_before_{};
     /// Each carrier's transmission term at a locus under `table`, for every
     /// class of the clones it holds (`held`, positions in the classes):
     /// carrier_tx_[s][key], key the mixed-radix number of those clones'
@@ -636,6 +654,8 @@ class Chain
                                  GroupLocusClasses const &classes,
                                  std::vector<int> const &digit);
     std::vector<std::vector<float>> carrier_tx_{};
+    /// carrier_class_terms' scratch: a carrier's founders under one class.
+    std::vector<int> carrier_founders_{};
     // Clone families (ADR-0015), in clone_families.cpp. Empty or zero
     // unless params.clone_families, and nothing draws from the sampler then.
     void initialize_families();
@@ -675,16 +695,23 @@ class Chain
     /// group tables summed out, at each population into `out`: the
     /// carriers' label terms and tempered transmission terms, and the
     /// founders' prior.
-    void urn_population_log_weights(CloneGroup const &group,
-                                    FamilyGroupLayout const &layout,
-                                    std::vector<double> &out);
+    /// With `founders_before`, the group's founders at an earlier call
+    /// without it for the same group: the carriers' transmission terms are
+    /// taken from that call wherever their clones' founders are the same.
+    void urn_population_log_weights(
+        CloneGroup const &group, FamilyGroupLayout const &layout,
+        std::vector<double> &out,
+        std::vector<std::vector<int>> const *founders_before = nullptr);
+    std::vector<float> group_carrier_tx_{};
+    std::vector<char> group_carrier_changed_{};
     /// The group's joint at population k given the families' group tables,
     /// its founders summed out (a family group's terms in
     /// move_urn_family_group's ratio); the founder classes' weights go into
     /// `scores` for drawing.
     double urn_group_log_mass(CloneGroup const &group, FamilyGroupLayout const &layout,
                               std::vector<FamilyGroupClasses> const &classes, int k,
-                              std::vector<FamilyGroupScore> &scores);
+                              std::vector<FamilyGroupScore> &scores,
+                              bool carriers_scored);
     /// The founder law's log prior of the founders of `clones` but `except`
     /// (or -1) of `family` at a locus, under `table`, and if `predictive`
     /// is given the founder distribution of one more clone of the family
@@ -747,11 +774,23 @@ class Chain
     void family_group_classes(FamilyGroupLayout const &layout, int locus,
                               FamilyGroupClasses &out) const;
     /// A family group's founders at one locus under population k: each
-    /// part's tempered transmission terms and class masses, then the
-    /// founder law's weight of each joint family class.
+    /// part's tempered transmission terms and class masses
+    /// (score_family_group_carriers), then the founder law's weight of each
+    /// joint family class. With `carriers_scored`, `out` holds the first
+    /// from a call for the same group, locus and population, and only the
+    /// law's weights, which read the group tables, are scored.
     void score_family_group(FamilyGroupLayout const &layout, int locus, int k,
                             FamilyGroupClasses const &classes,
-                            FamilyGroupScore &out);
+                            FamilyGroupScore &out, bool carriers_scored);
+    void score_family_group_carriers(FamilyGroupLayout const &layout, int locus, int k,
+                                     FamilyGroupClasses const &classes,
+                                     FamilyGroupScore &out);
+    // Scratch for the family group move, kept between groups: its classes
+    // and scores per locus, and each part's carriers' clones as positions
+    // in the part.
+    std::vector<FamilyGroupClasses> family_group_classes_{};
+    std::vector<FamilyGroupScore> family_group_scores_{};
+    std::vector<std::vector<std::vector<int>>> family_group_held_{};
     /// The clones of each family id, from clone_family, into family_members_.
     void collect_family_members();
     std::vector<std::vector<int>> family_members_{};

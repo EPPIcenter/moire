@@ -1248,14 +1248,17 @@ void Chain::group_locus_classes(CloneGroup const &group, int locus,
 {
     const int num_clones = static_cast<int>(group.clones.size());
     const int num_alleles = genotyping_data.num_alleles[locus];
-    out.alleles.assign(num_clones, {});
-    out.rest.assign(num_clones, {});
+    out.alleles.resize(num_clones);
+    out.rest.resize(num_clones);
     out.radix.assign(num_clones, 0);
     out.configurations = 1;
-    std::vector<char> seen(num_alleles);
+    auto &seen = group_seen_;
+    seen.resize(num_alleles);
     for (int q = 0; q < num_clones; ++q)
     {
         const int c = group.clones[q];
+        out.alleles[q].clear();
+        out.rest[q].clear();
         std::fill(seen.begin(), seen.end(), 0);
         for (const int i : group.samples)
         {
@@ -1288,7 +1291,7 @@ void Chain::carrier_class_terms(std::vector<int> const &samples,
                                 std::vector<float> const &table)
 {
     carrier_tx_.resize(samples.size());
-    std::vector<int> founders;
+    auto &founders = carrier_founders_;
     for (std::size_t s = 0; s < samples.size(); ++s)
     {
         const int i = samples[s];
@@ -1298,6 +1301,8 @@ void Chain::carrier_class_terms(std::vector<int> const &samples,
         {
             continue;
         }
+        auto const &latent = latent_genotypes_new[locus][i];
+        const LineageLaw law = sample_law(i);
         int size = 1;
         for (const int q : held[s])
         {
@@ -1316,8 +1321,7 @@ void Chain::carrier_class_terms(std::vector<int> const &samples,
                                        ? classes.alleles[q][d]
                                        : classes.rest[q][0]);
             }
-            terms[key] = calc_transmission_process(latent_genotypes_new[locus][i],
-                                                   table, sample_law(i), founders);
+            terms[key] = calc_transmission_process(latent, table, law, founders);
         }
     }
 }
@@ -1336,7 +1340,25 @@ int Chain::carrier_class_key(std::vector<int> const &held,
     return key;
 }
 
-double Chain::group_locus_log_weights(CloneGroup const &group, int locus, int k,
+void Chain::held_positions(CloneGroup const &group,
+                           std::vector<std::vector<int>> &held) const
+{
+    held.resize(group.samples.size());
+    for (std::size_t s = 0; s < group.samples.size(); ++s)
+    {
+        held[s].clear();
+        for (const int c : carried_clones[group.samples[s]])
+        {
+            held[s].push_back(static_cast<int>(
+                std::find(group.clones.begin(), group.clones.end(), c) -
+                group.clones.begin()));
+        }
+    }
+}
+
+double Chain::group_locus_log_weights(CloneGroup const &group,
+                                      std::vector<std::vector<int>> const &held,
+                                      int locus, int k,
                                       GroupLocusClasses const &classes,
                                       std::vector<double> &out)
 {
@@ -1344,9 +1366,11 @@ double Chain::group_locus_log_weights(CloneGroup const &group, int locus, int k,
     const auto &table = p[k][locus];
     // Each class's log table mass; the rest class is represented by any
     // of its alleles, absent in every carrier.
-    std::vector<std::vector<double>> log_mass(num_clones);
+    auto &log_mass = group_log_mass_;
+    log_mass.resize(num_clones);
     for (int q = 0; q < num_clones; ++q)
     {
+        log_mass[q].clear();
         for (const int a : classes.alleles[q])
         {
             log_mass[q].push_back(std::log(static_cast<double>(table[a])));
@@ -1361,20 +1385,10 @@ double Chain::group_locus_log_weights(CloneGroup const &group, int locus, int k,
             log_mass[q].push_back(std::log(mass));
         }
     }
-    // Each carrier's clones as positions in the group.
-    std::vector<std::vector<int>> held(group.samples.size());
-    for (std::size_t s = 0; s < group.samples.size(); ++s)
-    {
-        for (const int c : carried_clones[group.samples[s]])
-        {
-            held[s].push_back(static_cast<int>(
-                std::find(group.clones.begin(), group.clones.end(), c) -
-                group.clones.begin()));
-        }
-    }
     carrier_class_terms(group.samples, held, classes, locus, table);
     out.assign(classes.configurations, 0.0);
-    std::vector<int> digit(num_clones, 0);
+    auto &digit = group_digit_;
+    digit.assign(num_clones, 0);
     for (int t = 0; t < classes.configurations; ++t)
     {
         int rem = t;
@@ -1403,7 +1417,8 @@ int Chain::move_clone_group(CloneGroup const &group, std::vector<float> &probs)
 {
     const int num_populations = params.num_populations;
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    std::vector<GroupLocusClasses> classes(num_loci);
+    auto &classes = group_classes_;
+    classes.resize(num_loci);
     for (int l = 0; l < num_loci; ++l)
     {
         group_locus_classes(group, l, classes[l]);
@@ -1412,8 +1427,14 @@ int Chain::move_clone_group(CloneGroup const &group, std::vector<float> &probs)
             return -1;
         }
     }
-    std::vector<std::vector<std::vector<double>>> lw(
-        num_populations, std::vector<std::vector<double>>(num_loci));
+    auto &lw = group_log_weights_;
+    lw.resize(num_populations);
+    for (auto &by_locus : lw)
+    {
+        by_locus.resize(num_loci);
+    }
+    auto &held = group_held_;
+    held_positions(group, held);
 
     // The population's conditional: every carrier's label terms, and the
     // founders summed out locus by locus.
@@ -1426,7 +1447,7 @@ int Chain::move_clone_group(CloneGroup const &group, std::vector<float> &probs)
         }
         for (int l = 0; l < num_loci; ++l)
         {
-            w += group_locus_log_weights(group, l, k, classes[l], lw[k][l]);
+            w += group_locus_log_weights(group, held, l, k, classes[l], lw[k][l]);
         }
         z_log_weights_[k] = static_cast<float>(w);
     }
@@ -1484,6 +1505,13 @@ void Chain::update_clone_groups(int iteration)
     {
         auto const &group = clone_groups_seen_[g];
         ++clone_group_attempts;
+        const int k_old = z[group.samples[0]];
+        auto &founders_before = group_founders_before_;
+        founders_before.resize(group.clones.size());
+        for (std::size_t q = 0; q < group.clones.size(); ++q)
+        {
+            founders_before[q] = clone_founders[group.clones[q]];
+        }
         const int k_new = params.clone_families ? move_urn_family_group(group, probs)
                                                 : move_clone_group(group, probs);
         if (k_new < 0)
@@ -1506,14 +1534,25 @@ void Chain::update_clone_groups(int iteration)
         {
             clone_population[c] = k_new;
         }
+        // A carrier's term at a locus changes with its population or its
+        // clones' founders there.
         for (const int i : group.samples)
         {
             z[i] = k_new;
             membership[i].assign(probs.begin(), probs.end());
             for (int l = 0; l < num_loci; ++l)
             {
-                calculate_genotype_likelihood(i, l);
-                save_genotype_likelihood(i, l);
+                bool changed = k_new != k_old;
+                for (std::size_t q = 0; q < group.clones.size() and !changed; ++q)
+                {
+                    changed = clone_founders[group.clones[q]][l] != founders_before[q][l] and
+                              carries(i, group.clones[q]);
+                }
+                if (changed)
+                {
+                    calculate_genotype_likelihood(i, l);
+                    save_genotype_likelihood(i, l);
+                }
             }
             commit_label_prior(i);
         }
