@@ -749,7 +749,7 @@ void Chain::update_clone_slots(int iteration)
     {
         if (params.free_origin)
         {
-            fill_origin_tables();
+            origin_tables_.fill(p);
         }
     }
     else

@@ -248,6 +248,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// origin_log_mass_probe
+std::vector<double> origin_log_mass_probe(Rcpp::List tables, Rcpp::List rows, int refill);
+RcppExport SEXP _moire_origin_log_mass_probe(SEXP tablesSEXP, SEXP rowsSEXP, SEXP refillSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type tables(tablesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type rows(rowsSEXP);
+    Rcpp::traits::input_parameter< int >::type refill(refillSEXP);
+    rcpp_result_gen = Rcpp::wrap(origin_log_mass_probe(tables, rows, refill));
+    return rcpp_result_gen;
+END_RCPP
+}
 // lineage_law
 Rcpp::List lineage_law(std::string model, Rcpp::NumericVector par);
 RcppExport SEXP _moire_lineage_law(SEXP modelSEXP, SEXP parSEXP) {
@@ -423,6 +436,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_exchange_probe", (DL_FUNC) &_moire_exchange_probe, 14},
     {"_moire_exchange_round_trip_probe", (DL_FUNC) &_moire_exchange_round_trip_probe, 4},
     {"_moire_founder_law_probe", (DL_FUNC) &_moire_founder_law_probe, 5},
+    {"_moire_origin_log_mass_probe", (DL_FUNC) &_moire_origin_log_mass_probe, 3},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
     {"_moire_openmp_enabled", (DL_FUNC) &_moire_openmp_enabled, 0},

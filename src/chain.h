@@ -12,6 +12,7 @@
 #include "lineage_law.h"
 #include "observation_model.h"
 #include "observation_state.h"
+#include "origin_tables.h"
 #include "parameters.h"
 #include "population_parameter.h"
 #include "mcmc_utils.h"
@@ -1271,14 +1272,11 @@ class Chain
     /// (by_site[d] plus log 1 / D), whose draw_origin() then samples.
     double origin_log_mass(std::vector<double> const &by_site);
     int draw_origin();
-    /// Every site's table at a locus, origin_tables_[locus][allele * D + d]
-    /// for site d of D, so that a sum over an origin's sites runs along
-    /// them. Reads p: fill_origin_tables() fills it at the start of a move
-    /// that reads it and does not change p.
-    void fill_origin_tables();
-    std::vector<std::vector<double>> origin_tables_{};
-    /// Each site's mass at one locus, scratch for the sums over an origin.
-    std::vector<double> origin_mass_{};
+    /// The sites' tables for sums over an origin (origin_tables.h). Reads
+    /// p: the slot and kin-table moves fill it as they start, and the
+    /// kin-table moves refill a site whose table they shift
+    /// (forget_shifted_tables).
+    OriginTables origin_tables_{};
     std::vector<double> origin_weights_{};
     std::vector<double> origin_by_site_{};
     std::vector<float> origin_draw_{};
@@ -1359,11 +1357,11 @@ class Chain
     bool shift_site_field(std::vector<KinShift> const &shifts, FieldSave &save);
     void restore_site_field(FieldSave &save);
     /// Forget what is cached from the tables of the sites whose tables
-    /// `save` holds: their families' founder terms (family_predictive) and
-    /// their log tables (kin_log_table).
+    /// `save` holds: their families' founder terms (family_predictive),
+    /// their log tables (kin_log_table) and their copy in origin_tables_.
     void forget_shifted_tables(FieldSave const &save);
     /// log of a site's table, [locus][allele], for the pair and sib kinds'
-    /// sums over a clone's origin: filled on first use in a call of
+    /// founders at their clone's origin: filled on first use in a call of
     /// update_kin_tables, and again after a shift or its restore changes
     /// the site's table (forget_shifted_tables). Reads p.
     std::vector<std::vector<double>> const &kin_log_table(int site);

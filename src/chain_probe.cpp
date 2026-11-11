@@ -3771,3 +3771,45 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
                               Rcpp::Named("predictive") = predictive,
                               Rcpp::Named("theta") = law.theta());
 }
+
+/// OriginTables on its own: for `tables`, a list per site of one frequency
+/// vector per locus, and `rows`, one vector of log weights per locus, each
+/// site's sum over loci of log sum_a p_a exp(row_a). With `refill` (a
+/// 1-based site, or 0 for none) that site's tables are first filled with
+/// the next site's and then refilled with its own. For tests against the
+/// sum taken directly.
+// [[Rcpp::export]]
+std::vector<double> origin_log_mass_probe(Rcpp::List tables, Rcpp::List rows,
+                                          int refill = 0)
+{
+    OriginTables::SiteTables p;
+    for (R_xlen_t d = 0; d < tables.size(); ++d)
+    {
+        const Rcpp::List site = tables[d];
+        p.emplace_back();
+        for (R_xlen_t l = 0; l < site.size(); ++l)
+        {
+            p.back().push_back(Rcpp::as<std::vector<float>>(site[l]));
+        }
+    }
+    std::vector<std::vector<double>> log_rows;
+    for (R_xlen_t l = 0; l < rows.size(); ++l)
+    {
+        log_rows.push_back(Rcpp::as<std::vector<double>>(rows[l]));
+    }
+    OriginTables origin;
+    if (refill > 0)
+    {
+        auto other = p;
+        other[refill - 1] = p[refill % p.size()];
+        origin.fill(other);
+        origin.refill_site(p, refill - 1);
+    }
+    else
+    {
+        origin.fill(p);
+    }
+    std::vector<double> by_site(p.size(), 0.0);
+    origin.add_row_log_mass(log_rows, by_site);
+    return by_site;
+}

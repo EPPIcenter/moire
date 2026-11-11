@@ -74,6 +74,10 @@ void Chain::update_kin_tables(int iteration)
     // the other families' terms from the cache.
     open_family_predictives();
     kin_log_filled_.assign(p.size(), 0);
+    if (params.free_origin)
+    {
+        origin_tables_.fill(p);
+    }
     for (int t = 0; t < attempts; ++t)
     {
         const int kind = sampler.sample_random_int(0, 3);
@@ -193,6 +197,10 @@ void Chain::forget_shifted_tables(FieldSave const &save)
         }
         last = t.site;
         kin_log_filled_[t.site] = 0;
+        if (params.free_origin)
+        {
+            origin_tables_.refill_site(p, t.site);
+        }
         for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
         {
             if (family_clones[g] > 0 and family_population_[g] == t.site)
@@ -643,19 +651,7 @@ double Chain::kin_pair_founders(int i, int j, int clone, bool draw)
     if (params.free_origin)
     {
         origin_by_site_.assign(sites, 0.0);
-        for (int d = 0; d < sites; ++d)
-        {
-            auto const &logs = kin_log_table(d);
-            for (int l = 0; l < num_loci; ++l)
-            {
-                terms.resize(logs[l].size());
-                for (std::size_t x = 0; x < terms.size(); ++x)
-                {
-                    terms[x] = logs[l][x] + rows[l][x];
-                }
-                origin_by_site_[d] += log_sum_exp(terms);
-            }
-        }
+        origin_tables_.add_row_log_mass(rows, origin_by_site_);
         const double total = origin_log_mass(origin_by_site_);
         if (draw)
         {
@@ -840,24 +836,8 @@ double Chain::kin_sib_founders(int i, int j, int ci, int cj, int family, bool dr
     if (params.free_origin)
     {
         origin_by_site_.assign(sites, 0.0);
-        for (int d = 0; d < sites; ++d)
-        {
-            auto const &logs = kin_log_table(d);
-            for (int l = 0; l < num_loci; ++l)
-            {
-                terms.resize(logs[l].size());
-                for (std::size_t x = 0; x < terms.size(); ++x)
-                {
-                    terms[x] = logs[l][x] + a[l][x];
-                }
-                origin_by_site_[d] += log_sum_exp(terms);
-                for (std::size_t x = 0; x < terms.size(); ++x)
-                {
-                    terms[x] = logs[l][x] + b[l][x];
-                }
-                origin_by_site_[d] += log_sum_exp(terms);
-            }
-        }
+        origin_tables_.add_row_log_mass(a, origin_by_site_);
+        origin_tables_.add_row_log_mass(b, origin_by_site_);
         const double total = origin_log_mass(origin_by_site_);
         if (draw)
         {

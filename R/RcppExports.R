@@ -57,6 +57,10 @@ founder_law_probe <- function(table, founders, parents, mismatch, drift = 0.5) {
     .Call(`_moire_founder_law_probe`, table, founders, parents, mismatch, drift)
 }
 
+origin_log_mass_probe <- function(tables, rows, refill = 0L) {
+    .Call(`_moire_origin_log_mass_probe`, tables, rows, refill)
+}
+
 lineage_law <- function(model, par) {
     .Call(`_moire_lineage_law`, model, par)
 }

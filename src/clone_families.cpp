@@ -401,6 +401,8 @@ double Chain::new_clone_family_log_weights(int population)
     const double log_join = family_partition_log_prior(clones + 1, families, xi) - before;
     const double log_new = family_partition_log_prior(clones + 1, families + 1, xi) - before;
     std::vector<double> weights;
+    const double peaks =
+        std::accumulate(new_clone_peak_.begin(), new_clone_peak_.end(), 0.0);
     for (std::size_t o = 0; o < new_family_options_.size(); ++o)
     {
         double w = std::log(static_cast<double>(sizes[o])) + log_join;
@@ -409,6 +411,7 @@ double Chain::new_clone_family_log_weights(int population)
             // The parent law's predictive has no per-clone closed form:
             // sum it against the carrier's row allele by allele.
             auto const &members = members_of[o];
+            LogProduct masses;
             for (int l = 0; l < num_loci; ++l)
             {
                 auto const &pred =
@@ -419,9 +422,9 @@ double Chain::new_clone_family_log_weights(int population)
                 {
                     mass += pred[a] * new_clone_exp_[l][a];
                 }
-                w += new_clone_peak_[l] + std::log(mass);
+                masses.multiply(mass);
             }
-            weights.push_back(w);
+            weights.push_back(w + peaks + masses.log());
             continue;
         }
         for (int l = 0; l < num_loci; ++l)
@@ -436,30 +439,9 @@ double Chain::new_clone_family_log_weights(int population)
     if (params.free_origin)
     {
         // A new family's origin, summed over the sites (drawn by
-        // new_clone_in_family). Each site's mass at a locus is summed
-        // allele by allele, every site at once.
-        const std::size_t sites = p.size();
-        origin_by_site_.assign(sites, 0.0);
-        origin_mass_.resize(sites);
-        double *const mass = origin_mass_.data();
-        for (int l = 0; l < num_loci; ++l)
-        {
-            std::fill(origin_mass_.begin(), origin_mass_.end(), 0.0);
-            auto const &exps = new_clone_exp_[l];
-            const double *column = origin_tables_[l].data();
-            for (std::size_t a = 0; a < exps.size(); ++a, column += sites)
-            {
-                const double e = exps[a];
-                for (std::size_t d = 0; d < sites; ++d)
-                {
-                    mass[d] += column[d] * e;
-                }
-            }
-            for (std::size_t d = 0; d < sites; ++d)
-            {
-                origin_by_site_[d] += new_clone_peak_[l] + std::log(mass[d]);
-            }
-        }
+        // new_clone_in_family).
+        origin_by_site_.assign(p.size(), 0.0);
+        origin_tables_.add_log_mass(new_clone_exp_, new_clone_peak_, origin_by_site_);
         w += origin_log_mass(origin_by_site_);
     }
     else
@@ -697,25 +679,6 @@ int Chain::origin_count() const
         res += clone_carriers[c] > 0 and !in_family(c);
     }
     return res;
-}
-
-void Chain::fill_origin_tables()
-{
-    const std::size_t sites = p.size();
-    origin_tables_.resize(genotyping_data.num_loci);
-    for (std::size_t l = 0; l < origin_tables_.size(); ++l)
-    {
-        const std::size_t alleles = p[0][l].size();
-        auto &columns = origin_tables_[l];
-        columns.resize(alleles * sites);
-        for (std::size_t d = 0; d < sites; ++d)
-        {
-            for (std::size_t a = 0; a < alleles; ++a)
-            {
-                columns[a * sites + d] = p[d][l][a];
-            }
-        }
-    }
 }
 
 double Chain::origin_log_mass(std::vector<double> const &by_site)
