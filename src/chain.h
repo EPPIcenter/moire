@@ -853,7 +853,8 @@ class Chain
     static constexpr int new_clone_choice = -2;
 
     // Scratch for the slot move, and the log of each population's table,
-    // which the move does not change, slot_log_tables_[k][locus][allele].
+    // which the move does not change, slot_log_tables_[k][locus][allele]
+    // (filled while a new clone joins no family).
     std::vector<int> slot_scratch_{};
     std::vector<std::vector<std::vector<double>>> slot_log_tables_{};
     std::vector<float> clone_log_weights_{};
@@ -1270,6 +1271,14 @@ class Chain
     /// (by_site[d] plus log 1 / D), whose draw_origin() then samples.
     double origin_log_mass(std::vector<double> const &by_site);
     int draw_origin();
+    /// Every site's table at a locus, origin_tables_[locus][allele * D + d]
+    /// for site d of D, so that a sum over an origin's sites runs along
+    /// them. Reads p: fill_origin_tables() fills it at the start of a move
+    /// that reads it and does not change p.
+    void fill_origin_tables();
+    std::vector<std::vector<double>> origin_tables_{};
+    /// Each site's mass at one locus, scratch for the sums over an origin.
+    std::vector<double> origin_mass_{};
     std::vector<double> origin_weights_{};
     std::vector<double> origin_by_site_{};
     std::vector<float> origin_draw_{};

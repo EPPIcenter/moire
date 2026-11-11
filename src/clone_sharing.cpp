@@ -742,18 +742,31 @@ void Chain::update_clone_slots(int iteration)
     // rescored once, after the last sample, if any sample's clones changed.
     bool any_clones_changed = false;
     open_family_predictives();
-    slot_log_tables_.resize(p.size());
-    for (std::size_t k = 0; k < p.size(); ++k)
+    // With families active a new clone enters the family process, summed
+    // over the families it could join; otherwise over its founders alone.
+    const bool new_in_family = families_active();
+    if (new_in_family)
     {
-        slot_log_tables_[k].resize(num_loci);
-        for (std::size_t l = 0; l < num_loci; ++l)
+        if (params.free_origin)
         {
-            auto const &table = p[k][l];
-            auto &logs = slot_log_tables_[k][l];
-            logs.resize(table.size());
-            for (std::size_t a = 0; a < table.size(); ++a)
+            fill_origin_tables();
+        }
+    }
+    else
+    {
+        slot_log_tables_.resize(p.size());
+        for (std::size_t k = 0; k < p.size(); ++k)
+        {
+            slot_log_tables_[k].resize(num_loci);
+            for (std::size_t l = 0; l < num_loci; ++l)
             {
-                logs[a] = std::log(static_cast<double>(table[a]));
+                auto const &table = p[k][l];
+                auto &logs = slot_log_tables_[k][l];
+                logs.resize(table.size());
+                for (std::size_t a = 0; a < table.size(); ++a)
+                {
+                    logs[a] = std::log(static_cast<double>(table[a]));
+                }
             }
         }
     }
@@ -822,10 +835,8 @@ void Chain::update_clone_slots(int iteration)
                     log_seat + clone_with_temp_ * lik));
             }
             // A new clone in the sample's population, its founders summed
-            // against that population's table. With families active it
-            // enters the family process, summed over the families it could
-            // join.
-            const bool new_in_family = families_active();
+            // against that population's table, or over the families it
+            // could join.
             double new_lik = 0.0;
             if (new_in_family)
             {
