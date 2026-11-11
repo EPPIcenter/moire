@@ -95,6 +95,19 @@ learns something the next one would otherwise relearn.
   configurations only in the recorded `label_schedule` (switches per
   evaluation); a build that still added the skipped evaluations to the
   count was identical in every configuration.
+- Time a change that moves the chains over several seeds, or after the
+  exact changes it sits with: one chain's per-move times then compare two
+  states, and at K = 8 from random labels the group-label move alone
+  ranged from 26 to 32 ms between seeds.
+- Two changes to the founder transmission term gave nothing. Scoring a
+  carrier's term once per set of founders within its latent genotype (a
+  founder outside it only multiplies by eta) saved no time in the
+  group-label move: such a founder already costs about what the term
+  without it does. A table of binomial coefficients in place of the
+  coverage series' running product and division saved none either: the
+  series runs to the sample's COI, two or three terms. What paid was a
+  closed form where the latent genotype has one allele, and not scoring
+  again what a move had not changed.
 - Build `src/` with one test file (`make test-file`) before `make test`
   after a source change. The suite's 8 processes each build it at once
   and can leave a `moire.so` without its registered routines (`object
