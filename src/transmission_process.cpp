@@ -344,9 +344,32 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
     return log_one_lineage;
 }
 
-void TransmissionProcess::fill_coverage(unsigned present, int max_n)
+const double *TransmissionProcess::fill_coverage(unsigned present, int max_n)
 {
     const int num_alleles = static_cast<int>(latent_share_.size());
+    // The series depends only on the renormalised frequencies and which
+    // positions are covered, and each term only on lower ones, so a longer
+    // series computed before serves this call exactly.
+    const bool cacheable = num_alleles <= max_cached_alleles;
+    std::uint64_t mask = 0;
+    if (cacheable)
+    {
+        for (size_t f = 0; f < founder_position_.size(); ++f)
+        {
+            if (present & (1u << f))
+            {
+                mask |= std::uint64_t{1} << founder_position_[f];
+            }
+        }
+        for (std::size_t e = 0; e < coverage_used_; ++e)
+        {
+            auto const &entry = coverage_cache_[e];
+            if (entry.covered == mask and entry.max_n >= max_n)
+            {
+                return entry.series.data();
+            }
+        }
+    }
     covered_.assign(num_alleles, 0);
     for (size_t f = 0; f < founder_position_.size(); ++f)
     {
@@ -355,63 +378,35 @@ void TransmissionProcess::fill_coverage(unsigned present, int max_n)
             covered_[founder_position_[f]] = 1;
         }
     }
-    // The series depends only on the renormalised frequencies and which
-    // positions are covered, and each term only on lower ones, so a longer
-    // series computed before serves this call exactly.
-    const bool cacheable = num_alleles <= 64;
-    std::uint64_t mask = 0;
-    if (cacheable)
-    {
-        for (int j = 0; j < num_alleles; ++j)
-        {
-            if (covered_[j])
-            {
-                mask |= std::uint64_t{1} << j;
-            }
-        }
-        if (coverage_key_ != latent_share_)
-        {
-            coverage_key_.assign(latent_share_.begin(), latent_share_.end());
-            coverage_used_ = 0;
-        }
-        for (std::size_t e = 0; e < coverage_used_; ++e)
-        {
-            auto const &entry = coverage_cache_[e];
-            if (entry.covered == mask and entry.max_n >= max_n)
-            {
-                coverage_.assign(entry.series.begin(),
-                                 entry.series.begin() + max_n + 1);
-                return;
-            }
-        }
-    }
     compute_coverage(max_n);
-    if (cacheable)
+    if (!cacheable)
     {
-        // Entries past coverage_used_ keep their storage for reuse.
-        std::size_t e = 0;
-        while (e < coverage_used_ and coverage_cache_[e].covered != mask)
-        {
-            ++e;
-        }
-        if (e == coverage_used_)
-        {
-            if (coverage_used_ == max_coverage_entries)
-            {
-                coverage_used_ = 0;
-                e = 0;
-            }
-            ++coverage_used_;
-            if (coverage_cache_.size() < coverage_used_)
-            {
-                coverage_cache_.emplace_back();
-            }
-        }
-        auto &entry = coverage_cache_[e];
-        entry.covered = mask;
-        entry.max_n = max_n;
-        entry.series.assign(coverage_.begin(), coverage_.end());
+        return coverage_.data();
     }
+    // Entries past coverage_used_ keep their storage for reuse.
+    std::size_t e = 0;
+    while (e < coverage_used_ and coverage_cache_[e].covered != mask)
+    {
+        ++e;
+    }
+    if (e == coverage_used_)
+    {
+        if (coverage_used_ == max_coverage_entries)
+        {
+            coverage_used_ = 0;
+            e = 0;
+        }
+        ++coverage_used_;
+        if (coverage_cache_.size() < coverage_used_)
+        {
+            coverage_cache_.emplace_back();
+        }
+    }
+    auto &entry = coverage_cache_[e];
+    entry.covered = mask;
+    entry.max_n = max_n;
+    entry.series.swap(coverage_);
+    return entry.series.data();
 }
 
 void TransmissionProcess::compute_coverage(int max_n)
@@ -478,6 +473,13 @@ double TransmissionProcess::prepare_founders(std::vector<int> const &latent,
     {
         q /= latent_mass;
     }
+    // The cached coverage series are for one set of renormalised
+    // frequencies.
+    if (num_alleles <= max_cached_alleles and coverage_key_ != latent_share_)
+    {
+        coverage_key_.assign(latent_share_.begin(), latent_share_.end());
+        coverage_used_ = 0;
+    }
     founder_position_.assign(num_founders, -1);
     for (int f = 0; f < num_founders; ++f)
     {
@@ -529,11 +531,11 @@ bool TransmissionProcess::founder_linear_factors(
         {
             continue;
         }
-        fill_coverage(present, top - num_present);
+        const double *const coverage = fill_coverage(present, top - num_present);
         for (int d = std::max(num_present, 1); d <= top; ++d)
         {
             const int fresh = d - num_present;
-            founder_f_[d - 1] += weight * coverage_[fresh] * pow_mass_[fresh];
+            founder_f_[d - 1] += weight * coverage[fresh] * pow_mass_[fresh];
         }
     }
     const double f_max = *std::max_element(founder_f_.begin(), founder_f_.end());
@@ -577,16 +579,16 @@ void TransmissionProcess::founder_log_factors(
         {
             continue;
         }
-        fill_coverage(present, top - num_present);
+        const double *const coverage = fill_coverage(present, top - num_present);
         const double log_weight = std::log(weight);
         for (int d = std::max(num_present, 1); d <= top; ++d)
         {
             const int fresh = d - num_present;
-            if (coverage_[fresh] <= 0.0)
+            if (coverage[fresh] <= 0.0)
             {
                 continue;
             }
-            const double term = log_weight + std::log(coverage_[fresh]) +
+            const double term = log_weight + std::log(coverage[fresh]) +
                                 fresh * log_latent_mass;
             founder_terms_[(static_cast<size_t>(d - 1) << num_founders) + present] =
                 term;

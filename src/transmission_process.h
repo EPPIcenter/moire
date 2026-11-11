@@ -117,10 +117,11 @@ class TransmissionProcess
                              std::vector<float> const &frequencies,
                              std::vector<int> const &founders,
                              double mismatch_rate, int top);
-    /// For n = 0..max_n into coverage_[n]: the chance that n draws from the
-    /// latent alleles, renormalised, cover those not in `covered` (a mask
-    /// over the latent genotype's positions).
-    void fill_coverage(unsigned covered, int max_n);
+    /// For n = 0..max_n, at [n] of the series returned: the chance that n
+    /// draws from the latent alleles, renormalised, cover those not in
+    /// `covered` (a mask over the latent genotype's positions). The series
+    /// stays valid until the next call.
+    const double *fill_coverage(unsigned covered, int max_n);
     /// The series itself, for the positions covered_ marks.
     void compute_coverage(int max_n);
 
@@ -194,8 +195,10 @@ class TransmissionProcess
     std::vector<double> coverage_next_{};
     // Coverage series already computed for the renormalised frequencies in
     // coverage_key_, by covered positions (a mask), each as far as max_n.
-    // Cleared when the frequencies change: within a group or slot move a
-    // carrier's genotype is scored under one table for many founder sets.
+    // Cleared when the frequencies change (prepare_founders): within a
+    // group or slot move a carrier's genotype is scored under one table for
+    // many founder sets. Genotypes of more alleles than a mask holds are
+    // not cached.
     struct CoverageEntry
     {
         std::uint64_t covered;
@@ -203,6 +206,7 @@ class TransmissionProcess
         std::vector<double> series;
     };
     static constexpr std::size_t max_coverage_entries = 64;
+    static constexpr int max_cached_alleles = 64;
     std::vector<double> coverage_key_{};
     std::vector<CoverageEntry> coverage_cache_{};
     std::size_t coverage_used_ = 0;
