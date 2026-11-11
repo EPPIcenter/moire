@@ -89,6 +89,11 @@ void Chain::restore_clone_state(CloneState state)
     clone_family = std::move(state.clone_family);
     family_clones = std::move(state.family_clones);
     family_population_ = std::move(state.family_population);
+    forget_changed_families();
+}
+
+void Chain::forget_changed_families()
+{
     // Every family a proposal changed went through join_family or
     // leave_family, so forgetting those again covers the restored state.
     const std::vector<int> forgotten = family_predictive_forgotten_;

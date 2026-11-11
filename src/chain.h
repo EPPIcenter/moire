@@ -549,6 +549,8 @@ class Chain
     void restore_clone_slot_prior(int sample);
     /// sum over clones of log p[locus][founder] into founder_prior_new.
     void calculate_founder_prior(int locus);
+    /// That sum, before it is rounded into founder_prior_new.
+    double founder_prior_sum(int locus);
     /// The founder prior's terms at a locus: a family's
     /// (family_locus_log_mass of its members, collected) and a clone's in
     /// no family (log p of its founder), each under its population's table.
@@ -812,6 +814,10 @@ class Chain
     };
     CloneState save_clone_state() const;
     void restore_clone_state(CloneState state);
+    /// Forget again the cached terms of every family forgotten since the
+    /// last restore or clear_forgotten_families, after the clone state is
+    /// put back.
+    void forget_changed_families();
     /// The samples carrying clone c, in sample order.
     std::vector<int> clone_carrier_samples(int clone) const;
     /// Sample i's tempered transmission terms with each founder for clone
@@ -1378,10 +1384,44 @@ class Chain
     std::vector<char> kin_log_filled_{};
     /// The samples at the given sites.
     std::vector<int> kin_affected(std::vector<int> sites) const;
+    /// What an attempt changes of the clone state, so that a rejected one
+    /// puts it back: the per-clone and per-family vectors whole, and of
+    /// the per-sample and per-clone rows only the samples whose clones
+    /// change and the clones it claims.
+    struct KinSave
+    {
+        std::vector<int> clone_carriers;
+        std::vector<int> clone_population;
+        std::vector<int> clone_family;
+        std::vector<int> family_clones;
+        std::vector<int> family_population;
+        std::vector<std::pair<int, std::vector<int>>> carried;   // by sample
+        std::vector<std::pair<int, std::vector<int>>> founders;  // by clone
+        std::size_t num_clones;
+    };
+    /// Start an attempt that changes the clones of `samples`: saves the
+    /// state and clears kin_founder_change_.
+    KinSave begin_kin_proposal(std::vector<int> const &samples);
+    /// claim_clone_id, with the claimed id's founders saved.
+    int kin_claim_clone(KinSave &save, int population);
+    void restore_kin_state(KinSave save);
+    /// The founder prior through an attempt. kin_founder_prior_ is its sum
+    /// at each locus (founder_prior_sum) in the current state, taken as
+    /// update_kin_tables starts and kept through accepted attempts. An
+    /// attempt adds to kin_founder_change_ the terms of the families and
+    /// clones it changes, less before the change and plus after, so that a
+    /// proposal's founder prior is the sum plus the change; with a table
+    /// shift, which changes every family at the site, it is summed afresh.
+    void kin_family_founder_change(int family, double sign);
+    /// The same for a clone's own term: its family's, or its table's in none.
+    void kin_clone_founder_change(int clone, double sign);
+    std::vector<double> kin_founder_prior_{};
+    std::vector<double> kin_founder_change_{};
+    std::vector<double> kin_founder_proposed_{};
     bool accept_kin_proposal(std::vector<int> const &affected,
-                             std::vector<int> const &slot_samples, CloneState saved,
+                             std::vector<int> const &slot_samples, KinSave saved,
                              FieldSave &field, double log_q_ratio);
-    void reject_kin_shift(CloneState saved, FieldSave &field);
+    void reject_kin_shift(KinSave saved, FieldSave &field);
     void kin_carrier_attempt();
     void kin_member_attempt();
     void kin_pair_attempt();

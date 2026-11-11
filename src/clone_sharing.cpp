@@ -436,6 +436,12 @@ void Chain::calculate_founder_prior(int locus)
     {
         return;
     }
+    founder_prior_total_.set(founder_prior_new, locus,
+                             static_cast<float>(founder_prior_sum(locus)));
+}
+
+double Chain::founder_prior_sum(int locus)
+{
     double res = 0.0;
     if (params.clone_families)
     {
@@ -457,7 +463,7 @@ void Chain::calculate_founder_prior(int locus)
             res += lone_founder_term(static_cast<int>(c), locus);
         }
     }
-    founder_prior_total_.set(founder_prior_new, locus, static_cast<float>(res));
+    return res;
 }
 
 double Chain::family_founder_term(int family, int locus)
