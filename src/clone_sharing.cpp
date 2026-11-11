@@ -771,6 +771,83 @@ void Chain::update_clone_slots(int iteration)
         }
     }
 
+    // A slot's options (clone_choices_) and their log weights
+    // (clone_log_weights_) for sample i, given the clones it carries.
+    const auto fill_slot_weights = [&](int i) {
+        const int pop = z[i];
+        auto const &carried = carried_clones[i];
+        founder_tables(i, -1);
+        int filled_elsewhere = 0;
+        for (const int n_c : clone_carriers)
+        {
+            filled_elsewhere += n_c;
+        }
+        const double log_seat = std::log(filled_elsewhere + gamma);
+
+        double base = 0.0;
+        for (const double b : clone_base_)
+        {
+            base += b;
+        }
+        clone_choices_.assign(1, -1);
+        clone_log_weights_.assign(1, static_cast<float>(log_not_rho + clone_with_temp_ * base));
+        for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
+        {
+            // Only clones of the sample's population: their carriers
+            // share it. With free origins, any clone.
+            if (clone_carriers[c] == 0 or
+                (!params.free_origin and clone_population[c] != pop) or
+                std::find(carried.begin(), carried.end(), c) != carried.end())
+            {
+                continue;
+            }
+            double lik = 0.0;
+            for (std::size_t l = 0; l < num_loci; ++l)
+            {
+                lik += clone_with_[l][clone_founders[c][l]];
+            }
+            // With families active the clone is in a family already
+            // (clone_joins_families), so taking it changes no family.
+            clone_choices_.push_back(c);
+            clone_log_weights_.push_back(static_cast<float>(
+                log_rho + std::log(static_cast<double>(clone_carriers[c])) -
+                log_seat + clone_with_temp_ * lik));
+        }
+        // A new clone in the sample's population, its founders summed
+        // against that population's table, or over the families it could
+        // join.
+        double new_lik = 0.0;
+        if (new_in_family)
+        {
+            new_lik = new_clone_family_log_weights(pop);
+        }
+        else
+        {
+            // With free origins, summed over its origin too.
+            const int sites = params.free_origin ? static_cast<int>(p.size()) : 1;
+            origin_by_site_.assign(sites, 0.0);
+            for (int d = 0; d < sites; ++d)
+            {
+                const int k = params.free_origin ? d : pop;
+                for (std::size_t l = 0; l < num_loci; ++l)
+                {
+                    const auto &logs = slot_log_tables_[k][l];
+                    row.resize(logs.size());
+                    for (std::size_t a = 0; a < logs.size(); ++a)
+                    {
+                        row[a] = logs[a] + clone_with_temp_ * clone_with_[l][a];
+                    }
+                    origin_by_site_[d] += log_sum_exp(row);
+                }
+            }
+            new_lik = params.free_origin ? origin_log_mass(origin_by_site_)
+                                         : origin_by_site_[0];
+        }
+        clone_choices_.push_back(new_clone_choice);
+        clone_log_weights_.push_back(static_cast<float>(
+            log_rho + std::log(gamma) - log_seat + new_lik));
+    };
+
     for (const int i : indices)
     {
         const int pop = z[i];
@@ -780,6 +857,9 @@ void Chain::update_clone_slots(int iteration)
         sampler.shuffle_vec(slot_scratch_);
         bool changed = false;
         bool clones_changed = false;
+        // A slot left empty leaves the state as its weights took it, so an
+        // empty slot after it has the same weights.
+        bool weights_current = false;
 
         for (int s = 0; s < n; ++s)
         {
@@ -797,79 +877,14 @@ void Chain::update_clone_slots(int iteration)
                     clones_changed = true;
                 }
             }
-            founder_tables(i, -1);
-            int filled_elsewhere = 0;
-            for (const int n_c : clone_carriers)
+            if (held >= 0 or !weights_current)
             {
-                filled_elsewhere += n_c;
+                fill_slot_weights(i);
             }
-            const double log_seat = std::log(filled_elsewhere + gamma);
-
-            double base = 0.0;
-            for (const double b : clone_base_)
-            {
-                base += b;
-            }
-            clone_choices_.assign(1, -1);
-            clone_log_weights_.assign(1, static_cast<float>(log_not_rho + clone_with_temp_ * base));
-            for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
-            {
-                // Only clones of the sample's population: their carriers
-                // share it. With free origins, any clone.
-                if (clone_carriers[c] == 0 or
-                    (!params.free_origin and clone_population[c] != pop) or
-                    std::find(carried.begin(), carried.end(), c) != carried.end())
-                {
-                    continue;
-                }
-                double lik = 0.0;
-                for (std::size_t l = 0; l < num_loci; ++l)
-                {
-                    lik += clone_with_[l][clone_founders[c][l]];
-                }
-                // With families active the clone is in a family already
-                // (clone_joins_families), so taking it changes no family.
-                clone_choices_.push_back(c);
-                clone_log_weights_.push_back(static_cast<float>(
-                    log_rho + std::log(static_cast<double>(clone_carriers[c])) -
-                    log_seat + clone_with_temp_ * lik));
-            }
-            // A new clone in the sample's population, its founders summed
-            // against that population's table, or over the families it
-            // could join.
-            double new_lik = 0.0;
-            if (new_in_family)
-            {
-                new_lik = new_clone_family_log_weights(pop);
-            }
-            else
-            {
-                // With free origins, summed over its origin too.
-                const int sites = params.free_origin ? static_cast<int>(p.size()) : 1;
-                origin_by_site_.assign(sites, 0.0);
-                for (int d = 0; d < sites; ++d)
-                {
-                    const int k = params.free_origin ? d : pop;
-                    for (std::size_t l = 0; l < num_loci; ++l)
-                    {
-                        const auto &logs = slot_log_tables_[k][l];
-                        row.resize(logs.size());
-                        for (std::size_t a = 0; a < logs.size(); ++a)
-                        {
-                            row[a] = logs[a] + clone_with_temp_ * clone_with_[l][a];
-                        }
-                        origin_by_site_[d] += log_sum_exp(row);
-                    }
-                }
-                new_lik = params.free_origin ? origin_log_mass(origin_by_site_)
-                                             : origin_by_site_[0];
-            }
-            clone_choices_.push_back(new_clone_choice);
-            clone_log_weights_.push_back(static_cast<float>(
-                log_rho + std::log(gamma) - log_seat + new_lik));
 
             int chosen = clone_choices_[sampler.sample_categorical_log(
                 clone_log_weights_, clone_probs_)];
+            weights_current = chosen == -1;
             if (chosen == new_clone_choice)
             {
                 // It may take the id `held` has just freed, with new
