@@ -2,9 +2,12 @@
 # (K = 1, K = 3, known sites, co-transmission, and a Namibia subset whose
 # 6 to 35 allele loci reach both prob_any_missing paths), clone sharing and
 # clone families (related groups, the urn) at K = 1 and K = 3 (parallel
-# tempering on), and targeted tempering at K = 3 (S chosen by the rule, and
-# S given) with its default terms, against two builds, each in its own R
-# process, and compares the chains with identical(). At K = 3 the label
+# tempering on), the kin-table moves' paths with known sites (the parent
+# law with free origins, under known tables, fitted tables and the site
+# field with a table shift), and targeted tempering at K = 3 (S chosen by
+# the rule, and S given) with its default terms, against two builds, each in
+# its own R process, and compares the chains with identical(). The
+# kin-table moves are on wherever clone sharing is. At K = 3 the label
 # schedule is fixed (label_gibbs_interval = 1) as well as automatic: the
 # automatic schedule counts transmission evaluations as its cost, so a
 # change that makes fewer of them can move it. A build with the
@@ -49,6 +52,20 @@ run_configurations <- function(lib, out) {
     long[long$sample_id %in% unique(long$sample_id)[1:150],
          c("sample_id", "locus", "allele")])
   sites <- rep(c("a", "b", "c"), length.out = length(d$sample_ids))
+  # Known sites with the parent law and free origins: the kin-table moves'
+  # sums over a clone's origin. Run for longer, so that each kind of move
+  # is accepted.
+  kin_sites <- rep(c("a", "b", "c", "d"), length.out = length(df$sample_ids))
+  set.seed(11)
+  site_freqs <- replicate(4, replicate(8, {
+    f <- stats::rgamma(5, 1)
+    f / sum(f)
+  }, simplify = FALSE), simplify = FALSE)
+  kin <- list(df, clone_families = TRUE, population_labels = kin_sites,
+              group_parents = 2L, free_origin = TRUE, max_shared_clones = 3,
+              burnin = 300, samples_per_chain = 100)
+  coordinates <- cbind(c(0, 10, 0, 25), c(0, 0, 15, 20))
+  rownames(coordinates) <- c("a", "b", "c", "d")
   cfgs <- list(
     plain_k1 = c(list(d), plain),
     plain_k3_fixed = c(list(d), plain, k3, fixed),
@@ -63,6 +80,10 @@ run_configurations <- function(lib, out) {
     families_k1 = list(df, clone_families = TRUE),
     families_k3_fixed = c(list(df, clone_families = TRUE), k3, fixed),
     families_k3_auto = c(list(df, clone_families = TRUE), k3),
+    kin_known_tables = c(kin, list(site_freqs = site_freqs)),
+    kin_fitted_tables = kin,
+    kin_table_shift = c(kin, list(site_field = TRUE, kin_table_shift = 2,
+                                  site_coordinates = coordinates)),
     targeted_k3 = c(list(df, clone_families = TRUE, targeted_tempering = TRUE,
                          tempering_freeze_fraction = 0.5,
                          tempering_min_group = 2L), k3, fixed, near_ladder),
