@@ -732,8 +732,10 @@ class Chain
     std::vector<int> family_predictive_forgotten_{};
     std::vector<double> family_predictive_scratch_{};
     std::vector<double> family_log_predictive_scratch_{};
-    /// place_clone's new-family option: log of the table, [locus][allele].
-    std::vector<std::vector<double>> place_new_log_table_{};
+    /// place_clone's scratch: the carriers' row at each locus less its
+    /// peak, exponentiated, [locus][allele], and the peaks.
+    std::vector<std::vector<double>> place_weights_{};
+    std::vector<double> place_peak_{};
     /// The population of each family id, from its clones' (-1 for a free
     /// id); join_family sets it for the family a clone joins.
     void index_family_populations();

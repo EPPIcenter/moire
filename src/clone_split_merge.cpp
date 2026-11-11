@@ -342,46 +342,48 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         in_process >= 1
             ? std::log(family_concentration_at(in_process + 1, family_joining_rate))
             : 0.0;
-    // Each option's log founder prior per locus, [option * num_loci +
-    // locus]: a family's from the cache of predictives, sized first so that
-    // the references stay valid, a new family's the table's log.
-    reserve_family_predictives(static_cast<int>(family_clones.size()));
-    place_new_log_table_.resize(num_loci);
-    std::vector<std::vector<double> const *> prior(options.size() * num_loci);
+    // Each option's founders summed out: at each locus its founder prior
+    // (a family's predictive, a new family's table) against the carriers'
+    // row, the row's exponentials taken once for every option and the
+    // loci's masses multiplied.
+    place_weights_.resize(num_loci);
+    place_peak_.resize(num_loci);
+    double peaks = 0.0;
+    for (int l = 0; l < num_loci; ++l)
+    {
+        place_peak_[l] = relative_weights(tx[l], place_weights_[l]);
+        peaks += place_peak_[l];
+    }
     std::vector<double> weight(options.size());
-    std::vector<double> terms;
     for (std::size_t o = 0; o < options.size(); ++o)
     {
-        double w = options[o] < 0
-                       ? (shared ? log_delta : 0.0)
-                       : std::log(static_cast<double>(members[o].size()));
+        LogProduct masses;
         for (int l = 0; l < num_loci; ++l)
         {
             const auto &table = p[k][l];
+            auto const &row = place_weights_[l];
+            double mass = 0.0;
             if (options[o] < 0)
             {
-                auto &log_table = place_new_log_table_[l];
-                log_table.resize(table.size());
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
-                    log_table[a] = std::log(static_cast<double>(table[a]));
+                    mass += table[a] * row[a];
                 }
-                prior[o * num_loci + l] = &log_table;
             }
             else
             {
-                prior[o * num_loci + l] =
-                    &family_log_predictive(options[o], table, members[o], l);
+                auto const &predictive =
+                    family_predictive(options[o], table, members[o], l);
+                for (std::size_t a = 0; a < table.size(); ++a)
+                {
+                    mass += predictive[a] * row[a];
+                }
             }
-            auto const &log_prior = *prior[o * num_loci + l];
-            terms.resize(table.size());
-            for (std::size_t a = 0; a < table.size(); ++a)
-            {
-                terms[a] = log_prior[a] + tx[l][a];
-            }
-            w += log_sum_exp(terms);
+            masses.multiply(mass);
         }
-        weight[o] = w;
+        weight[o] = (options[o] < 0 ? (shared ? log_delta : 0.0)
+                                    : std::log(static_cast<double>(members[o].size()))) +
+                    peaks + masses.log();
     }
 
     std::size_t chosen = options.size() - 1;
@@ -399,13 +401,28 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         }
     }
     double log_q = weight[chosen] - log_sum_exp(weight);
+    std::vector<double> terms;
     for (int l = 0; l < num_loci; ++l)
     {
-        auto const &log_prior = *prior[chosen * num_loci + l];
-        terms.resize(log_prior.size());
-        for (std::size_t a = 0; a < log_prior.size(); ++a)
+        // The chosen option's log founder prior: a family's log predictive,
+        // a new family's log table.
+        const auto &table = p[k][l];
+        terms.resize(table.size());
+        if (options[chosen] < 0)
         {
-            terms[a] = log_prior[a] + tx[l][a];
+            for (std::size_t a = 0; a < table.size(); ++a)
+            {
+                terms[a] = std::log(static_cast<double>(table[a])) + tx[l][a];
+            }
+        }
+        else
+        {
+            auto const &log_prior =
+                family_log_predictive(options[chosen], table, members[chosen], l);
+            for (std::size_t a = 0; a < table.size(); ++a)
+            {
+                terms[a] = log_prior[a] + tx[l][a];
+            }
         }
         if (draw)
         {
