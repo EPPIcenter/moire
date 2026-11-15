@@ -774,6 +774,21 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      nats. So under true tables the sampler finds what the data hold from
      a fresh start; the field's three losses are its own. The moves are
      now on by default with clone sharing (`kin_table_moves = TRUE`).
+   - Partner lists (2026-11-15, `kin_neighbours`, `src/kin_neighbours.cpp`).
+     Uniform draws propose kin about once in the sample count, so on the
+     2,585 Namibia samples the chains split on 1,840 kin pairs. Each
+     sample now has a fixed list of its likeliest kin by an allele-sharing
+     score of the data alone, and the kin moves draw half their partners,
+     clones and groups through it; the lists depend only on the data, so
+     the moves stay exact (Geweke at K = 1 and K = 3 clean, a planted
+     error caught). A list of 20 holds a kin partner about one draw in
+     three on Namibia, and on Zambezi it raised kin acceptance 2 to 8
+     times, but four chains there agreed less within 4,000 sweeps (clone
+     count R-hat 1.29 against 1.05). On planted kin under the field
+     (p2b100000os1fx0n) lists of 20 held 35 of 48 sets against 38
+     uniformly, with 6 false kin pairs against 3; every set that changed
+     went against the lists. The lists stay as an option, off by default
+     (`kin_neighbours = 0`), until a fit at Namibia's scale shows a gain.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.

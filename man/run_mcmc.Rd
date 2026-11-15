@@ -103,7 +103,7 @@ run_mcmc(
   site_field_length_range = NULL,
   kin_table_moves = TRUE,
   kin_table_shift = 0,
-  kin_neighbours = 20L
+  kin_neighbours = 0L
 )
 }
 \arguments{
@@ -635,8 +635,9 @@ moves draw half their partners, clones and related groups through the
 list, and the rest uniformly, as they all did before; a list fixed by
 the data keeps the moves exact. Drawn uniformly, a proposal is kin
 about once in the number of samples; through a list of 20, about once
-in three on the Namibia data (ADR-0017, step 4). 0 draws uniformly
-only.}
+in three on the Namibia data (ADR-0017, step 4). 0, the default, draws
+uniformly only: on planted kin at 300 samples, lists of 20 held no more
+sets than uniform draws did.}
 }
 \value{
 List with elements:
