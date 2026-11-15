@@ -102,7 +102,8 @@ run_mcmc(
   site_coordinates = NULL,
   site_field_length_range = NULL,
   kin_table_moves = TRUE,
-  kin_table_shift = 0
+  kin_table_shift = 0,
+  kin_neighbours = 20L
 )
 }
 \arguments{
@@ -626,6 +627,16 @@ sweep's time (ADR-0017, step 4).}
 per carrier. 0, the default, keeps the tables fixed through the moves,
 which then rescore only the samples whose clones change: on planted kin
 the shift kept no more kin than 0 did (ADR-0017).}
+
+\item{kin_neighbours}{Integer, 0 or more. With \code{kin_table_moves}, each
+sample's list of its likeliest kin by the observed data alone: the
+samples it shares the rarest alleles with at the most loci. The kin
+moves draw half their partners, clones and related groups through the
+list, and the rest uniformly, as they all did before; a list fixed by
+the data keeps the moves exact. Drawn uniformly, a proposal is kin
+about once in the number of samples; through a list of 20, about once
+in three on the Namibia data (ADR-0017, step 4). 0 draws uniformly
+only.}
 }
 \value{
 List with elements:

@@ -65,6 +65,10 @@ log_product_probe <- function(factors) {
     .Call(`_moire_log_product_probe`, factors)
 }
 
+kin_neighbours_probe <- function(args, k) {
+    .Call(`_moire_kin_neighbours_probe`, args, k)
+}
+
 lineage_law <- function(model, par) {
     .Call(`_moire_lineage_law`, model, par)
 }

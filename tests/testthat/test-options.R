@@ -285,3 +285,15 @@ test_that("the kin moves are on with clone sharing, field or not; their shift ne
   expect_warning(resolve(data, clone_sharing = TRUE, kin_table_shift = 2),
                  "`kin_table_shift` has no effect without `site_field = TRUE`")
 })
+
+test_that("the kin moves draw through lists of 20 by default; kin_neighbours sets the length", {
+  data <- options_data()
+  expect_identical(resolve(data, clone_sharing = TRUE)$args$kin_neighbours, 20L)
+  expect_identical(resolve(data, clone_sharing = TRUE, kin_neighbours = 0)$args$kin_neighbours, 0L)
+  for (bad in list(-1, 2.5, NA, c(1, 2), "a")) {
+    expect_error(resolve(data, clone_sharing = TRUE, kin_neighbours = bad),
+                 "`kin_neighbours` must be a single integer, 0 or more")
+  }
+  expect_warning(resolve(data, kin_neighbours = 5),
+                 "`kin_neighbours` has no effect without `clone_sharing = TRUE`")
+})

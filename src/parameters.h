@@ -183,6 +183,10 @@ class Parameters
     bool kin_table_moves;
     // Their shift's bound: delta ~ U(0, kin_table_shift).
     float kin_table_shift;
+    // How many of each sample's likeliest kin by the data the kin moves
+    // draw partners and clones from (kin_neighbours.h); 0 draws them
+    // uniformly only.
+    int kin_neighbours;
 
     // Population structure
     int num_populations;

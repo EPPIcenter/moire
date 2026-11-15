@@ -99,6 +99,19 @@ configurations <- list(
     clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
     population_labels = rep(c("a", "b", "c"), length.out = 25)
   ),
+  # Short partner lists, so the kin moves draw through them, not only
+  # uniformly: across sites with free origins, and within sites without,
+  # where a listed partner at another site is refused.
+  kin_neighbours_sites = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
+    population_labels = rep(c("a", "b", "c"), length.out = 25), kin_neighbours = 3
+  ),
+  kin_neighbours_fixed_origin = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, group_parents = 2,
+    population_labels = rep(c("a", "b"), length.out = 25), kin_neighbours = 3
+  ),
   # Drift piled against its bound, so the spare populations' tables are
   # drawn from Dirichlet concentrations near 0.003.
   drift_near_bound = list(

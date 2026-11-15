@@ -363,10 +363,17 @@ option_layers <- list(
       "max_shared_clones", "clone_fill_alpha", "clone_fill_beta",
       "clone_concentration_shape", "clone_concentration_rate",
       "founder_mismatch_alpha", "founder_mismatch_beta",
-      "clone_formation_fraction", "initial_clones", "kin_table_moves"
+      "clone_formation_fraction", "initial_clones", "kin_table_moves",
+      "kin_neighbours"
     ),
     resolve = function(args, data) {
       require_flag(args$kin_table_moves, "kin_table_moves")
+      neighbours <- suppressWarnings(as.integer(args$kin_neighbours))
+      if (length(neighbours) != 1L || is.na(neighbours) || neighbours < 0L ||
+        neighbours != args$kin_neighbours) {
+        stop("`kin_neighbours` must be a single integer, 0 or more", call. = FALSE)
+      }
+      args$kin_neighbours <- neighbours
       max_shared_clones <- suppressWarnings(as.integer(args$max_shared_clones))
       if (length(max_shared_clones) != 1L || is.na(max_shared_clones) ||
         max_shared_clones < 1L || max_shared_clones != args$max_shared_clones) {

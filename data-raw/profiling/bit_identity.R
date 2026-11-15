@@ -41,6 +41,11 @@ run_configurations <- function(lib, out) {
   if ("group_exchange" %in% names(formals(run_mcmc))) {
     base$group_exchange <- FALSE
   }
+  # The kin moves' partner lists off (KIN_NEIGHBOURS, default 0), in a
+  # build that has them: off, the moves draw uniformly, as before them.
+  if ("kin_neighbours" %in% names(formals(run_mcmc))) {
+    base$kin_neighbours <- as.integer(Sys.getenv("KIN_NEIGHBOURS", "0"))
+  }
   k3 <- list(num_populations = 3, population_concentration = 1)
   fixed <- list(label_gibbs_interval = 1L)
   # Targeted rungs near 1, so that swaps are accepted after S is frozen and
@@ -93,7 +98,7 @@ run_configurations <- function(lib, out) {
   )
   res <- lapply(cfgs, function(cfg) {
     rest <- base[setdiff(names(base), names(cfg))]
-    if (isFALSE(cfg$clone_sharing)) rest$max_shared_clones <- NULL
+    if (isFALSE(cfg$clone_sharing)) rest$max_shared_clones <- rest$kin_neighbours <- NULL
     fit <- do.call(run_mcmc, c(cfg, rest))
     fit$chains
   })

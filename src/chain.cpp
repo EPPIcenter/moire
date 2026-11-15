@@ -5011,6 +5011,7 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     {
         set_tempered_samples(params.tempered_samples);
     }
+    build_kin_neighbours();
 
     initialize_parameters();
 }

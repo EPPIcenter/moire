@@ -1373,6 +1373,11 @@ class Chain
     void update_kin_tables(int iteration);
     int kin_attempt[4]{};
     int kin_accept[4]{};
+    /// Each sample's params.kin_neighbours likeliest kin by the data
+    /// (kin_neighbours.h), sorted by index, which the kin moves draw
+    /// partners and clones from half the time. Built with the chain, and
+    /// again whenever the observed data change.
+    void build_kin_neighbours();
 
    private:
     struct KinShift
@@ -1473,8 +1478,17 @@ class Chain
     /// The sample's clones carried by it alone in family.
     std::vector<int> kin_alone_in(int sample, int family) const;
     double kin_partner_log_prob(int i, int j) const;
+    /// The chance of j as i's partner when drawn without the list.
+    double kin_partner_log_prob_drawn(int i, int j) const;
     double kin_pair_log_prob(int i, int j) const;
     int kin_draw_partner(int i);
+    std::vector<std::vector<int>> kin_neighbours_{};
+    bool kin_neighbour_of(int i, int j) const;
+    /// What sample i may join through neighbour k: the clones k carries
+    /// that i may carry (kin_neighbour_clones), or the related groups of
+    /// k's clones (kin_neighbour_families).
+    std::vector<int> kin_neighbour_clones(int i, int k) const;
+    std::vector<int> kin_neighbour_families(int k) const;
     /// Clones with two carriers, alone in their family or in none.
     std::vector<int> kin_pair_clones() const;
     /// log q of clone's origin (free origins) and founders given samples i

@@ -135,6 +135,9 @@ Parameters::Parameters(const Rcpp::List &args)
     kin_table_shift = kin_table_moves and site_field
                           ? UtilFunctions::r_to_float(args["kin_table_shift"])
                           : 0.0f;
+    kin_neighbours = kin_table_moves and args.containsElementNamed("kin_neighbours")
+                         ? UtilFunctions::r_to_int(args["kin_neighbours"])
+                         : 0;
 
     // Population structure
     num_populations = UtilFunctions::r_to_int(args["num_populations"]);

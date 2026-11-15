@@ -48,6 +48,9 @@
 #
 # The kin moves (`kin_table_moves`, src/kin_tables.cpp) run, as they do
 # by default with clone sharing (ADR-0017); KIN=false leaves them out.
+# KIN_NEIGHBOURS sets the length of their partner lists (`kin_neighbours`,
+# default 20 of the 29 other samples); 3 makes the lists matter. The lists
+# are rebuilt with each fresh data set.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -217,6 +220,9 @@ chain_args <- function(data, burnin) {
          clone_families = families, allow_relatedness = FALSE, max_coi = max_coi,
          burnin = burnin, samples_per_chain = sweeps, thin = thin,
          kin_table_moves = Sys.getenv("KIN", "true") == "true"),
+    if (nzchar(Sys.getenv("KIN_NEIGHBOURS"))) {
+      list(kin_neighbours = as.integer(Sys.getenv("KIN_NEIGHBOURS")))
+    },
     sampler_prior,
     if (num_populations > 1) {
       c(list(num_populations = num_populations, group_exchange = families),

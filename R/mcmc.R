@@ -415,6 +415,15 @@
 #'  and `kin_sib_*`. They let fits form kin from a fresh start that the
 #'  one-carrier clone moves reach only slowly; they add up to a sixth to a
 #'  sweep's time (ADR-0017, step 4).
+#' @param kin_neighbours Integer, 0 or more. With `kin_table_moves`, each
+#'  sample's list of its likeliest kin by the observed data alone: the
+#'  samples it shares the rarest alleles with at the most loci. The kin
+#'  moves draw half their partners, clones and related groups through the
+#'  list, and the rest uniformly, as they all did before; a list fixed by
+#'  the data keeps the moves exact. Drawn uniformly, a proposal is kin
+#'  about once in the number of samples; through a list of 20, about once
+#'  in three on the Namibia data (ADR-0017, step 4). 0 draws uniformly
+#'  only.
 #' @param kin_table_shift Number, 0 or more. With `site_field = TRUE` and
 #'  `kin_table_moves`, the largest shift: each move draws delta uniformly on
 #'  (0, `kin_table_shift`) and shifts a site's log frequencies by delta over its number of samples
@@ -816,7 +825,8 @@ run_mcmc <-
            site_coordinates = NULL,
            site_field_length_range = NULL,
            kin_table_moves = TRUE,
-           kin_table_shift = 0) {
+           kin_table_shift = 0,
+           kin_neighbours = 20L) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")

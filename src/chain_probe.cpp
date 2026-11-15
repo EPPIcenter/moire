@@ -669,6 +669,8 @@ class ChainProbe
                 }
             }
         }
+        // The kin moves' partner lists come from the data.
+        c.build_kin_neighbours();
         c.initialize_likelihood();
     }
 

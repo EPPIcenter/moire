@@ -37,6 +37,7 @@
 # the moves p2b100000os1fx0n or p2b100000os1tx0n. The
 # moves include the sib kind (two hosts' clones as a new related group)
 # from 2026-11-09.
+# KIN_NEIGHBOURS in the environment sets `kin_neighbours` (2026-11-15).
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
 # first 26 are the default landscape's. Use a separate <out> per value.
 # planted_kin.sh runs the lot.
@@ -230,6 +231,11 @@ fit_one <- function(rep, frame, kin, floor) {
       initial_clones = ifelse(sim$kin_kind %in% "clone", sim$kin_set, NA),
       initial_families = ifelse(sim$kin_kind %in% "sibship", sim$kin_set, NA)
     )
+  }
+  # KIN_NEIGHBOURS in the environment sets the kin moves' partner lists
+  # (`kin_neighbours`; unset, the default); give each value its own <out>.
+  if (nzchar(Sys.getenv("KIN_NEIGHBOURS"))) {
+    start$kin_neighbours <- as.integer(Sys.getenv("KIN_NEIGHBOURS"))
   }
   t0 <- Sys.time()
   populations <- if (is.null(sites)) list(num_populations = 1L) else

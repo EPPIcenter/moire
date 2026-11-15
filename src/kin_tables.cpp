@@ -41,6 +41,16 @@
 // A drawn clone's founders and origin are scored on the tables of the state
 // without it, in both directions, so a birth and the death that reverses it
 // use one proposal density.
+//
+// With params.kin_neighbours above 0, each kind draws its target half the
+// time through the sample's likeliest kin by the data (kin_neighbours.h), a
+// list fixed by the data alone: a partner from the list, or a clone or
+// related group of a sample drawn from it. Drawn uniformly, a target is
+// kin about once in the number of samples, clones or groups; from the
+// list, about once in three on the Namibia data. The list does not depend
+// on the state, and a carrier or member move leaves every other sample's
+// clones as they were, so the chance of a target is the same before and
+// after the move, as it is for the uniform draw.
 
 #include "chain.h"
 
@@ -48,6 +58,7 @@
 #include <cmath>
 #include <limits>
 
+#include "kin_neighbours.h"
 #include "mcmc_utils.h"
 
 namespace
@@ -110,6 +121,47 @@ void Chain::update_kin_tables(int iteration)
         }
     }
     close_family_predictives();
+}
+
+void Chain::build_kin_neighbours()
+{
+    kin_neighbours_.clear();
+    if (params.kin_table_moves and params.kin_neighbours > 0)
+    {
+        kin_neighbours_ = kin_neighbour_lists(genotyping_data, params.kin_neighbours);
+    }
+}
+
+bool Chain::kin_neighbour_of(int i, int j) const
+{
+    auto const &list = kin_neighbours_[i];
+    return std::binary_search(list.begin(), list.end(), j);
+}
+
+std::vector<int> Chain::kin_neighbour_clones(int i, int k) const
+{
+    std::vector<int> res;
+    for (const int c : carried_clones[k])
+    {
+        if (params.free_origin or clone_population[c] == z[i])
+        {
+            res.push_back(c);
+        }
+    }
+    return res;
+}
+
+std::vector<int> Chain::kin_neighbour_families(int k) const
+{
+    std::vector<int> res;
+    for (const int c : carried_clones[k])
+    {
+        if (in_family(c) and std::find(res.begin(), res.end(), clone_family[c]) == res.end())
+        {
+            res.push_back(clone_family[c]);
+        }
+    }
+    return res;
 }
 
 bool Chain::carries(int sample, int clone) const
@@ -467,8 +519,25 @@ void Chain::kin_carrier_attempt()
     {
         return;
     }
-    const int c = candidates[sampler.sample_random_int(
-        0, static_cast<int>(candidates.size()) - 1)];
+    int c = -1;
+    if (!kin_neighbours_.empty() and !kin_neighbours_[i].empty() and
+        sampler.sample_unif() < 0.5)
+    {
+        // A clone of one of i's likeliest kin; every such clone has a
+        // carrier other than i, so it is among the candidates.
+        auto const &list = kin_neighbours_[i];
+        const int k = list[sampler.sample_random_int(0, static_cast<int>(list.size()) - 1)];
+        const auto held = kin_neighbour_clones(i, k);
+        if (held.empty())
+        {
+            return;
+        }
+        c = held[sampler.sample_random_int(0, static_cast<int>(held.size()) - 1)];
+    }
+    else
+    {
+        c = candidates[sampler.sample_random_int(0, static_cast<int>(candidates.size()) - 1)];
+    }
     const bool leave = carries(i, c);
     if (!leave and carried_count(i) >= slot_capacity(i))
     {
@@ -579,8 +648,25 @@ void Chain::kin_member_attempt()
     {
         return;
     }
-    const int f = families[sampler.sample_random_int(
-        0, static_cast<int>(families.size()) - 1)];
+    int f = -1;
+    if (!kin_neighbours_.empty() and !kin_neighbours_[i].empty() and
+        sampler.sample_unif() < 0.5)
+    {
+        // A group of one of i's likeliest kin's clones; such a clone is not
+        // i's alone, so its group is among the candidates.
+        auto const &list = kin_neighbours_[i];
+        const int k = list[sampler.sample_random_int(0, static_cast<int>(list.size()) - 1)];
+        const auto groups = kin_neighbour_families(k);
+        if (groups.empty())
+        {
+            return;
+        }
+        f = groups[sampler.sample_random_int(0, static_cast<int>(groups.size()) - 1)];
+    }
+    else
+    {
+        f = families[sampler.sample_random_int(0, static_cast<int>(families.size()) - 1)];
+    }
     if (!params.free_origin and family_population_[f] != z[i])
     {
         return;
@@ -655,9 +741,23 @@ void Chain::kin_member_attempt()
 // alone in its group (or in none while families are held), dissolves. A
 // birth draws a sample uniformly, then a partner: with free origins, one at
 // its site with probability 1/2 (when there is one), otherwise any other
-// sample; without, one at its site. A death draws such a clone uniformly.
+// sample; without, one at its site. With params.kin_neighbours, half the
+// time a partner from the sample's list instead (refused, without free
+// origins, at another site). A death draws such a clone uniformly.
 
 double Chain::kin_partner_log_prob(int i, int j) const
+{
+    const double drawn = kin_partner_log_prob_drawn(i, j);
+    if (kin_neighbours_.empty() or kin_neighbours_[i].empty())
+    {
+        return drawn;
+    }
+    const double listed =
+        kin_neighbour_of(i, j) ? 1.0 / static_cast<double>(kin_neighbours_[i].size()) : 0.0;
+    return std::log(0.5 * listed + 0.5 * std::exp(drawn));
+}
+
+double Chain::kin_partner_log_prob_drawn(int i, int j) const
 {
     const int num_samples = static_cast<int>(genotyping_data.num_samples);
     const int here = static_cast<int>(samples_by_population_[z[i]].size()) - 1;
@@ -690,6 +790,14 @@ double Chain::kin_pair_log_prob(int i, int j) const
 int Chain::kin_draw_partner(int i)
 {
     const int num_samples = static_cast<int>(genotyping_data.num_samples);
+    if (!kin_neighbours_.empty() and !kin_neighbours_[i].empty() and
+        sampler.sample_unif() < 0.5)
+    {
+        // One of i's likeliest kin, wherever it is: without free origins a
+        // pair at two sites is then refused.
+        auto const &list = kin_neighbours_[i];
+        return list[sampler.sample_random_int(0, static_cast<int>(list.size()) - 1)];
+    }
     auto const &here = samples_by_population_[z[i]];
     const bool local = !params.free_origin or
                        (here.size() > 1 and sampler.sample_unif() < 0.5);
@@ -796,8 +904,8 @@ void Chain::kin_pair_attempt()
     {
         const int i = sampler.sample_random_int(0, num_samples - 1);
         const int j = kin_draw_partner(i);
-        if (j < 0 or carried_count(i) >= slot_capacity(i) or
-            carried_count(j) >= slot_capacity(j))
+        if (j < 0 or (!params.free_origin and z[j] != z[i]) or
+            carried_count(i) >= slot_capacity(i) or carried_count(j) >= slot_capacity(j))
         {
             return;
         }
@@ -997,7 +1105,7 @@ void Chain::kin_sib_attempt()
     {
         const int draw_i = sampler.sample_random_int(0, num_samples - 1);
         const int draw_j = kin_draw_partner(draw_i);
-        if (draw_j < 0)
+        if (draw_j < 0 or (!params.free_origin and z[draw_j] != z[draw_i]))
         {
             return;
         }
