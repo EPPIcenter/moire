@@ -824,10 +824,10 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      founders are among the Zambezi group's parents' alleles at 19 of 26
      loci, against 9 to 10 expected of an unrelated strain and 26 of a
      member. Given those parents, that pattern has log-likelihood about
-     −30 unrelated, −52 as a member (at the fitted η, 0.0008) and −15 at
-     a descent share of 0.59 (95% interval 0.33 to 0.79). The merged
-     groups strain the parent law too: 11 to 13 clones, three or more
-     founder alleles at 3 to 5 loci, and η 80 times its prior mean.
+     −30 unrelated, −30 as a member (at the parent mismatch rate, 0.02)
+     and −15 at a descent share of 0.59 (95% interval 0.33 to 0.79): the
+     two readings the model has are level, and both are 15 below the
+     one it lacks.
    - **The proposal.** Each clone of a related group has a descent share
      κ: at each locus it takes one of its group's parents' alleles with
      probability κ, and otherwise an allele drawn from the table of an
@@ -835,8 +835,9 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      offspring of a member and an outsider; κ = 0 is a clone outside the
      group, so leaving a group is the limit of a continuous change. Two
      clones of one group are related by κ₁κ₂ / 2. κ is one less the
-     founder mismatch rate, made each clone's own, so the sum over the
-     parents is the size it is now.
+     parent mismatch rate (`parent_mismatch_rate`, 0.02 for every clone
+     now), made each clone's own, so the sum over the parents is the
+     size it is now.
    - **κ is summed out where membership is scored, not floored.** The
      chance of a clone's founder at a locus is linear in κ, so a grid
      sums κ out as the parents are summed out, and joining or leaving
