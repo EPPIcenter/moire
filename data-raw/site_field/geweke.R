@@ -7,9 +7,14 @@
 # field a Gaussian process with covariance s R, every table's entries at
 # least 1e-12 (the support).
 #
-#   Rscript data-raw/site_field/geweke.R <lib> [steps] [plain|clones|kin] [chains] [out.rds]
+#   Rscript data-raw/site_field/geweke.R <lib> [steps] [plain|clones|kin|descent] [chains] [out.rds]
 #
-# `kin` is `clones` with the kin-table moves (`kin_table_moves`). With
+# `kin` is `clones` with the kin-table moves (`kin_table_moves`), and
+# `descent` is `kin` with descent shares (`descent_share`, ADR-0017 step 6)
+# and partial members made common (Beta(1, 1) on their rate): a partial
+# member's other alleles are the mean of the sites' tables, so its group's
+# founders read every site's table, and the field's moves must keep the
+# field's prior all the same. With
 # out.rds, the chains' field draws and state summaries are saved, so that
 # the clone summaries of `clones` and `kin` runs can be compared: both keep
 # the same joint, so they should agree.
@@ -23,7 +28,7 @@ a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
 steps <- if (length(a) >= 2) as.integer(a[2]) else 20000L
 mode <- if (length(a) >= 3) a[3] else "plain"
-clone_sharing <- mode %in% c("clones", "kin")
+clone_sharing <- mode %in% c("clones", "kin", "descent")
 num_chains <- if (length(a) >= 4) as.integer(a[4]) else 4L
 out_file <- if (length(a) >= 5) a[5] else NA
 suppressMessages(library(moire, lib.loc = lib))
@@ -42,7 +47,9 @@ coords <- cbind(c(0, 10, 0, 25), c(0, 0, 10, 25))
 range <- c(5, 60)
 extra <- if (clone_sharing) {
   list(clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
-       free_origin = TRUE, max_coi = 4, kin_table_moves = mode == "kin")
+       free_origin = TRUE, max_coi = 4,
+       kin_table_moves = mode %in% c("kin", "descent"),
+       descent_share = mode == "descent", descent_share_beta = 1)
 } else {
   list(max_coi = 4)
 }
