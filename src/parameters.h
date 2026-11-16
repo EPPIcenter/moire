@@ -164,6 +164,9 @@ class Parameters
     bool descent_share;
     float descent_share_alpha;
     float descent_share_beta;
+    // The partial members' shares: level j of descent_levels is at
+    // j / (descent_levels + 1), 0.05 to 0.95 at the default 19.
+    int descent_levels;
     // With known sites (fixed_labels) and the parent law: each related
     // group, and each clone in no group, has an origin, a site drawn
     // uniformly, whose table its founders are drawn from, whatever sites

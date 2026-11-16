@@ -95,6 +95,7 @@ run_mcmc(
   descent_share = FALSE,
   descent_share_alpha = 1,
   descent_share_beta = 9,
+  descent_share_levels = 19L,
   group_drift_max = 0.9,
   family_join_alpha = 1,
   family_join_beta = 1,
@@ -567,7 +568,10 @@ member's is one of 0.05, 0.10, ..., 0.95, so a clone can be the
 offspring of a member and an outsider (about a half) without being
 either a member or unrelated. The share is summed out where a clone's
 group is drawn, so what the loci can resolve sets how weak a relative
-is told from none. Each chain gains \code{clone_descent_share} (per recorded
+is told from none. A share matters only in a group of two or more
+clones. With \code{free_origin} a partial member's other alleles are drawn
+from the mean of the sites' frequencies, and \code{kin_table_shift} must
+be 0. Each chain gains \code{clone_descent_share} (per recorded
 step, a share for each clone, in \code{clone_family}'s order) and
 \code{partial_member_rate}. Exploratory (ADR-0017, step 6).}
 
@@ -575,6 +579,10 @@ step, a share for each clone, in \code{clone_family}'s order) and
 prior on the share of related groups' clones that are partial members;
 the rest are members. Default Beta(1, 9). A partial member's descent
 share is uniform over its values.}
+
+\item{descent_share_levels}{Integer, 1 to 99. The number of values a
+partial member's descent share takes, evenly spaced inside (0, 1):
+19, the default, gives 0.05, 0.10, ..., 0.95.}
 
 \item{group_drift_max}{Number in \eqn{(0, 1]}. Largest group drift.
 Clones of one group that share nearly every allele are one clone, which

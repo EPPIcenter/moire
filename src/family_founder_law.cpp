@@ -89,14 +89,7 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
         }
         if (predictive == nullptr)
         {
-            // With a descent share and other alleles of another mass, the
-            // parent's allele at that share or a fresh draw.
-            const double pa = table[founders[0]] / total;
-            if (shares != nullptr and fresh != nullptr)
-            {
-                return std::log((*shares)[0] * pa + (1.0 - (*shares)[0]) * (*fresh)[0]);
-            }
-            return std::log(pa);
+            return std::log(table[founders[0]] / total);
         }
     }
     // The alleles shown, their counts and normalised masses; the parents'
@@ -150,6 +143,24 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
                 std::log((1.0 - eta) * c / M + eta * shown_p_[j]);
         }
     }
+    // With shares, the members (share 1 - mismatch) by allele, and the
+    // others.
+    if (shares != nullptr)
+    {
+        member_counts_.assign(k, 0);
+        partial_.clear();
+        for (int i = 0; i < n; ++i)
+        {
+            if ((*shares)[i] == 1.0 - eta)
+            {
+                ++member_counts_[shown_of_[i]];
+            }
+            else
+            {
+                partial_.push_back(i);
+            }
+        }
+    }
     tuple_log_.assign(num_tuples, 0.0);
     tuple_.assign(k + 1, 0);
     double peak = -std::numeric_limits<double>::infinity();
@@ -175,10 +186,22 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
         }
         else
         {
-            // Each founder by its own descent share: a parent's allele at
-            // that share, or a fresh draw, of its own mass if given.
-            for (int i = 0; i < n and std::isfinite(w); ++i)
+            // Members by their counts, as without shares; each other
+            // founder by its own descent share: a parent's allele at that
+            // share, or a fresh draw, of its own mass if given.
+            for (int j = 0; j < k and std::isfinite(w); ++j)
             {
+                if (member_counts_[j] > 0)
+                {
+                    w += member_counts_[j] * log_given_[j * (M + 1) + tuple_[j]];
+                }
+            }
+            for (const int i : partial_)
+            {
+                if (!std::isfinite(w))
+                {
+                    break;
+                }
                 const int j = shown_of_[i];
                 const double share = (*shares)[i];
                 const double other = fresh != nullptr ? (*fresh)[i] : shown_p_[j];
@@ -231,7 +254,121 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
             (*predictive)[shown_[j]] = (1.0 - eta) * carry[j] + eta * shown_p_[j];
         }
     }
-    return res;
+    // One founder is a draw from the table whatever its share: a share
+    // matters only among two or more. The sum above, which with a share
+    // and another fresh mass is not the table's, was for the predictive.
+    return n == 1 ? std::log(table[founders[0]] / total) : res;
+}
+
+void UrnFounderLaw::open_fresh(std::vector<float> const &table,
+                               std::vector<int> const &founders,
+                               std::vector<double> const &shares,
+                               std::vector<double> const &fresh,
+                               std::vector<char> const &open, OpenFresh &out) const
+{
+    const int n = static_cast<int>(founders.size());
+    double total = 0.0;
+    for (const float pa : table)
+    {
+        total += pa;
+    }
+    int num_open = 0;
+    for (const char o : open)
+    {
+        num_open += o != 0;
+    }
+    out.rest.clear();
+    for (int i = 0; i < n; ++i)
+    {
+        if (open[i])
+        {
+            out.rest.push_back(1.0 - shares[i]);
+        }
+    }
+    // The alleles shown and the parents' classes, as parents_log_mass
+    // takes them.
+    shown_.clear();
+    shown_of_.clear();
+    for (const int a : founders)
+    {
+        auto it = std::find(shown_.begin(), shown_.end(), a);
+        shown_of_.push_back(static_cast<int>(it - shown_.begin()));
+        if (it == shown_.end())
+        {
+            shown_.push_back(a);
+        }
+    }
+    const int k = static_cast<int>(shown_.size());
+    shown_p_.resize(k + 1);
+    double rest = 1.0;
+    for (int j = 0; j < k; ++j)
+    {
+        shown_p_[j] = table[shown_[j]] / total;
+        rest -= shown_p_[j];
+    }
+    shown_p_[k] = std::max(rest, 0.0);
+    const int M = parents;
+    int num_tuples = 1;
+    for (int m = 0; m < M; ++m)
+    {
+        num_tuples *= k + 1;
+    }
+    out.weight.assign(num_tuples, 0.0);
+    out.carry.assign(static_cast<std::size_t>(num_open) * num_tuples, 0.0);
+    tuple_.assign(k + 1, 0);
+    double peak = -std::numeric_limits<double>::infinity();
+    for (int t = 0; t < num_tuples; ++t)
+    {
+        std::fill(tuple_.begin(), tuple_.end(), 0);
+        double w = 0.0;
+        int rem = t;
+        for (int m = 0; m < M; ++m)
+        {
+            const int j = rem % (k + 1);
+            rem /= k + 1;
+            ++tuple_[j];
+            w += std::log(shown_p_[j]);
+        }
+        int o = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            const int j = shown_of_[i];
+            const double from_parents = shares[i] * tuple_[j] / M;
+            if (open[i])
+            {
+                out.carry[static_cast<std::size_t>(o) * num_tuples + t] = from_parents;
+                ++o;
+            }
+            else if (std::isfinite(w))
+            {
+                w += std::log(from_parents + (1.0 - shares[i]) * fresh[i]);
+            }
+        }
+        out.weight[t] = w;
+        peak = std::max(peak, w);
+    }
+    for (double &w : out.weight)
+    {
+        w = std::exp(w - peak);
+    }
+    out.peak = peak;
+}
+
+double UrnFounderLaw::open_fresh_log_mass(OpenFresh const &sum,
+                                          std::vector<double> const &fresh)
+{
+    const std::size_t tuples = sum.weight.size();
+    double total = 0.0;
+    for (std::size_t t = 0; t < tuples; ++t)
+    {
+        double w = sum.weight[t];
+        for (std::size_t i = 0; i < sum.rest.size(); ++i)
+        {
+            w *= sum.carry[i * tuples + t] + sum.rest[i] * fresh[i];
+        }
+        total += w;
+    }
+    return sum.peak + std::log(total);
 }
 
 void UrnFounderLaw::table_shape(std::vector<float> const &table,

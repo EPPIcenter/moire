@@ -67,6 +67,9 @@ test_that("with a descent share a founder the mass is the sum over the parents' 
     x <- c(1L, 2L, 1L, 4L)
     expect_equal(moire:::founder_law_probe(table, x, M, 0.03, shares = rep(0.97, 4))$log_mass,
                  moire:::founder_law_probe(table, x, M, 0.03)$log_mass, tolerance = 1e-12)
+    # One founder alone is the table's draw at any share.
+    expect_equal(moire:::founder_law_probe(table, 3L, M, 0.03, shares = 0.4)$log_mass,
+                 log(table[3]), tolerance = 1e-6)
     # A founder of share 0 is a draw from the table, apart from the rest.
     expect_equal(moire:::founder_law_probe(table, c(x, 5L), M, 0.03,
                                            shares = c(rep(0.97, 4), 0))$log_mass,
@@ -100,9 +103,17 @@ test_that("other alleles drawn from another table enter by their own mass", {
       # A member's other alleles are the table's, a partial member's `other`'s.
       fresh <- ifelse(shares == 0.97, table[x], other[x])
       res <- moire:::founder_law_probe(table, x, M, 0.03, shares = shares, fresh = fresh)
-      expect_equal(res$log_mass, brute_share_mass(table, x, M, shares, fresh),
+      # One founder is the table's draw at any share (a share matters only
+      # among two or more); the sum over the parents is the rest's.
+      expect_equal(res$log_mass,
+                   if (length(x) == 1) log(table[x]) else
+                     brute_share_mass(table, x, M, shares, fresh),
                    tolerance = 1e-6)
       expect_equal(res$log_mass_alone, res$log_mass, tolerance = 1e-10)
+      # With the partial members' fresh masses left open and filled in: the
+      # parents' sum, for one founder too.
+      expect_equal(res$log_mass_open, brute_share_mass(table, x, M, shares, fresh),
+                   tolerance = 1e-6)
       # One more founder at share 0.4, its other alleles from `other`.
       more <- moire:::founder_law_probe(table, x, M, 0.03, shares = shares, fresh = fresh,
                                         share = 0.4, share_fresh = other)

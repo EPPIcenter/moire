@@ -1400,6 +1400,9 @@ class ChainProbe::CloneStateEnumeration
         std::vector<int> family;
         // With free origins, each clone's origin; empty otherwise.
         std::vector<int> origin;
+        // With descent shares, each clone's level (0 outside the family
+        // process); empty otherwise.
+        std::vector<int> descent;
     };
 
     explicit CloneStateEnumeration(Chain &chain) : c(chain)
@@ -1513,6 +1516,11 @@ class ChainProbe::CloneStateEnumeration
             {
                 s.origin.push_back(c.clone_population[k]);
             }
+            if (c.descent_active())
+            {
+                s.descent.push_back(c.in_family(static_cast<int>(k)) ? c.clone_descent[k]
+                                                                      : 0);
+            }
         }
         return s;
     }
@@ -1526,7 +1534,48 @@ class ChainProbe::CloneStateEnumeration
     /// order.
     void set_chain_state(State const &s, bool shuffle_ids = true)
     {
-        put_clone_state(c, s.carriers, s.founders, s.family, shuffle_ids, s.origin);
+        put_clone_state(c, s.carriers, s.founders, s.family, shuffle_ids, s.origin,
+                        s.descent);
+    }
+
+    // Every assignment of descent levels to the clones in families (with
+    // descent shares; one call otherwise), s.descent set for each.
+    template <class Emit>
+    void each_descent(State &s, bool families, Emit &&emit)
+    {
+        const int n = static_cast<int>(s.carriers.size());
+        s.descent.clear();
+        if (!c.descent_active())
+        {
+            emit();
+            return;
+        }
+        std::vector<int> in;
+        for (int b = 0; families and b < n; ++b)
+        {
+            if (s.family[b] >= 0)
+            {
+                in.push_back(b);
+            }
+        }
+        const int levels = c.descent_levels() + 1;
+        long combos = 1;
+        for (std::size_t q = 0; q < in.size(); ++q)
+        {
+            combos *= levels;
+        }
+        for (long t = 0; t < combos; ++t)
+        {
+            s.descent.assign(n, 0);
+            long rem = t;
+            for (const int b : in)
+            {
+                s.descent[b] = static_cast<int>(rem % levels);
+                rem /= levels;
+            }
+            emit();
+        }
+        s.descent.clear();
     }
 
     /// log of the number of permutations of identical clones (same
@@ -1576,6 +1625,10 @@ class ChainProbe::CloneStateEnumeration
         if (!s.origin.empty())
         {
             res += "@" + std::to_string(s.origin[b]);
+        }
+        if (!s.descent.empty())
+        {
+            res += "~" + std::to_string(s.descent[b]);
         }
         return res;
     }
@@ -1772,11 +1825,13 @@ class ChainProbe::CloneStateEnumeration
                     continue;
                 }
                 s.family = family;
-                const double wf = families ? w + family_log_weight(s) : w;
-                const std::string key = key_of(s);
-                log_weight[key].push_back(wf);
-                rep.emplace(key, s);
-                ++positioned_states;
+                each_descent(s, families, [&] {
+                    const double wf = families ? w + family_log_weight(s) : w;
+                    const std::string key = key_of(s);
+                    log_weight[key].push_back(wf);
+                    rep.emplace(key, s);
+                    ++positioned_states;
+                });
             }
         }
     }
@@ -1827,14 +1882,13 @@ class ChainProbe::CloneStateEnumeration
                     }
                 }
             }
-            if (families)
-            {
-                wf += family_log_weight(s);
-            }
-            const std::string key = key_of(s);
-            log_weight[key].push_back(wf);
-            rep.emplace(key, s);
-            ++positioned_states;
+            each_descent(s, families, [&] {
+                const double with_families = families ? wf + family_log_weight(s) : wf;
+                const std::string key = key_of(s);
+                log_weight[key].push_back(with_families);
+                rep.emplace(key, s);
+                ++positioned_states;
+            });
         }
         s.origin.clear();
     }
@@ -1884,6 +1938,14 @@ class ChainProbe::CloneStateEnumeration
             w = num_families * std::log(delta) + std::lgamma(delta) -
                 std::lgamma(delta + num_shared);
         }
+        // Each clone's descent level, in the family process.
+        for (int b = 0; b < n and !s.descent.empty(); ++b)
+        {
+            if (s.family[b] >= 0)
+            {
+                w += c.descent_log_prior(s.descent[b]);
+            }
+        }
         for (int b = 0; b < n; ++b)
         {
             if (s.family[b] >= 0)
@@ -1916,15 +1978,47 @@ class ChainProbe::CloneStateEnumeration
                 // tested against enumeration in test-parent-law).
                 if (c.urn_law.parents > 0)
                 {
+                    // With descent shares (ADR-0017, step 6) each clone's
+                    // share, and where its other alleles are drawn from:
+                    // the family's table for a member, and for a partial
+                    // member with free origins the mean of the sites'
+                    // tables. One clone alone is its table's draw.
                     std::vector<int> founders;
+                    std::vector<double> shares;
+                    std::vector<double> fresh;
+                    bool partial = false;
+                    double total = 0.0;
+                    for (const float pa : table)
+                    {
+                        total += pa;
+                    }
                     for (int b = 0; b < n; ++b)
                     {
-                        if (s.family[b] == g)
+                        if (s.family[b] != g)
                         {
-                            founders.push_back(s.founders[b][l]);
+                            continue;
+                        }
+                        const int a = s.founders[b][l];
+                        founders.push_back(a);
+                        if (!s.descent.empty())
+                        {
+                            const int level = s.descent[b];
+                            shares.push_back(level == 0 ? 1.0 - c.urn_law.mismatch
+                                                        : c.descent_grid_share(level));
+                            double mean = 0.0;
+                            for (auto const &site : c.p)
+                            {
+                                mean += site[l][a];
+                            }
+                            fresh.push_back(level != 0 and c.params.free_origin
+                                                ? mean / static_cast<double>(c.p.size())
+                                                : table[a] / total);
+                            partial = partial or level != 0;
                         }
                     }
-                    w += c.urn_law.collapsed_log_mass(table, founders, nullptr);
+                    w += c.urn_law.collapsed_log_mass(table, founders, nullptr,
+                                                      partial ? &shares : nullptr,
+                                                      partial ? &fresh : nullptr);
                     continue;
                 }
                 std::vector<int> counts(table.size(), 0);
@@ -3852,8 +3946,28 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
             share_fresh.isNotNull() ? Rcpp::NumericVector(share_fresh)[a] : pa;
         at_share[a] = law.share_predictive(predictive[a], pa, share, other);
     }
+    // The same mass with the partial members' fresh masses left open
+    // (open_fresh) and then filled in: the table moves' path.
+    double mass_open = mass_alone;
+    if (!founder_shares.empty() and !founder_fresh.empty() and parents > 0)
+    {
+        std::vector<char> open(founders.size(), 0);
+        std::vector<double> open_fresh;
+        for (std::size_t i = 0; i < founders.size(); ++i)
+        {
+            open[i] = std::abs(founder_shares[i] - (1.0 - mismatch)) > 1e-9;
+            if (open[i])
+            {
+                open_fresh.push_back(founder_fresh[i]);
+            }
+        }
+        UrnFounderLaw::OpenFresh sum;
+        law.open_fresh(table, founders, founder_shares, founder_fresh, open, sum);
+        mass_open = UrnFounderLaw::open_fresh_log_mass(sum, open_fresh);
+    }
     return Rcpp::List::create(Rcpp::Named("log_mass") = mass,
                               Rcpp::Named("log_mass_alone") = mass_alone,
+                              Rcpp::Named("log_mass_open") = mass_open,
                               Rcpp::Named("predictive") = predictive,
                               Rcpp::Named("share_predictive") = at_share,
                               Rcpp::Named("theta") = law.theta());

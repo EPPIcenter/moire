@@ -1262,7 +1262,27 @@ class Chain
         std::vector<double> proposed{};
         std::vector<int> origin{};
         std::vector<int> unit{};
+        // For a term that reads every site's table (origin
+        // every_site_origin): its family's own origin; its sum with its
+        // partial members' fresh masses left open, and their alleles, so
+        // that a move of another site's table refills them alone; and
+        // whether the last proposal moved its own origin's table, which
+        // an accepted proposal rebuilds the sum for.
+        std::vector<int> home{};
+        std::vector<UrnFounderLaw::OpenFresh> open{};
+        std::vector<std::vector<int>> open_alleles{};
+        std::vector<char> moved{};
+        // The open alleles' mean-table masses as of `value`, as a proposal
+        // has them, and their mass at each site ([allele * sites + site]),
+        // so that a proposal at one site moves a mean by that site's
+        // change alone; and the site the last proposal moved.
+        std::vector<std::vector<double>> open_mean{};
+        std::vector<std::vector<double>> open_mean_proposed{};
+        std::vector<std::vector<float>> open_at_site{};
+        int moved_site{-1};
     };
+    /// Fill term `t`'s open sum at `locus` from the state.
+    void open_founder_term(FounderTerms &terms, std::size_t t, int locus);
     // An origin for a term that reads every site's table: a family with a
     // partial member whose other alleles are the mean table's.
     static constexpr int every_site_origin = -2;
@@ -1315,7 +1335,7 @@ class Chain
     // Descent shares (ADR-0017, step 6; params.descent_share): each clone
     // id's level, 0 for a member (share 1 - parent_mismatch_rate, what
     // every clone of a group has without the option) or j for a partial
-    // member at descent_grid[j - 1]. A clone's level counts in the prior
+    // member at share j / (levels + 1). A clone's level counts in the prior
     // while it is in a family (in_family): a member with chance
     // 1 - partial_member_rate, each grid level with partial_member_rate
     // over the grid's size. A clone is born a member; the family Gibbs
@@ -1323,8 +1343,11 @@ class Chain
     // The kin moves and the clone split-merge make and remove members only.
     std::vector<int> clone_descent{};
     float partial_member_rate{0.0f};
-    static constexpr int descent_levels = 19;
-    static double descent_grid_share(int level) { return 0.05 * level; }
+    int descent_levels() const { return params.descent_levels; }
+    double descent_grid_share(int level) const
+    {
+        return static_cast<double>(level) / (params.descent_levels + 1);
+    }
     bool descent_active() const { return params.descent_share; }
     /// The descent share of `clone`.
     double descent_share_of(int clone) const
@@ -1337,7 +1360,7 @@ class Chain
     {
         return level == 0 ? std::log1p(-static_cast<double>(partial_member_rate))
                           : std::log(static_cast<double>(partial_member_rate) /
-                                     descent_levels);
+                                     descent_levels());
     }
     /// Whether a partial member's other alleles are drawn from the mean of
     /// the sites' tables (with free origins: the outsider may be from
@@ -1358,8 +1381,12 @@ class Chain
     double descent_fresh(int level, std::vector<float> const &table, int locus,
                          int allele) const
     {
-        return level != 0 and descent_from_mean() ? mean_table_mass(locus, allele)
-                                                  : table[allele] / table_total(table);
+        if (level != 0 and descent_from_mean())
+        {
+            return mean_tables_current_ ? mean_tables_[locus][allele]
+                                        : mean_table_mass(locus, allele);
+        }
+        return table[allele] / table_total(table);
     }
     static double table_total(std::vector<float> const &table)
     {
@@ -1388,22 +1415,50 @@ class Chain
     /// `family`, whose clones are `members`, its founders summed against
     /// the carrier's rows (new_clone_exp_).
     double new_clone_descent_terms(int family, std::vector<int> const &members);
-    /// With free origins, a clone alone in a new family: for each level,
-    /// the log of the level's prior times the mean over the sites d of
-    /// prod_l (share mass[l][d] + (1 - share) mean_d mass[l][d]), mass the
-    /// clone's founders' (or rows') mass under each site's table, into
-    /// descent_weights_; returns the log of their sum. new_family_by_site
-    /// then gives a level's log weights by site.
-    double new_family_level_weights(std::vector<std::vector<double>> const &mass);
-    void new_family_by_site(std::vector<std::vector<double>> const &mass, int level,
-                            std::vector<double> &by_site) const;
+    /// A level matters only in a family of two or more clones: alone, a
+    /// clone's founders are its origin's table's at any level. A family's
+    /// predictive of one more clone is over its clones' mass as the
+    /// parents' sum has it, which for one partial member whose other
+    /// alleles are the mean table's is not its table mass. This is the log
+    /// of that sum over the table mass, summed over loci, to add to the
+    /// weight of joining a family whose clones are `members` wherever
+    /// families are weighed against each other (0 unless `members` is one
+    /// partial member and descent_from_mean()).
+    double lone_partial_log_ratio(int family, std::vector<int> const &members);
+    /// The mean over the sites of their tables, [locus][allele], for the
+    /// moves that read it for every clone (the slot move and the family
+    /// step): filled as each starts.
+    void fill_mean_tables();
+    std::vector<std::vector<double>> mean_tables_{};
+    // Whether mean_tables_ holds the tables as they are: through a move
+    // that changes no table and holds a MeanTables.
+    bool mean_tables_current_{false};
+    /// Fills mean_tables_ and marks it current for its lifetime: for the
+    /// moves that change no table (the slot move, the family step, the
+    /// origins' step).
+    struct MeanTables
+    {
+        explicit MeanTables(Chain &chain) : c(chain)
+        {
+            if (c.descent_from_mean())
+            {
+                c.fill_mean_tables();
+                c.mean_tables_current_ = true;
+            }
+        }
+        ~MeanTables() { c.mean_tables_current_ = false; }
+        MeanTables(MeanTables const &) = delete;
+        MeanTables &operator=(MeanTables const &) = delete;
+        Chain &c;
+    };
+    std::vector<double> new_clone_mean_mass_{};  // [locus]
+    std::vector<double> lone_ratio_{};       // [family], while predictives are open
+    std::vector<char> lone_ratio_filled_{};  // [family]
     std::vector<double> descent_weights_{};
     std::vector<double> descent_part_{};
     std::vector<double> descent_fresh_{};
     std::vector<double> family_shares_{};
     std::vector<double> family_fresh_{};
-    std::vector<std::vector<double>> site_mass_{};  // [locus][site]
-    std::vector<double> new_family_levels_{};
     /// Gibbs step on the share of a group's clones that are partial
     /// members, Beta given the levels of the clones in families.
     void update_partial_member_rate(int iteration);

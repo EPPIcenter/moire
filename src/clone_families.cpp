@@ -147,9 +147,9 @@ double Chain::descent_level_weights(double member_log, std::vector<double> const
                                     std::vector<double> const &fresh)
 {
     auto &weights = descent_weights_;
-    weights.resize(descent_levels + 1);
+    weights.resize(descent_levels() + 1);
     weights[0] = descent_log_prior(0) + member_log;
-    for (int level = 1; level <= descent_levels; ++level)
+    for (int level = 1; level <= descent_levels(); ++level)
     {
         const double share = descent_grid_share(level);
         LogProduct product;
@@ -162,43 +162,65 @@ double Chain::descent_level_weights(double member_log, std::vector<double> const
     return UtilFunctions::logSumExp(weights.begin(), weights.end());
 }
 
-double Chain::new_family_level_weights(std::vector<std::vector<double>> const &mass)
+void Chain::fill_mean_tables()
 {
-    auto &weights = descent_weights_;
-    weights.resize(descent_levels + 1);
-    std::vector<double> by_site;
-    for (int level = 0; level <= descent_levels; ++level)
+    const std::size_t num_loci = genotyping_data.num_loci;
+    mean_tables_.resize(num_loci);
+    for (std::size_t l = 0; l < num_loci; ++l)
     {
-        new_family_by_site(mass, level, by_site);
-        weights[level] = descent_log_prior(level) + origin_log_mass(by_site);
+        auto &mean = mean_tables_[l];
+        mean.assign(p[0][l].size(), 0.0);
+        for (auto const &site : p)
+        {
+            for (std::size_t a = 0; a < mean.size(); ++a)
+            {
+                mean[a] += site[l][a];
+            }
+        }
+        for (double &m : mean)
+        {
+            m /= static_cast<double>(p.size());
+        }
     }
-    return UtilFunctions::logSumExp(weights.begin(), weights.end());
 }
 
-void Chain::new_family_by_site(std::vector<std::vector<double>> const &mass, int level,
-                               std::vector<double> &by_site) const
+double Chain::lone_partial_log_ratio(int family, std::vector<int> const &members)
 {
-    const std::size_t sites = p.size();
-    const double share = level == 0 ? 1.0 : descent_grid_share(level);
-    std::vector<LogProduct> products(sites);
-    for (auto const &at_locus : mass)
+    if (!descent_from_mean() or members.size() != 1 or clone_descent[members[0]] == 0)
     {
-        double mean = 0.0;
-        for (std::size_t d = 0; d < sites; ++d)
+        return 0.0;
+    }
+    const bool cached = family_predictives_open_;
+    if (cached)
+    {
+        if (lone_ratio_filled_.size() < family_clones.size())
         {
-            mean += at_locus[d];
+            lone_ratio_filled_.resize(family_clones.size(), 0);
+            lone_ratio_.resize(family_clones.size(), 0.0);
         }
-        mean /= static_cast<double>(sites);
-        for (std::size_t d = 0; d < sites; ++d)
+        if (lone_ratio_filled_[family])
         {
-            products[d].multiply(share * at_locus[d] + (1.0 - share) * mean);
+            return lone_ratio_[family];
         }
     }
-    by_site.resize(sites);
-    for (std::size_t d = 0; d < sites; ++d)
+    const int c = members[0];
+    const double share = descent_share_of(c);
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    LogProduct ratio;
+    for (int l = 0; l < num_loci; ++l)
     {
-        by_site[d] = products[d].log();
+        auto const &table = p[clone_population[c]][l];
+        const int a = clone_founders[c][l];
+        const double pa = table[a] / table_total(table);
+        ratio.multiply(share + (1.0 - share) * mean_table_mass(l, a) / pa);
     }
+    const double res = ratio.log();
+    if (cached)
+    {
+        lone_ratio_[family] = res;
+        lone_ratio_filled_[family] = 1;
+    }
+    return res;
 }
 
 int Chain::draw_descent_level()
@@ -304,6 +326,7 @@ void Chain::open_family_predictives()
     {
         std::fill(filled.begin(), filled.end(), 0);
     }
+    std::fill(lone_ratio_filled_.begin(), lone_ratio_filled_.end(), 0);
     family_predictive_forgotten_.clear();
     family_predictives_open_ = true;
 }
@@ -322,6 +345,10 @@ void Chain::forget_family_predictive(int family)
         {
             auto &filled = family_predictive_filled_[family];
             std::fill(filled.begin(), filled.end(), 0);
+        }
+        if (family < static_cast<int>(lone_ratio_filled_.size()))
+        {
+            lone_ratio_filled_[family] = 0;
         }
     }
 }
@@ -465,9 +492,25 @@ double Chain::new_clone_family_log_weights(int population)
 
     // With descent shares and free origins, the rows' mass under each
     // site's table, whose mean over the sites is the mean table's.
+    // With descent shares and free origins, the rows' mass under the mean
+    // of the sites' tables, where a partial member's other alleles are
+    // drawn from.
     if (descent_from_mean())
     {
-        origin_tables_.locus_masses(new_clone_exp_, site_mass_);
+        if (!mean_tables_current_)
+        {
+            fill_mean_tables();
+        }
+        new_clone_mean_mass_.resize(num_loci);
+        for (int l = 0; l < num_loci; ++l)
+        {
+            double mass = 0.0;
+            for (std::size_t a = 0; a < mean_tables_[l].size(); ++a)
+            {
+                mass += mean_tables_[l][a] * new_clone_exp_[l][a];
+            }
+            new_clone_mean_mass_[l] = mass;
+        }
     }
 
     // Each family of the population: under the parent law its clones,
@@ -546,7 +589,8 @@ double Chain::new_clone_family_log_weights(int population)
                     new_clone_descent_terms(new_family_options_[o], members);
                 weights.push_back(w + peaks +
                                   descent_level_weights(member_log, descent_part_,
-                                                        descent_fresh_));
+                                                        descent_fresh_) +
+                                  lone_partial_log_ratio(new_family_options_[o], members));
                 continue;
             }
             LogProduct masses;
@@ -575,15 +619,7 @@ double Chain::new_clone_family_log_weights(int population)
         weights.push_back(w + peaks + with_row.log() - without.log());
     }
     double w = log_new;
-    if (descent_from_mean())
-    {
-        // A new family's descent level and origin, summed (drawn by
-        // new_clone_in_family): alone, a partial member's founders are its
-        // origin's at its share and the mean table's otherwise.
-        w += peaks + new_family_level_weights(site_mass_);
-        new_family_levels_ = descent_weights_;
-    }
-    else if (params.free_origin)
+    if (params.free_origin)
     {
         // A new family's origin, summed over the sites (drawn by
         // new_clone_in_family).
@@ -618,26 +654,16 @@ double Chain::new_clone_descent_terms(int family, std::vector<int> const &member
         // share and against the family's origin's table.
         double mass = 0.0;
         double from_table = 0.0;
+        double total = 0.0;
         for (std::size_t a = 0; a < pred.size(); ++a)
         {
             mass += pred[a] * new_clone_exp_[l][a];
             from_table += table[a] * new_clone_exp_[l][a];
+            total += table[a];
         }
-        from_table /= table_total(table);
+        from_table /= total;
         descent_part_[l] = urn_law.parent_part(mass, from_table);
-        if (descent_from_mean())
-        {
-            double mean = 0.0;
-            for (const double at_site : site_mass_[l])
-            {
-                mean += at_site;
-            }
-            descent_fresh_[l] = mean / static_cast<double>(site_mass_[l].size());
-        }
-        else
-        {
-            descent_fresh_[l] = from_table;
-        }
+        descent_fresh_[l] = descent_from_mean() ? new_clone_mean_mass_[l] : from_table;
         member.multiply(mass);
     }
     return member.log();
@@ -652,16 +678,11 @@ int Chain::new_clone_in_family(int population)
     // With free origins its origin: its family's, or a new family's from
     // its conditional. Otherwise its carrier's population.
     int level = 0;
-    if (g < 0 and descent_from_mean())
+    if (descent_from_mean() and !mean_tables_current_)
     {
-        // A family of its own: its level, then its origin given the level.
-        descent_weights_ = new_family_levels_;
-        level = draw_descent_level();
-        new_family_by_site(site_mass_, level, origin_by_site_);
-        origin_log_mass(origin_by_site_);
-        population = draw_origin();
+        fill_mean_tables();
     }
-    else if (params.free_origin)
+    if (params.free_origin)
     {
         population = g >= 0 ? family_population_[g] : draw_origin();
     }
@@ -693,21 +714,20 @@ int Chain::new_clone_in_family(int population)
     }
     // Its descent level: in a family, from the levels' weights given the
     // carrier's rows, which new_clone_family_log_weights summed; in a
-    // family of its own, drawn above with its origin, or from the prior
-    // where a clone alone draws every allele from one table.
+    // family of its own, where its founders are its origin's table's at
+    // any level, from the prior.
     if (descent_active())
     {
         if (g >= 0)
         {
             const double member_log = new_clone_descent_terms(g, members);
             descent_level_weights(member_log, descent_part_, descent_fresh_);
-            level = draw_descent_level();
         }
-        else if (!descent_from_mean())
+        else
         {
             descent_level_weights(0.0, {}, {});
-            level = draw_descent_level();
         }
+        level = draw_descent_level();
         clone_descent[id] = level;
     }
     const double share = descent_active() ? descent_share_of(id) : 1.0;
@@ -719,20 +739,19 @@ int Chain::new_clone_in_family(int population)
         auto const *pred = urn_law.parents > 0 and g >= 0
                                ? &family_predictive(g, table, members, l)
                                : nullptr;
-        const double total = level != 0 ? table_total(table) : 1.0;
+        const bool partial = level != 0 and g >= 0;
+        const double total = partial ? table_total(table) : 1.0;
         clone_log_weights_.resize(table.size());
         for (std::size_t a = 0; a < table.size(); ++a)
         {
             double prior;
-            if (level != 0)
+            if (partial)
             {
-                // A partial member: the parents' part at its share (alone,
-                // its origin's table), and its other alleles' mass.
+                // A partial member of a family: the parents' part at its
+                // share, and its other alleles' mass.
                 const double pa = table[a] / total;
-                const double fresh =
-                    descent_from_mean() ? mean_table_mass(l, static_cast<int>(a)) : pa;
-                prior = g >= 0 ? urn_law.share_predictive((*pred)[a], pa, share, fresh)
-                               : share * pa + (1.0 - share) * fresh;
+                const double fresh = descent_from_mean() ? mean_tables_[l][a] : pa;
+                prior = urn_law.share_predictive((*pred)[a], pa, share, fresh);
             }
             else
             {
@@ -805,7 +824,7 @@ double Chain::family_descent_terms(int clone, int family)
         const int a = clone_founders[clone][l];
         const double pa = table[a] / table_total(table);
         descent_part_[l] = urn_law.parent_part(pred[a], pa);
-        descent_fresh_[l] = descent_from_mean() ? mean_table_mass(l, a) : pa;
+        descent_fresh_[l] = descent_from_mean() ? mean_tables_[l][a] : pa;
         member_log += std::log(pred[a]);
     }
     return member_log;
@@ -836,6 +855,7 @@ void Chain::update_clone_families(int iteration)
     const double log_delta =
         n >= 2 ? std::log(family_concentration_at(n, family_joining_rate)) : 0.0;
     open_family_predictives();
+    const MeanTables mean_tables(*this);
 
     for (const int c : order)
     {
@@ -864,7 +884,8 @@ void Chain::update_clone_families(int iteration)
             {
                 // c's descent level summed out.
                 const double member_log = family_descent_terms(c, g);
-                w += descent_level_weights(member_log, descent_part_, descent_fresh_);
+                w += descent_level_weights(member_log, descent_part_, descent_fresh_) +
+                     lone_partial_log_ratio(g, family_members_[g]);
             }
             else
             {
@@ -879,24 +900,7 @@ void Chain::update_clone_families(int iteration)
             clone_log_weights_.push_back(static_cast<float>(w));
         }
         double w = log_delta;
-        if (descent_from_mean())
-        {
-            // A new family's level and origin, summed: alone, a partial
-            // member's founders are its origin's at its share and the mean
-            // table's otherwise.
-            site_mass_.resize(num_loci);
-            for (int l = 0; l < num_loci; ++l)
-            {
-                site_mass_[l].resize(p.size());
-                for (std::size_t d = 0; d < p.size(); ++d)
-                {
-                    site_mass_[l][d] = p[d][l][clone_founders[c][l]];
-                }
-            }
-            w += new_family_level_weights(site_mass_);
-            new_family_levels_ = descent_weights_;
-        }
-        else if (params.free_origin)
+        if (params.free_origin)
         {
             // A new family's origin, summed over the sites.
             origin_by_site_.assign(p.size(), 0.0);
@@ -925,27 +929,18 @@ void Chain::update_clone_families(int iteration)
         if (descent_active())
         {
             // Its level given the family: from the levels' weights there;
-            // in a family of its own, with free origins its level and then
-            // its origin given it, and otherwise, where a clone alone draws
-            // every allele from one table, from the prior.
+            // in a family of its own, where its founders are its origin's
+            // table's at any level, from the prior.
             if (g1 >= 0)
             {
                 const double member_log = family_descent_terms(c, g1);
                 descent_level_weights(member_log, descent_part_, descent_fresh_);
-                clone_descent[c] = draw_descent_level();
-            }
-            else if (descent_from_mean())
-            {
-                descent_weights_ = new_family_levels_;
-                clone_descent[c] = draw_descent_level();
-                new_family_by_site(site_mass_, clone_descent[c], origin_by_site_);
-                origin_log_mass(origin_by_site_);
             }
             else
             {
                 descent_level_weights(0.0, {}, {});
-                clone_descent[c] = draw_descent_level();
             }
+            clone_descent[c] = draw_descent_level();
         }
         if (params.free_origin)
         {
@@ -1012,6 +1007,9 @@ void Chain::update_clone_origins(int iteration)
     {
         collect_family_members();
     }
+    // The step changes no table: a partial member's other alleles' mean
+    // table, once.
+    const MeanTables mean_tables(*this);
     origin_by_site_.resize(sites);
     // Each family's origin from its founders' mass, the parents summed out,
     // under each site's table: the founder prior is all an origin enters.

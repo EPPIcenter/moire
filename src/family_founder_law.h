@@ -115,14 +115,39 @@ class UrnFounderLaw
     /// 1 - mismatch for every founder otherwise. `fresh`, given with it,
     /// holds the mass of each founder's allele where its other alleles are
     /// drawn from: `table`'s for a member, as without shares, and for a
-    /// partial member whatever the chain draws them from. The predictive
-    /// is of one more founder at 1 - mismatch, its other alleles from
-    /// `table`; parent_part() and share_predictive() give another's.
+    /// partial member whatever the chain draws them from. A single
+    /// founder is the table's draw at any share: a share matters only
+    /// among two or more. The predictive is of one more founder at
+    /// 1 - mismatch, its other alleles from `table`, over the founders'
+    /// mass as the parents' sum has it (for one founder with a share and
+    /// another fresh mass, share * table + (1 - share) * fresh, not the
+    /// table's: Chain::lone_partial_log_ratio); parent_part() and
+    /// share_predictive() give another's.
     double collapsed_log_mass(std::vector<float> const &table,
                               std::vector<int> const &founders,
                               std::vector<double> *predictive,
                               std::vector<double> const *shares = nullptr,
                               std::vector<double> const *fresh = nullptr) const;
+    /// collapsed_log_mass under the parents with everything summed but the
+    /// fresh masses of the founders marked in `open`: the sum is then
+    ///   sum_t weight[t] prod_(i open) (carry[i][t] + rest[i] fresh_i)
+    /// over the parents' tuples t, which open_fresh_log_mass takes for any
+    /// fresh masses of the open founders (in their order among the
+    /// founders). For a table move that changes only where partial members
+    /// draw their other alleles from: the tuples' weights, with their
+    /// logs, are taken once.
+    struct OpenFresh
+    {
+        std::vector<double> weight{};  // [tuple], relative to exp(peak)
+        std::vector<double> carry{};   // [open founder * tuples + tuple]
+        std::vector<double> rest{};    // [open founder], 1 - its share
+        double peak{0.0};
+    };
+    void open_fresh(std::vector<float> const &table, std::vector<int> const &founders,
+                    std::vector<double> const &shares, std::vector<double> const &fresh,
+                    std::vector<char> const &open, OpenFresh &out) const;
+    static double open_fresh_log_mass(OpenFresh const &sum,
+                                      std::vector<double> const &fresh);
     /// The parents' part of the predictive `predictive` (of a founder at
     /// 1 - mismatch) of an allele whose normalised table mass is `pa`: the
     /// chance that a parent's allele, chosen uniformly, is it.
@@ -209,6 +234,8 @@ class UrnFounderLaw
     mutable std::vector<int> shown_{};
     mutable std::vector<int> shown_counts_{};
     mutable std::vector<int> shown_of_{};
+    mutable std::vector<int> member_counts_{};
+    mutable std::vector<int> partial_{};
     mutable std::vector<double> shown_p_{};
     mutable std::vector<double> log_shown_p_{};
     mutable std::vector<double> log_given_{};

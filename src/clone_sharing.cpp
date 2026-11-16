@@ -522,6 +522,8 @@ void Chain::index_founder_terms(int locus)
     terms.value.clear();
     terms.origin.clear();
     terms.unit.clear();
+    terms.home.clear();
+    terms.moved.clear();
     if (params.clone_families)
     {
         collect_family_members();
@@ -536,10 +538,12 @@ void Chain::index_founder_terms(int locus)
                 for (const int c : family_members_[f])
                 {
                     every_site = every_site or
-                                 (descent_from_mean() and clone_descent[c] != 0);
+                                 (descent_from_mean() and clone_descent[c] != 0 and
+                                  family_members_[f].size() >= 2);
                 }
                 terms.origin.push_back(every_site ? every_site_origin
                                                   : clone_population[family_members_[f][0]]);
+                terms.home.push_back(clone_population[family_members_[f][0]]);
                 terms.unit.push_back(f);
             }
         }
@@ -550,10 +554,66 @@ void Chain::index_founder_terms(int locus)
         {
             terms.value.push_back(lone_founder_term(static_cast<int>(c), locus));
             terms.origin.push_back(clone_population[c]);
+            terms.home.push_back(clone_population[c]);
             terms.unit.push_back(-1 - static_cast<int>(c));
         }
     }
     terms.proposed = terms.value;
+    terms.moved.assign(terms.value.size(), 0);
+    terms.open.resize(terms.value.size());
+    terms.open_alleles.resize(terms.value.size());
+    terms.open_mean.resize(terms.value.size());
+    terms.open_mean_proposed.resize(terms.value.size());
+    terms.open_at_site.resize(terms.value.size());
+    for (std::size_t t = 0; t < terms.value.size(); ++t)
+    {
+        if (terms.origin[t] == every_site_origin)
+        {
+            open_founder_term(terms, t, locus);
+        }
+    }
+}
+
+void Chain::open_founder_term(FounderTerms &terms, std::size_t t, int locus)
+{
+    auto const &members = family_members_[terms.unit[t]];
+    auto const &table = p[terms.home[t]][locus];
+    family_founders_.clear();
+    family_shares_.clear();
+    family_fresh_.clear();
+    std::vector<char> open;
+    auto &alleles = terms.open_alleles[t];
+    alleles.clear();
+    for (const int c : members)
+    {
+        const int a = clone_founders[c][locus];
+        family_founders_.push_back(a);
+        family_shares_.push_back(descent_share_of(c));
+        family_fresh_.push_back(descent_fresh(clone_descent[c], table, locus, a));
+        open.push_back(clone_descent[c] != 0);
+        if (clone_descent[c] != 0)
+        {
+            alleles.push_back(a);
+        }
+    }
+    urn_law.open_fresh(table, family_founders_, family_shares_, family_fresh_, open,
+                       terms.open[t]);
+    const std::size_t sites = p.size();
+    auto &at_site = terms.open_at_site[t];
+    auto &mean = terms.open_mean[t];
+    at_site.resize(alleles.size() * sites);
+    mean.resize(alleles.size());
+    for (std::size_t i = 0; i < alleles.size(); ++i)
+    {
+        double sum = 0.0;
+        for (std::size_t d = 0; d < sites; ++d)
+        {
+            at_site[i * sites + d] = p[d][locus][alleles[i]];
+            sum += at_site[i * sites + d];
+        }
+        mean[i] = sum / static_cast<double>(sites);
+    }
+    terms.open_mean_proposed[t] = mean;
 }
 
 void Chain::index_all_founder_terms()
@@ -571,15 +631,44 @@ void Chain::calculate_founder_prior(int locus, int population)
         return;
     }
     auto &terms = founder_terms_[locus];
+    terms.moved_site = population;
     double res = 0.0;
     for (std::size_t t = 0; t < terms.value.size(); ++t)
     {
         const int unit = terms.unit[t];
-        terms.proposed[t] = terms.origin[t] != population and
-                                    terms.origin[t] != every_site_origin
-                                ? terms.value[t]
-                            : unit >= 0 ? family_founder_term(unit, locus)
-                                        : lone_founder_term(-1 - unit, locus);
+        if (terms.origin[t] == every_site_origin)
+        {
+            // A family with partial members: its own origin's table moved,
+            // the whole term; another site's, its partial members' fresh
+            // masses under the mean table, filled into its open sum.
+            terms.moved[t] = terms.home[t] == population;
+            if (terms.moved[t])
+            {
+                terms.proposed[t] = family_founder_term(unit, locus);
+            }
+            else
+            {
+                // Each mean moves by this site's change alone.
+                const std::size_t sites = p.size();
+                auto const &alleles = terms.open_alleles[t];
+                auto &proposed = terms.open_mean_proposed[t];
+                for (std::size_t i = 0; i < alleles.size(); ++i)
+                {
+                    proposed[i] = terms.open_mean[t][i] +
+                                  (static_cast<double>(p[population][locus][alleles[i]]) -
+                                   terms.open_at_site[t][i * sites + population]) /
+                                      static_cast<double>(sites);
+                }
+                terms.proposed[t] =
+                    UrnFounderLaw::open_fresh_log_mass(terms.open[t], proposed);
+            }
+        }
+        else
+        {
+            terms.proposed[t] = terms.origin[t] != population ? terms.value[t]
+                                : unit >= 0 ? family_founder_term(unit, locus)
+                                            : lone_founder_term(-1 - unit, locus);
+        }
         res += terms.proposed[t];
     }
     founder_prior_total_.set(founder_prior_new, locus, static_cast<float>(res));
@@ -589,7 +678,33 @@ void Chain::keep_founder_terms(int locus)
 {
     if (params.clone_sharing)
     {
-        founder_terms_[locus].value = founder_terms_[locus].proposed;
+        auto &terms = founder_terms_[locus];
+        terms.value = terms.proposed;
+        // A family with partial members whose own origin's table the kept
+        // proposal moved: its open sum, taken under the old table, again.
+        // The others' means and the moved site's masses are the kept
+        // proposal's.
+        const std::size_t sites = p.size();
+        for (std::size_t t = 0; t < terms.moved.size(); ++t)
+        {
+            if (terms.origin[t] != every_site_origin)
+            {
+                continue;
+            }
+            if (terms.moved[t])
+            {
+                open_founder_term(terms, t, locus);
+                terms.moved[t] = 0;
+                continue;
+            }
+            auto const &alleles = terms.open_alleles[t];
+            terms.open_mean[t] = terms.open_mean_proposed[t];
+            for (std::size_t i = 0; i < alleles.size(); ++i)
+            {
+                terms.open_at_site[t][i * sites + terms.moved_site] =
+                    p[terms.moved_site][locus][alleles[i]];
+            }
+        }
     }
 }
 
@@ -786,6 +901,9 @@ void Chain::update_clone_slots(int iteration)
     // rescored once, after the last sample, if any sample's clones changed.
     bool any_clones_changed = false;
     open_family_predictives();
+    // The mean of the sites' tables, which the move doesn't change, for
+    // every new clone's partial levels.
+    const MeanTables mean_tables(*this);
     // With families active a new clone enters the family process, summed
     // over the families it could join; otherwise over its founders alone.
     const bool new_in_family = families_active();
@@ -1019,8 +1137,11 @@ void Chain::update_founders(int iteration)
                 family_locus_log_mass(clone_family[c], table,
                                       family_members_[clone_family[c]], c, l,
                                       &weights);
-                // At a partial member's share, less of the parents' part.
-                if (descent_active() and clone_descent[c] != 0)
+                // At a partial member's share, less of the parents' part;
+                // alone in its family its founders are the table's at any
+                // share.
+                if (descent_active() and clone_descent[c] != 0 and
+                    family_members_[clone_family[c]].size() >= 2)
                 {
                     const double total = table_total(table);
                     const double share = descent_share_of(c);

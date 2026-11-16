@@ -929,10 +929,8 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      drawn from the mean over the sites of their tables: the outsider
      may be from anywhere, and no clone needs a second origin. A group
      with a partial member then reads every site's table, which the
-     table moves' founder terms now allow for; a clone alone in its group
-     at a partial level draws from its origin's table at its share and
-     the mean table otherwise, so a new group's weight sums its level
-     with its origin. Without free origins the group's table serves.
+     table moves' founder terms now allow for. Without free origins the
+     group's table serves.
    - **Checks.** The state probe is clean at K = 1, at sites with free
      origins and under the site field. Geweke (12 chains of 20,000 sweeps
      from exact starts, K = 1, two parents, ω ~ Beta(2, 3)): every |z| at
@@ -940,6 +938,37 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      them; a 10% error planted in a partial level's weight gives |z| up
      to 36. Geweke does not yet cover free origins, where the mean table
      enters.
+   - **A share matters only among two or more clones (2026-11-16).** As
+     first built, a partial member alone in its group drew from its
+     origin's table at its share and the mean table otherwise, so a new
+     group's weight summed its level with its origin: 20 levels at every
+     site for every clone the slot move considered, most of that move's
+     time. Now a clone alone in its group draws from its origin's table at
+     any level, and a new group costs what it does without descent shares.
+     The parents' sum for one founder with a share is then not its table
+     mass, so wherever groups are weighed against each other (the family
+     step, the slot move's new clone, the split-merge's placing) joining a
+     group of one partial member takes the ratio of the two
+     (`lone_partial_log_ratio`).
+   - **Cost (2026-11-16).** A sweep of one chain on (c)'s data (300 hosts,
+     100 sites, the field): 192 ms without descent shares, 355 ms as
+     first built, 195 ms now. The rest came from the table moves, which
+     rescored every group with a partial member at each of their 26,000
+     proposals a sweep: such a group's sum over its parents is now kept
+     with the partial members' mean-table masses left open
+     (`UrnFounderLaw::open_fresh`), and a proposal at one site moves each
+     mean by that site's change. Members are counted by allele in the
+     sum, as without shares, and the mean table is taken once a move.
+     `descent_share_levels` sets the number of shares (19).
+   - **The exact probe (`test-descent-share.R`).** `clone_slot_probe`
+     enumerates every clone state with every clone's level and every
+     group's origin, scored from the model's definition, at two sites
+     with distinct tables: the chain's joint agrees with it over 88,873
+     states (and 1.45 million at a larger setting) to 1e-6, and the slot
+     move, the founders' step, the family step, the split-merge and all
+     four together each leave it (chi-squared p 0.34 to 0.83). It caught
+     the founders' step still mixing in the mean table for a partial
+     member alone (p 0.016 before the fix).
    - **A first look (one replicate, 1,500 + 500 sweeps, 4 chains).**
      Planted share 0.75: the cluster's clone is in the lineage's group at
      0.99 of steps or more in every chain, at a share of 0.67 to 0.72.

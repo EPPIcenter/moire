@@ -425,6 +425,7 @@ option_layers <- list(
                 "group_drift_beta", "group_drift_min", "group_drift_max",
                 "group_exchange", "group_parents", "parent_mismatch_rate",
                 "descent_share", "descent_share_alpha", "descent_share_beta",
+                "descent_share_levels",
                 "free_origin", "initial_families"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
@@ -471,6 +472,12 @@ option_layers <- list(
         require_positive(args[[nm]], nm)
         args[[nm]] <- as.numeric(args[[nm]])
       }
+      levels <- suppressWarnings(as.integer(args$descent_share_levels))
+      if (length(levels) != 1L || is.na(levels) || levels < 1L || levels > 99L ||
+        levels != args$descent_share_levels) {
+        stop("`descent_share_levels` must be a single integer from 1 to 99", call. = FALSE)
+      }
+      args$descent_share_levels <- levels
       require_flag(args$free_origin, "free_origin")
       if (args$free_origin && (!args$fixed_labels || args$group_parents == 0L)) {
         stop("`free_origin` needs `population_labels` and `group_parents` 2 or 3",
