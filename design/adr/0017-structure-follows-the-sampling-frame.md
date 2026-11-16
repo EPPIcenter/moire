@@ -843,8 +843,8 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      compares the summed evidence. With κ uniform on (0, 1), what a
      panel can resolve then sets the weakest relative the model calls,
      with no floor computed from the panel. One clone against two known
-     parents, 100 to 1 prior odds against (a simulation, in the session's
-     notes only):
+     parents, 100 to 1 prior odds against
+     (`data-raw/sampling_frame/descent_share_evidence.R`):
 
      | Panel | Unrelated | κ = 0.5 | Smallest κ called half the time |
      |---|---|---|---|
@@ -881,9 +881,9 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      interval holds the truth. (b) and (c) at 26 loci and at 100. The
      state probe and a Geweke check, as for any move. First, (c) on
      the model as it stands, to see whether the split reproduces.
-   - **Precedents.** Pv3Rs (Taylor et al. 2019,
-     doi:10.1038/s41467-019-13412-x) models parasites as clones,
-     siblings or strangers, and its authors note that half siblings are
+   - **Precedents.** Pv3Rs (the model of Taylor et al. 2019,
+     doi:10.1038/s41467-019-13412-x) takes parasites as clones, siblings
+     or strangers, and the package's README notes that half siblings are
      then misclassified. conStruct (Bradburd et al. 2018,
      doi:10.1534/genetics.118.301333) and SpaceMix (Bradburd et al.
      2016, doi:10.1371/journal.pgen.1005703) put continuous shares on
