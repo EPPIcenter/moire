@@ -789,6 +789,18 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      uniformly, with 6 false kin pairs against 3; every set that changed
      went against the lists. The lists stay as an option, off by default
      (`kin_neighbours = 0`), until a fit at Namibia's scale shows a gain.
+     On continuous measures (`data-raw/sampling_frame/kin_neighbours_scale.R`:
+     mean post_related over planted pairs, expected false kin pairs, chain
+     spread), the arms are level at 300 hosts and again at 1,000 (24
+     planted sets, six data sets, field and true tables): paired
+     differences in planted-pair post_related within 0.005 and in expected
+     false kin pairs within 0.04, for 1.2 to 1.7 a fit. Chains agree on the
+     planted pairs to within 0.03 in both arms, so at 1,000 hosts uniform
+     draws already mix; the lists only add kin-move acceptances (1.4 to 1.8
+     times) and, under the field, an eighth more run time. Sibships are
+     recovered less at 1,000 hosts than at 300 in both arms and under true
+     tables too (mean post_related 0.76 against 0.89), so that loss is
+     the posterior's or the loci's, not the proposal's.
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
