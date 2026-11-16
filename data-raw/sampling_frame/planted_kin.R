@@ -52,7 +52,10 @@ dir.create(out, showWarnings = FALSE, recursive = TRUE)
 
 side <- 10L
 spacing <- 10
-num_samples <- 300L
+# NUM_SAMPLES in the environment (default 300) sets the hosts per data
+# set; the kin plan below repeats once per 300 hosts, so kin stay about an
+# eighth of the hosts. Use a separate <out> per value.
+num_samples <- as.integer(Sys.getenv("NUM_SAMPLES", "300"))
 dense_deme <- 3L * side + 4L
 coi_rate <- 1.5
 # Planted kin per data set: clones (every member carries one strain) and
@@ -63,6 +66,7 @@ kin_plan <- data.frame(
            "sibship", "sibship"),
   size = c(2L, 3L, 4L, 3L, 4L, 5L, 6L, 8L)
 )
+kin_plan <- kin_plan[rep(seq_len(nrow(kin_plan)), max(1L, num_samples %/% 300L)), ]
 
 neighbours <- function(d) {
   r <- (d - 1) %/% side

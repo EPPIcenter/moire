@@ -3,7 +3,8 @@
 # the job list (<rep> <frame> <kin> <floor>, as planted_kin.sh writes
 # them), from the package source in $MOIRE_DIR/src, reading and writing
 # the data sets in $MOIRE_DIR/${MOIRE_DATA:-data}, with moire built into
-# $MOIRE_DIR/Rlib. NUM_LOCI passes through to planted_kin.R.
+# $MOIRE_DIR/Rlib. NUM_LOCI, NUM_SAMPLES and KIN_NEIGHBOURS pass through
+# to planted_kin.R; a row of just <rep> simulates that replicate.
 # Submit from the package root with
 #
 #   chpc submit data-raw/sampling_frame/planted_kin_slurm.sh \
@@ -23,5 +24,11 @@ export R_LIBS_USER=$MOIRE_DIR/Rlib
 MOIRE_DATA_DIR=$MOIRE_DIR/${MOIRE_DATA:-data}
 read -r MOIRE_REP MOIRE_FRAME MOIRE_KIN MOIRE_FLOOR < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$MOIRE_DATA_DIR/$MOIRE_JOBS")
 cd "$MOIRE_DIR/src"
+# A row of just <rep> simulates that replicate (its landscape must be in
+# the data directory already: landscapes don't regenerate across machines).
+if [ -z "${MOIRE_FRAME:-}" ]; then
+  exec Rscript data-raw/sampling_frame/planted_kin.R "$MOIRE_DIR/Rlib" "$MOIRE_DATA_DIR" \
+    simulate "$MOIRE_REP"
+fi
 Rscript data-raw/sampling_frame/planted_kin.R "$MOIRE_DIR/Rlib" "$MOIRE_DATA_DIR" \
   fit "$MOIRE_REP" "$MOIRE_FRAME" "$MOIRE_KIN" "$MOIRE_FLOOR"
