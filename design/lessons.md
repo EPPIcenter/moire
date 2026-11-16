@@ -113,6 +113,14 @@ learns something the next one would otherwise relearn.
   and can leave a `moire.so` without its registered routines (`object
   '_moire_...' not found` in every probe test); `make clean` and one test
   file put it right.
+- A seeded simulation is not portable between machines. The planted-kin
+  landscapes (4000 generations of a stepping-stone model) regenerated on
+  CoreHPC matched the local ones at two loci and then diverged: a
+  last-bit difference flips one draw and the stream never recovers. True
+  tables built from the regenerated landscape held about 420 shared
+  clones against 26 planted, at a log-likelihood 9000 above the right
+  tables'. Copy a simulation's ground truth with its data; check a
+  true-table fit's clone count against the truth before reading it.
 
 ## Numerics
 

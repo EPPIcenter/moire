@@ -88,6 +88,14 @@ landscape_for <- function(rep) {
   if (file.exists(path)) {
     return(readRDS(path))
   }
+  # The seed does not make a landscape portable: over 4000 generations a
+  # last-bit difference between machines flips a draw and the stream
+  # diverges (on CoreHPC, from the third locus). So data simulated from a
+  # landscape need that landscape's file, never a regenerated one.
+  if (length(list.files(out, sprintf("^kin_r%d_.*\\.rds$", rep))) > 0) {
+    stop(sprintf("%s is missing but replicate %d's data exist in %s: copy the landscape they were simulated from",
+                 path, rep, out), call. = FALSE)
+  }
   # sampling_frame.R's seed and call, so the landscapes are the same.
   set.seed(1000L + rep)
   landscape <- simulate_landscape(side = side, size = 100L, migration = 0.05,
