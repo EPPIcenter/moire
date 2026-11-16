@@ -3762,9 +3762,14 @@ Rcpp::List exchange_round_trip_probe(Rcpp::List args, int sweeps, int trials,
 /// locus of table `table`, and the predictive of one more founder, under
 /// the parent law with `parents` M and `mismatch`, or the urn at `drift`
 /// with `parents` 0. For tests against data-raw/kin_parents/parent_law.R.
+/// `shares`, if not empty, holds each founder's descent share (ADR-0017,
+/// step 6), and `share` the descent share of the one more founder that
+/// `share_predictive` is for (`predictive` is at 1 - mismatch).
 // [[Rcpp::export]]
 Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders,
-                             int parents, double mismatch, double drift = 0.5)
+                             int parents, double mismatch, double drift = 0.5,
+                             Rcpp::Nullable<Rcpp::NumericVector> shares = R_NilValue,
+                             double share = 1.0)
 {
     UrnFounderLaw law;
     law.parents = parents;
@@ -3775,9 +3780,27 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
         --a;
     }
     std::vector<double> predictive;
-    const double mass = law.collapsed_log_mass(table, founders, &predictive);
+    std::vector<double> founder_shares;
+    if (shares.isNotNull())
+    {
+        const Rcpp::NumericVector given(shares);
+        founder_shares.assign(given.begin(), given.end());
+    }
+    const double mass = law.collapsed_log_mass(
+        table, founders, &predictive, founder_shares.empty() ? nullptr : &founder_shares);
+    double total = 0.0;
+    for (const float pa : table)
+    {
+        total += pa;
+    }
+    std::vector<double> at_share(predictive.size());
+    for (std::size_t a = 0; a < predictive.size(); ++a)
+    {
+        at_share[a] = law.share_predictive(predictive[a], table[a] / total, share);
+    }
     return Rcpp::List::create(Rcpp::Named("log_mass") = mass,
                               Rcpp::Named("predictive") = predictive,
+                              Rcpp::Named("share_predictive") = at_share,
                               Rcpp::Named("theta") = law.theta());
 }
 

@@ -35,6 +35,60 @@ test_that("the parent law's predictive is the ratio of masses and sums to one", 
   }
 })
 
+# The same with a descent share for each founder (ADR-0017, step 6): its
+# chance of being a parent's allele, 1 - eta for every founder above.
+brute_share_mass <- function(table, x, M, shares) {
+  p <- table / sum(table)
+  tuples <- as.matrix(expand.grid(rep(list(seq_along(p)), M)))
+  log(sum(apply(tuples, 1, function(a) {
+    prod(p[a]) * prod(vapply(seq_along(x), function(i) {
+      shares[i] * mean(a == x[i]) + (1 - shares[i]) * p[x[i]]
+    }, 0))
+  })))
+}
+
+test_that("with a descent share a founder the mass is the sum over the parents' alleles", {
+  table <- c(0.4, 0.25, 0.2, 0.1, 0.05)
+  cases <- list(
+    list(x = c(1L, 2L), shares = c(0.5, 0.97)),
+    list(x = c(3L, 3L, 3L), shares = c(0.2, 0.97, 0.6)),
+    list(x = c(1L, 2L, 1L, 4L), shares = c(0.97, 0.97, 0.05, 0.5)),
+    list(x = c(5L, 4L, 3L, 2L, 1L, 1L), shares = c(0.97, 0.3, 0.97, 0.75, 0.97, 0))
+  )
+  for (M in 2:3) {
+    for (case in cases) {
+      res <- moire:::founder_law_probe(table, case$x, M, 0.03, shares = case$shares)
+      expect_equal(res$log_mass, brute_share_mass(table, case$x, M, case$shares),
+                   tolerance = 1e-6)
+    }
+    # Every share at 1 - eta is the law without shares.
+    x <- c(1L, 2L, 1L, 4L)
+    expect_equal(moire:::founder_law_probe(table, x, M, 0.03, shares = rep(0.97, 4))$log_mass,
+                 moire:::founder_law_probe(table, x, M, 0.03)$log_mass, tolerance = 1e-12)
+    # A founder of share 0 is a draw from the table, apart from the rest.
+    expect_equal(moire:::founder_law_probe(table, c(x, 5L), M, 0.03,
+                                           shares = c(rep(0.97, 4), 0))$log_mass,
+                 moire:::founder_law_probe(table, x, M, 0.03)$log_mass + log(table[5]),
+                 tolerance = 1e-6)
+  }
+})
+
+test_that("the predictive at a descent share is the ratio of masses with that founder", {
+  table <- c(0.4, 0.25, 0.2, 0.1, 0.05)
+  for (M in 2:3) {
+    x <- c(1L, 3L, 4L)
+    shares <- c(0.97, 0.4, 0.97)
+    for (share in c(0, 0.3, 0.97, 1)) {
+      res <- moire:::founder_law_probe(table, x, M, 0.03, shares = shares, share = share)
+      ratio <- vapply(seq_along(table), function(a) {
+        exp(brute_share_mass(table, c(x, a), M, c(shares, share)) -
+              brute_share_mass(table, x, M, shares))
+      }, 0)
+      expect_equal(res$share_predictive, ratio, tolerance = 1e-5)
+    }
+  }
+})
+
 test_that("two founders under the parents are the urn's pair at its theta", {
   table <- c(0.5, 0.3, 0.2)
   for (M in 2:3) {

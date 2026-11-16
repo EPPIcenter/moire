@@ -9,11 +9,12 @@
 
 double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
                                          std::vector<int> const &founders,
-                                         std::vector<double> *predictive) const
+                                         std::vector<double> *predictive,
+                                         std::vector<double> const *shares) const
 {
     if (parents > 0)
     {
-        return parents_log_mass(table, founders, predictive);
+        return parents_log_mass(table, founders, predictive, shares);
     }
     const std::size_t num_alleles = table.size();
     const int n = static_cast<int>(founders.size());
@@ -59,7 +60,8 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
 
 double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
                                        std::vector<int> const &founders,
-                                       std::vector<double> *predictive) const
+                                       std::vector<double> *predictive,
+                                       std::vector<double> const *shares) const
 {
     const std::size_t num_alleles = table.size();
     const int n = static_cast<int>(founders.size());
@@ -92,9 +94,11 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
     // classes are these, then "other" (index k), of the rest's mass.
     shown_.clear();
     shown_counts_.clear();
+    shown_of_.clear();
     for (const int a : founders)
     {
         auto it = std::find(shown_.begin(), shown_.end(), a);
+        shown_of_.push_back(static_cast<int>(it - shown_.begin()));
         if (it == shown_.end())
         {
             shown_.push_back(a);
@@ -153,9 +157,23 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
             ++tuple_[j];
             w += log_shown_p_[j];
         }
-        for (int j = 0; j < k and std::isfinite(w); ++j)
+        if (shares == nullptr)
         {
-            w += shown_counts_[j] * log_given_[j * (M + 1) + tuple_[j]];
+            for (int j = 0; j < k and std::isfinite(w); ++j)
+            {
+                w += shown_counts_[j] * log_given_[j * (M + 1) + tuple_[j]];
+            }
+        }
+        else
+        {
+            // Each founder by its own descent share: a parent's allele at
+            // that share, or a fresh draw from the table.
+            for (int i = 0; i < n and std::isfinite(w); ++i)
+            {
+                const int j = shown_of_[i];
+                const double share = (*shares)[i];
+                w += std::log(share * tuple_[j] / M + (1.0 - share) * shown_p_[j]);
+            }
         }
         tuple_log_[t] = w;
         peak = std::max(peak, w);
@@ -270,13 +288,14 @@ double UrnFounderLaw::table_log_density(std::vector<float> const &table,
 double UrnFounderLaw::locus_log_mass(int family, int locus,
                                      std::vector<float> const &table,
                                      std::vector<int> const &founders,
-                                     std::vector<double> *predictive)
+                                     std::vector<double> *predictive,
+                                     std::vector<double> const *shares)
 {
     const bool has_table = held and family < static_cast<int>(log_tables.size()) and
                            !log_tables[family].empty();
     if (!has_table or founders.size() < 2)
     {
-        return collapsed_log_mass(table, founders, predictive);
+        return collapsed_log_mass(table, founders, predictive, shares);
     }
     auto const &log_q = log_tables[family][locus];
     double res = table_log_density(table, {}, log_q);
