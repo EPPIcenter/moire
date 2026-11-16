@@ -37,7 +37,9 @@
 # the moves p2b100000os1fx0n or p2b100000os1tx0n. The
 # moves include the sib kind (two hosts' clones as a new related group)
 # from 2026-11-09.
-# KIN_NEIGHBOURS in the environment sets `kin_neighbours` (2026-11-15).
+# KIN_NEIGHBOURS in the environment sets `kin_neighbours` (2026-11-15), and
+# DESCENT_SHARE=true `descent_share` (2026-11-16); descent_gate.R reads
+# those fits.
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
 # first 26 are the default landscape's. Use a separate <out> per value.
 # planted_kin.sh runs the lot.
@@ -248,6 +250,12 @@ fit_one <- function(rep, frame, kin, floor) {
   # (`kin_neighbours`; unset, the default); give each value its own <out>.
   if (nzchar(Sys.getenv("KIN_NEIGHBOURS"))) {
     start$kin_neighbours <- as.integer(Sys.getenv("KIN_NEIGHBOURS"))
+  }
+  # DESCENT_SHARE=true in the environment gives each clone of a related
+  # group a descent share (`descent_share`, ADR-0017 step 6); give it its
+  # own <out>.
+  if (Sys.getenv("DESCENT_SHARE") == "true") {
+    start$descent_share <- TRUE
   }
   t0 <- Sys.time()
   populations <- if (is.null(sites)) list(num_populations = 1L) else

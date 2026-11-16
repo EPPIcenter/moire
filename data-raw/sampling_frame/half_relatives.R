@@ -29,8 +29,11 @@
 # <out> must hold landscape_r<rep>.rds, copied from where it was simulated:
 # a landscape doesn't regenerate across machines (design/lessons.md).
 # CHAINS (4), BURNIN (6000) and SAMPLES (2000) in the environment set the
-# fit. summarize prints, per share, each chain's mean post_related
-# between B's hosts and A's, within each, and how it moves over the run.
+# fit, and DESCENT_SHARE=true fits descent shares (`descent_share`; give
+# it its own <out>). summarize prints, per share, each chain's link
+# between B's hosts and A's (the share of steps they are in one related
+# group), their relatedness and B's clone's descent share when linked,
+# and how the link moves over the run.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -38,6 +41,7 @@ out <- a[2]
 mode <- a[3]
 suppressMessages(library(moire, lib.loc = lib))
 source("data-raw/sampling_frame/stepping_stone.R")
+source("data-raw/sampling_frame/descent_relatedness.R")
 
 side <- 10L
 spacing <- 10
@@ -135,6 +139,7 @@ fit_one <- function(rep, share) {
   extra <- list()
   # The partner lists are off, as they are by default from 4e35378.
   if ("kin_neighbours" %in% names(formals(run_mcmc))) extra$kin_neighbours <- 0L
+  if (Sys.getenv("DESCENT_SHARE") == "true") extra$descent_share <- TRUE
   t0 <- Sys.time()
   fit <- do.call(run_mcmc, c(list(
     data = sim, is_missing = sim$is_missing, population_labels = sites,
@@ -150,18 +155,29 @@ fit_one <- function(rep, share) {
   cat(sprintf("rep %d share %.2f: %.1f minutes\n", rep, share, minutes))
 }
 
-# Per recorded step: is each host pair in one related group (a shared
-# clone included)? Returns the mean over the pairs (rows of `pairs`), per
-# step.
-linked_by_step <- function(ch, n, pairs) {
+# Per recorded step, for a lineage pair: the share of (B host, A host)
+# pairs in one related group, and the descent share of B's most carried
+# clone if it is in the group most of A's clones are in (NA otherwise, and
+# 0.98 without descent shares).
+pair_by_step <- function(ch, A, B) {
   steps <- length(ch$clone_family)
-  vapply(seq_len(steps), function(t) {
+  t(vapply(seq_len(steps), function(t) {
     fam <- ch$clone_family[[t]]
     groups <- lapply(ch$carried_clones, function(s) unique(fam[s[[t]]]))
-    mean(vapply(seq_len(nrow(pairs)), function(k) {
-      length(intersect(groups[[pairs[k, 1]]], groups[[pairs[k, 2]]])) > 0
-    }, TRUE))
-  }, 0)
+    link <- mean(vapply(B, function(b) {
+      mean(vapply(A, function(a) length(intersect(groups[[b]], groups[[a]])) > 0, TRUE))
+    }, 0))
+    cb <- unlist(lapply(B, function(i) ch$carried_clones[[i]][[t]]))
+    ca <- unlist(lapply(A, function(i) ch$carried_clones[[i]][[t]]))
+    share <- NA_real_
+    if (length(cb) && length(ca)) {
+      top <- as.integer(names(which.max(table(cb))))
+      if (fam[top] == as.integer(names(which.max(table(fam[ca]))))) {
+        share <- if (is.null(ch$clone_descent_share)) 0.98 else ch$clone_descent_share[[t]][top]
+      }
+    }
+    c(link = link, share = share)
+  }, c(0, 0)))
 }
 
 summarize_all <- function() {
@@ -177,24 +193,25 @@ summarize_all <- function() {
     role <- sim$role[ids]
     n <- length(ids)
     up <- upper.tri(matrix(0, n, n))
-    same_set <- outer(paste(pair, role), paste(pair, role), "==") & !is.na(outer(pair, pair, "=="))
     in_pair <- !is.na(outer(pair, pair, "==")) & outer(pair, pair, "==")
     for (r in seq_along(fit$chains)) {
-      R <- moire:::related_matrix(fit$chains[r], n, TRUE, FALSE)
-      false <- sum(R[up & !in_pair & !same_set])
+      R <- chain_relatedness(fit$chains[[r]], n)
       for (k in sort(unique(stats::na.omit(pair)))) {
         A <- which(pair == k & role == "A")
         B <- which(pair == k & role == "B")
-        cross <- as.matrix(expand.grid(B, A))
-        by_step <- linked_by_step(fit$chains[[r]], n, cross)
-        quarters <- tapply(by_step, cut(seq_along(by_step), 4, labels = FALSE), mean)
+        by_step <- pair_by_step(fit$chains[[r]], A, B)
+        quarters <- tapply(by_step[, "link"], cut(seq_len(nrow(by_step)), 4, labels = FALSE), mean)
         rows[[length(rows) + 1]] <- data.frame(
           share = sim$share, rep = rep, pair = k, chain = r,
           in_parents = sum(sim$truth[[k]]$in_parents),
-          cross = mean(R[B, A]), within_a = mean(R[A, A][upper.tri(R[A, A])]),
-          within_b = mean(R[B, B][upper.tri(R[B, B])]),
+          link = mean(R$linked[B, A]), close = mean(R$close[B, A]),
+          relatedness = mean(R$relatedness[B, A]),
+          descent = mean(by_step[, "share"], na.rm = TRUE),
+          within_a = mean(R$close[A, A][upper.tri(R$close[A, A])]),
+          within_b = mean(R$close[B, B][upper.tri(R$close[B, B])]),
           quarter_min = min(quarters), quarter_max = max(quarters),
-          false = false, minutes = x$minutes
+          false_close = sum(R$close[up & !in_pair]), false_linked = sum(R$linked[up & !in_pair]),
+          minutes = x$minutes
         )
       }
     }
@@ -204,20 +221,26 @@ summarize_all <- function() {
   d <- do.call(rbind, rows)
   d <- d[order(d$share, d$rep, d$pair, d$chain), ]
   saveRDS(d, file.path(out, "half_summary.rds"))
-  cat("Per chain and lineage pair: cross is mean post_related between B's hosts and A's\n")
+  cat("Per chain and lineage pair: link is the share of steps B's hosts and A's are in one group,\n",
+      "close the share they are close kin (relatedness 0.3 or more), descent B's clone's share when linked\n", sep = "")
   print(d, digits = 2, row.names = FALSE)
-  cat("\nBy share: chains by their cross value, lineage pairs whose chains split (one above 0.5, another below 0.1),\n",
-      "and chains that move (quarters of the run differ by 0.3 or more)\n", sep = "")
+  cat("\nBy planted share. True relatedness between B's hosts and A's is half the share's\n",
+      "(times 0.98). Chains by their link; lineage pairs whose chains split (one above 0.5,\n",
+      "another below 0.1); chains that move (quarters of the run differ by 0.3 or more)\n", sep = "")
   by_share <- do.call(rbind, lapply(split(d, d$share), function(s) {
-    sets <- split(s$cross, paste(s$rep, s$pair))
+    sets <- split(s$link, paste(s$rep, s$pair))
     data.frame(
       share = s$share[1], loci_in_parents = mean(s$in_parents), chains = nrow(s),
-      linked = sum(s$cross > 0.5), between = sum(s$cross >= 0.1 & s$cross <= 0.5),
-      apart = sum(s$cross < 0.1), mean_cross = mean(s$cross),
+      linked = sum(s$link > 0.5), between = sum(s$link >= 0.1 & s$link <= 0.5),
+      apart = sum(s$link < 0.1), mean_link = mean(s$link),
+      relatedness = mean(s$relatedness), true_relatedness = 0.49 * s$share[1],
+      descent_when_linked = mean(s$descent, na.rm = TRUE),
+      called_close = mean(s$close),
       pairs = length(sets), pairs_split = sum(vapply(sets, function(v) max(v) > 0.5 & min(v) < 0.1, TRUE)),
       chains_moving = sum(s$quarter_max - s$quarter_min >= 0.3),
       within_a = mean(s$within_a), within_b = mean(s$within_b),
-      false_pairs = mean(s$false), minutes = mean(s$minutes)
+      false_close = mean(s$false_close), false_linked = mean(s$false_linked),
+      minutes = mean(s$minutes)
     )
   }))
   print(by_share, digits = 2, row.names = FALSE)

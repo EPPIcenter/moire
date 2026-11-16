@@ -14,7 +14,7 @@
 #SBATCH --output=logs/%x-%A_%a.out
 #SBATCH --partition=cpu,community
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=4G
+#SBATCH --mem=6G
 #SBATCH --time=03:00:00
 
 set -euo pipefail
