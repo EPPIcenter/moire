@@ -234,6 +234,14 @@ clone with a carrier can be in one, so a group can hold relatives that
 share no clone. What `clone_families = TRUE` fits (ADR-0016).
 _Avoid_: small population, cluster
 
+**Descent share** (\(\kappa\)):
+The share of a clone's loci at which its founder is one of its related
+group's parents' alleles: 1 for a member, near a half for the offspring of
+a member and an outsider, 0 for a clone outside the group. Proposed
+(ADR-0017, step 6); the model as built holds every clone of a group at 1.
+_Avoid_: membership, admixture proportion, relatedness (two clones of one
+group are related by half the product of their descent shares)
+
 **Clone family**:
 The option's and the code's name for a **Related group**
 (`clone_families`, `clone_family`, family ids). Until ADR-0016 it meant

@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1, 1b, 2 and 3 built (steps 1 and 1b fail their gate); step 4 next
+status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1, 1b, 2 and 3 built (steps 1 and 1b fail their gate); step 4 built; steps 5 and 6 proposed
 date: 2026-10-22
 ---
 
@@ -210,7 +210,7 @@ Further decisions:
 
 ## Next
 
-Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fail their gate. Step 4 is next; step 5 is proposed.
+Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fail their gate. Step 4 is built; steps 5 and 6 are proposed.
 
 1. **A floor of 0.4 on group drift** (`group_drift_min`), so that a
    related group means kin, not local drift. This is ticket 10's cap
@@ -804,6 +804,92 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
 5. **Groups centred on the background** at their carriers' locations, so
    that kin pairs by distance give a recent-connectivity curve alongside
    the background one.
+6. **A descent share for each clone of a related group (proposed,
+   2026-11-16).** Two clones are now the same clone, clones of one group
+   (two shared parents) or unrelated, and a group's clones are all in or
+   all out. A relative in between has no description, and chains take
+   either side and keep it.
+
+   - **The case (Namibia, interpreted, not gated).** Four chains of the
+     known-sites fit of all 2,585 samples agree on COI by district, on
+     kin by distance and on F_ST (`data-raw/real_data/chain_interpretation.R`),
+     and split on one related group
+     (`data-raw/real_data/kin_trace.R`). Every chain holds a group of 26
+     hosts centred on Zambezi (21 there, 5 at Andara) and a cluster of 16
+     centred on Nyangana, 14 of them carrying one clone. Three chains
+     hold the two as one group of 42 hosts and one chain as two groups,
+     at every one of 800 recorded steps, with the partner lists and
+     without; kin pairs between Nyangana and Zambezi are 456 to 678 a
+     step in the three and 218 to 390 in the one. The Nyangana clone's
+     founders are among the Zambezi group's parents' alleles at 19 of 26
+     loci, against 9 to 10 expected of an unrelated strain and 26 of a
+     member. Given those parents, that pattern has log-likelihood about
+     −30 unrelated, −52 as a member (at the fitted η, 0.0008) and −15 at
+     a descent share of 0.59 (95% interval 0.33 to 0.79). The merged
+     groups strain the parent law too: 11 to 13 clones, three or more
+     founder alleles at 3 to 5 loci, and η 80 times its prior mean.
+   - **The proposal.** Each clone of a related group has a descent share
+     κ: at each locus it takes one of its group's parents' alleles with
+     probability κ, and otherwise an allele drawn from the table of an
+     origin of its own. κ = 1 is a member as now; κ near 1/2 is the
+     offspring of a member and an outsider; κ = 0 is a clone outside the
+     group, so leaving a group is the limit of a continuous change. Two
+     clones of one group are related by κ₁κ₂ / 2. κ is one less the
+     founder mismatch rate, made each clone's own, so the sum over the
+     parents is the size it is now.
+   - **κ is summed out where membership is scored, not floored.** The
+     chance of a clone's founder at a locus is linear in κ, so a grid
+     sums κ out as the parents are summed out, and joining or leaving
+     compares the summed evidence. With κ uniform on (0, 1), what a
+     panel can resolve then sets the weakest relative the model calls,
+     with no floor computed from the panel. One clone against two known
+     parents, 100 to 1 prior odds against (a simulation, in the session's
+     notes only):
+
+     | Panel | Unrelated | κ = 0.5 | Smallest κ called half the time |
+     |---|---|---|---|
+     | 12 loci like Namibia's | 4 to 1 against | 7 to 1 for | 0.75 |
+     | 26 | 5 to 1 against | 45 to 1 for | 0.55 |
+     | 100 | 9 to 1 against | 10⁷ to 1 for | 0.30 |
+     | 26 SNPs, minor allele 0.3 | 2 to 1 against | even | none, even at κ = 1 |
+
+     The thresholds match three standard deviations of κ from the
+     Fisher information (0.75, 0.45 and 0.26), which itself matches the
+     100 polyallelic or 200 biallelic markers Taylor et al. (2019,
+     doi:10.1534/genetics.119.302120) give for an error under 0.1. So
+     "kin means clones and full siblings" stays what is reported as
+     close kin, a threshold on relatedness applied after the fit, and
+     what the model may call a relative follows the panel.
+   - **Learned, not fixed:** the share of a group's clones with κ below
+     1 and κ's distribution among them, as the family joining rate is.
+     **Open:** κ's prior (uniform, or weighted to 1/2 and 1/4 as
+     outcrosses, with or without a point mass at 1); which origin the
+     other alleles come from; how `post_related` reports a pair related
+     by κ₁κ₂ / 2.
+   - **The risk is step 1b's.** There η was learned, rose to 0.1 to
+     0.36 and let groups hold background drift. A learned share of
+     partial members can do the same wherever the site field misses
+     structure, and nothing but the gate guards it.
+   - **Gate, on simulations.** (a) No kin planted
+     (`planted_kin.R`, both frames): no more false close kin than now.
+     (b) Planted clones and full sibships: recovered as now. (c)
+     Lineage pairs planted with a known descent share
+     (`data-raw/sampling_frame/half_relatives.R`: a lineage of 20
+     hosts and 6 clones from two parents, and 100 km away a cluster of
+     12 hosts whose clone takes the lineage's parents' alleles at a
+     share of its loci, 0 to 1): chains agree at every share and κ's
+     interval holds the truth. (b) and (c) at 26 loci and at 100. The
+     state probe and a Geweke check, as for any move. First, (c) on
+     the model as it stands, to see whether the split reproduces.
+   - **Precedents.** Pv3Rs (Taylor et al. 2019,
+     doi:10.1038/s41467-019-13412-x) models parasites as clones,
+     siblings or strangers, and its authors note that half siblings are
+     then misclassified. conStruct (Bradburd et al. 2018,
+     doi:10.1534/genetics.118.301333) and SpaceMix (Bradburd et al.
+     2016, doi:10.1371/journal.pgen.1005703) put continuous shares on
+     discrete layers, one level up. MalKinID (Wong et al. 2024,
+     doi:10.1093/genetics/iyae197) tells eleven genealogical classes
+     apart, from segment lengths that 26 unlinked loci don't have.
 
 ## Considered options
 
@@ -811,6 +897,20 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
   ticket 16). It would let chains agree on a home, but the homes are
   partitions that follow the sampling frame, so agreement would not make
   them structure.
+- **For relatives between a group and none (step 6).** *Groups within
+  groups*, a tree of related groups with continuous drift on its
+  branches (coalescent and diffusion-tree priors): the general form of
+  the descent share, a much larger build, and the tree of drifts is
+  what held background structure in step 1. *Links between clones*, each
+  copying a relative with a strength of its own (the distance-dependent
+  Chinese restaurant process): it drops the bound of two parents' alleles
+  a locus, which is what separates kin from background. *Relatedness
+  fitted pair by pair, or latent factors on the frequencies*: 26 loci
+  resolve one clone's share to about 0.15 at best. *A floor on κ
+  computed from the panel before the fit*: summing κ out gives the same
+  thresholds from the data, for each clone's own carriers and loci.
+  *A move that merges and splits whole groups, or targeted tempering*:
+  chains would weigh the two readings, and neither reading is right.
 - **A low-rank surface** (several neutral scores). It fits clines shared
   across loci. At 8 to 9 components for half the variance here, it
   approximates a per-locus field at a similar cost without its reading.
