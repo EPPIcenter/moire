@@ -65,6 +65,10 @@ log_product_probe <- function(factors) {
     .Call(`_moire_log_product_probe`, factors)
 }
 
+mh_reject_probe <- function(args, seed, log_ratio) {
+    .Call(`_moire_mh_reject_probe`, args, seed, log_ratio)
+}
+
 kin_neighbours_probe <- function(args, k) {
     .Call(`_moire_kin_neighbours_probe`, args, k)
 }

@@ -25,6 +25,13 @@ class ChainProbe
    public:
     explicit ChainProbe(Chain &chain) : c(chain) {}
 
+    /// Chain::mh_reject, which is private, with the sampler reseeded first.
+    bool mh_reject(std::uint32_t seed, double log_ratio)
+    {
+        c.sampler.eng.seed(seed);
+        return c.mh_reject(log_ratio);
+    }
+
     /// A copy of the chain with every likelihood and prior term recomputed
     /// from its state.
     static Chain rescored(Chain copy)
@@ -3827,4 +3834,28 @@ double log_product_probe(std::vector<double> factors)
         product.multiply(x);
     }
     return product.log();
+}
+
+/// One MH decision on its own: the chain's sampler is reseeded with
+/// `seed`, then Chain::mh_reject decides on `log_ratio`. Also returns the
+/// first uniform a sampler seeded with `seed` draws, the one the decision
+/// reads. For the test that a uniform of exactly zero (log u = -inf, about
+/// once in 2^24 draws) does not accept a state of zero target.
+// [[Rcpp::export]]
+Rcpp::List mh_reject_probe(Rcpp::List args, int seed, double log_ratio)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    ChainProbe probe(mcmc.chains[0]);
+    Sampler fresh(static_cast<std::uint32_t>(seed));
+    const float u = fresh.sample_unif();
+    const bool reject =
+        probe.mh_reject(static_cast<std::uint32_t>(seed), log_ratio);
+    return Rcpp::List::create(Rcpp::Named("u") = u,
+                              Rcpp::Named("reject") = reject);
 }

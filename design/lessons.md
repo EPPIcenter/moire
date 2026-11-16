@@ -127,6 +127,18 @@ learns something the next one would otherwise relearn.
 - All MH decisions go through `mh_reject`. `sample_constrained` overflowed
   `exp` and gave a NaN proposal; `-inf + NaN` passed the MH test and hung
   the gamma sampler. Slice 8.
+- A uniform can be exactly 0. The sampler's is a float of 24 random bits,
+  0 about once in 2^24 draws; its log is −∞, and `log u > log ratio` is
+  then false for a proposal of zero target, which was accepted. Moves
+  propose such states all the time and rely on rejection (about 370 a
+  sweep on the 2,585 Namibia samples: a COI below a kept latent genotype's
+  size), so a 40,000-sweep fit expects about one. It showed as a
+  log-likelihood of −∞ for two recorded steps. `mh_reject` now rejects a
+  ratio of zero outright, still drawing its uniform so that chains keep
+  their streams, and `eff_coi_commit`'s inverse-CDF draw skips a COI of
+  zero mass (`acc >= u` passed it at u = −∞). Draws that compare strictly
+  (`u < acc`: the categorical draws, the swap test) are safe.
+  `test-mh-decision.R` holds a seed whose first uniform is 0.
 - The running totals count non-finite terms separately, so a −∞ proposal
   leaves no NaN on restore. Float terms sum exactly in double. Slice 8.
 - Per-locus offsets travel with stored terms. Reading them from scratch

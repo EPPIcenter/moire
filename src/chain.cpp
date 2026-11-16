@@ -836,8 +836,15 @@ void Chain::eff_coi_commit(int sample, EffCoiTerms const &terms,
     double acc = -std::numeric_limits<double>::infinity();
     for (int mm = terms.first_m; mm <= params.max_coi; ++mm)
     {
-        acc = log_add(acc, terms.log_rest[mm - 1] +
-                               sampler.get_coi_log_prior(mm, coi_mean(i)));
+        // A COI of zero mass is never drawn, even at a uniform of exactly
+        // zero (u = -inf), which acc >= u would otherwise pass.
+        const double term =
+            terms.log_rest[mm - 1] + sampler.get_coi_log_prior(mm, coi_mean(i));
+        if (term == -std::numeric_limits<double>::infinity())
+        {
+            continue;
+        }
+        acc = log_add(acc, term);
         if (acc >= u)
         {
             new_m = mm;
@@ -3941,11 +3948,20 @@ float Chain::sample_transmission(int sample, int locus,
 }
 
 // One MH decision. A NaN ratio (a proposal that fell outside the parameter
-// space, or an undefined Jacobian) is a rejection, whatever else it contains.
+// space, or an undefined Jacobian) is a rejection, whatever else it
+// contains, and so is a ratio of zero (log ratio -inf, a proposal of zero
+// target): the uniform is a float of 24 random bits, exactly 0 about once
+// in 2^24 draws, and log 0 > -inf is false. A ratio of zero still draws
+// its uniform, as it always has, so chains keep their random streams.
 bool Chain::mh_reject(double log_ratio)
 {
-    return std::isnan(log_ratio) or
-           sampler.sample_log_mh_acceptance() > log_ratio;
+    if (std::isnan(log_ratio))
+    {
+        return true;
+    }
+    const double log_u = sampler.sample_log_mh_acceptance();
+    return log_ratio == -std::numeric_limits<double>::infinity() or
+           log_u > log_ratio;
 }
 
 Observation Chain::observation_at(int locus, int sample) const
