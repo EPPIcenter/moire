@@ -882,6 +882,29 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      interval holds the truth. (b) and (c) at 26 loci and at 100. The
      state probe and a Geweke check, as for any move. First, (c) on
      the model as it stands, to see whether the split reproduces.
+   - **The model as it stands, on (c) (2026-11-16).** 15 fits (3
+     replicates, shares 0, 0.25, 0.5, 0.75 and 1; 4 chains, 6,000 +
+     2,000 sweeps, 22 to 28 minutes), each with two lineage pairs. Mean
+     `post_related` between the cluster's hosts and the lineage's, by
+     chain (24 chains a share):
+
+     | Share | Loci in the parents' alleles | Above 0.5 | 0.1 to 0.5 | Below 0.1 | Chains that move |
+     |---|---|---|---|---|---|
+     | 0 | 3.8 | 0 | 0 | 24 | 0 |
+     | 0.25 | 9.5 | 0 | 0 | 24 | 0 |
+     | 0.5 | 15 | 0 | 0 | 24 | 0 |
+     | 0.75 | 20 | 11 | 10 | 3 | 7 |
+     | 1 | 26 | 24 | 0 | 0 | 0 |
+
+     (a chain moves if quarters of its run differ by 0.3 or more).
+     Within the lineage and within the cluster it is 1.00 in every
+     chain, and false kin pairs are 0.3 to 1.9 a fit. So a half relative
+     is called unrelated in every chain, at 0.000, with nothing to show
+     the doubt; at 0.75 the chains scatter from 0.00 to 1.00, and one
+     lineage pair repeats Namibia's split, three chains at 0.98 to 1.00
+     and one at 0.00 through the whole run. The split and the missing
+     description are one fault: the model has no reading between the
+     two.
    - **Precedents.** Pv3Rs (the model of Taylor et al. 2019,
      doi:10.1038/s41467-019-13412-x) takes parasites as clones, siblings
      or strangers, and the package's README notes that half siblings are
