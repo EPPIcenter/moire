@@ -112,6 +112,20 @@ configurations <- list(
     clone_families = TRUE, max_coi = 8, group_parents = 2,
     population_labels = rep(c("a", "b"), length.out = 25), kin_neighbours = 3
   ),
+  # Descent shares (ADR-0017, step 6): partial members made likely, so the
+  # family step, the slot move's new clone and the founders' step meet
+  # them, at K = 1 and across sites with free origins.
+  descent_share = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, group_parents = 2,
+    descent_share = TRUE, descent_share_beta = 1
+  ),
+  descent_share_sites = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
+    descent_share = TRUE, descent_share_beta = 1,
+    population_labels = rep(c("a", "b", "c"), length.out = 25)
+  ),
   # Drift piled against its bound, so the spare populations' tables are
   # drawn from Dirichlet concentrations near 0.003.
   drift_near_bound = list(

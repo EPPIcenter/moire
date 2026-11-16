@@ -51,6 +51,12 @@
 # KIN_NEIGHBOURS sets the length of their partner lists (`kin_neighbours`,
 # default 20 of the 29 other samples); 3 makes the lists matter. The lists
 # are rebuilt with each fresh data set.
+#
+# GROUP_PARENTS=2 runs the parent law (ADR-0017, step 1b), and with it
+# DESCENT_SHARE=true a descent share for each clone (step 6): the
+# simulator draws each clone's level, and the summaries add the partial
+# members' rate, their number, their shares' sum and those in groups of
+# two or more.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -206,14 +212,21 @@ truth_summaries <- function(truth) {
     founders_at_allele_1 = sum(truth$founders[, ids] == 1L),
     near_duplicates = near,
     occupied_populations = if (is.null(truth$z)) 1 else length(unique(truth$z)),
-    largest_population = if (is.null(truth$z)) num_samples else max(table(truth$z)))
+    largest_population = if (is.null(truth$z)) num_samples else max(table(truth$z)),
+    # Descent shares (DESCENT_SHARE=true): the partial members among the
+    # clones with carriers, their shares' sum, and those in groups of two
+    # or more.
+    partial_member_rate = truth$partial_member_rate,
+    partial_members = sum(truth$descent[ids] != 0L),
+    partial_share_sum = sum(0.05 * truth$descent[ids]),
+    partial_in_families_2plus = sum(truth$descent[ids] != 0L & in_2plus, na.rm = TRUE))
 }
 
 set.seed(1)
 draws <- t(vapply(seq_len(prior_draws), function(i) truth_summaries(draw_truth()),
-                  numeric(17)))
+                  numeric(21)))
 
-sampler_prior <- if (families) prior else prior[!grepl("^(family|group)_", names(prior))]
+sampler_prior <- if (families) prior else prior[!grepl("^(family|group|descent)_", names(prior))]
 chain_args <- function(data, burnin) {
   do.call(probe_args, c(
     list(data, is_missing = data$is_missing, clone_sharing = TRUE,
@@ -241,6 +254,7 @@ start_state <- function(truth, data) {
        carried = lapply(truth$carried, function(x) as.integer(x - 1L)),
        founders = matrix(as.integer(truth$founders - 1L), num_loci, num_clones),
        family = as.integer(ifelse(is.na(family), -1L, family - 1L)),
+       descent = truth$descent, partial_member_rate = truth$partial_member_rate,
        freqs = truth$freqs, coi_rate = truth$lambda, rho = truth$rho,
        gamma = truth$gamma, eta = truth$eta,
        group_drift = if (families) truth$drift else 0,

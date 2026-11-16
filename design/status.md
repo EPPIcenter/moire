@@ -121,7 +121,13 @@ feature changes state.
   the loci resolve: blocks at 26 loci (0 to 2 of 8 kin sets lost), deme
   sites at 150 (none lost; blocks there leave false kin, 0.107). Deme
   sites at 26 loci lose 2 to 3 sets a fit, mostly kin that fill a deme of
-  three hosts (ADR-0017 step 4, 2026-11-08). COI error stays above K = 1's. The star's history is in
+  three hosts (ADR-0017 step 4, 2026-11-08). COI error stays above K = 1's.
+  `descent_share` (with `group_parents`; ADR-0017 step 6, built
+  2026-11-16) gives each clone of a group a descent share, so a relative
+  between a member and none has a description: planted half relatives
+  are called unrelated without it and chains split on three-quarter ones.
+  Exploratory: the state probe and Geweke pass; its simulation gate is
+  not run yet. The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
   step 2): `post_related` binned by distance, time apart, site or a

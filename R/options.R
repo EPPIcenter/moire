@@ -424,6 +424,7 @@ option_layers <- list(
     options = c("family_join_alpha", "family_join_beta", "group_drift_alpha",
                 "group_drift_beta", "group_drift_min", "group_drift_max",
                 "group_exchange", "group_parents", "parent_mismatch_rate",
+                "descent_share", "descent_share_alpha", "descent_share_beta",
                 "free_origin", "initial_families"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
@@ -462,6 +463,14 @@ option_layers <- list(
         stop("`parent_mismatch_rate` must be a single number in (0, 1)")
       }
       args$parent_mismatch_rate <- as.numeric(mismatch)
+      require_flag(args$descent_share, "descent_share")
+      if (args$descent_share && args$group_parents == 0L) {
+        stop("`descent_share` needs `group_parents` 2 or 3", call. = FALSE)
+      }
+      for (nm in c("descent_share_alpha", "descent_share_beta")) {
+        require_positive(args[[nm]], nm)
+        args[[nm]] <- as.numeric(args[[nm]])
+      }
       require_flag(args$free_origin, "free_origin")
       if (args$free_origin && (!args$fixed_labels || args$group_parents == 0L)) {
         stop("`free_origin` needs `population_labels` and `group_parents` 2 or 3",
@@ -485,6 +494,11 @@ option_layers <- list(
         stop("`kin_table_shift` must be a single number, 0 or more", call. = FALSE)
       }
       args$kin_table_shift <- as.numeric(shift)
+      if (args$kin_table_shift > 0 && isTRUE(args$descent_share)) {
+        stop("`descent_share` needs `kin_table_shift = 0`: a partial member's ",
+             "other alleles read every site's table, which a shifted table's ",
+             "move does not rescore", call. = FALSE)
+      }
       resolve_site_field(args)
     }
   ),

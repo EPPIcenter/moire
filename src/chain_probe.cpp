@@ -706,7 +706,8 @@ class ChainProbe
                                 std::vector<std::vector<int>> const &carriers,
                                 std::vector<std::vector<int>> const &founders,
                                 std::vector<int> const &family, bool shuffle_ids,
-                                std::vector<int> const &origin = {})
+                                std::vector<int> const &origin = {},
+                                std::vector<int> const &descent = {})
     {
         const int num_clones = static_cast<int>(carriers.size());
         std::vector<int> id(num_clones);
@@ -720,9 +721,15 @@ class ChainProbe
         // With free origins a clone's population is its origin, state that
         // initialize_likelihood keeps.
         c.clone_population.assign(num_clones, 0);
+        // Every clone a member unless `descent` gives its level.
+        c.clone_descent.assign(c.descent_active() ? num_clones : 0, 0);
         for (int b = 0; b < num_clones; ++b)
         {
             c.clone_founders[id[b]] = founders[b];
+            if (c.descent_active() and !descent.empty())
+            {
+                c.clone_descent[id[b]] = descent[b];
+            }
             if (!origin.empty())
             {
                 c.clone_population[id[b]] = origin[b];
@@ -836,6 +843,14 @@ class ChainProbe
             c.urn_law.drift = static_cast<float>(Rcpp::as<double>(start["group_drift"]));
             c.family_joining_rate = static_cast<float>(Rcpp::as<double>(start["xi"]));
         }
+        std::vector<int> descent;
+        if (c.descent_active() and start.containsElementNamed("descent"))
+        {
+            Rcpp::IntegerVector levels = start["descent"];
+            descent.assign(levels.begin(), levels.end());
+            c.partial_member_rate =
+                static_cast<float>(Rcpp::as<double>(start["partial_member_rate"]));
+        }
         const int num_clones = founders.ncol();
         std::vector<std::vector<int>> carriers(num_clones);
         for (int i = 0; i < num_samples; ++i)
@@ -855,7 +870,7 @@ class ChainProbe
             }
         }
         std::vector<int> clone_family(family.begin(), family.end());
-        put_clone_state(c, carriers, clone_founders, clone_family, true);
+        put_clone_state(c, carriers, clone_founders, clone_family, true, {}, descent);
     }
 
     /// Label-free summaries of the state, as geweke_probe records them.
@@ -866,7 +881,9 @@ class ChainProbe
                 "mean_coi", "filled_slots", "clones", "shared_clones",
                 "families_2plus", "clones_in_families_2plus",
                 "once_in_families_2plus", "founders_at_allele_1",
-                "near_duplicates", "occupied_populations", "largest_population"};
+                "near_duplicates", "occupied_populations", "largest_population",
+                "partial_member_rate", "partial_members", "partial_share_sum",
+                "partial_in_families_2plus"};
     }
     std::vector<double> summaries() const
     {
@@ -938,6 +955,21 @@ class ChainProbe
         {
             coi += m;
         }
+        // Descent shares: the partial members among the clones in
+        // families, their shares' sum, and those in families of two or
+        // more, where the share enters the founders.
+        int partial = 0;
+        int partial_2plus = 0;
+        double partial_share = 0.0;
+        for (std::size_t k = 0; c.descent_active() and k < c.clone_family.size(); ++k)
+        {
+            if (c.in_family(static_cast<int>(k)) and c.clone_descent[k] != 0)
+            {
+                ++partial;
+                partial_share += c.descent_share_of(static_cast<int>(k));
+                partial_2plus += c.family_clones[c.clone_family[k]] >= 2;
+            }
+        }
         return {c.clone_fill_rate,
                 c.clone_concentration,
                 c.founder_mismatch_rate,
@@ -954,7 +986,11 @@ class ChainProbe
                 static_cast<double>(at_first),
                 static_cast<double>(near_duplicates),
                 static_cast<double>(occupied),
-                static_cast<double>(largest)};
+                static_cast<double>(largest),
+                c.descent_active() ? c.partial_member_rate : 0.0,
+                static_cast<double>(partial),
+                partial_share,
+                static_cast<double>(partial_2plus)};
     }
 
     /// The group-label move's draws against the enumerated conditional of
@@ -3762,14 +3798,18 @@ Rcpp::List exchange_round_trip_probe(Rcpp::List args, int sweeps, int trials,
 /// locus of table `table`, and the predictive of one more founder, under
 /// the parent law with `parents` M and `mismatch`, or the urn at `drift`
 /// with `parents` 0. For tests against data-raw/kin_parents/parent_law.R.
-/// `shares`, if not empty, holds each founder's descent share (ADR-0017,
-/// step 6), and `share` the descent share of the one more founder that
-/// `share_predictive` is for (`predictive` is at 1 - mismatch).
+/// `shares`, if given, holds each founder's descent share (ADR-0017,
+/// step 6) and `fresh` the mass of its allele where its other alleles are
+/// drawn from (the table's if not given); `share` and `share_fresh` (by
+/// allele) are those of the one more founder that `share_predictive` is
+/// for (`predictive` is at 1 - mismatch, from the table).
 // [[Rcpp::export]]
 Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders,
                              int parents, double mismatch, double drift = 0.5,
                              Rcpp::Nullable<Rcpp::NumericVector> shares = R_NilValue,
-                             double share = 1.0)
+                             double share = 1.0,
+                             Rcpp::Nullable<Rcpp::NumericVector> fresh = R_NilValue,
+                             Rcpp::Nullable<Rcpp::NumericVector> share_fresh = R_NilValue)
 {
     UrnFounderLaw law;
     law.parents = parents;
@@ -3786,8 +3826,19 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
         const Rcpp::NumericVector given(shares);
         founder_shares.assign(given.begin(), given.end());
     }
+    std::vector<double> founder_fresh;
+    if (fresh.isNotNull())
+    {
+        const Rcpp::NumericVector given(fresh);
+        founder_fresh.assign(given.begin(), given.end());
+    }
     const double mass = law.collapsed_log_mass(
-        table, founders, &predictive, founder_shares.empty() ? nullptr : &founder_shares);
+        table, founders, &predictive, founder_shares.empty() ? nullptr : &founder_shares,
+        founder_fresh.empty() ? nullptr : &founder_fresh);
+    // The mass alone, which for a single founder takes its own path.
+    const double mass_alone = law.collapsed_log_mass(
+        table, founders, nullptr, founder_shares.empty() ? nullptr : &founder_shares,
+        founder_fresh.empty() ? nullptr : &founder_fresh);
     double total = 0.0;
     for (const float pa : table)
     {
@@ -3796,9 +3847,13 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
     std::vector<double> at_share(predictive.size());
     for (std::size_t a = 0; a < predictive.size(); ++a)
     {
-        at_share[a] = law.share_predictive(predictive[a], table[a] / total, share);
+        const double pa = table[a] / total;
+        const double other =
+            share_fresh.isNotNull() ? Rcpp::NumericVector(share_fresh)[a] : pa;
+        at_share[a] = law.share_predictive(predictive[a], pa, share, other);
     }
     return Rcpp::List::create(Rcpp::Named("log_mass") = mass,
+                              Rcpp::Named("log_mass_alone") = mass_alone,
                               Rcpp::Named("predictive") = predictive,
                               Rcpp::Named("share_predictive") = at_share,
                               Rcpp::Named("theta") = law.theta());

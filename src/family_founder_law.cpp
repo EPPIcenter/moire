@@ -10,11 +10,12 @@
 double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
                                          std::vector<int> const &founders,
                                          std::vector<double> *predictive,
-                                         std::vector<double> const *shares) const
+                                         std::vector<double> const *shares,
+                                         std::vector<double> const *fresh) const
 {
     if (parents > 0)
     {
-        return parents_log_mass(table, founders, predictive, shares);
+        return parents_log_mass(table, founders, predictive, shares, fresh);
     }
     const std::size_t num_alleles = table.size();
     const int n = static_cast<int>(founders.size());
@@ -61,7 +62,8 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
 double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
                                        std::vector<int> const &founders,
                                        std::vector<double> *predictive,
-                                       std::vector<double> const *shares) const
+                                       std::vector<double> const *shares,
+                                       std::vector<double> const *fresh) const
 {
     const std::size_t num_alleles = table.size();
     const int n = static_cast<int>(founders.size());
@@ -87,7 +89,14 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
         }
         if (predictive == nullptr)
         {
-            return std::log(table[founders[0]] / total);
+            // With a descent share and other alleles of another mass, the
+            // parent's allele at that share or a fresh draw.
+            const double pa = table[founders[0]] / total;
+            if (shares != nullptr and fresh != nullptr)
+            {
+                return std::log((*shares)[0] * pa + (1.0 - (*shares)[0]) * (*fresh)[0]);
+            }
+            return std::log(pa);
         }
     }
     // The alleles shown, their counts and normalised masses; the parents'
@@ -167,12 +176,13 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
         else
         {
             // Each founder by its own descent share: a parent's allele at
-            // that share, or a fresh draw from the table.
+            // that share, or a fresh draw, of its own mass if given.
             for (int i = 0; i < n and std::isfinite(w); ++i)
             {
                 const int j = shown_of_[i];
                 const double share = (*shares)[i];
-                w += std::log(share * tuple_[j] / M + (1.0 - share) * shown_p_[j]);
+                const double other = fresh != nullptr ? (*fresh)[i] : shown_p_[j];
+                w += std::log(share * tuple_[j] / M + (1.0 - share) * other);
             }
         }
         tuple_log_[t] = w;
@@ -289,13 +299,14 @@ double UrnFounderLaw::locus_log_mass(int family, int locus,
                                      std::vector<float> const &table,
                                      std::vector<int> const &founders,
                                      std::vector<double> *predictive,
-                                     std::vector<double> const *shares)
+                                     std::vector<double> const *shares,
+                                     std::vector<double> const *fresh)
 {
     const bool has_table = held and family < static_cast<int>(log_tables.size()) and
                            !log_tables[family].empty();
     if (!has_table or founders.size() < 2)
     {
-        return collapsed_log_mass(table, founders, predictive, shares);
+        return collapsed_log_mass(table, founders, predictive, shares, fresh);
     }
     auto const &log_q = log_tables[family][locus];
     double res = table_log_density(table, {}, log_q);

@@ -107,6 +107,15 @@ Parameters::Parameters(const Rcpp::List &args)
     group_drift_max = UtilFunctions::r_to_float(args["group_drift_max"]);
     group_parents = UtilFunctions::r_to_int(args["group_parents"]);
     parent_mismatch_rate = UtilFunctions::r_to_float(args["parent_mismatch_rate"]);
+    descent_share = clone_families and group_parents > 0 and
+                    args.containsElementNamed("descent_share") and
+                    UtilFunctions::r_to_bool(args["descent_share"]);
+    descent_share_alpha = descent_share
+                              ? UtilFunctions::r_to_float(args["descent_share_alpha"])
+                              : 1.0f;
+    descent_share_beta = descent_share
+                             ? UtilFunctions::r_to_float(args["descent_share_beta"])
+                             : 1.0f;
     free_origin = args.containsElementNamed("free_origin") and
                   UtilFunctions::r_to_bool(args["free_origin"]);
     {

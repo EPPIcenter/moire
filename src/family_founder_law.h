@@ -112,19 +112,30 @@ class UrnFounderLaw
     /// `predictive` is given the urn's predictive of one more founder.
     /// Under the parents, `shares` if given holds each founder's descent
     /// share (ADR-0017, step 6): its chance of being a parent's allele,
-    /// 1 - mismatch for every founder otherwise. The predictive is of one
-    /// more founder at 1 - mismatch; share_predictive() gives another's.
+    /// 1 - mismatch for every founder otherwise. `fresh`, given with it,
+    /// holds the mass of each founder's allele where its other alleles are
+    /// drawn from: `table`'s for a member, as without shares, and for a
+    /// partial member whatever the chain draws them from. The predictive
+    /// is of one more founder at 1 - mismatch, its other alleles from
+    /// `table`; parent_part() and share_predictive() give another's.
     double collapsed_log_mass(std::vector<float> const &table,
                               std::vector<int> const &founders,
                               std::vector<double> *predictive,
-                              std::vector<double> const *shares = nullptr) const;
-    /// The parents' predictive `predictive` (of a founder at 1 - mismatch)
-    /// of allele `a`, whose normalised table mass is `pa`, for a founder
-    /// of descent share `share` instead: the two differ only in how much
-    /// of the parents' part they take.
-    double share_predictive(double predictive, double pa, double share) const
+                              std::vector<double> const *shares = nullptr,
+                              std::vector<double> const *fresh = nullptr) const;
+    /// The parents' part of the predictive `predictive` (of a founder at
+    /// 1 - mismatch) of an allele whose normalised table mass is `pa`: the
+    /// chance that a parent's allele, chosen uniformly, is it.
+    double parent_part(double predictive, double pa) const
     {
-        return pa + share / (1.0 - mismatch) * (predictive - pa);
+        return std::max(0.0, (predictive - mismatch * pa) / (1.0 - mismatch));
+    }
+    /// The predictive of that allele for a founder of descent share
+    /// `share` whose other alleles have mass `fresh` there.
+    double share_predictive(double predictive, double pa, double share,
+                            double fresh) const
+    {
+        return share * parent_part(predictive, pa) + (1.0 - share) * fresh;
     }
     /// Draw a group table, in logs, into `log_table` from Dirichlet(theta
     /// table + counts of `founders`); returns its log density.
@@ -146,7 +157,8 @@ class UrnFounderLaw
     double locus_log_mass(int family, int locus, std::vector<float> const &table,
                           std::vector<int> const &founders,
                           std::vector<double> *predictive,
-                          std::vector<double> const *shares = nullptr);
+                          std::vector<double> const *shares = nullptr,
+                          std::vector<double> const *fresh = nullptr);
     /// log of the founder mass at a locus of two clones whose carriers'
     /// summed tempered rows are `rows_a` and `rows_b`, taken as one new
     /// family under `table`, its founders summed out. The clone
@@ -184,7 +196,8 @@ class UrnFounderLaw
     double parents_log_mass(std::vector<float> const &table,
                             std::vector<int> const &founders,
                             std::vector<double> *predictive,
-                            std::vector<double> const *shares) const;
+                            std::vector<double> const *shares,
+                            std::vector<double> const *fresh) const;
     /// The Dirichlet shape theta table + counts of `founders`.
     void table_shape(std::vector<float> const &table, std::vector<int> const &founders,
                      std::vector<double> &shape) const;

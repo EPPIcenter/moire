@@ -249,6 +249,8 @@ families). Exploratory.
 |---|---|---|---|
 | `clone_family` | list over steps of integer | **Related group** (the code's **Clone family**) | Element `c` is the group of the clone with id `c` at that step (the columns of `clone_founders`); groups are numbered 1, 2, ... with no gaps. Every clone with a carrier, carried once included, is in a group once clone formation ends; during it no group holds a clone, and each clone is alone in a group of its own, numbered after them. |
 | `clone_origin` | list over steps of integer | **Origin** of each clone's related group | Only with `model$free_origin`. Element `c` is the site (1-based, in the order of `population_labels`' sites) the group of clone `c` arose at, in the order of `clone_family`. |
+| `clone_descent_share` | list over steps of numeric | **Descent share** (κ) of each clone | Only with `model$descent_share`. Element `c` is the share of clone `c`, in the order of `clone_family`: 0.98 (one less `parent_mismatch_rate`) for a member, or 0.05 to 0.95 for a partial member. |
+| `partial_member_rate` | numeric over steps | The share of the clones in groups that are partial members | Only with `model$descent_share`. |
 | `group_drift` | numeric over steps | **Group drift** (F) | One value for every group. With `model$group_parents` above 0 the parent law has no F: the series holds its starting value and no summary reads it. |
 | `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n clones in groups. |
 

@@ -237,9 +237,9 @@ _Avoid_: small population, cluster
 **Descent share** (\(\kappa\)):
 The share of a clone's loci at which its founder is one of its related
 group's parents' alleles: 1 for a member, near a half for the offspring of
-a member and an outsider, 0 for a clone outside the group. Proposed
-(ADR-0017, step 6); the model as built holds every clone of a group at
-one less the parent mismatch rate, 0.98.
+a member and an outsider, 0 for a clone outside the group. Fitted with
+`descent_share` (ADR-0017, step 6); without it every clone of a group is
+at one less the parent mismatch rate, 0.98.
 _Avoid_: membership, admixture proportion, relatedness (two clones of one
 group are related by half the product of their descent shares)
 

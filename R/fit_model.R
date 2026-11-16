@@ -31,6 +31,7 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     } else {
       0L
     },
+    descent_share = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$descent_share),
     free_origin = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$free_origin),
     fixed_site_freqs = !is.null(mcmc_args$site_freqs),
     site_field = isTRUE(mcmc_args$site_field),

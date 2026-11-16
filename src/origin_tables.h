@@ -58,6 +58,10 @@ class OriginTables
     /// locus's row less its peak, exponentiated (relative_weights).
     void add_log_mass(std::vector<std::vector<double>> const &weights,
                       std::vector<double> const &peak, std::vector<double> &by_site);
+    /// out[l][d] = sum_a p[d][l][a] weights[l][a], for each locus l and
+    /// site d: add_log_mass's factors, apart.
+    void locus_masses(std::vector<std::vector<double>> const &weights,
+                      std::vector<std::vector<double>> &out) const;
     /// The same for rows of log weights, [locus][allele].
     void add_row_log_mass(std::vector<std::vector<double>> const &rows,
                           std::vector<double> &by_site);

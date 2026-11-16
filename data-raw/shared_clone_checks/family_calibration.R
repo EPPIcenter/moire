@@ -108,7 +108,12 @@ prior <- list(
   # ADR-0017's parent law: GROUP_PARENTS (2 or 3) in the environment draws
   # each group's founders from that many parents instead of a group table.
   group_parents = as.integer(Sys.getenv("GROUP_PARENTS", "0")),
-  parent_mismatch_rate = 0.02
+  parent_mismatch_rate = 0.02,
+  # ADR-0017, step 6: DESCENT_SHARE=true (with GROUP_PARENTS) gives each
+  # clone a descent share, a member's (1 - parent_mismatch_rate) or, for
+  # the share of clones `partial_member_rate` draws, one of 0.05 to 0.95.
+  descent_share = Sys.getenv("DESCENT_SHARE", "false") == "true",
+  descent_share_alpha = 2, descent_share_beta = 3
 )
 max_coi <- 40
 max_eps <- 2
@@ -183,6 +188,16 @@ draw_truth <- function() {
   })
   founders <- matrix(0L, num_loci, num_clones)
   sizes <- tabulate(family, num_families)
+  # Each clone's descent level: 0 a member, 1 to 19 a share of 0.05 a level.
+  partial_rate <- if (prior$descent_share) {
+    stats::rbeta(1, prior$descent_share_alpha, prior$descent_share_beta)
+  } else {
+    0
+  }
+  descent <- ifelse(stats::runif(num_clones) < partial_rate,
+                    sample.int(19L, num_clones, replace = TRUE), 0L)
+  if (!prior$descent_share) descent <- integer(num_clones)
+  share <- ifelse(descent == 0L, 1 - prior$parent_mismatch_rate, 0.05 * descent)
   for (l in seq_len(num_loci)) {
     p <- freqs[[l]]
     founders[l, ] <- sample.int(num_alleles, num_clones, replace = TRUE, prob = p)
@@ -190,7 +205,7 @@ draw_truth <- function() {
       members <- which(family == g)
       if (prior$group_parents > 0) {
         parents <- sample.int(num_alleles, prior$group_parents, replace = TRUE, prob = p)
-        fresh <- stats::runif(length(members)) < prior$parent_mismatch_rate
+        fresh <- stats::runif(length(members)) > share[members]
         founders[l, members] <- ifelse(
           fresh, sample.int(num_alleles, length(members), replace = TRUE, prob = p),
           parents[sample.int(prior$group_parents, length(members), replace = TRUE)]
@@ -204,6 +219,7 @@ draw_truth <- function() {
   }
   list(lambda = lambda, coi = coi, rho = rho, gamma = gamma, eta = eta,
        drift = drift, xi = xi, family = family,
+       descent = as.integer(descent), partial_member_rate = partial_rate,
        carried = lapply(carried, as.integer), freqs = freqs,
        founders = founders,
        eps_pos = stats::rbeta(num_samples, prior$eps_pos_alpha, prior$eps_pos_beta),

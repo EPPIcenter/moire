@@ -330,7 +330,7 @@ std::vector<int> Chain::kin_affected(std::vector<int> sites) const
 Chain::KinSave Chain::begin_kin_proposal(std::vector<int> const &samples)
 {
     KinSave save{clone_carriers, clone_population, clone_family, family_clones,
-                 family_population_, {}, {}, clone_founders.size()};
+                 family_population_, {}, {}, clone_founders.size(), clone_descent};
     for (const int s : samples)
     {
         save.carried.emplace_back(s, carried_clones[s]);
@@ -365,6 +365,7 @@ void Chain::restore_kin_state(KinSave save)
     clone_family = std::move(save.clone_family);
     family_clones = std::move(save.family_clones);
     family_population_ = std::move(save.family_population);
+    clone_descent = std::move(save.clone_descent);
     forget_changed_families();
 }
 
@@ -619,7 +620,10 @@ std::vector<int> Chain::kin_alone_in(int sample, int family) const
     std::vector<int> res;
     for (const int c : carried_clones[sample])
     {
-        if (clone_carriers[c] == 1 and in_family(c) and clone_family[c] == family)
+        // Members only: the birth makes a member, so a partial member is
+        // not one it could have made.
+        if (clone_carriers[c] == 1 and in_family(c) and clone_family[c] == family and
+            (!descent_active() or clone_descent[c] == 0))
         {
             res.push_back(c);
         }
@@ -831,6 +835,11 @@ std::vector<int> Chain::kin_pair_clones() const
         {
             continue;
         }
+        // A member, as the birth makes it.
+        if (descent_active() and clone_descent[c] != 0)
+        {
+            continue;
+        }
         res.push_back(c);
     }
     return res;
@@ -1008,7 +1017,8 @@ std::vector<int> Chain::kin_sib_families() const
         }
         const int g = clone_family[c];
         ++count[g];
-        if (clone_carriers[c] != 1)
+        // Two members, as the birth makes them.
+        if (clone_carriers[c] != 1 or (descent_active() and clone_descent[c] != 0))
         {
             ok[g] = 0;
         }

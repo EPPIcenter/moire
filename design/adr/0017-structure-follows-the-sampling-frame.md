@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1, 1b, 2 and 3 built (steps 1 and 1b fail their gate); step 4 built; steps 5 and 6 proposed
+status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1, 1b, 2 and 3 built (steps 1 and 1b fail their gate); step 4 built; step 6 built, its gate not run; step 5 proposed
 date: 2026-10-22
 ---
 
@@ -210,7 +210,7 @@ Further decisions:
 
 ## Next
 
-Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fail their gate. Step 4 is built; steps 5 and 6 are proposed.
+Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fail their gate. Step 4 is built, and step 6 with its gate not yet run; step 5 is proposed.
 
 1. **A floor of 0.4 on group drift** (`group_drift_min`), so that a
    related group means kin, not local drift. This is ticket 10's cap
@@ -864,9 +864,8 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    - **Learned, not fixed:** the share of a group's clones with κ below
      1 and κ's distribution among them, as the family joining rate is.
      **Open:** κ's prior (uniform, or weighted to 1/2 and 1/4 as
-     outcrosses, with or without a point mass at 1); which origin the
-     other alleles come from; how `post_related` reports a pair related
-     by κ₁κ₂ / 2.
+     outcrosses, with or without a point mass at 1); how `post_related`
+     reports a pair related by κ₁κ₂ / 2.
    - **The risk is step 1b's.** There η was learned, rose to 0.1 to
      0.36 and let groups hold background drift. A learned share of
      partial members can do the same wherever the site field misses
@@ -905,6 +904,48 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      and one at 0.00 through the whole run. The split and the missing
      description are one fault: the model has no reading between the
      two.
+   - **Built (2026-11-16, `descent_share`; off by default, and off the
+     chains are bit-identical in all 18 configurations of
+     `data-raw/profiling/bit_identity.R`).** Each clone has a level: a
+     member (share 1 − `parent_mismatch_rate`) or one of 19 shares, 0.05
+     to 0.95. A clone in a group is a member with chance 1 − ω and at
+     each share with ω / 19; ω, the partial members' share of the clones
+     in groups, has a Beta prior (1, 9 by default) and a Gibbs step. The
+     parents' sum takes each founder's share
+     (`UrnFounderLaw::collapsed_log_mass`, checked against the sum over
+     every tuple of parents' alleles). The level is summed out wherever a
+     clone's group is drawn (the family Gibbs step and the slot move's new
+     clone) and drawn after it; the founders' step reads it. The kin
+     moves and the clone split-merge make and remove members only, and
+     leave partial members to those two steps. Needs
+     `kin_table_shift = 0`.
+   - **A partial member's other alleles are the mean table's.** Drawn
+     from its group's origin's table, as a member's rare mismatch is, a
+     planted share of 0.5 read as 0.35 to 0.40 on (c)'s data (0.28 in a
+     fit): the parents' own alleles are common at their origin, so chance
+     matches eat the share. Against the cluster's own deme's table it
+     reads 0.46 to 0.54, and against the mean of the sites' tables 0.44
+     to 0.51. So with free origins a partial member's other alleles are
+     drawn from the mean over the sites of their tables: the outsider
+     may be from anywhere, and no clone needs a second origin. A group
+     with a partial member then reads every site's table, which the
+     table moves' founder terms now allow for; a clone alone in its group
+     at a partial level draws from its origin's table at its share and
+     the mean table otherwise, so a new group's weight sums its level
+     with its origin. Without free origins the group's table serves.
+   - **Checks.** The state probe is clean at K = 1, at sites with free
+     origins and under the site field. Geweke (12 chains of 20,000 sweeps
+     from exact starts, K = 1, two parents, ω ~ Beta(2, 3)): every |z| at
+     or below 1.66, the partial members' number, shares and rate among
+     them; a 10% error planted in a partial level's weight gives |z| up
+     to 36. Geweke does not yet cover free origins, where the mean table
+     enters.
+   - **A first look (one replicate, 1,500 + 500 sweeps, 4 chains).**
+     Planted share 0.75: the cluster's clone is in the lineage's group at
+     0.99 of steps or more in every chain, at a share of 0.67 to 0.72.
+     Planted share 0.5: in six of eight chains and lineage pairs, at 0.41
+     to 0.49. Without descent shares no chain of 24 linked a half
+     relative. The gate is not run yet.
    - **Precedents.** Pv3Rs (the model of Taylor et al. 2019,
      doi:10.1038/s41467-019-13412-x) takes parasites as clones, siblings
      or strangers, and the package's README notes that half siblings are

@@ -853,6 +853,7 @@ class Chain
         std::vector<int> clone_family;
         std::vector<int> family_clones;
         std::vector<int> family_population;
+        std::vector<int> clone_descent;
     };
     CloneState save_clone_state() const;
     void restore_clone_state(CloneState state);
@@ -1262,6 +1263,9 @@ class Chain
         std::vector<int> origin{};
         std::vector<int> unit{};
     };
+    // An origin for a term that reads every site's table: a family with a
+    // partial member whose other alleles are the mean table's.
+    static constexpr int every_site_origin = -2;
     std::vector<FounderTerms> founder_terms_{};
     // calculate_clone_hyper_prior's sum; added in calc_new_prior.
     double clone_hyper_prior_{0.0};
@@ -1308,6 +1312,101 @@ class Chain
     // over families of family_locus_log_mass.
     std::vector<int> clone_family{};
     std::vector<int> family_clones{};
+    // Descent shares (ADR-0017, step 6; params.descent_share): each clone
+    // id's level, 0 for a member (share 1 - parent_mismatch_rate, what
+    // every clone of a group has without the option) or j for a partial
+    // member at descent_grid[j - 1]. A clone's level counts in the prior
+    // while it is in a family (in_family): a member with chance
+    // 1 - partial_member_rate, each grid level with partial_member_rate
+    // over the grid's size. A clone is born a member; the family Gibbs
+    // step and the slot move's new clone draw the level with the family.
+    // The kin moves and the clone split-merge make and remove members only.
+    std::vector<int> clone_descent{};
+    float partial_member_rate{0.0f};
+    static constexpr int descent_levels = 19;
+    static double descent_grid_share(int level) { return 0.05 * level; }
+    bool descent_active() const { return params.descent_share; }
+    /// The descent share of `clone`.
+    double descent_share_of(int clone) const
+    {
+        const int level = descent_active() ? clone_descent[clone] : 0;
+        return level == 0 ? 1.0 - urn_law.mismatch : descent_grid_share(level);
+    }
+    /// log of the prior of descent level `level` for a clone in a family.
+    double descent_log_prior(int level) const
+    {
+        return level == 0 ? std::log1p(-static_cast<double>(partial_member_rate))
+                          : std::log(static_cast<double>(partial_member_rate) /
+                                     descent_levels);
+    }
+    /// Whether a partial member's other alleles are drawn from the mean of
+    /// the sites' tables (with free origins: the outsider may be from
+    /// anywhere) rather than from its family's origin's table.
+    bool descent_from_mean() const { return descent_active() and params.free_origin; }
+    /// The mean over the sites of their tables' mass of `allele` at `locus`.
+    double mean_table_mass(int locus, int allele) const
+    {
+        double sum = 0.0;
+        for (auto const &site : p)
+        {
+            sum += site[locus][allele];
+        }
+        return sum / static_cast<double>(p.size());
+    }
+    /// The mass of `allele` where a clone at descent `level`, in a family
+    /// whose origin's table at `locus` is `table`, draws its other alleles.
+    double descent_fresh(int level, std::vector<float> const &table, int locus,
+                         int allele) const
+    {
+        return level != 0 and descent_from_mean() ? mean_table_mass(locus, allele)
+                                                  : table[allele] / table_total(table);
+    }
+    static double table_total(std::vector<float> const &table)
+    {
+        double total = 0.0;
+        for (const float pa : table)
+        {
+            total += pa;
+        }
+        return total;
+    }
+    /// The levels' weights for one clone in a family, in logs into
+    /// descent_weights_ (level 0 first): a member's is `member_log` (the
+    /// log of its founders' predictive), a partial member's the sum over
+    /// loci of log(share part[l] + (1 - share) fresh[l]), each with the
+    /// level's prior. Returns the log of their sum.
+    double descent_level_weights(double member_log, std::vector<double> const &part,
+                                 std::vector<double> const &fresh);
+    /// A level drawn from descent_weights_.
+    int draw_descent_level();
+    /// For `clone` as one more clone of `family` (which it is not in): the
+    /// parents' part and the fresh mass of its founder at each locus into
+    /// descent_part_ and descent_fresh_; returns its founders' log
+    /// predictive as a member.
+    double family_descent_terms(int clone, int family);
+    /// The same for the slot move's new clone as one more clone of
+    /// `family`, whose clones are `members`, its founders summed against
+    /// the carrier's rows (new_clone_exp_).
+    double new_clone_descent_terms(int family, std::vector<int> const &members);
+    /// With free origins, a clone alone in a new family: for each level,
+    /// the log of the level's prior times the mean over the sites d of
+    /// prod_l (share mass[l][d] + (1 - share) mean_d mass[l][d]), mass the
+    /// clone's founders' (or rows') mass under each site's table, into
+    /// descent_weights_; returns the log of their sum. new_family_by_site
+    /// then gives a level's log weights by site.
+    double new_family_level_weights(std::vector<std::vector<double>> const &mass);
+    void new_family_by_site(std::vector<std::vector<double>> const &mass, int level,
+                            std::vector<double> &by_site) const;
+    std::vector<double> descent_weights_{};
+    std::vector<double> descent_part_{};
+    std::vector<double> descent_fresh_{};
+    std::vector<double> family_shares_{};
+    std::vector<double> family_fresh_{};
+    std::vector<std::vector<double>> site_mass_{};  // [locus][site]
+    std::vector<double> new_family_levels_{};
+    /// Gibbs step on the share of a group's clones that are partial
+    /// members, Beta given the levels of the clones in families.
+    void update_partial_member_rate(int iteration);
     // The founder law, which holds the group drift F and the group tables;
     // the logit-scale step and acceptances of F's move, and the group
     // joining rate xi.
@@ -1445,6 +1544,7 @@ class Chain
         std::vector<std::pair<int, std::vector<int>>> carried;   // by sample
         std::vector<std::pair<int, std::vector<int>>> founders;  // by clone
         std::size_t num_clones;
+        std::vector<int> clone_descent;
     };
     /// Start an attempt that changes the clones of `samples`: saves the
     /// state and clears kin_founder_change_.

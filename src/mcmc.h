@@ -81,6 +81,8 @@ class MCMC
     // drift and family joining rate. Family numbers are arbitrary and
     // differ between steps.
     std::vector<std::vector<int>> clone_family_store{};
+    std::vector<std::vector<double>> clone_descent_store{};
+    std::vector<double> partial_member_rate_store{};
     std::vector<std::vector<int>> clone_origin_store{};
     std::vector<float> group_drift_store{};
     std::vector<float> family_joining_store{};

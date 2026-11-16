@@ -92,6 +92,9 @@ run_mcmc(
   group_drift_min = 0.4,
   group_parents = 0L,
   parent_mismatch_rate = 0.02,
+  descent_share = FALSE,
+  descent_share_alpha = 1,
+  descent_share_beta = 9,
   group_drift_max = 0.9,
   family_join_alpha = 1,
   family_join_beta = 1,
@@ -554,6 +557,24 @@ three parents also take in local drift. Exploratory. Only used with
 2 or 3, the chance that a clone's founder at a locus is a fresh draw
 from the population's frequencies rather than a parent's allele:
 mutation, and the odd allele from outside the parents. Default 0.02.}
+
+\item{descent_share}{Logical. With \code{group_parents} 2 or 3, give each
+clone of a related group a descent share: its chance at a locus of
+taking one of the group's parents' alleles rather than a fresh draw
+from the population's frequencies. A member's is one less
+\code{parent_mismatch_rate}, as every clone's is without this; a partial
+member's is one of 0.05, 0.10, ..., 0.95, so a clone can be the
+offspring of a member and an outsider (about a half) without being
+either a member or unrelated. The share is summed out where a clone's
+group is drawn, so what the loci can resolve sets how weak a relative
+is told from none. Each chain gains \code{clone_descent_share} (per recorded
+step, a share for each clone, in \code{clone_family}'s order) and
+\code{partial_member_rate}. Exploratory (ADR-0017, step 6).}
+
+\item{descent_share_alpha, descent_share_beta}{Positive numeric. Beta
+prior on the share of related groups' clones that are partial members;
+the rest are members. Default Beta(1, 9). A partial member's descent
+share is uniform over its values.}
 
 \item{group_drift_max}{Number in \eqn{(0, 1]}. Largest group drift.
 Clones of one group that share nearly every allele are one clone, which

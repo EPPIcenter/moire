@@ -80,6 +80,29 @@ void OriginTables::add_log_mass(std::vector<std::vector<double>> const &weights,
     }
 }
 
+void OriginTables::locus_masses(std::vector<std::vector<double>> const &weights,
+                                std::vector<std::vector<double>> &out) const
+{
+    out.resize(columns_.size());
+    for (std::size_t l = 0; l < columns_.size(); ++l)
+    {
+        auto &mass = out[l];
+        mass.assign(sites_, 0.0);
+        auto const &w = weights[l];
+        const double *column = columns_[l].data();
+        for (std::size_t a = 0; a < w.size(); ++a, column += sites_)
+        {
+            if (w[a] > 0.0)
+            {
+                for (std::size_t d = 0; d < sites_; ++d)
+                {
+                    mass[d] += column[d] * w[a];
+                }
+            }
+        }
+    }
+}
+
 void OriginTables::add_row_log_mass(std::vector<std::vector<double>> const &rows,
                                     std::vector<double> &by_site)
 {

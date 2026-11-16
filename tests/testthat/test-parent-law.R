@@ -37,12 +37,14 @@ test_that("the parent law's predictive is the ratio of masses and sums to one", 
 
 # The same with a descent share for each founder (ADR-0017, step 6): its
 # chance of being a parent's allele, 1 - eta for every founder above.
-brute_share_mass <- function(table, x, M, shares) {
+# `fresh[i]` is the mass of founder i's allele where its other alleles are
+# drawn from: the table's unless given.
+brute_share_mass <- function(table, x, M, shares, fresh = (table / sum(table))[x]) {
   p <- table / sum(table)
   tuples <- as.matrix(expand.grid(rep(list(seq_along(p)), M)))
   log(sum(apply(tuples, 1, function(a) {
     prod(p[a]) * prod(vapply(seq_along(x), function(i) {
-      shares[i] * mean(a == x[i]) + (1 - shares[i]) * p[x[i]]
+      shares[i] * mean(a == x[i]) + (1 - shares[i]) * fresh[i]
     }, 0))
   })))
 }
@@ -85,6 +87,30 @@ test_that("the predictive at a descent share is the ratio of masses with that fo
               brute_share_mass(table, x, M, shares))
       }, 0)
       expect_equal(res$share_predictive, ratio, tolerance = 1e-5)
+    }
+  }
+})
+
+test_that("other alleles drawn from another table enter by their own mass", {
+  table <- c(0.4, 0.25, 0.2, 0.1, 0.05)
+  other <- c(0.1, 0.1, 0.3, 0.3, 0.2)
+  for (M in 2:3) {
+    for (x in list(4L, c(1L, 4L), c(1L, 2L, 1L, 4L, 5L))) {
+      shares <- c(0.5, 0.97, 0.97, 0.3, 0.97)[seq_along(x)]
+      # A member's other alleles are the table's, a partial member's `other`'s.
+      fresh <- ifelse(shares == 0.97, table[x], other[x])
+      res <- moire:::founder_law_probe(table, x, M, 0.03, shares = shares, fresh = fresh)
+      expect_equal(res$log_mass, brute_share_mass(table, x, M, shares, fresh),
+                   tolerance = 1e-6)
+      expect_equal(res$log_mass_alone, res$log_mass, tolerance = 1e-10)
+      # One more founder at share 0.4, its other alleles from `other`.
+      more <- moire:::founder_law_probe(table, x, M, 0.03, shares = shares, fresh = fresh,
+                                        share = 0.4, share_fresh = other)
+      ratio <- vapply(seq_along(table), function(a) {
+        exp(brute_share_mass(table, c(x, a), M, c(shares, 0.4), c(fresh, other[a])) -
+              brute_share_mass(table, x, M, shares, fresh))
+      }, 0)
+      expect_equal(more$share_predictive, ratio, tolerance = 1e-5)
     }
   }
 })
@@ -146,6 +172,49 @@ test_that("group_parents is checked and needs one population or known sites", {
                "`parent_mismatch_rate` must be a single number in \\(0, 1\\)")
   expect_warning(resolve(data, clone_sharing = TRUE, group_parents = 2),
                  "`group_parents` has no effect without `clone_families = TRUE`")
+})
+
+test_that("descent_share is checked and needs the parent law", {
+  data <- parent_data()
+  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2)
+  expect_false(r$args$descent_share)
+  expect_false(r$model$descent_share)
+  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+               descent_share = TRUE)
+  expect_true(r$args$descent_share)
+  expect_true(r$model$descent_share)
+  expect_identical(c(r$args$descent_share_alpha, r$args$descent_share_beta), c(1, 9))
+  expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
+                       descent_share = TRUE),
+               "`descent_share` needs `group_parents` 2 or 3")
+  expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
+                       group_parents = 2, descent_share = TRUE, descent_share_beta = 0),
+               "descent_share_beta")
+})
+
+test_that("a fit with descent shares records each clone's share", {
+  data <- parent_data(clone_sharing_fraction = 0.6)
+  fit <- moire::run_mcmc(
+    data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+    descent_share = TRUE, descent_share_beta = 1,
+    burnin = 50, samples_per_chain = 50, verbose = FALSE, seed = 3L
+  )
+  chain <- fit$chains[[1]]
+  expect_length(chain$clone_descent_share, length(chain$clone_family))
+  expect_identical(lengths(chain$clone_descent_share), lengths(chain$clone_family))
+  shares <- unlist(chain$clone_descent_share)
+  # A member's share (one less the parent mismatch rate) or a level's.
+  member <- abs(shares - 0.98) < 1e-6
+  expect_true(all(member | abs(shares * 20 - round(shares * 20)) < 1e-9))
+  expect_true(any(!member))
+  expect_true(all(chain$partial_member_rate > 0 & chain$partial_member_rate < 1))
+  expect_true(all(is.finite(chain$llik_sample)))
+  # Off, a fit has neither field.
+  off <- moire::run_mcmc(
+    data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+    burnin = 20, samples_per_chain = 20, verbose = FALSE, seed = 3L
+  )
+  expect_null(off$chains[[1]]$clone_descent_share)
 })
 
 test_that("a fit with two parents runs and reports no group drift", {

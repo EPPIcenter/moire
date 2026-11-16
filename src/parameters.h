@@ -154,6 +154,16 @@ class Parameters
     // fresh draw from the table. With parents, F and its prior are unused.
     int group_parents;
     float parent_mismatch_rate;
+    // With the parent law, a descent share for each clone of a related
+    // group (ADR-0017, step 6): its chance at a locus of taking a parent's
+    // allele rather than a fresh draw from the table. A member's is
+    // 1 - parent_mismatch_rate, as every clone's is without this; a partial
+    // member's is one of Chain's grid. The share of a group's clones that
+    // are partial members has the prior Beta(descent_share_alpha,
+    // descent_share_beta).
+    bool descent_share;
+    float descent_share_alpha;
+    float descent_share_beta;
     // With known sites (fixed_labels) and the parent law: each related
     // group, and each clone in no group, has an origin, a site drawn
     // uniformly, whose table its founders are drawn from, whatever sites

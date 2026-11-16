@@ -348,6 +348,11 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         {
             run("group_drift", [&] { chain.update_group_drift(step); });
             run("family_joining", [&] { chain.update_family_joining(step); });
+            if (params.descent_share)
+            {
+                run("partial_member_rate",
+                    [&] { chain.update_partial_member_rate(step); });
+            }
         }
     }
 }
@@ -763,6 +768,21 @@ void MCMC::record_clone_families(Chain const &chain)
         }
     }
     clone_family_store.push_back(std::move(out));
+    // With descent shares, each clone's, in the same order, and the
+    // partial members' share of the clones in groups.
+    if (params.descent_share)
+    {
+        std::vector<double> shares;
+        for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
+        {
+            if (chain.clone_carriers[c] > 0)
+            {
+                shares.push_back(chain.descent_share_of(static_cast<int>(c)));
+            }
+        }
+        clone_descent_store.push_back(std::move(shares));
+        partial_member_rate_store.push_back(chain.partial_member_rate);
+    }
     // With free origins, each clone's origin (1-based site), in the same
     // order.
     if (params.free_origin)

@@ -174,6 +174,7 @@ void Chain::start_given_clones()
     if (params.clone_families)
     {
         clone_family.assign(clone_carriers.size(), -1);
+        clone_descent.assign(descent_active() ? clone_carriers.size() : 0, 0);
         family_clones.clear();
         family_population_.clear();
         family_members_.clear();
@@ -367,6 +368,15 @@ int Chain::claim_clone_id(int population)
         }
     }
     clone_population[id] = population;
+    // A clone is born a member.
+    if (descent_active())
+    {
+        if (clone_descent.size() <= static_cast<std::size_t>(id))
+        {
+            clone_descent.resize(id + 1, 0);
+        }
+        clone_descent[id] = 0;
+    }
     return id;
 }
 
@@ -520,7 +530,16 @@ void Chain::index_founder_terms(int locus)
             if (!family_members_[f].empty())
             {
                 terms.value.push_back(family_founder_term(f, locus));
-                terms.origin.push_back(clone_population[family_members_[f][0]]);
+                // With a partial member whose other alleles are the mean
+                // table's, its term reads every site's table.
+                bool every_site = false;
+                for (const int c : family_members_[f])
+                {
+                    every_site = every_site or
+                                 (descent_from_mean() and clone_descent[c] != 0);
+                }
+                terms.origin.push_back(every_site ? every_site_origin
+                                                  : clone_population[family_members_[f][0]]);
                 terms.unit.push_back(f);
             }
         }
@@ -556,7 +575,9 @@ void Chain::calculate_founder_prior(int locus, int population)
     for (std::size_t t = 0; t < terms.value.size(); ++t)
     {
         const int unit = terms.unit[t];
-        terms.proposed[t] = terms.origin[t] != population ? terms.value[t]
+        terms.proposed[t] = terms.origin[t] != population and
+                                    terms.origin[t] != every_site_origin
+                                ? terms.value[t]
                             : unit >= 0 ? family_founder_term(unit, locus)
                                         : lone_founder_term(-1 - unit, locus);
         res += terms.proposed[t];
@@ -726,6 +747,23 @@ double Chain::family_hyper_log_prior() const
     const double jb = params.family_join_beta;
     res += (ja - 1.0) * std::log(xi) + (jb - 1.0) * std::log1p(-xi) +
            std::lgamma(ja + jb) - std::lgamma(ja) - std::lgamma(jb);
+    // Each clone's descent level while it is in a family, and the Beta
+    // prior on the partial members' share.
+    if (descent_active())
+    {
+        for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+        {
+            if (in_family(c))
+            {
+                res += descent_log_prior(clone_descent[c]);
+            }
+        }
+        const double w = partial_member_rate;
+        const double da = params.descent_share_alpha;
+        const double db = params.descent_share_beta;
+        res += (da - 1.0) * std::log(w) + (db - 1.0) * std::log1p(-w) +
+               std::lgamma(da + db) - std::lgamma(da) - std::lgamma(db);
+    }
     return res;
 }
 
@@ -981,6 +1019,20 @@ void Chain::update_founders(int iteration)
                 family_locus_log_mass(clone_family[c], table,
                                       family_members_[clone_family[c]], c, l,
                                       &weights);
+                // At a partial member's share, less of the parents' part.
+                if (descent_active() and clone_descent[c] != 0)
+                {
+                    const double total = table_total(table);
+                    const double share = descent_share_of(c);
+                    for (std::size_t a = 0; a < table.size(); ++a)
+                    {
+                        const double pa = table[a] / total;
+                        const double fresh = descent_from_mean()
+                                                 ? mean_table_mass(l, static_cast<int>(a))
+                                                 : pa;
+                        weights[a] = urn_law.share_predictive(weights[a], pa, share, fresh);
+                    }
+                }
                 for (double &w : weights)
                 {
                     w = std::log(w);

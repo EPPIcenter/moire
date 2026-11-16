@@ -77,7 +77,7 @@ void Chain::update_clone_split_merge(int iteration)
 Chain::CloneState Chain::save_clone_state() const
 {
     return {carried_clones, clone_founders,  clone_carriers,     clone_population,
-            clone_family,   family_clones,   family_population_};
+            clone_family,   family_clones,   family_population_, clone_descent};
 }
 
 void Chain::restore_clone_state(CloneState state)
@@ -89,6 +89,7 @@ void Chain::restore_clone_state(CloneState state)
     clone_family = std::move(state.clone_family);
     family_clones = std::move(state.family_clones);
     family_population_ = std::move(state.family_population);
+    clone_descent = std::move(state.clone_descent);
     forget_changed_families();
 }
 
@@ -441,6 +442,12 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
 
 void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
 {
+    // A member splits into two members, which a merge takes back; a
+    // partial member is left to the family step (ADR-0017, step 6).
+    if (descent_active() and clone_descent[clone] != 0)
+    {
+        return;
+    }
     ++clone_split_attempt;
     const int k = clone_population[clone];
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
@@ -544,6 +551,11 @@ void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
 
 void Chain::propose_clone_merge(int i, int ci, int j, int cj, double log_anchor)
 {
+    // Members only, as a split's pieces are (ADR-0017, step 6).
+    if (descent_active() and (clone_descent[ci] != 0 or clone_descent[cj] != 0))
+    {
+        return;
+    }
     ++clone_merge_attempt;
     const int k = clone_population[ci];
     const int num_loci = static_cast<int>(genotyping_data.num_loci);

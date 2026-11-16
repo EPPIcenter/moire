@@ -24,12 +24,15 @@ site_field_coords <- cbind(c(0, 10, 20, 0, 10), c(0, 0, 0, 10, 10))
 # free origins, and with the kin-table moves, with and without their shift.
 test_that("the site field's moves keep the state consistent", {
   data <- site_field_data()
-  for (clones in c("none", "clones", "kin_tables", "kin_shift")) {
+  # "descent": descent shares with partial members made likely, whose
+  # other alleles read every site's table (ADR-0017, step 6).
+  for (clones in c("none", "clones", "kin_tables", "kin_shift", "descent")) {
     extra <- if (clones != "none") {
       list(clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
            free_origin = TRUE, max_coi = 6,
-           kin_table_moves = clones %in% c("kin_tables", "kin_shift"),
-           kin_table_shift = if (clones == "kin_shift") 2 else 0)
+           kin_table_moves = clones %in% c("kin_tables", "kin_shift", "descent"),
+           kin_table_shift = if (clones == "kin_shift") 2 else 0,
+           descent_share = clones == "descent", descent_share_beta = 1)
     } else {
       list()
     }
@@ -38,7 +41,10 @@ test_that("the site field's moves keep the state consistent", {
       site_coordinates = site_field_coords, burnin = 20), extra))
     res <- moire:::sweep_state_probe(args, sweeps = 30)
     expect_true("p" %in% res$move)
-    if (clones %in% c("kin_tables", "kin_shift")) expect_true("kin_tables" %in% res$move)
+    if (clones %in% c("kin_tables", "kin_shift", "descent")) {
+      expect_true("kin_tables" %in% res$move)
+    }
+    if (clones == "descent") expect_true("partial_member_rate" %in% res$move)
     bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
     expect_identical(nrow(bad), 0L, label = paste(bad$move, collapse = ", "))
   }
