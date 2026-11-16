@@ -19,6 +19,9 @@
 # the clone summaries of `clones` and `kin` runs can be compared: both keep
 # the same joint, so they should agree.
 #
+# SEED_OFF in the environment shifts the chains' seeds (default 100), so
+# that runs saved to out.rds can be pooled.
+#
 # Several independent chains (4 by default, run in parallel): a summary's
 # z uses the spread of the chains' means, which is honest about the slow
 # mixing of a successive-conditional chain where a batch-means error
@@ -56,7 +59,8 @@ extra <- if (clone_sharing) {
 chains <- parallel::mclapply(seq_len(num_chains), function(i) {
   args <- do.call(probe_args, c(list(data,
     population_labels = labels, site_field = TRUE, site_coordinates = coords,
-    site_field_length_range = range, burnin = 2000, seed = 100L + i), extra))
+    site_field_length_range = range, burnin = 2000,
+    seed = as.integer(Sys.getenv("SEED_OFF", "100")) + i), extra))
   res <- moire:::geweke_probe(args, burn = 2000L, sweeps = steps, thin = 5L)
   list(field = as.data.frame(res$site_field), summaries = as.data.frame(res$summaries))
 }, mc.cores = num_chains)

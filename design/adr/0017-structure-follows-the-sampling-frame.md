@@ -936,8 +936,15 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      from exact starts, K = 1, two parents, ω ~ Beta(2, 3)): every |z| at
      or below 1.66, the partial members' number, shares and rate among
      them; a 10% error planted in a partial level's weight gives |z| up
-     to 36. Geweke does not yet cover free origins, where the mean table
-     enters.
+     to 36. With free origins, where the mean table enters, the field's
+     own check (`data-raw/site_field/geweke.R descent`, partial members
+     common): two sets of 64 chains of 100,000 sweeps against 400,000
+     prior draws, seven field summaries each. The first set's field
+     variance was at z = +2.6, and the same seeds without descent shares
+     at −2.9; with fresh seeds they are −0.1 and −0.4, and pooled +1.6
+     and −2.0, every other summary within 2 in both. So neither offset
+     repeats, and the two modes do not differ; the check's 20,000 prior
+     draws are too few to read it at this size (`SEED_OFF` pools runs).
    - **A share matters only among two or more clones (2026-11-16).** As
      first built, a partial member alone in its group drew from its
      origin's table at its share and the mean table otherwise, so a new
