@@ -1248,9 +1248,10 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
        the group's masses. The slot move makes no outcross clone and
        leaves a slot alone whose clone, carried there only, is in one;
        the kin moves and the clone split-merge make and remove members
-       only, as in step 6. A group with an outcross is rescored in full
-       by the table moves (the open sums of step 6's cost don't hold
-       it). Then the move that turns a whole group into an outcross of
+       only, as in step 6. The table moves keep a group with an
+       outcross in step 6's open sum, each outcross's G refilled from
+       the mean table's masses of the alleles it shows (its cost
+       below). Then the move that turns a whole group into an outcross of
        another and back, which step 6 turned down when neither reading
        was right.
      - *Known duplicates, left to the prior.* A group that is one
@@ -1332,6 +1333,43 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      once and the chain stays. The summaries' Bi - Bj shared descent
      reads 0.13 against 0.5 true, the outcross's recorded share, which
      step 8's reading of two clones of one outcross does not yet reach.
+   - **Cost (2026-11-17).** One chain on the planted nested kin
+     (nested3, replicate 1; planted.R's fit, one rung), ms a sweep over
+     200 sweeps after 1,500, three seeds run twice each, the builds
+     interleaved; means and ranges over the six (from 9e9a47e and
+     bc573d2; a third run under load read the same):
+
+     | move | outcross off | on, as built | on, now |
+     |---|---|---|---|
+     | table move (`p`, the site field) | 38.9 (34.7-44.6) | 69.8 (61.1-76.9) | 39.5 (36.4-43.5) |
+     | founders' step | 0.6 (0.5-0.8) | 2.6 (1.6-3.7) | 2.1 (1.4-2.8) |
+     | family step | 0.5 (0.4-0.6) | 2.0 (1.5-2.5) | 2.0 (1.5-2.6) |
+     | outcross exchange | | 1.0 (0.9-1.0) | 1.0 (0.9-1.2) |
+     | sweep | 61.0 (54.6-69.3) | 93.1 (82.2-101.6) | 63.4 (57.7-70.3) |
+
+     As built, a group with an outcross was rescored in full, logs and
+     all, at every table proposal, since its outcross reads every site's
+     table through the mean table. Now it stays in step 6's open sum
+     (`UrnFounderLaw::OpenCross`): an outcross's G depends on q only
+     through the masses of the alleles it shows and their rest, so a
+     proposal at another site than the group's origin moves those
+     means, refills each outcross's G over its classes ((m + 1)² products
+     of its clones' factors at m alleles shown, no log), and takes one
+     pass over the parents' (k + 1)^M tuples and one log; at the
+     group's origin it is rescored in full and its sum rebuilt, as for
+     a partial member alone. The founders' step takes the mean table
+     once (it had summed the 100 sites for each partial member's allele
+     at each allele it scored). Left as they are, each 1 to 3% of a
+     sweep by the call graph: the founders' step's law call at every
+     allele for an outcross's clone, the family step's options of
+     joining each block, and the exchange's release, which scores the
+     new group's origin over every site with the parent law. The open
+     sum equals the full law to 1e-10 for other backgrounds than it was
+     built with (`test-outcross-law.R`); a G left unrefilled shows in
+     the state probe (founder prior 3.7 nats stale after `p`). With
+     `outcross` off `bit_identity.R` (18) and `bit_identity_groups.R`
+     (12) are identical; with it on the founders' step's change leaves
+     chains identical.
 
 ## Considered options
 
