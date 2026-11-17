@@ -673,6 +673,19 @@ class ChainProbe
         }
         return true;
     }
+    /// Outcrosses (blocks of two or more) at the current state.
+    int outcrosses() const
+    {
+        std::vector<int> ids;
+        for (const int s : c.clone_outcross)
+        {
+            if (s > 0 and std::find(ids.begin(), ids.end(), s) == ids.end())
+            {
+                ids.push_back(s);
+            }
+        }
+        return static_cast<int>(ids.size());
+    }
     /// Clones in an outcross at the current state.
     int outcross_clones() const
     {
@@ -790,6 +803,27 @@ class ChainProbe
         // arbitrary as clone ids).
         c.clone_descent.assign(c.descent_active() ? num_clones : 0, 0);
         c.clone_outcross.assign(c.outcross_active() ? num_clones : 0, 0);
+        // With shuffled ids, each outcross under a random id of 1 to twice
+        // their number, so that ids leave gaps.
+        std::map<int, int> outcross_id;
+        for (const int s : outcross)
+        {
+            if (s > 0)
+            {
+                outcross_id.emplace(s, s);
+            }
+        }
+        if (shuffle_ids and !outcross_id.empty())
+        {
+            std::vector<int> labels(2 * outcross_id.size());
+            std::iota(labels.begin(), labels.end(), 1);
+            c.sampler.shuffle_vec(labels);
+            std::size_t next = 0;
+            for (auto &kv : outcross_id)
+            {
+                kv.second = labels[next++];
+            }
+        }
         for (int b = 0; b < num_clones; ++b)
         {
             c.clone_founders[id[b]] = founders[b];
@@ -799,7 +833,7 @@ class ChainProbe
             }
             if (c.outcross_active() and !outcross.empty())
             {
-                c.clone_outcross[id[b]] = outcross[b];
+                c.clone_outcross[id[b]] = outcross[b] > 0 ? outcross_id.at(outcross[b]) : 0;
             }
             if (!origin.empty())
             {
@@ -922,6 +956,12 @@ class ChainProbe
             c.partial_member_rate =
                 static_cast<float>(Rcpp::as<double>(start["partial_member_rate"]));
         }
+        std::vector<int> outcross;
+        if (c.outcross_active() and start.containsElementNamed("outcross"))
+        {
+            Rcpp::IntegerVector ids = start["outcross"];
+            outcross.assign(ids.begin(), ids.end());
+        }
         const int num_clones = founders.ncol();
         std::vector<std::vector<int>> carriers(num_clones);
         for (int i = 0; i < num_samples; ++i)
@@ -941,7 +981,8 @@ class ChainProbe
             }
         }
         std::vector<int> clone_family(family.begin(), family.end());
-        put_clone_state(c, carriers, clone_founders, clone_family, true, {}, descent);
+        put_clone_state(c, carriers, clone_founders, clone_family, true, {}, descent,
+                        outcross);
     }
 
     /// Label-free summaries of the state, as geweke_probe records them.
@@ -954,7 +995,7 @@ class ChainProbe
                 "once_in_families_2plus", "founders_at_allele_1",
                 "near_duplicates", "occupied_populations", "largest_population",
                 "partial_member_rate", "partial_members", "partial_share_sum",
-                "partial_in_families_2plus"};
+                "partial_in_families_2plus", "outcrosses", "outcross_clones"};
     }
     std::vector<double> summaries() const
     {
@@ -1061,7 +1102,9 @@ class ChainProbe
                 c.descent_active() ? c.partial_member_rate : 0.0,
                 static_cast<double>(partial),
                 partial_share,
-                static_cast<double>(partial_2plus)};
+                static_cast<double>(partial_2plus),
+                static_cast<double>(outcrosses()),
+                static_cast<double>(outcross_clones())};
     }
 
     /// The group-label move's draws against the enumerated conditional of
@@ -1295,7 +1338,10 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 /// (-1 for none); `freqs`, [locus] (K = 1), or at K > 1 `z` (0-based),
 /// `pi`, `drift` per population, `p_anc` [locus] and `tables`
 /// [population][locus]; and `coi_rate`, `rho`, `gamma`, `eta`, with clone
-/// families `group_drift` (F) and `xi`. The chain is then a draw of the joint from its first
+/// families `group_drift` (F) and `xi`; with descent shares, optionally
+/// `descent` (each clone's level) with `partial_member_rate`, and with
+/// outcrosses `outcross` (each clone's id, 0 outside a block of two or
+/// more). The chain is then a draw of the joint from its first
 /// sweep, so its summaries follow the prior from the start however slowly
 /// it mixes. Run it with no burn-in in `args`, so that no move adapts and
 /// families are not held.
@@ -1480,6 +1526,11 @@ class ChainProbe::CloneStateEnumeration
         // With descent shares, each clone's level (0 outside the family
         // process); empty otherwise.
         std::vector<int> descent;
+        // With outcrosses, each clone's block among its family's partial
+        // members: 0 for a block of one (and for a member or a clone in no
+        // family), else an id its block of two or more shares (any
+        // numbering); empty otherwise.
+        std::vector<int> outcross;
     };
 
     explicit CloneStateEnumeration(Chain &chain) : c(chain)
@@ -1515,7 +1566,10 @@ class ChainProbe::CloneStateEnumeration
     }
 
     /// Canonical key of a state: its clones as (carriers, founders), sorted,
-    /// and with families, after a "|", each family as its clones' keys.
+    /// and with families, after a "|", each family as its clones' keys,
+    /// and with outcrosses, after a "/" in the family, each block of two or
+    /// more as its clones' keys in brackets. A positive outcross id outside
+    /// any family is marked "!", which no enumerated state has.
     static std::string key_of(State const &s)
     {
         std::vector<std::string> parts;
@@ -1524,16 +1578,24 @@ class ChainProbe::CloneStateEnumeration
             parts.push_back(part_key(s, b));
         }
         std::vector<std::string> families;
+        bool stray = false;
         if (!s.family.empty())
         {
             // A clone outside the family process is in no family (-1).
             std::map<int, std::vector<std::string>> members;
+            std::map<std::pair<int, int>, std::vector<std::string>> blocks;
             for (std::size_t b = 0; b < parts.size(); ++b)
             {
+                const int cross = s.outcross.empty() ? 0 : s.outcross[b];
                 if (s.family[b] >= 0)
                 {
                     members[s.family[b]].push_back(parts[b]);
+                    if (cross > 0)
+                    {
+                        blocks[{s.family[b], cross}].push_back(parts[b]);
+                    }
                 }
+                stray = stray or (s.family[b] < 0 and cross > 0);
             }
             for (auto &kv : members)
             {
@@ -1543,12 +1605,36 @@ class ChainProbe::CloneStateEnumeration
                 {
                     fam += part + "+";
                 }
+                if (!s.outcross.empty())
+                {
+                    std::vector<std::string> crosses;
+                    for (auto &bl : blocks)
+                    {
+                        if (bl.first.first != kv.first)
+                        {
+                            continue;
+                        }
+                        std::sort(bl.second.begin(), bl.second.end());
+                        std::string cross = "[";
+                        for (auto const &part : bl.second)
+                        {
+                            cross += part + "+";
+                        }
+                        crosses.push_back(cross + "]");
+                    }
+                    std::sort(crosses.begin(), crosses.end());
+                    fam += "/";
+                    for (auto const &cross : crosses)
+                    {
+                        fam += cross;
+                    }
+                }
                 families.push_back(fam + ")");
             }
             std::sort(families.begin(), families.end());
         }
         std::sort(parts.begin(), parts.end());
-        std::string res;
+        std::string res = stray ? "!" : "";
         for (auto const &part : parts)
         {
             res += part + ";";
@@ -1598,6 +1684,11 @@ class ChainProbe::CloneStateEnumeration
                 s.descent.push_back(c.in_family(static_cast<int>(k)) ? c.clone_descent[k]
                                                                       : 0);
             }
+            // The id as the chain holds it: key_of reads the blocks.
+            if (c.outcross_active())
+            {
+                s.outcross.push_back(c.clone_outcross[k]);
+            }
         }
         return s;
     }
@@ -1612,7 +1703,7 @@ class ChainProbe::CloneStateEnumeration
     void set_chain_state(State const &s, bool shuffle_ids = true)
     {
         put_clone_state(c, s.carriers, s.founders, s.family, shuffle_ids, s.origin,
-                        s.descent);
+                        s.descent, s.outcross);
     }
 
     // Every assignment of descent levels to the clones in families (with
@@ -1650,13 +1741,76 @@ class ChainProbe::CloneStateEnumeration
                 s.descent[b] = static_cast<int>(rem % levels);
                 rem /= levels;
             }
-            emit();
+            each_outcross(s, families, emit);
         }
         s.descent.clear();
     }
 
+    // With outcrosses (ADR-0017, step 8), every partition of each family's
+    // partial members (level above 0) into blocks, s.outcross set for each:
+    // a block of one is 0, a block of two or more an id of its own. One
+    // call otherwise.
+    template <class Emit>
+    void each_outcross(State &s, bool families, Emit &&emit)
+    {
+        s.outcross.clear();
+        if (!c.outcross_active())
+        {
+            emit();
+            return;
+        }
+        const int n = static_cast<int>(s.carriers.size());
+        std::map<int, std::vector<int>> partial;
+        for (int b = 0; families and b < n; ++b)
+        {
+            if (s.family[b] >= 0 and s.descent[b] != 0)
+            {
+                partial[s.family[b]].push_back(b);
+            }
+        }
+        std::vector<std::vector<int>> clones;
+        std::vector<std::vector<std::vector<int>>> partitions;
+        for (auto const &kv : partial)
+        {
+            clones.push_back(kv.second);
+            partitions.push_back(set_partitions(static_cast<int>(kv.second.size())));
+        }
+        std::vector<std::size_t> pick(clones.size(), 0);
+        while (true)
+        {
+            s.outcross.assign(n, 0);
+            int next_id = 1;
+            for (std::size_t f = 0; f < clones.size(); ++f)
+            {
+                auto const &part = partitions[f][pick[f]];
+                const int blocks =
+                    part.empty() ? 0 : *std::max_element(part.begin(), part.end()) + 1;
+                for (std::size_t q = 0; q < part.size(); ++q)
+                {
+                    if (std::count(part.begin(), part.end(), part[q]) >= 2)
+                    {
+                        s.outcross[clones[f][q]] = next_id + part[q];
+                    }
+                }
+                next_id += blocks;
+            }
+            emit();
+            std::size_t f = 0;
+            while (f < pick.size() and ++pick[f] == partitions[f].size())
+            {
+                pick[f++] = 0;
+            }
+            if (f == pick.size())
+            {
+                break;
+            }
+        }
+        s.outcross.clear();
+    }
+
     /// log of the number of permutations of identical clones (same
-    /// carriers and founders) that keep the families: without families, the
+    /// carriers and founders) that keep the families, and with outcrosses
+    /// the blocks of two or more: without families, the
     /// product of k! over each class of k identical clones. The positioned
     /// states a state stands for are fewer by that factor than the slot
     /// term's falling factorials count, and of the family partitions of a
@@ -1682,6 +1836,13 @@ class ChainProbe::CloneStateEnumeration
                 {
                     keeps = (s.family[a] == s.family[b]) ==
                             (s.family[perm[a]] == s.family[perm[b]]);
+                }
+                for (int b = 0; keeps and b < n and !s.outcross.empty(); ++b)
+                {
+                    const auto crossed = [&](int x, int y) {
+                        return s.outcross[x] > 0 and s.outcross[x] == s.outcross[y];
+                    };
+                    keeps = crossed(a, b) == crossed(perm[a], perm[b]);
                 }
             }
             count += keeps;
@@ -2040,6 +2201,43 @@ class ChainProbe::CloneStateEnumeration
             const int size = static_cast<int>(
                 std::count(s.family.begin(), s.family.end(), g));
             w += std::lgamma(static_cast<double>(size));
+            // With outcrosses (ADR-0017, step 8), the blocks of the family's
+            // n partial members, a Chinese restaurant process at theta =
+            // outcross_concentration:
+            //   theta^blocks prod_blocks (size - 1)! / prod_(i < n) (theta + i).
+            if (!s.outcross.empty())
+            {
+                const double theta = c.params.outcross_concentration;
+                int partial_members = 0;
+                int blocks = 0;
+                std::map<int, int> block_size;
+                for (int b = 0; b < n; ++b)
+                {
+                    if (s.family[b] != g or s.descent[b] == 0)
+                    {
+                        continue;
+                    }
+                    ++partial_members;
+                    if (s.outcross[b] == 0)
+                    {
+                        ++blocks;
+                    }
+                    else
+                    {
+                        ++block_size[s.outcross[b]];
+                    }
+                }
+                blocks += static_cast<int>(block_size.size());
+                w += blocks * std::log(theta);
+                for (auto const &kv : block_size)
+                {
+                    w += std::lgamma(static_cast<double>(kv.second));
+                }
+                for (int i = 0; i < partial_members; ++i)
+                {
+                    w -= std::log(theta + i);
+                }
+            }
             int k = -1;
             for (int b = 0; b < n; ++b)
             {
@@ -2059,10 +2257,16 @@ class ChainProbe::CloneStateEnumeration
                     // share, and where its other alleles are drawn from:
                     // the family's table for a member, and for a partial
                     // member with free origins the mean of the sites'
-                    // tables. One clone alone is its table's draw.
+                    // tables. One clone alone is its table's draw. With
+                    // outcrosses each clone's block: an outcross's clones
+                    // pass their block's id and a share of NaN, as the law
+                    // must not read their levels; their other alleles' mass
+                    // is a partial member's.
                     std::vector<int> founders;
                     std::vector<double> shares;
                     std::vector<double> fresh;
+                    std::vector<int> crosses;
+                    bool crossed = false;
                     bool partial = false;
                     double total = 0.0;
                     for (const float pa : table)
@@ -2092,10 +2296,20 @@ class ChainProbe::CloneStateEnumeration
                                                 : table[a] / total);
                             partial = partial or level != 0;
                         }
+                        if (!s.outcross.empty())
+                        {
+                            crosses.push_back(s.outcross[b]);
+                            if (s.outcross[b] > 0)
+                            {
+                                crossed = true;
+                                shares.back() = std::numeric_limits<double>::quiet_NaN();
+                            }
+                        }
                     }
                     w += c.urn_law.collapsed_log_mass(table, founders, nullptr,
                                                       partial ? &shares : nullptr,
-                                                      partial ? &fresh : nullptr);
+                                                      partial ? &fresh : nullptr,
+                                                      crossed ? &crosses : nullptr);
                     continue;
                 }
                 std::vector<int> counts(table.size(), 0);
@@ -2149,11 +2363,20 @@ class ChainProbe::CloneStateEnumeration
 /// Dirichlet-multinomial with the group drift F = `group_drift`, the group
 /// tables summed out as the clone moves sum them out. `draws` times, an exact draw goes
 /// into the chain, `move` ("slots", "founders", "families", "split_merge"
-/// for the clone split-merge, "both" for the first two, or "all", in the
-/// sweep's order) runs once, and the state it
+/// for the clone split-merge, "kin" for the kin moves, "both" for the
+/// first two, "all" for the four clone moves in the sweep's order, or
+/// "sweep" for those and the kin moves) runs once, and the state it
 /// leaves is counted: a kernel that keeps the
 /// posterior leaves exact draws, so the counts are multinomial with the
-/// enumerated probabilities. `latent` is [sample][locus] of 0-based
+/// enumerated probabilities. Several moves are run one after another on
+/// one enumeration, `draws` each, and `count`, `outside`, `moved` and
+/// `drift` are then lists by move. With descent shares every clone's
+/// level is enumerated, and with outcrosses every partition of each
+/// family's partial members into blocks (ADR-0017, steps 6 and 8);
+/// `outcross_clones` gives each state's clones in a block of two or more,
+/// and `outcross_beside` whether a family holds an outcross beside another
+/// clone.
+/// `latent` is [sample][locus] of 0-based
 /// alleles, `z` 0-based. With `shuffle_ids` false each draw keeps the ids
 /// of its state's own order (see ChainProbe::set_chain_state). With
 /// `hold_families`, families are held as in clone formation: the posterior
@@ -2163,7 +2386,7 @@ class ChainProbe::CloneStateEnumeration
 Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             Rcpp::IntegerVector z, Rcpp::List latent,
                             double rho, double gamma, double eta, int draws,
-                            std::string move, double xi = 0.5,
+                            Rcpp::CharacterVector move, double xi = 0.5,
                             bool shuffle_ids = true, bool hold_families = false,
                             double group_drift = 0.5)
 {
@@ -2173,26 +2396,37 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     {
         Rcpp::stop("the probe needs clone_sharing = TRUE");
     }
-    const bool slots = move == "slots" or move == "both" or move == "all";
-    const bool founders = move == "founders" or move == "both" or move == "all";
-    const bool families = move == "families" or move == "all";
-    const bool split_merge = move == "split_merge" or move == "all";
-    // "kin": the kin moves alone (update_kin_tables, which needs
-    // kin_table_moves), a few attempts a draw.
-    const bool kin = move == "kin";
-    if (kin and !params.kin_table_moves)
+    // Each move's flags: slots, founders, families, split_merge, kin.
+    // "sweep" is every clone move, the kin moves too; "kin" the kin moves
+    // alone (update_kin_tables, which needs kin_table_moves), a few
+    // attempts a draw.
+    struct Kernel
     {
-        Rcpp::stop("the kin moves need kin_table_moves = TRUE");
-    }
-    if (!slots and !founders and !families and !split_merge and !kin)
+        bool slots, founders, families, split_merge, kin;
+    };
+    std::vector<Kernel> kernels;
+    for (const auto &name : move)
     {
-        Rcpp::stop(
-            "move must be \"slots\", \"founders\", \"families\", "
-            "\"split_merge\", \"both\" or \"all\"");
-    }
-    if ((families or split_merge) and !params.clone_families)
-    {
-        Rcpp::stop("the family moves need clone_families = TRUE");
+        const std::string m = Rcpp::as<std::string>(name);
+        const bool every = m == "all" or m == "sweep";
+        const Kernel k{m == "slots" or m == "both" or every,
+                       m == "founders" or m == "both" or every, m == "families" or every,
+                       m == "split_merge" or every, m == "kin" or m == "sweep"};
+        if (k.kin and !params.kin_table_moves)
+        {
+            Rcpp::stop("the kin moves need kin_table_moves = TRUE");
+        }
+        if (!k.slots and !k.founders and !k.families and !k.split_merge and !k.kin)
+        {
+            Rcpp::stop(
+                "move must be \"slots\", \"founders\", \"families\", "
+                "\"split_merge\", \"kin\", \"both\", \"all\" or \"sweep\"");
+        }
+        if ((k.families or k.split_merge) and !params.clone_families)
+        {
+            Rcpp::stop("the family moves need clone_families = TRUE");
+        }
+        kernels.push_back(k);
     }
     MCMC mcmc(genotyping_data, params);
     if (mcmc.initialization_failed)
@@ -2226,6 +2460,26 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
         hi = std::max(hi, d);
     }
 
+    // Each state's clones in an outcross (a block of two or more), and
+    // whether a family holds an outcross beside another clone, where the
+    // law weighs the outcross against the family's other founders.
+    std::vector<int> outcross_clones(num_keys, 0);
+    std::vector<int> outcross_beside(num_keys, 0);
+    for (int q = 0; q < num_keys; ++q)
+    {
+        auto const &st = exact.states[q];
+        for (std::size_t b = 0; b < st.outcross.size(); ++b)
+        {
+            outcross_clones[q] += st.outcross[b] > 0;
+            for (std::size_t b2 = 0; st.outcross[b] > 0 and b2 < st.outcross.size(); ++b2)
+            {
+                outcross_beside[q] = outcross_beside[q] or
+                                     (st.family[b2] == st.family[b] and
+                                      st.outcross[b2] != st.outcross[b]);
+            }
+        }
+    }
+
     std::vector<double> cumulative(num_keys);
     std::partial_sum(exact.prob.begin(), exact.prob.end(), cumulative.begin());
     std::map<std::string, int> index;
@@ -2233,43 +2487,64 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     {
         index[exact.keys[q]] = q;
     }
-    std::vector<int> counts(num_keys, 0);
-    int outside = 0;
-    // Draws the moves changed, so that a move that never fires cannot pass.
-    int moved = 0;
-    double drift = 0.0;
-    for (int d = 0; d < draws; ++d)
+    Rcpp::List count_of;
+    Rcpp::List outside_of;
+    Rcpp::List moved_of;
+    Rcpp::List drift_of;
+    for (std::size_t m = 0; m < kernels.size(); ++m)
     {
-        const double u = probe.sample_unif() * cumulative.back();
-        const int q = std::min(
-            static_cast<int>(std::upper_bound(cumulative.begin(), cumulative.end(), u) -
-                             cumulative.begin()),
-            num_keys - 1);
-        exact.set_chain_state(exact.states[q], shuffle_ids);
-        probe.run_clone_moves(slots, families, split_merge, founders, d, kin);
-        if (d % 500 == 0)
+        auto const &k = kernels[m];
+        std::vector<int> counts(num_keys, 0);
+        int outside = 0;
+        // Draws the moves changed, so that a move that never fires cannot
+        // pass.
+        int moved = 0;
+        double drift = 0.0;
+        for (int d = 0; d < draws; ++d)
         {
-            drift = std::max(drift, probe.drift_from_fresh());
+            const double u = probe.sample_unif() * cumulative.back();
+            const int q = std::min(
+                static_cast<int>(
+                    std::upper_bound(cumulative.begin(), cumulative.end(), u) -
+                    cumulative.begin()),
+                num_keys - 1);
+            exact.set_chain_state(exact.states[q], shuffle_ids);
+            probe.run_clone_moves(k.slots, k.families, k.split_merge, k.founders, d, k.kin);
+            if (d % 500 == 0)
+            {
+                drift = std::max(drift, probe.drift_from_fresh());
+            }
+            const std::string left = Enumeration::key_of(exact.chain_state());
+            moved += left != exact.keys[q];
+            const auto at = index.find(left);
+            if (at == index.end())
+            {
+                ++outside;
+            }
+            else
+            {
+                ++counts[at->second];
+            }
         }
-        const std::string left = Enumeration::key_of(exact.chain_state());
-        moved += left != exact.keys[q];
-        const auto at = index.find(left);
-        if (at == index.end())
-        {
-            ++outside;
-        }
-        else
-        {
-            ++counts[at->second];
-        }
+        const std::string name = Rcpp::as<std::string>(move[m]);
+        count_of[name] = counts;
+        outside_of[name] = outside;
+        moved_of[name] = moved;
+        drift_of[name] = drift;
     }
 
+    // One move: its counts as vectors; several: lists by move.
+    const bool one = kernels.size() == 1;
     return Rcpp::List::create(
         Rcpp::Named("key") = exact.keys, Rcpp::Named("prob") = exact.prob,
-        Rcpp::Named("count") = counts, Rcpp::Named("outside") = outside,
-        Rcpp::Named("moved") = moved,
+        Rcpp::Named("count") = one ? count_of[0] : SEXP(count_of),
+        Rcpp::Named("outside") = one ? outside_of[0] : SEXP(outside_of),
+        Rcpp::Named("moved") = one ? moved_of[0] : SEXP(moved_of),
         Rcpp::Named("positioned_states") = exact.positioned_states,
-        Rcpp::Named("joint_spread") = hi - lo, Rcpp::Named("drift") = drift);
+        Rcpp::Named("joint_spread") = hi - lo,
+        Rcpp::Named("drift") = one ? drift_of[0] : SEXP(drift_of),
+        Rcpp::Named("outcross_clones") = outcross_clones,
+        Rcpp::Named("outcross_beside") = outcross_beside);
 }
 
 /// The group-label move against the exact conditional of one group's

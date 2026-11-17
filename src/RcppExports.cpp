@@ -68,7 +68,7 @@ BEGIN_RCPP
 END_RCPP
 }
 // clone_slot_probe
-Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, std::string move, double xi, bool shuffle_ids, bool hold_families, double group_drift);
+Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, Rcpp::CharacterVector move, double xi, bool shuffle_ids, bool hold_families, double group_drift);
 RcppExport SEXP _moire_clone_slot_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP moveSEXP, SEXP xiSEXP, SEXP shuffle_idsSEXP, SEXP hold_familiesSEXP, SEXP group_driftSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
@@ -81,7 +81,7 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
     Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
     Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
-    Rcpp::traits::input_parameter< std::string >::type move(moveSEXP);
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type move(moveSEXP);
     Rcpp::traits::input_parameter< double >::type xi(xiSEXP);
     Rcpp::traits::input_parameter< bool >::type shuffle_ids(shuffle_idsSEXP);
     Rcpp::traits::input_parameter< bool >::type hold_families(hold_familiesSEXP);
