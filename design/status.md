@@ -9,6 +9,10 @@ feature changes state.
 
 - Population mixture with explicit labels; `num_populations` (default 1).
   ADR-0003. Label moves and `update_split_merge` in `src/chain.cpp`.
+  Its use without labels is a minority from another population: fitted
+  as one population, such data give 16 to 535 false close kin pairs in
+  the minority and chains that split; two inferred populations remove
+  them as well as the true labels do (ADR-0017 step 7, 2026-11-17).
 - Overfitted mixture: `population_concentration = 0.01`, split-merge every
   sweep. ADR-0004, ADR-0005. On isolation by distance its populations
   follow the sampling frame, at even sampling too (ADR-0017): read them as

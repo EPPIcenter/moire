@@ -1103,6 +1103,56 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      discrete layers, one level up. MalKinID (Wong et al. 2024,
      doi:10.1093/genetics/iyae197) tells eleven genealogical classes
      apart, from segment lengths that 26 unlinked loci don't have.
+7. **Unlabelled discrete populations keep `num_populations > 1`
+   (2026-11-17).** The tiers above are no locations, site labels and
+   coordinates; none covers a minority of infections from elsewhere with
+   nothing to say which. Asked with the user whether inferred populations
+   still have a use. `data-raw/sampling_frame/unlabelled_populations.R`:
+   300 hosts, 26 loci of 10 alleles, a minority of 10% or 30% from a
+   second population at F_ST 0.05 or 0.17, clones and sibships planted
+   in each; fitted as one population (two parents, descent shares), with
+   the true labels (the same, free origins), and with two populations
+   inferred (the urn, which they need). Means of three data sets, 8bbf767:
+
+   | Minority, F_ST | | one | labels | K = 2 |
+   |---|---|---|---|---|
+   | 10%, 0.05 | false close kin pairs in the minority | 16 | 0.11 | 0.08 |
+   | | in the majority | 15 | 9.5 | 9.6 |
+   | | pairs the chains split on | 1.3 | 0 | 0 |
+   | | minutes | 11 | 7 | 7 |
+   | 10%, 0.17 | false close kin pairs in the minority | 116 | 0.03 | 0.04 |
+   | | in the majority | 49 | 11 | 12 |
+   | | pairs the chains split on | 78 | 2.7 | 0 |
+   | | minutes | 16 | 6 | 7 |
+   | 30%, 0.05 | false close kin pairs in the minority | 112 | 0.25 | 0.29 |
+   | | in the majority | 23 | 3.4 | 3.7 |
+   | | pairs the chains split on | 30 | 0 | 0 |
+   | | minutes | 45 | 8 | 7 |
+   | 30%, 0.17 | false close kin pairs in the minority | 535 | 1.2 | 0.93 |
+   | | in the majority | 428 | 8.3 | 6.6 |
+   | | pairs the chains split on | 778 | 0 | 0.3 |
+   | | minutes | 109 | 7 | 8 |
+
+   (the last setting's one-population column is two fits; the third ran
+   out its four hours). One population reads the minority's shared
+   alleles, rare in the pool, as kin: 3% to 27% of its pairs that aren't
+   kin are close kin, the chains split, and the fit takes up to 15 times
+   as long. Two inferred populations remove that as well as the true
+   labels do, so `num_populations > 1` without labels stays, for
+   populations the data separate, as the Decision has it; on isolation
+   by distance its partition is still the sampling frame. COI is no
+   worse as one population (mean absolute error 0.11 to 0.18, against
+   0.12 to 0.21; every arm reads COI high by 0.1 to 0.2). A minority of
+   30 hosts loses its kin with its own table, by labels or inferred:
+   sibship pairs kept at 0.00 to 0.16 and clone pairs at 0.66 to 0.73
+   (0.32 to 0.65 and 1.00 as one population), the small site of step 4;
+   at 90 hosts they are kept as well as in one population. Not tested:
+   a number of populations other than the true one, populations
+   inferred on a landscape that also drifts with distance, and the
+   parent law and descent shares with inferred populations, which they
+   don't yet allow. The 3 to 12 false close kin pairs in the majority in
+   every arm, against about 1.4 with deme sites (step 6's gate), are not
+   explained.
 
 ## Considered options
 
