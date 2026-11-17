@@ -15,7 +15,8 @@ summarize_kin_rates(
   pair_covariates = NULL,
   lower_quantile = 0.025,
   upper_quantile = 0.975,
-  merge_chains = TRUE
+  merge_chains = TRUE,
+  min_shared_descent = 0.3
 )
 }
 \arguments{
@@ -57,6 +58,11 @@ reported as the credible interval.}
 
 \item{merge_chains}{Logical. Pool the chains (default) or summarise each
 one, with a \code{chain} column.}
+
+\item{min_shared_descent}{Number in \eqn{(0, 1]}. The shared descent at
+or above which two samples count as related, as in
+\code{\link[=summarize_shared_clones]{summarize_shared_clones()}}: 0.3, the default, keeps two members of a
+related group and drops a member with a half relative.}
 }
 \value{
 A data frame with one row per covariate bin that holds a pair:

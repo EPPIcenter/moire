@@ -68,6 +68,11 @@
 #'  clones, numbered within it.
 #' @param threshold Posterior probability above which two samples are
 #'  linked, and above which a sample carries a posterior clone.
+#' @param min_shared_descent Number in \eqn{(0, 1]}. The shared descent at
+#'  or above which two samples count as related (`post_related`). The
+#'  default, 0.3, keeps two members of a related group of two parents
+#'  (0.48) and drops a member with a half relative (0.25); see
+#'  `post_shared_descent` below.
 #'
 #' @return A list of data frames:
 #'  \describe{
@@ -78,10 +83,22 @@
 #'      (one clone counts), at least `post_co_carriage`. With
 #'      `num_populations > 1`, also `post_co_population`, the posterior
 #'      probability that they share a population other than the main one.
-#'      Always `post_related`, the posterior probability that they are
-#'      related by any of these routes: at least each of the others, and at
-#'      most `post_co_family` (or `post_co_carriage`) plus
-#'      `post_co_population`.}
+#'      Always `post_shared_descent`, the posterior mean of their shared
+#'      descent: at a step, 1 if they share a clone, and otherwise the
+#'      chance that their clones of one related group carry a parent's
+#'      allele by descent at a locus, the largest over their groups in
+#'      common. With `group_parents` that is the product of the two
+#'      clones' descent shares over the number of parents (about a half
+#'      for two members of a group of two parents, a quarter for a member
+#'      and the offspring of a member and an outsider); with group tables
+#'      it is the group drift. And `post_related`, the posterior
+#'      probability that they are related: that their shared descent is
+#'      `min_shared_descent` or more, or that they share a population other
+#'      than the main one. It is at least `post_co_carriage` and at most
+#'      `post_co_family` (or `post_co_carriage`) plus `post_co_population`;
+#'      without descent shares, and with the group drift at
+#'      `min_shared_descent` or more, it counts every pair of one group, as
+#'      `post_co_family` does.}
 #'    \item{`steps`}{One row per recorded step of each chain: `chain`,
 #'      `step`, `shared_clones` (the number of shared clones) and
 #'      `carriers` (the number of samples carrying one). With
@@ -141,10 +158,12 @@
 #' table(clones$steps$families)
 #' }
 summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
-                                    threshold = 0.5) {
+                                    threshold = 0.5, min_shared_descent = 0.3) {
   if (!fit_model(mcmc_results)$clone_sharing) {
     stop("these results were not fit with `clone_sharing = TRUE`")
   }
+  require_shared_descent(min_shared_descent)
+  law <- kin_law(mcmc_results)
   ids <- mcmc_results$args$data$sample_ids
   n <- length(ids)
   upper <- sample_pairs(n)
@@ -163,7 +182,11 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     if (populations) {
       out$post_co_population <- co_population_matrix(chains)[upper]
     }
-    out$post_related <- related_matrix(chains, n, families, populations)[upper]
+    out$post_shared_descent <- share_of_steps(chains, function(chain, t, r) {
+      step_shared_descent(chain, t, n, law)
+    })[upper]
+    out$post_related <- related_matrix(chains, n, families, populations, law,
+                                       min_shared_descent)[upper]
     out
   }, merge_chains)
   groups <- if (merge_chains) {
@@ -249,22 +272,93 @@ co_carriage_matrix <- function(chains, n, by_family = FALSE) {
 }
 
 # The share of steps at which each pair of samples is related by any route:
-# carrying clones of one family (`by_family`) or one clone, or, with
-# `populations`, sharing a population other than the main one.
-related_matrix <- function(chains, n, by_family, populations) {
-  share_of_steps(chains, related_at_step(chains, n, by_family, populations))
+# a shared descent of `min_shared_descent` or more under the fit's founder
+# law (`law`, kin_law()), or, with `populations`, sharing a population other
+# than the main one. Without `law`: carrying clones of one family
+# (`by_family`) or one clone, whatever their shared descent.
+related_matrix <- function(chains, n, by_family, populations, law = NULL,
+                           min_shared_descent = 0.3) {
+  share_of_steps(chains, related_at_step(chains, n, by_family, populations, law,
+                                         min_shared_descent))
 }
 
 # A function(chain, t, r) giving the logical [sample x sample] matrix of
 # pairs related by any route at step t of chain r of `chains`: the per-step
 # indicator that related_matrix() averages and summarize_kin_rates() bins.
-related_at_step <- function(chains, n, by_family, populations) {
+related_at_step <- function(chains, n, by_family, populations, law = NULL,
+                            min_shared_descent = 0.3) {
   labels <- if (populations) lapply(chains, label_matrix)
   function(chain, t, r) {
-    related <- step_co_carriage(chain, t, n, by_family)
+    related <- if (is.null(law)) {
+      step_co_carriage(chain, t, n, by_family)
+    } else {
+      step_shared_descent(chain, t, n, law) >= min_shared_descent
+    }
     if (populations) related <- related | step_co_population(labels[[r]][t, ])
     related
   }
+}
+
+require_shared_descent <- function(value) {
+  if (!is.numeric(value) || length(value) != 1L || is.na(value) || value <= 0 || value > 1) {
+    stop("`min_shared_descent` must be a single number in (0, 1]", call. = FALSE)
+  }
+}
+
+# What two clones of one related group share under a fit's founder law:
+# whether it has related groups, their number of parents (0 for group
+# tables), and a member's descent share.
+kin_law <- function(mcmc_results) {
+  model <- fit_model(mcmc_results)
+  mismatch <- mcmc_results$args$parent_mismatch_rate
+  parents <- model$group_parents
+  list(families = isTRUE(model$clone_families),
+       parents = if (is.null(parents)) 0L else as.integer(parents),
+       member_share = 1 - if (is.null(mismatch)) 0.02 else mismatch)
+}
+
+# Each pair of samples' shared descent at step t, [sample x sample]: 1 if
+# they share a clone; otherwise, for their clones of one related group, the
+# chance that both carry a parent's allele by descent at a locus, the
+# largest over their groups in common. Under the parent law that is the
+# product of the two clones' descent shares over the number of parents (a
+# member's share for every clone without descent shares); under group
+# tables it is the group drift (1 if the chain records none).
+step_shared_descent <- function(chain, t, n, law) {
+  out <- step_co_carriage(chain, t, n, FALSE) * 1
+  if (!law$families) {
+    return(out)
+  }
+  if (law$parents == 0L) {
+    drift <- if (is.null(chain$group_drift)) 1 else chain$group_drift[t]
+    return(pmax(out, step_co_carriage(chain, t, n, TRUE) * drift))
+  }
+  family <- chain$clone_family[[t]]
+  share <- if (is.null(chain$clone_descent_share)) {
+    rep(law$member_share, length(family))
+  } else {
+    chain$clone_descent_share[[t]]
+  }
+  if (!length(share) || all(share == share[1])) {
+    # Every clone at one share: the pairs of one group, at that share's.
+    both <- if (length(share)) share[1]^2 / law$parents else 0
+    return(pmax(out, step_co_carriage(chain, t, n, TRUE) * both))
+  }
+  carried <- lapply(chain$carried_clones, `[[`, t)
+  host <- rep(seq_len(n), lengths(carried))
+  clone <- unlist(carried)
+  for (members in split(seq_along(clone), family[clone])) {
+    hosts <- host[members]
+    if (length(unique(hosts)) < 2L) {
+      next
+    }
+    # Each sample by its largest share in the group: two samples whose
+    # largest are one clone share it, and are at 1 already.
+    top <- tapply(share[clone[members]], hosts, max)
+    who <- as.integer(names(top))
+    out[who, who] <- pmax(out[who, who], outer(as.vector(top), as.vector(top)) / law$parents)
+  }
+  out
 }
 
 # The share of steps at which each pair of samples shares a population other

@@ -64,6 +64,10 @@
 #'  reported as the credible interval.
 #' @param merge_chains Logical. Pool the chains (default) or summarise each
 #'  one, with a `chain` column.
+#' @param min_shared_descent Number in \eqn{(0, 1]}. The shared descent at
+#'  or above which two samples count as related, as in
+#'  [summarize_shared_clones()]: 0.3, the default, keeps two members of a
+#'  related group and drops a member with a half relative.
 #'
 #' @return A data frame with one row per covariate bin that holds a pair:
 #'  the covariate columns (`distance` and `lag`, factors of the bins;
@@ -96,7 +100,7 @@ summarize_kin_rates <- function(mcmc_results, coordinates = NULL,
                                 lag_breaks = NULL, sites = NULL,
                                 site_pairs = FALSE, pair_covariates = NULL,
                                 lower_quantile = .025, upper_quantile = .975,
-                                merge_chains = TRUE) {
+                                merge_chains = TRUE, min_shared_descent = 0.3) {
   if (!fit_model(mcmc_results)$clone_sharing) {
     stop("these results were not fit with `clone_sharing = TRUE`; ",
          "kin rates need shared clones", call. = FALSE)
@@ -126,8 +130,11 @@ summarize_kin_rates <- function(mcmc_results, coordinates = NULL,
 
   by_family <- fit_model(mcmc_results)$clone_families
   populations <- population_route(mcmc_results)
+  require_shared_descent(min_shared_descent)
+  law <- kin_law(mcmc_results)
   out <- per_chain(mcmc_results, function(chains) {
-    related <- related_at_step(chains, n, by_family, populations)
+    related <- related_at_step(chains, n, by_family, populations, law,
+                               min_shared_descent)
     steps <- chain_steps(chains)
     rates <- vapply(seq_len(nrow(steps)), function(s) {
       r <- steps[s, 1]

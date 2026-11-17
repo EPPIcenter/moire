@@ -243,6 +243,17 @@ at one less the parent mismatch rate, 0.98.
 _Avoid_: membership, admixture proportion, relatedness (two clones of one
 group are related by half the product of their descent shares)
 
+**Shared descent**:
+Between two samples: the chance that strains of theirs carry one allele by
+descent at a locus. 1 if they share a clone; for clones of one related
+group of M parents, the product of their descent shares over M (about a
+half for two members of a group of two parents, a quarter for a member and
+a half relative); the group drift under group tables. `post_shared_descent`
+in `summarize_shared_clones()`, which counts a pair as related
+(`post_related`) at `min_shared_descent` (0.3) or more.
+_Avoid_: relatedness (within a sample), kinship, IBD (Dcifer's pairwise
+quantity), close kin (a pair at `min_shared_descent` or more is related)
+
 **Clone family**:
 The option's and the code's name for a **Related group**
 (`clone_families`, `clone_family`, family ids). Until ADR-0016 it meant
@@ -497,8 +508,9 @@ One row per parameter and population.
 _Avoid_: summary (ambiguous)
 
 **Kin rate**:
-The probability that two samples are related (`post_related`, by any
-route), given pair covariates such as distance, time apart or site; as
+The probability that two samples are related (`post_related`: a shared
+descent of `min_shared_descent` or more, or a shared population other than
+the main one), given pair covariates such as distance, time apart or site; as
 `summarize_kin_rates()` reports it, the share of a bin's pairs related at a
 recorded step, with its interval over the steps. It does not depend on how
 many pairs were sampled at each covariate value. Read as kinship only when

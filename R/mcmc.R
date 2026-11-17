@@ -397,9 +397,10 @@
 #'  step, a share for each clone, in `clone_family`'s order) and
 #'  `partial_member_rate`. On simulated kin it calls no more false close
 #'  kin and keeps clones and full sibships, and it finds relatives a
-#'  model without it calls unrelated; `summarize_shared_clones()`'s
-#'  `post_related` still counts any two samples of one group, partial
-#'  members included (ADR-0017, step 6).
+#'  model without it calls unrelated. [summarize_shared_clones()] reports
+#'  each pair's shared descent, and counts a pair as related at 0.3 or
+#'  more, which a member with a partial member at a share of a half is
+#'  not (ADR-0017, step 6).
 #' @param descent_share_alpha,descent_share_beta Positive numeric. Beta
 #'  prior on the share of related groups' clones that are partial members;
 #'  the rest are members. Default Beta(1, 9). A partial member's descent

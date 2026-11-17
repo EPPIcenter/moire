@@ -4,7 +4,12 @@
 \alias{summarize_shared_clones}
 \title{Summarize shared clones}
 \usage{
-summarize_shared_clones(mcmc_results, merge_chains = TRUE, threshold = 0.5)
+summarize_shared_clones(
+  mcmc_results,
+  merge_chains = TRUE,
+  threshold = 0.5,
+  min_shared_descent = 0.3
+)
 }
 \arguments{
 \item{mcmc_results}{Result of calling \code{\link[=run_mcmc]{run_mcmc()}} with
@@ -16,6 +21,12 @@ clones, numbered within it.}
 
 \item{threshold}{Posterior probability above which two samples are
 linked, and above which a sample carries a posterior clone.}
+
+\item{min_shared_descent}{Number in \eqn{(0, 1]}. The shared descent at
+or above which two samples count as related (\code{post_related}). The
+default, 0.3, keeps two members of a related group of two parents
+(0.48) and drops a member with a half relative (0.25); see
+\code{post_shared_descent} below.}
 }
 \value{
 A list of data frames:
@@ -27,10 +38,22 @@ posterior probability that they carry clones of one clone family
 (one clone counts), at least \code{post_co_carriage}. With
 \code{num_populations > 1}, also \code{post_co_population}, the posterior
 probability that they share a population other than the main one.
-Always \code{post_related}, the posterior probability that they are
-related by any of these routes: at least each of the others, and at
-most \code{post_co_family} (or \code{post_co_carriage}) plus
-\code{post_co_population}.}
+Always \code{post_shared_descent}, the posterior mean of their shared
+descent: at a step, 1 if they share a clone, and otherwise the
+chance that their clones of one related group carry a parent's
+allele by descent at a locus, the largest over their groups in
+common. With \code{group_parents} that is the product of the two
+clones' descent shares over the number of parents (about a half
+for two members of a group of two parents, a quarter for a member
+and the offspring of a member and an outsider); with group tables
+it is the group drift. And \code{post_related}, the posterior
+probability that they are related: that their shared descent is
+\code{min_shared_descent} or more, or that they share a population other
+than the main one. It is at least \code{post_co_carriage} and at most
+\code{post_co_family} (or \code{post_co_carriage}) plus \code{post_co_population};
+without descent shares, and with the group drift at
+\code{min_shared_descent} or more, it counts every pair of one group, as
+\code{post_co_family} does.}
 \item{\code{steps}}{One row per recorded step of each chain: \code{chain},
 \code{step}, \code{shared_clones} (the number of shared clones) and
 \code{carriers} (the number of samples carrying one). With

@@ -297,6 +297,65 @@ test_that("with one population a pair is related through clones alone", {
   expect_identical(pairs$post_related, pairs$post_co_carriage)
 })
 
+# Shared descent with descent shares (ADR-0017, step 6): three clones of
+# one group of two parents over two steps. Clone 1 (S1, S2) and clone 2
+# (S3) are members at both; clone 3 (S4) is a member at step 1 and a
+# partial member at a share of a half at step 2. S5 carries nothing.
+descent_fit <- function() {
+  group <- list(clone(c(1, 2), c(1, 1), 1L), clone(3, c(1, 1), 1L), clone(4, c(1, 1), 1L))
+  chain <- chain_of_clones(list(group, group), 5)
+  chain$clone_descent_share <- list(c(0.98, 0.98, 0.98), c(0.98, 0.98, 0.5))
+  fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L)
+}
+
+test_that("pairs report their shared descent, and are related at min_shared_descent or more", {
+  fit <- descent_fit()
+  pairs <- moire::summarize_shared_clones(fit)$pairs
+  member <- 0.98^2 / 2
+  # One clone: 1. Two members: the product of their shares over the parents.
+  expect_equal(pair_row(pairs, 1, 2)$post_shared_descent, 1)
+  expect_equal(pair_row(pairs, 1, 3)$post_shared_descent, member)
+  # A member and a clone that is a member at one step and at a half at the
+  # other.
+  expect_equal(pair_row(pairs, 3, 4)$post_shared_descent, (member + 0.98 * 0.5 / 2) / 2)
+  expect_equal(pair_row(pairs, 1, 5)$post_shared_descent, 0)
+  # Related: both steps for two members, the member step alone for the
+  # half relative (0.245 is under 0.3), though one group holds it at both.
+  expect_equal(pair_row(pairs, 1, 3)$post_related, 1)
+  expect_equal(pair_row(pairs, 3, 4)$post_related, 0.5)
+  expect_equal(pair_row(pairs, 3, 4)$post_co_family, 1)
+  expect_true(all(pairs$post_related <= pairs$post_co_family))
+  expect_true(all(pairs$post_related >= pairs$post_co_carriage))
+  # A lower bar takes the half relative in.
+  low <- moire::summarize_shared_clones(fit, min_shared_descent = 0.2)$pairs
+  expect_equal(pair_row(low, 3, 4)$post_related, 1)
+  expect_error(moire::summarize_shared_clones(fit, min_shared_descent = 0),
+               "`min_shared_descent` must be a single number in \\(0, 1\\]")
+  # The kin rate bins the same indicator.
+  rate <- moire::summarize_kin_rates(fit)
+  expect_equal(rate$post_kin_rate_mean, mean(pairs$post_related))
+  expect_equal(moire::summarize_kin_rates(fit, min_shared_descent = 0.2)$post_kin_rate_mean,
+               mean(low$post_related))
+})
+
+test_that("without descent shares a group's pairs are related as before", {
+  # The parent law without shares: every clone a member.
+  group <- list(clone(c(1, 2), c(1, 1), 1L), clone(3, c(1, 1), 1L))
+  parents <- fake_fit(list(chain_of_clones(list(group, group), 4)), clone_sharing = TRUE,
+                      clone_families = TRUE, group_parents = 2L, descent_share = FALSE)
+  pairs <- moire::summarize_shared_clones(parents)$pairs
+  expect_identical(pairs$post_related, pairs$post_co_family)
+  expect_equal(pair_row(pairs, 1, 3)$post_shared_descent, 0.98^2 / 2)
+  # Group tables: the group drift, which a chain records.
+  chain <- chain_of_clones(list(group, group), 4)
+  chain$group_drift <- c(0.5, 0.2)
+  urn <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE)
+  pairs <- moire::summarize_shared_clones(urn)$pairs
+  expect_equal(pair_row(pairs, 1, 3)$post_shared_descent, 0.35)
+  expect_equal(pair_row(pairs, 1, 3)$post_related, 0.5)
+  expect_equal(pair_row(pairs, 1, 2)$post_related, 1)
+})
+
 test_that("posterior clones keep a sample that carries two clones in both", {
   fit <- fake_fit(list(chain_of_clones(clone_steps, 5)), clone_sharing = TRUE)
   out <- moire::summarize_shared_clones(fit)
