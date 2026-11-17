@@ -40,7 +40,9 @@
 # fit. START starts every chain from the planted clones, with B's clones
 # in a related group of their own (`own`) or in A's (`joined`), to see
 # whether a reading is the posterior's or the start's (give each its own
-# <out>). summarize prints, per arm, lineage pair and chain:
+# <out>). OUTCROSS=true fits with `outcross` (ADR-0017, step 8), so that
+# B's clones can be an outcross of A's group (give it its own <out>).
+# summarize prints, per arm, lineage pair and chain:
 #
 #   held      the model clones carried by each planted clone's samples,
 #             how many of those are copies of it (the planted clone's
@@ -49,7 +51,8 @@
 #             the share of its samples carrying the most carried one
 #   reading   by quarter of the run, the share of steps B's clones are in
 #             a group apart from A's (`own`; `own+m` if m's clone is in
-#             B's group), all in A's group (`in A`, with their descent
+#             B's group), all in A's group as one outcross (`outcross`),
+#             all in A's group otherwise (`in A`, with their descent
 #             share) or some of each (`mixed`)
 #   descent   `post_shared_descent` and `post_related` of
 #             summarize_shared_clones(), averaged over the pairs of
@@ -186,7 +189,8 @@ fit_one <- function(rep, arm) {
     data = sim, is_missing = sim$is_missing, population_labels = sites,
     site_field = TRUE, site_coordinates = coordinates, free_origin = TRUE,
     clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
-    descent_share = TRUE, kin_neighbours = 0L,
+    descent_share = TRUE, outcross = tolower(Sys.getenv("OUTCROSS", "false")) == "true",
+    kin_neighbours = 0L,
     burnin = as.integer(Sys.getenv("BURNIN", "6000")),
     samples_per_chain = as.integer(Sys.getenv("SAMPLES", "2000")), thin = 5L,
     num_chains = chains, num_cores = chains, seed = 100L + rep, verbose = TRUE
@@ -221,7 +225,7 @@ true_descent <- function(truth, arm) {
   out
 }
 
-readings <- c("own", "own+m", "in A", "mixed")
+readings <- c("own", "own+m", "in A", "mixed", "outcross")
 
 # Per recorded step of a chain, for one lineage pair (`carriers`: each
 # planted clone's samples, A's clones first and m first of them;
@@ -233,7 +237,7 @@ readings <- c("own", "own+m", "in A", "mixed")
 #   reading       where B's clones' most carried model clones are, against
 #                 the group most of A's samples' clones are in: 1 none in
 #                 it, 2 none in it and m's clone in B's group, 3 all in
-#                 it, 4 some in it
+#                 it, 4 some in it, 5 all in it as one outcross
 #   b_share       the mean descent share of B's clones in A's group
 #   a_share       the mean descent share of A's clones in it
 #   b_one         B's clones are in one group
@@ -266,6 +270,10 @@ trace_pair <- function(ch, carriers, founders) {
     with_m <- !is.na(top_fam[1]) && !is.na(fam_b) && !in_a[1] && top_fam[1] == fam_b
     b_in <- in_a[!of_a]
     reading[t] <- if (all(b_in)) 3L else if (any(b_in)) 4L else if (with_m) 2L else 1L
+    if (all(b_in) && !is.null(ch$clone_outcross)) {
+      crosses <- ch$clone_outcross[[t]][top[!of_a]]
+      if (all(crosses > 0) && length(unique(crosses)) == 1L) reading[t] <- 5L
+    }
     if (any(b_in)) b_share[t] <- mean(share[top[!of_a][b_in]])
     if (any(in_a[of_a])) a_share[t] <- mean(share[top[of_a][in_a[of_a]]])
     b_fam <- top_fam[!of_a]
@@ -386,7 +394,7 @@ summarize_all <- function() {
           freq <- tabulate(tr$reading[at_q], length(readings)) / sum(at_q)
           by_quarter[[length(by_quarter) + 1]] <- cbind(id, data.frame(
             chain = r, quarter = q, own = freq[1], own_m = freq[2], in_a = freq[3],
-            mixed = freq[4], b_share = mean(tr$b_share[at_q], na.rm = TRUE),
+            mixed = freq[4], outcross = freq[5], b_share = mean(tr$b_share[at_q], na.rm = TRUE),
             a_share = mean(tr$a_share[at_q], na.rm = TRUE), b_one = mean(tr$b_one[at_q]),
             reading = describe_reading(tr$reading[at_q], tr$b_share[at_q])
           ))
@@ -399,7 +407,7 @@ summarize_all <- function() {
         }
         by_chain[[length(by_chain) + 1]] <- cbind(id, data.frame(
           chain = r, own = freq[1], own_m = freq[2], in_a = freq[3], mixed = freq[4],
-          b_share = mean(tr$b_share, na.rm = TRUE), a_share = mean(tr$a_share, na.rm = TRUE),
+          outcross = freq[5], b_share = mean(tr$b_share, na.rm = TRUE), a_share = mean(tr$a_share, na.rm = TRUE),
           b_one = mean(tr$b_one),
           a_clones = mean(tr$count[, !of_b]), b_clones = mean(tr$count[, of_b]),
           a_copies = mean(tr$copies[, !of_b]), b_copies = mean(tr$copies[, of_b]),
@@ -441,8 +449,9 @@ summarize_all <- function() {
   cat("\n   The share of a planted clone's samples carrying its most carried model clone\n")
   show(wide("cover"))
   cat("\n2. B's reading by quarter of the run: the share of steps B's clones are in a group apart\n",
-      "   from A's (own; own+m with m's clone in B's group), all in A's group (in A, with their\n",
-      "   descent share) or some of each (mixed)\n", sep = "")
+      "   from A's (own; own+m with m's clone in B's group), all in A's group as one outcross\n",
+      "   (outcross), all in A's group otherwise (in A, with their descent share) or some of each\n",
+      "   (mixed)\n", sep = "")
   quarters <- stats::reshape(by_quarter[c("rep", "arm", "pair", "chain", "quarter", "reading")],
                              direction = "wide", idvar = c("rep", "arm", "pair", "chain"),
                              timevar = "quarter")
@@ -451,7 +460,8 @@ summarize_all <- function() {
   cat("\n   Over the run, with A's clones' descent share in their group (a_share), whether B's\n",
       "   clones are in one group (b_one), copies a planted clone (a_copies, b_copies), and\n",
       "   shared descent by kind of pair\n", sep = "")
-  show(by_chain[c("rep", "arm", "pair", "chain", "own", "own_m", "in_a", "mixed", "b_share",
+  show(by_chain[c("rep", "arm", "pair", "chain", "own", "own_m", "in_a", "mixed", "outcross",
+                  "b_share",
                   "a_share", "b_one", "a_copies", "b_copies", "a_a", "b_same", "bi_bj", "b_m",
                   "b_other_a")])
   cat("\n3. Shared descent (post_shared_descent) by kind of pair: the truth, the truth as realised\n",
