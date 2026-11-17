@@ -151,18 +151,38 @@ class UrnFounderLaw
     static bool any_outcross(std::vector<int> const *outcross);
     /// collapsed_log_mass under the parents with everything summed but the
     /// fresh masses of the founders marked in `open`: the sum is then
-    ///   sum_t weight[t] prod_(i open) (carry[i][t] + rest[i] fresh_i)
+    ///   sum_t weight[t] prod_(i single) (carry[i][t] + rest[i] fresh_i)
+    ///                   prod_(s outcross) (1 / M) sum_(r) G_s(P_r(t))
     /// over the parents' tuples t, which open_fresh_log_mass takes for any
     /// fresh masses of the open founders (in their order among the
     /// founders). For a table move that changes only where partial members
     /// draw their other alleles from: the tuples' weights, with their
-    /// logs, are taken once. Outcrosses are not summed here: an `outcross`
-    /// with any id above 0 stops with an error.
+    /// logs, are taken once. Every founder of an outcross (`outcross` as
+    /// collapsed_log_mass takes it) must be open: its G reads q only
+    /// through the fresh masses of the alleles the outcross shows and
+    /// their rest, so it is refilled from them over its classes (each
+    /// allele it shows, and "none" for every other parent's allele)
+    /// without a log.
+    struct OpenCross
+    {
+        std::vector<int> founder{};  // open index of each of its founders
+        std::vector<int> allele{};   // each founder's class among those shown
+        std::vector<int> shown{};    // open index of the first founder of each
+        // [tuple * M + m]: the class of parent m's allele, shown.size()
+        // for one the outcross doesn't show.
+        std::vector<int> parent{};
+        // G by class, scratch for open_fresh_log_mass.
+        mutable std::vector<double> given{};
+    };
     struct OpenFresh
     {
         std::vector<double> weight{};  // [tuple], relative to exp(peak)
-        std::vector<double> carry{};   // [open founder * tuples + tuple]
-        std::vector<double> rest{};    // [open founder], 1 - its share
+        std::vector<double> carry{};   // [single * tuples + tuple]
+        std::vector<double> rest{};    // [single], 1 - its share
+        std::vector<int> single{};     // [single]: its open index
+        std::vector<OpenCross> crosses{};
+        int parents{0};
+        double mismatch{0.0};
         double peak{0.0};
     };
     void open_fresh(std::vector<float> const &table, std::vector<int> const &founders,
@@ -171,6 +191,10 @@ class UrnFounderLaw
                     std::vector<int> const *outcross = nullptr) const;
     static double open_fresh_log_mass(OpenFresh const &sum,
                                       std::vector<double> const &fresh);
+    /// An outcross's G by class into `cross.given`, from the open
+    /// founders' fresh masses `fresh`, as outcross_terms takes it.
+    static void fill_open_cross(OpenCross const &cross, double mismatch,
+                                std::vector<double> const &fresh);
     /// The sum over the parents' tuples the last parents' mass took, in
     /// logs: for one founder too, where the mass returned is the table's.
     double last_parents_log_mass() const { return last_parents_log_mass_; }

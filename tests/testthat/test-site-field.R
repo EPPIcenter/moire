@@ -26,7 +26,7 @@ test_that("the site field's moves keep the state consistent", {
   data <- site_field_data()
   # "descent": descent shares with partial members made likely, whose
   # other alleles read every site's table (ADR-0017, step 6); "outcross":
-  # outcrosses too (step 8), whose groups the table moves rescore in full.
+  # outcrosses too (step 8), whose G the table moves refill in the open sum.
   for (clones in c("none", "clones", "kin_tables", "kin_shift", "descent", "outcross")) {
     descent <- clones %in% c("descent", "outcross")
     extra <- if (clones != "none") {

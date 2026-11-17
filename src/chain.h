@@ -1272,8 +1272,9 @@ class Chain
         std::vector<int> unit{};
         // For a term that reads every site's table (origin
         // every_site_origin): its family's own origin; its sum with its
-        // partial members' fresh masses left open, and their alleles, so
-        // that a move of another site's table refills them alone; and
+        // partial members' fresh masses left open (alone or in an
+        // outcross), and their alleles, so that a move of another site's
+        // table refills them alone; and
         // whether the last proposal moved its own origin's table, which
         // an accepted proposal rebuilds the sum for.
         std::vector<int> home{};
@@ -1294,10 +1295,6 @@ class Chain
     // An origin for a term that reads every site's table: a family with a
     // partial member whose other alleles are the mean table's.
     static constexpr int every_site_origin = -2;
-    // The same for a family with an outcross, whose sum the open sum
-    // (UrnFounderLaw::open_fresh) does not hold: rescored in full at every
-    // proposal, at any site.
-    static constexpr int every_site_full_origin = -3;
     std::vector<FounderTerms> founder_terms_{};
     // calculate_clone_hyper_prior's sum; added in calc_new_prior.
     double clone_hyper_prior_{0.0};

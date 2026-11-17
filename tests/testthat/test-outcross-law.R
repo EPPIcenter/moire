@@ -51,13 +51,16 @@ brute_one_parent <- function(p, q, x, eta, shares, outcross) {
     f
   }, 0)))
 }
-# The probe, fresh masses from p for members and from q for the rest.
+# The probe, fresh masses from p for members and from q for the rest; its
+# open sum (the table moves' path) built with the rest's from `built_q`.
 probe <- function(table, q, x, eta, shares = rep(1 - eta, length(x)),
-                  outcross = rep(0L, length(x)), M = 2L, ...) {
+                  outcross = rep(0L, length(x)), M = 2L, built_q = q, ...) {
   p <- norm_float(table)
-  fresh <- ifelse(outcross == 0 & shares == 1 - eta, p[x], q[x])
+  member <- outcross == 0 & shares == 1 - eta
+  fresh <- ifelse(member, p[x], q[x])
   moire:::founder_law_probe(table, x, M, eta, shares = shares, fresh = fresh,
-                            outcross = as.integer(outcross), ...)
+                            outcross = as.integer(outcross),
+                            open_built = ifelse(member, p[x], built_q[x]), ...)
 }
 
 table <- c(0.4, 0.25, 0.2, 0.1, 0.05)
@@ -96,7 +99,13 @@ test_that("an outcross's mass is the direct sum over parents, side and outsider"
         expected <- brute_mass(norm_float(table), q, case$x, eta, shares, case$outcross, M)
         expect_equal(res$log_mass, expected, tolerance = 1e-10)
         expect_equal(res$log_mass_alone, expected, tolerance = 1e-10)
-        expect_true(is.na(res$log_mass_open))
+        # The open sum, built with q and with other backgrounds, filled
+        # with q's masses.
+        for (built_q in list(q, rev(other), c(0.6, 0.1, 0.05, 0.05, 0.2))) {
+          open <- probe(table, q, case$x, eta, shares, case$outcross, M = M,
+                        built_q = built_q)$log_mass_open
+          expect_equal(open, expected, tolerance = 1e-10)
+        }
       }
     }
   }

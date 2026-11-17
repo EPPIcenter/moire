@@ -4328,8 +4328,11 @@ Rcpp::List exchange_round_trip_probe(Rcpp::List args, int sweeps, int trials,
 /// drawn from (the table's if not given); `share` and `share_fresh` (by
 /// allele) are those of the one more founder that `share_predictive` is
 /// for (`predictive` is at 1 - mismatch, from the table). `outcross`, if
-/// given, holds each founder's outcross id (0 for none); with an outcross
-/// `log_mass_open` is NA, as open_fresh does not sum outcrosses.
+/// given, holds each founder's outcross id (0 for none). `log_mass_open` is
+/// the mass by the table moves' path: the sum with the fresh masses of the
+/// founders that are not members (a share other than 1 - mismatch, or in
+/// an outcross) left open, built with `open_built` (`fresh` if not given)
+/// and then filled with `fresh`.
 // [[Rcpp::export]]
 Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders,
                              int parents, double mismatch, double drift = 0.5,
@@ -4337,7 +4340,8 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
                              double share = 1.0,
                              Rcpp::Nullable<Rcpp::NumericVector> fresh = R_NilValue,
                              Rcpp::Nullable<Rcpp::NumericVector> share_fresh = R_NilValue,
-                             Rcpp::Nullable<Rcpp::IntegerVector> outcross = R_NilValue)
+                             Rcpp::Nullable<Rcpp::IntegerVector> outcross = R_NilValue,
+                             Rcpp::Nullable<Rcpp::NumericVector> open_built = R_NilValue)
 {
     UrnFounderLaw law;
     law.parents = parents;
@@ -4390,24 +4394,27 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
     // The same mass with the partial members' fresh masses left open
     // (open_fresh) and then filled in: the table moves' path.
     double mass_open = mass_alone;
-    if (UrnFounderLaw::any_outcross(crosses))
+    if (!founder_shares.empty() and !founder_fresh.empty() and parents > 0)
     {
-        mass_open = NA_REAL;
-    }
-    else if (!founder_shares.empty() and !founder_fresh.empty() and parents > 0)
-    {
+        std::vector<double> built = founder_fresh;
+        if (open_built.isNotNull())
+        {
+            const Rcpp::NumericVector given(open_built);
+            built.assign(given.begin(), given.end());
+        }
         std::vector<char> open(founders.size(), 0);
         std::vector<double> open_fresh;
         for (std::size_t i = 0; i < founders.size(); ++i)
         {
-            open[i] = std::abs(founder_shares[i] - (1.0 - mismatch)) > 1e-9;
+            open[i] = std::abs(founder_shares[i] - (1.0 - mismatch)) > 1e-9 or
+                      (crosses != nullptr and (*crosses)[i] > 0);
             if (open[i])
             {
                 open_fresh.push_back(founder_fresh[i]);
             }
         }
         UrnFounderLaw::OpenFresh sum;
-        law.open_fresh(table, founders, founder_shares, founder_fresh, open, sum);
+        law.open_fresh(table, founders, founder_shares, built, open, sum, crosses);
         mass_open = UrnFounderLaw::open_fresh_log_mass(sum, open_fresh);
     }
     return Rcpp::List::create(Rcpp::Named("log_mass") = mass,

@@ -510,29 +510,43 @@ void UrnFounderLaw::open_fresh(std::vector<float> const &table,
                                std::vector<char> const &open, OpenFresh &out,
                                std::vector<int> const *outcross) const
 {
-    if (any_outcross(outcross))
-    {
-        Rcpp::stop("open_fresh does not sum outcrosses");
-    }
     const int n = static_cast<int>(founders.size());
+    const bool crossed = any_outcross(outcross);
     double total = 0.0;
     for (const float pa : table)
     {
         total += pa;
     }
+    // The open founders alone (single), each with 1 - its share, and the
+    // outcrosses' founders, by outcross in order of first appearance.
     int num_open = 0;
-    for (const char o : open)
-    {
-        num_open += o != 0;
-    }
     out.rest.clear();
+    out.single.clear();
+    outcross_ids_.clear();
+    outcross_index_.assign(n, -1);
     for (int i = 0; i < n; ++i)
     {
-        if (open[i])
+        if (crossed and (*outcross)[i] > 0)
+        {
+            if (!open[i])
+            {
+                Rcpp::stop("open_fresh needs an outcross's founders open");
+            }
+            auto it = std::find(outcross_ids_.begin(), outcross_ids_.end(), (*outcross)[i]);
+            outcross_index_[i] = static_cast<int>(it - outcross_ids_.begin());
+            if (it == outcross_ids_.end())
+            {
+                outcross_ids_.push_back((*outcross)[i]);
+            }
+        }
+        else if (open[i])
         {
             out.rest.push_back(1.0 - shares[i]);
+            out.single.push_back(num_open);
         }
+        num_open += open[i] != 0;
     }
+    const int num_single = static_cast<int>(out.rest.size());
     // The alleles shown and the parents' classes, as parents_log_mass
     // takes them.
     shown_.clear();
@@ -561,8 +575,55 @@ void UrnFounderLaw::open_fresh(std::vector<float> const &table,
     {
         num_tuples *= k + 1;
     }
+    out.parents = M;
+    out.mismatch = mismatch;
+    // Each outcross's founders, its classes (the alleles it shows, by the
+    // first founder showing each), and each tuple's parents by its class.
+    const int num_crosses = static_cast<int>(outcross_ids_.size());
+    out.crosses.resize(num_crosses);
+    for (int s = 0; s < num_crosses; ++s)
+    {
+        auto &cross = out.crosses[s];
+        cross.founder.clear();
+        cross.allele.clear();
+        cross.shown.clear();
+        outcross_shown_.clear();
+        int o = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            if (outcross_index_[i] == s)
+            {
+                auto it = std::find(outcross_shown_.begin(), outcross_shown_.end(),
+                                    shown_of_[i]);
+                cross.allele.push_back(static_cast<int>(it - outcross_shown_.begin()));
+                if (it == outcross_shown_.end())
+                {
+                    outcross_shown_.push_back(shown_of_[i]);
+                    cross.shown.push_back(o);
+                }
+                cross.founder.push_back(o);
+            }
+            o += open[i] != 0;
+        }
+        const int m = static_cast<int>(outcross_shown_.size());
+        cross.parent.resize(static_cast<std::size_t>(num_tuples) * M);
+        for (int t = 0; t < num_tuples; ++t)
+        {
+            int rem = t;
+            for (int r = 0; r < M; ++r)
+            {
+                const int j = rem % (k + 1);
+                rem /= k + 1;
+                auto it = std::find(outcross_shown_.begin(), outcross_shown_.end(), j);
+                cross.parent[static_cast<std::size_t>(t) * M + r] =
+                    it != outcross_shown_.end() ? static_cast<int>(it - outcross_shown_.begin())
+                                                : m;
+            }
+        }
+        cross.given.resize(m + 1);
+    }
     out.weight.assign(num_tuples, 0.0);
-    out.carry.assign(static_cast<std::size_t>(num_open) * num_tuples, 0.0);
+    out.carry.assign(static_cast<std::size_t>(num_single) * num_tuples, 0.0);
     tuple_.assign(k + 1, 0);
     double peak = -std::numeric_limits<double>::infinity();
     for (int t = 0; t < num_tuples; ++t)
@@ -577,9 +638,14 @@ void UrnFounderLaw::open_fresh(std::vector<float> const &table,
             ++tuple_[j];
             w += std::log(shown_p_[j]);
         }
+        // An outcross's founders are in its G alone.
         int o = 0;
         for (int i = 0; i < n; ++i)
         {
+            if (outcross_index_[i] >= 0)
+            {
+                continue;
+            }
             const int j = shown_of_[i];
             const double from_parents = shares[i] * tuple_[j] / M;
             if (open[i])
@@ -606,17 +672,65 @@ double UrnFounderLaw::open_fresh_log_mass(OpenFresh const &sum,
                                           std::vector<double> const &fresh)
 {
     const std::size_t tuples = sum.weight.size();
+    for (auto const &cross : sum.crosses)
+    {
+        fill_open_cross(cross, sum.mismatch, fresh);
+    }
+    const auto M = static_cast<std::size_t>(sum.parents);
     double total = 0.0;
     for (std::size_t t = 0; t < tuples; ++t)
     {
         double w = sum.weight[t];
         for (std::size_t i = 0; i < sum.rest.size(); ++i)
         {
-            w *= sum.carry[i * tuples + t] + sum.rest[i] * fresh[i];
+            w *= sum.carry[i * tuples + t] + sum.rest[i] * fresh[sum.single[i]];
+        }
+        // Each outcross by its G at the parent on its side, chosen
+        // uniformly.
+        for (auto const &cross : sum.crosses)
+        {
+            double side = 0.0;
+            for (std::size_t r = 0; r < M; ++r)
+            {
+                side += cross.given[cross.parent[t * M + r]];
+            }
+            w *= side / static_cast<double>(M);
         }
         total += w;
     }
     return sum.peak + std::log(total);
+}
+
+void UrnFounderLaw::fill_open_cross(OpenCross const &cross, double mismatch,
+                                    std::vector<double> const &fresh)
+{
+    // As outcross_terms: the outsider's allele X is one the outcross
+    // shows, of its q mass, or another, of the rest of q's.
+    const int m = static_cast<int>(cross.shown.size());
+    const std::size_t size = cross.founder.size();
+    const double eta = mismatch;
+    double rest = 1.0;
+    for (const int o : cross.shown)
+    {
+        rest -= fresh[o];
+    }
+    rest = std::max(rest, 0.0);
+    for (int j = 0; j <= m; ++j)
+    {
+        double given = 0.0;
+        for (int l = 0; l <= m; ++l)
+        {
+            double prod = l < m ? fresh[cross.shown[l]] : rest;
+            for (std::size_t c = 0; c < size and prod > 0.0; ++c)
+            {
+                const int a = cross.allele[c];
+                const int carried = (a == j) + (a == l);
+                prod *= (1.0 - eta) * carried / 2.0 + eta * fresh[cross.founder[c]];
+            }
+            given += prod;
+        }
+        cross.given[j] = given;
+    }
 }
 
 void UrnFounderLaw::table_shape(std::vector<float> const &table,

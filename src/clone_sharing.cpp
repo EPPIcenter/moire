@@ -542,20 +542,17 @@ void Chain::index_founder_terms(int locus)
             {
                 terms.value.push_back(family_founder_term(f, locus));
                 // With a partial member whose other alleles are the mean
-                // table's, its term reads every site's table; with an
-                // outcross too, it is rescored in full.
+                // table's (an outcross's clones among them), its term reads
+                // every site's table.
                 bool every_site = false;
-                bool crossed = false;
                 for (const int c : family_members_[f])
                 {
                     every_site = every_site or
                                  (descent_from_mean() and clone_descent[c] != 0 and
                                   family_members_[f].size() >= 2);
-                    crossed = crossed or (outcross_active() and clone_outcross[c] > 0);
                 }
-                terms.origin.push_back(every_site and crossed ? every_site_full_origin
-                                       : every_site           ? every_site_origin
-                                                    : clone_population[family_members_[f][0]]);
+                terms.origin.push_back(every_site ? every_site_origin
+                                                  : clone_population[family_members_[f][0]]);
                 terms.home.push_back(clone_population[family_members_[f][0]]);
                 terms.unit.push_back(f);
             }
@@ -594,9 +591,15 @@ void Chain::open_founder_term(FounderTerms &terms, std::size_t t, int locus)
     family_founders_.clear();
     family_shares_.clear();
     family_fresh_.clear();
+    if (outcross_active())
+    {
+        family_outcross_.clear();
+    }
     std::vector<char> open;
     auto &alleles = terms.open_alleles[t];
     alleles.clear();
+    // Every partial member is open, alone or in an outcross: either reads
+    // the mean table only through its fresh mass.
     for (const int c : members)
     {
         const int a = clone_founders[c][locus];
@@ -608,9 +611,14 @@ void Chain::open_founder_term(FounderTerms &terms, std::size_t t, int locus)
         {
             alleles.push_back(a);
         }
+        if (outcross_active())
+        {
+            family_outcross_.push_back(clone_outcross[c]);
+        }
     }
+    const bool crossed = outcross_active() and keep_outcross_blocks(family_outcross_);
     urn_law.open_fresh(table, family_founders_, family_shares_, family_fresh_, open,
-                       terms.open[t]);
+                       terms.open[t], crossed ? &family_outcross_ : nullptr);
     const std::size_t sites = p.size();
     auto &at_site = terms.open_at_site[t];
     auto &mean = terms.open_mean[t];
@@ -649,16 +657,12 @@ void Chain::calculate_founder_prior(int locus, int population)
     for (std::size_t t = 0; t < terms.value.size(); ++t)
     {
         const int unit = terms.unit[t];
-        if (terms.origin[t] == every_site_full_origin)
-        {
-            // A family with an outcross: rescored under the proposal.
-            terms.proposed[t] = family_founder_term(unit, locus);
-        }
-        else if (terms.origin[t] == every_site_origin)
+        if (terms.origin[t] == every_site_origin)
         {
             // A family with partial members: its own origin's table moved,
             // the whole term; another site's, its partial members' fresh
-            // masses under the mean table, filled into its open sum.
+            // masses under the mean table, filled into its open sum (an
+            // outcross's G refilled from them).
             terms.moved[t] = terms.home[t] == population;
             if (terms.moved[t])
             {
