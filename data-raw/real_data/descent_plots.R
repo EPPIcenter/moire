@@ -4,7 +4,8 @@
 #
 #   1 spectrum   how many pairs sit at each shared descent, with descent
 #                shares and without: without them a pair of one related
-#                group is at a member's 0.48 or shares a clone
+#                group is at its group's value (0.48 for unrelated parents,
+#                more with the group's parent likeness) or shares a clone
 #   2 distance   the share of pairs that share a clone, are related without
 #                one (shared descent 0.3 or more), and are distant relatives
 #                (one related group, under 0.3), by distance
@@ -67,10 +68,11 @@ p <- ggplot(spectrum, aes(shared)) +
   labs(title = "Where pairs sit between unrelated and one clone, without and with descent shares",
        subtitle = sprintf("%s: pairs by their posterior mean shared descent (0.02 or more; %d without, %d with)",
                           region, counts[["Without"]], counts[["With descent shares"]]),
-       x = "Shared descent (1: share a clone; about 0.5: two members of one related group)",
+       x = "Shared descent (1: share a clone; about 0.5 or more: two members of one related group)",
        y = "Pairs of samples",
-       caption = paste("Without descent shares a pair of one group is at a member's 0.48 at a step, so a value between is a pair",
-                       "in one group at only some steps. With them it can also be a pair held at a partial share.", sep = "\n"))
+       caption = paste("Two members of one group share 0.48 if its parents are unrelated, and more the more alike they are. Without",
+                       "descent shares a lower value is a pair in one group at only some steps; with them it can also be a pair",
+                       "held at a partial share.", sep = "\n"))
 save(p, "1_spectrum", 8, 6)
 
 # 2. Three kinds of pair by distance: the posterior probability of each.
@@ -153,7 +155,7 @@ p <- ggplot(cells, aes(a, b, fill = shared)) +
        subtitle = sprintf("%s: the %d samples of the largest set linked through related groups; every pair's shared descent",
                           region, length(biggest)),
        x = NULL, y = NULL,
-       caption = "Darkest blocks share a clone (1); mid blue are members of one group (about 0.5); pale cells are distant relatives.") +
+       caption = "Darkest blocks share a clone (1); mid blue are members of one group (about 0.5 or more); pale cells are distant relatives.") +
   theme(axis.text = element_blank(), panel.grid = element_blank(), legend.position = "right")
 save(p, "3_cluster", 7.5, 6.5)
 cat(sprintf("%s: %d pairs with shared descent 0.02 or more; largest cluster %d samples\n",

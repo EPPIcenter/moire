@@ -908,12 +908,12 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      law from the same day, decided with the user on the gate below
      (`descent_share = FALSE` holds every clone at a member's share, and
      the chains are then bit-identical in all 18 configurations of
-     `data-raw/profiling/bit_identity.R`). `summarize_shared_clones()`'s
-     `post_related` does not yet read the shares: it counts any two
-     samples of one group, weak partial members included.** Each clone has a level: a
-     member (share 1 − `parent_mismatch_rate`) or one of 19 shares, 0.05
-     to 0.95. A clone in a group is a member with chance 1 − ω and at
-     each share with ω / 19; ω, the partial members' share of the clones
+     `data-raw/profiling/bit_identity.R`). The summaries read the shares
+     (below).** Each clone has a level: a
+     member (share 1 − `parent_mismatch_rate`) or one of
+     `descent_share_levels` shares (9 by default, 0.1 to 0.9; 19 as first
+     built). A clone in a group is a member with chance 1 − ω and at
+     each share with ω over their number; ω, the partial members' share of the clones
      in groups, has a Beta prior (1, 9 by default) and a Gibbs step. The
      parents' sum takes each founder's share
      (`UrnFounderLaw::collapsed_log_mass`, checked against the sum over
@@ -1039,6 +1039,55 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      0.5 and 0.75 (three and one of 24 keep the clusters apart all
      run), so the relatedness read is under the truth; a chain that
      starts with two groups apart needs a move that joins whole groups.
+   - **The summaries read the shares (2026-11-16).**
+     `summarize_shared_clones()` gives each pair its shared descent
+     (`post_shared_descent`): 1 for a shared clone; for clones of one
+     group, the product of their shares times the chance that the
+     parents' alleles they take are one. `post_related` is shared descent
+     of `min_shared_descent` (0.3) or more, so a weak partial member no
+     longer counts; `summarize_kin_rates()` follows. The gate above took
+     that chance as a half (unrelated parents). The summary adds the
+     group's parent likeness h, (1 + h) / 2: the fit sums the parents out
+     as unrelated, so h is read afterwards, per group and step, as the
+     mixture weight that best fits the group's founders over the loci
+     (parents one genome, or two). An inbred lineage's members then share
+     more than a half, which the half rule could not say.
+
+     Checked on two planted-kin data sets fitted on 32505c9
+     (`data-raw/sampling_frame/summary_gate.R`), with Dcifer on the same
+     data (`dcifer_on_planted.R`; COI and frequencies from a
+     one-population fit, as on the real data):
+
+     | | half rule | with parent likeness | Dcifer |
+     |---|---|---|---|
+     | false related pairs a fit | 1.00 | 1.02 | 363 significant |
+     | planted clone pairs, related | 0.954 | 0.954 | 1.00 |
+     | planted sibship pairs, related | 0.912 | 0.912 | 0.952 |
+     | sibship pairs' shared descent, when held (truth 0.5) | 0.48 | 0.50, 0.54 | 0.66 |
+
+     So the likeness adds no false related pairs and keeps the same kin.
+     It reads a little high in a small group (h is bounded below at 0):
+     0.52 on average for 0.5. Dcifer reads the same siblings at 0.66,
+     and calls 317 and 409 pairs that aren't planted kin significant,
+     nearly all of them neighbours: 9% and 3.5% of pairs within 15 km
+     against 0.02% and 0.07% beyond 30 km, at an estimate near 0.6. Its
+     frequencies are the pooled population's, so the landscape's drift
+     reads as relatedness, the false kin this ADR began with.
+
+     On Zambezi (interpreted, not a gate; `data-raw/real_data/
+     descent_plots.R`, `descent_vs_dcifer.R`): the fit with descent
+     shares has 4 pairs the chains split on, against 46 without, 19 to
+     28 partial members among 175 clones, and a log-likelihood R-hat of
+     1.02; the site field's variance still has 1.47. Pairs related
+     without a shared clone (583) have shared descent 0.61 (0.49 under
+     the half rule) where Dcifer's median is 0.85; of Dcifer's
+     significant pairs at 0.5 to 0.9, 79% are related (68% under the
+     half rule); over the 1,282 pairs either flags the two correlate at
+     0.80 (0.74). Dcifer's higher reading there is in the direction and
+     about the size of its excess on the simulated siblings. What
+     remains different in kind: every pair of members of one group has
+     the group's one value, where Dcifer's estimates of the same pairs
+     run from 0.3 to 1.
    - **A first look (one replicate, 1,500 + 500 sweeps, 4 chains).**
      Planted share 0.75: the cluster's clone is in the lineage's group at
      0.99 of steps or more in every chain, at a share of 0.67 to 0.72.

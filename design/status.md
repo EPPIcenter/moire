@@ -131,7 +131,12 @@ feature changes state.
   simulations it calls no more false close kin and keeps planted clones
   and sibships; it finds a half relative in 18 chains of 24 (none
   without it) at about a tenth more run time, but a few chains keep such
-  clusters apart all run (ADR-0017 step 6, 2026-11-16). The star's history is in
+  clusters apart all run (ADR-0017 step 6, 2026-11-16).
+  `summarize_shared_clones()` and `summarize_kin_rates()` read the shares:
+  a pair's shared descent, with its group's parent likeness, and
+  `post_related` at 0.3 or more. On planted kin that calls no more false
+  related pairs than a half for every group and reads full siblings at
+  0.52 (Dcifer: 0.66, and hundreds of neighbours significant). The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
   step 2): `post_related` binned by distance, time apart, site or a
