@@ -122,8 +122,9 @@ feature changes state.
   sites at 150 (none lost; blocks there leave false kin, 0.107). Deme
   sites at 26 loci lose 2 to 3 sets a fit, mostly kin that fill a deme of
   three hosts (ADR-0017 step 4, 2026-11-08). COI error stays above K = 1's.
-  `descent_share` (with `group_parents`; ADR-0017 step 6, built
-  2026-11-16) gives each clone of a group a descent share, so a relative
+  `descent_share` (ADR-0017 step 6, built 2026-11-16; on by default
+  with `group_parents` 2 or 3 from that day, decided with the user on the
+  simulation gate) gives each clone of a group a descent share, so a relative
   between a member and none has a description: planted half relatives
   are called unrelated without it and chains split on three-quarter ones.
   Exploratory: the exact probe, the state probe and Geweke pass. On

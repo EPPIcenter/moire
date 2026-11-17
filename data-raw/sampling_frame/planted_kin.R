@@ -252,10 +252,10 @@ fit_one <- function(rep, frame, kin, floor) {
     start$kin_neighbours <- as.integer(Sys.getenv("KIN_NEIGHBOURS"))
   }
   # DESCENT_SHARE=true in the environment gives each clone of a related
-  # group a descent share (`descent_share`, ADR-0017 step 6); give it its
-  # own <out>.
-  if (Sys.getenv("DESCENT_SHARE") == "true") {
-    start$descent_share <- TRUE
+  # group a descent share (`descent_share`, ADR-0017 step 6), and
+  # otherwise none, whatever run_mcmc's default; give it its own <out>.
+  if ("descent_share" %in% names(formals(run_mcmc))) {
+    start$descent_share <- Sys.getenv("DESCENT_SHARE") == "true"
   }
   t0 <- Sys.time()
   populations <- if (is.null(sites)) list(num_populations = 1L) else

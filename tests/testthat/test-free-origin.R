@@ -16,6 +16,9 @@ origin_probe_args <- function(data, ...) {
     clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
     population_labels = setNames(c(1L, 1L, 2L), data$sample_ids),
     group_parents = 2L, free_origin = TRUE,
+    # Every clone a member: descent shares, with their levels enumerated,
+    # are test-descent-share.R's.
+    descent_share = FALSE,
     site_freqs = list(list(c(0.7, 0.2, 0.1)), list(c(0.1, 0.2, 0.7))), ...
   )
 }

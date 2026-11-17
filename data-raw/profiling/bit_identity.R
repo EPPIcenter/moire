@@ -46,6 +46,12 @@ run_configurations <- function(lib, out) {
   if ("kin_neighbours" %in% names(formals(run_mcmc))) {
     base$kin_neighbours <- as.integer(Sys.getenv("KIN_NEIGHBOURS", "0"))
   }
+  # Descent shares off, in a build that has them (on by default with the
+  # parent law from 2026-11-16): off, a group's clones are all members,
+  # as before them.
+  if ("descent_share" %in% names(formals(run_mcmc))) {
+    base$descent_share <- FALSE
+  }
   k3 <- list(num_populations = 3, population_concentration = 1)
   fixed <- list(label_gibbs_interval = 1L)
   # Targeted rungs near 1, so that swaps are accepted after S is frozen and
@@ -99,6 +105,7 @@ run_configurations <- function(lib, out) {
   res <- lapply(cfgs, function(cfg) {
     rest <- base[setdiff(names(base), names(cfg))]
     if (isFALSE(cfg$clone_sharing)) rest$max_shared_clones <- rest$kin_neighbours <- NULL
+    if (!isTRUE(cfg$clone_families)) rest$descent_share <- NULL
     fit <- do.call(run_mcmc, c(cfg, rest))
     fit$chains
   })

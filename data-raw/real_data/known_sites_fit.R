@@ -12,8 +12,8 @@
 # <region> is Zambezi, Kavango or all. BURNIN (default 6000), SAMPLES
 # (4000), THIN (5), CHAINS (4), CORES (CHAINS) and SEED (2026) in the
 # environment, and DESCENT_SHARE=true for a descent share for each clone of
-# a related group (`descent_share`, ADR-0017 step 6). Progress goes to
-# stdout (verbose = TRUE).
+# a related group (`descent_share`, ADR-0017 step 6; without it none,
+# whatever run_mcmc's default). Progress goes to stdout (verbose = TRUE).
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -55,7 +55,7 @@ fit <- do.call(run_mcmc, c(list(
   thin = env_int("THIN", "5"),
   num_chains = chains, num_cores = env_int("CORES", chains),
   seed = env_int("SEED", "2026"), verbose = TRUE
-), if (descent) list(descent_share = TRUE)))
+), if ("descent_share" %in% names(formals(run_mcmc))) list(descent_share = descent)))
 minutes <- as.numeric(difftime(Sys.time(), t0, units = "mins"))
 saveRDS(list(fit = fit, region = region, sites = sites, minutes = minutes),
         fit_path)

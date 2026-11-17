@@ -139,7 +139,9 @@ fit_one <- function(rep, share) {
   extra <- list()
   # The partner lists are off, as they are by default from 4e35378.
   if ("kin_neighbours" %in% names(formals(run_mcmc))) extra$kin_neighbours <- 0L
-  if (Sys.getenv("DESCENT_SHARE") == "true") extra$descent_share <- TRUE
+  if ("descent_share" %in% names(formals(run_mcmc))) {
+    extra$descent_share <- Sys.getenv("DESCENT_SHARE") == "true"
+  }
   t0 <- Sys.time()
   fit <- do.call(run_mcmc, c(list(
     data = sim, is_missing = sim$is_missing, population_labels = sites,

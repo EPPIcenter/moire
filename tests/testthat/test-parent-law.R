@@ -187,13 +187,16 @@ test_that("group_parents is checked and needs one population or known sites", {
 
 test_that("descent_share is checked and needs the parent law", {
   data <- parent_data()
+  # On by default with the parent law, off with the urn and where asked.
   r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2)
-  expect_false(r$args$descent_share)
-  expect_false(r$model$descent_share)
-  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
-               descent_share = TRUE)
   expect_true(r$args$descent_share)
   expect_true(r$model$descent_share)
+  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE)
+  expect_false(r$args$descent_share)
+  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+               descent_share = FALSE)
+  expect_false(r$args$descent_share)
+  expect_false(r$model$descent_share)
   expect_identical(c(r$args$descent_share_alpha, r$args$descent_share_beta), c(1, 9))
   expect_identical(r$args$descent_share_levels, 9L)
   expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
@@ -227,6 +230,7 @@ test_that("a fit with descent shares records each clone's share", {
   # Off, a fit has neither field.
   off <- moire::run_mcmc(
     data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+    descent_share = FALSE,
     burnin = 20, samples_per_chain = 20, verbose = FALSE, seed = 3L
   )
   expect_null(off$chains[[1]]$clone_descent_share)

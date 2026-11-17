@@ -904,9 +904,13 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      and one at 0.00 through the whole run. The split and the missing
      description are one fault: the model has no reading between the
      two.
-   - **Built (2026-11-16, `descent_share`; off by default, and off the
-     chains are bit-identical in all 18 configurations of
-     `data-raw/profiling/bit_identity.R`).** Each clone has a level: a
+   - **Built (2026-11-16, `descent_share`). On by default with the parent
+     law from the same day, decided with the user on the gate below
+     (`descent_share = FALSE` holds every clone at a member's share, and
+     the chains are then bit-identical in all 18 configurations of
+     `data-raw/profiling/bit_identity.R`). `summarize_shared_clones()`'s
+     `post_related` does not yet read the shares: it counts any two
+     samples of one group, weak partial members included.** Each clone has a level: a
      member (share 1 − `parent_mismatch_rate`) or one of 19 shares, 0.05
      to 0.95. A clone in a group is a member with chance 1 − ω and at
      each share with ω / 19; ω, the partial members' share of the clones

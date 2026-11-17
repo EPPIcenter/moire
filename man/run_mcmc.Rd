@@ -92,7 +92,7 @@ run_mcmc(
   group_drift_min = 0.4,
   group_parents = 0L,
   parent_mismatch_rate = 0.02,
-  descent_share = FALSE,
+  descent_share = NULL,
   descent_share_alpha = 1,
   descent_share_beta = 9,
   descent_share_levels = 9L,
@@ -559,8 +559,11 @@ three parents also take in local drift. Exploratory. Only used with
 from the population's frequencies rather than a parent's allele:
 mutation, and the odd allele from outside the parents. Default 0.02.}
 
-\item{descent_share}{Logical. With \code{group_parents} 2 or 3, give each
-clone of a related group a descent share: its chance at a locus of
+\item{descent_share}{Logical, or \code{NULL}. With \code{group_parents} 2 or 3,
+give each clone of a related group a descent share: \code{NULL}, the
+default, does so whenever the parent law is used (and
+\code{kin_table_shift} is 0), \code{FALSE} holds every clone of a group at a
+member's share. A descent share is a clone's chance at a locus of
 taking one of the group's parents' alleles rather than a fresh draw
 from the population's frequencies. A member's is one less
 \code{parent_mismatch_rate}, as every clone's is without this; a partial
@@ -573,7 +576,11 @@ clones. With \code{free_origin} a partial member's other alleles are drawn
 from the mean of the sites' frequencies, and \code{kin_table_shift} must
 be 0. Each chain gains \code{clone_descent_share} (per recorded
 step, a share for each clone, in \code{clone_family}'s order) and
-\code{partial_member_rate}. Exploratory (ADR-0017, step 6).}
+\code{partial_member_rate}. On simulated kin it calls no more false close
+kin and keeps clones and full sibships, and it finds relatives a
+model without it calls unrelated; \code{summarize_shared_clones()}'s
+\code{post_related} still counts any two samples of one group, partial
+members included (ADR-0017, step 6).}
 
 \item{descent_share_alpha, descent_share_beta}{Positive numeric. Beta
 prior on the share of related groups' clones that are partial members;

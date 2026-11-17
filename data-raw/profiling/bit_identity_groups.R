@@ -23,6 +23,9 @@ args <- commandArgs(trailingOnly = TRUE)
 configurations <- function(sim) {
   kin <- list(clone_sharing = TRUE, clone_families = TRUE, group_drift_min = 0.4,
               group_parents = 2L, founder_mismatch_beta = 1e5, family_join_beta = 1)
+  # Descent shares off, in a build that has them: off, chains match a
+  # build without.
+  if ("descent_share" %in% names(formals(run_mcmc))) kin$descent_share <- FALSE
   urn <- list(clone_sharing = TRUE, clone_families = TRUE)
   sites <- as.integer(factor(sim$demes))
   names(sites) <- sim$sample_ids

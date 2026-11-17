@@ -464,6 +464,14 @@ option_layers <- list(
         stop("`parent_mismatch_rate` must be a single number in (0, 1)")
       }
       args$parent_mismatch_rate <- as.numeric(mismatch)
+      # On by default with the parent law, unless the kin moves shift
+      # tables, which a partial member's group does not allow for.
+      if (is.null(args$descent_share)) {
+        shift <- args$kin_table_shift
+        args$descent_share <- args$clone_families && args$group_parents > 0L &&
+          !(isTRUE(args$site_field) && is.numeric(shift) && length(shift) == 1L &&
+              !is.na(shift) && shift > 0)
+      }
       require_flag(args$descent_share, "descent_share")
       if (args$descent_share && args$group_parents == 0L) {
         stop("`descent_share` needs `group_parents` 2 or 3", call. = FALSE)
