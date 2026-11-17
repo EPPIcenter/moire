@@ -15,7 +15,8 @@
 #
 # <data.rds> is the simulation (e.g. kin_r1_even_planted.rds). Prints, per
 # configuration, whether each build's chains and whole fit match the first
-# build's. Environment variables: CONFIGS, a comma-separated subset of the
+# build's. In builds with descent shares, three configurations run with
+# them on (descent_k1, descent_sites, descent_field). Environment variables: CONFIGS, a comma-separated subset of the
 # configurations; KEEP, a directory to keep each build's fits in.
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -32,7 +33,7 @@ configurations <- function(sim) {
   site_xy <- apply(sim$coordinates, 2, function(x) tapply(x, sites, mean))
   at_sites <- list(population_labels = sites, free_origin = TRUE)
   k3 <- list(num_populations = 3L, pt_chains = 2)
-  list(
+  res <- list(
     plain = list(num_populations = 1L),
     urn = c(list(num_populations = 1L), urn),
     kin_k1 = c(list(num_populations = 1L), kin),
@@ -43,6 +44,18 @@ configurations <- function(sim) {
     urn_k3_auto = c(k3, urn),
     urn_k3_fixed = c(k3, urn, list(label_gibbs_interval = 1L))
   )
+  # Descent shares on, in a build that has them, at K = 1, at sites with
+  # free origins and under the site field: with outcross off (its default,
+  # in a build that has it), chains match a build without outcrosses.
+  if ("descent_share" %in% names(formals(run_mcmc))) {
+    descent <- kin
+    descent$descent_share <- TRUE
+    res$descent_k1 <- c(list(num_populations = 1L), descent)
+    res$descent_sites <- c(at_sites, descent)
+    res$descent_field <- c(at_sites, descent,
+                           list(site_field = TRUE, site_coordinates = site_xy))
+  }
+  res
 }
 
 run_configurations <- function(lib, data, out) {
