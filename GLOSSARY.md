@@ -246,13 +246,22 @@ group are related by half the product of their descent shares)
 **Shared descent**:
 Between two samples: the chance that strains of theirs carry one allele by
 descent at a locus. 1 if they share a clone; for clones of one related
-group of M parents, the product of their descent shares over M (about a
-half for two members of a group of two parents, a quarter for a member and
-a half relative); the group drift under group tables. `post_shared_descent`
-in `summarize_shared_clones()`, which counts a pair as related
-(`post_related`) at `min_shared_descent` (0.3) or more.
+group, the product of their descent shares times the chance that the
+parents' alleles they take are one (with two parents a half, plus half the
+group's **Parent likeness**); the group drift under group tables.
+`post_shared_descent` in `summarize_shared_clones()`, which counts a pair
+as related (`post_related`) at `min_shared_descent` (0.3) or more.
 _Avoid_: relatedness (within a sample), kinship, IBD (Dcifer's pairwise
 quantity), close kin (a pair at `min_shared_descent` or more is related)
+
+**Parent likeness**:
+The share of loci at which the two parents of a related group are one
+genome, identical by descent: 0 for a sibship of unrelated parents, towards
+1 for a lineage inbred among itself. A fit takes a group's parents as
+unrelated and sums them out, so it is read afterwards from the group's
+clones' founders over the loci, for the shared descent of its samples.
+_Avoid_: inbreeding coefficient (a property of one genome), group drift
+(the urn's)
 
 **Clone family**:
 The option's and the code's name for a **Related group**

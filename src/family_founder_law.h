@@ -148,6 +148,21 @@ class UrnFounderLaw
                     std::vector<char> const &open, OpenFresh &out) const;
     static double open_fresh_log_mass(OpenFresh const &sum,
                                       std::vector<double> const &fresh);
+    /// The sum over the parents' tuples the last parents' mass took, in
+    /// logs: for one founder too, where the mass returned is the table's.
+    double last_parents_log_mass() const { return last_parents_log_mass_; }
+    /// log of the founders' mass at a locus were the family's parents one
+    /// genome (identical by descent: one draw from the table), each
+    /// founder that genome's allele at its share or a fresh draw (shares
+    /// and fresh masses as collapsed_log_mass takes them). Against
+    /// collapsed_log_mass, whose parents are separate draws, this says
+    /// over many loci how alike a family's parents are: an inbred
+    /// lineage's are one genome at most loci, a sibship of unrelated
+    /// parents' at none.
+    double one_parent_log_mass(std::vector<float> const &table,
+                               std::vector<int> const &founders,
+                               std::vector<double> const &shares,
+                               std::vector<double> const &fresh) const;
     /// The parents' part of the predictive `predictive` (of a founder at
     /// 1 - mismatch) of an allele whose normalised table mass is `pa`: the
     /// chance that a parent's allele, chosen uniformly, is it.
@@ -234,6 +249,7 @@ class UrnFounderLaw
     mutable std::vector<int> shown_{};
     mutable std::vector<int> shown_counts_{};
     mutable std::vector<int> shown_of_{};
+    mutable double last_parents_log_mass_{0.0};
     mutable std::vector<int> member_counts_{};
     mutable std::vector<int> partial_{};
     mutable std::vector<double> shown_p_{};

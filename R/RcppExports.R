@@ -69,6 +69,10 @@ mh_reject_probe <- function(args, seed, log_ratio) {
     .Call(`_moire_mh_reject_probe`, args, seed, log_ratio)
 }
 
+group_parent_terms <- function(tables, founders, shares, fresh, mismatch) {
+    .Call(`_moire_group_parent_terms`, tables, founders, shares, fresh, mismatch)
+}
+
 kin_neighbours_probe <- function(args, k) {
     .Call(`_moire_kin_neighbours_probe`, args, k)
 }

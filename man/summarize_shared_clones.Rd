@@ -25,8 +25,8 @@ linked, and above which a sample carries a posterior clone.}
 \item{min_shared_descent}{Number in \eqn{(0, 1]}. The shared descent at
 or above which two samples count as related (\code{post_related}). The
 default, 0.3, keeps two members of a related group of two parents
-(0.48) and drops a member with a half relative (0.25); see
-\code{post_shared_descent} below.}
+(0.48 or more) and drops a member with a half relative of a sibship
+of unrelated parents (0.25); see \code{post_shared_descent} below.}
 }
 \value{
 A list of data frames:
@@ -40,13 +40,18 @@ posterior probability that they carry clones of one clone family
 probability that they share a population other than the main one.
 Always \code{post_shared_descent}, the posterior mean of their shared
 descent: at a step, 1 if they share a clone, and otherwise the
-chance that their clones of one related group carry a parent's
-allele by descent at a locus, the largest over their groups in
-common. With \code{group_parents} that is the product of the two
-clones' descent shares over the number of parents (about a half
-for two members of a group of two parents, a quarter for a member
-and the offspring of a member and an outsider); with group tables
-it is the group drift. And \code{post_related}, the posterior
+chance that their clones of one related group carry one allele by
+descent at a locus, the largest over their groups in common. With
+\code{group_parents} that is the product of the two clones' descent
+shares times the chance that the parents' alleles they take are
+one: with two parents a half that they take the same parent's,
+and otherwise the group's parent likeness, the share of loci at
+which its two parents are one genome, read from its clones'
+founders over the loci (the fit itself takes a group's parents as
+unrelated). So two members of a sibship of unrelated parents are at
+about a half, two of a lineage inbred among itself nearer 1, and a
+member with the offspring of a member and an outsider at half of
+either. With group tables it is the group drift. And \code{post_related}, the posterior
 probability that they are related: that their shared descent is
 \code{min_shared_descent} or more, or that they share a population other
 than the main one. It is at least \code{post_co_carriage} and at most

@@ -254,10 +254,92 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
             (*predictive)[shown_[j]] = (1.0 - eta) * carry[j] + eta * shown_p_[j];
         }
     }
+    last_parents_log_mass_ = res;
     // One founder is a draw from the table whatever its share: a share
     // matters only among two or more. The sum above, which with a share
     // and another fresh mass is not the table's, was for the predictive.
     return n == 1 ? std::log(table[founders[0]] / total) : res;
+}
+
+double UrnFounderLaw::one_parent_log_mass(std::vector<float> const &table,
+                                          std::vector<int> const &founders,
+                                          std::vector<double> const &shares,
+                                          std::vector<double> const &fresh) const
+{
+    double total = 0.0;
+    for (const float pa : table)
+    {
+        total += pa;
+    }
+    const int n = static_cast<int>(founders.size());
+    // The parent's allele is one a founder shows, or another: then every
+    // founder is a fresh draw.
+    double none = 1.0;
+    for (int i = 0; i < n; ++i)
+    {
+        none *= (1.0 - shares[i]) * fresh[i];
+    }
+    double mass = 0.0;
+    double shown_total = 0.0;
+    std::vector<int> shown;
+    for (const int a : founders)
+    {
+        if (std::find(shown.begin(), shown.end(), a) != shown.end())
+        {
+            continue;
+        }
+        shown.push_back(a);
+        const double pa = table[a] / total;
+        shown_total += pa;
+        double given = 1.0;
+        for (int i = 0; i < n; ++i)
+        {
+            given *= (founders[i] == a ? shares[i] : 0.0) + (1.0 - shares[i]) * fresh[i];
+        }
+        mass += pa * given;
+    }
+    mass += std::max(1.0 - shown_total, 0.0) * none;
+    return std::log(mass);
+}
+
+/// For one related group of two parents: at each locus, the log of its
+/// clones' founders' mass were its parents one genome (`alike`) and as
+/// the law has them, separate draws from the table (`apart`). `founders`
+/// is loci x clones (1-based alleles), `shares` the clones' descent
+/// shares, `fresh` (loci x clones) the mass of each founder where its
+/// other alleles are drawn from, `tables` one frequency vector a locus.
+/// For summarize_shared_clones()'s parent likeness.
+// [[Rcpp::export]]
+Rcpp::List group_parent_terms(Rcpp::List tables, Rcpp::IntegerMatrix founders,
+                              Rcpp::NumericVector shares, Rcpp::NumericMatrix fresh,
+                              double mismatch)
+{
+    UrnFounderLaw law;
+    law.parents = 2;
+    law.mismatch = mismatch;
+    const int num_loci = founders.nrow();
+    const int clones = founders.ncol();
+    const std::vector<double> clone_shares(shares.begin(), shares.end());
+    Rcpp::NumericVector alike(num_loci);
+    Rcpp::NumericVector apart(num_loci);
+    for (int l = 0; l < num_loci; ++l)
+    {
+        const Rcpp::NumericVector given = tables[l];
+        const std::vector<float> table(given.begin(), given.end());
+        std::vector<int> at_locus(clones);
+        std::vector<double> fresh_at(clones);
+        for (int c = 0; c < clones; ++c)
+        {
+            at_locus[c] = founders(l, c) - 1;
+            fresh_at[c] = fresh(l, c);
+        }
+        alike[l] = law.one_parent_log_mass(table, at_locus, clone_shares, fresh_at);
+        // The law's own mass, by its sum over the parents for one clone too.
+        std::vector<double> predictive;
+        law.collapsed_log_mass(table, at_locus, &predictive, &clone_shares, &fresh_at);
+        apart[l] = law.last_parents_log_mass();
+    }
+    return Rcpp::List::create(Rcpp::Named("alike") = alike, Rcpp::Named("apart") = apart);
 }
 
 void UrnFounderLaw::open_fresh(std::vector<float> const &table,

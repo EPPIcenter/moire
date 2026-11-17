@@ -289,6 +289,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// group_parent_terms
+Rcpp::List group_parent_terms(Rcpp::List tables, Rcpp::IntegerMatrix founders, Rcpp::NumericVector shares, Rcpp::NumericMatrix fresh, double mismatch);
+RcppExport SEXP _moire_group_parent_terms(SEXP tablesSEXP, SEXP foundersSEXP, SEXP sharesSEXP, SEXP freshSEXP, SEXP mismatchSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type tables(tablesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerMatrix >::type founders(foundersSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type shares(sharesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type fresh(freshSEXP);
+    Rcpp::traits::input_parameter< double >::type mismatch(mismatchSEXP);
+    rcpp_result_gen = Rcpp::wrap(group_parent_terms(tables, founders, shares, fresh, mismatch));
+    return rcpp_result_gen;
+END_RCPP
+}
 // kin_neighbours_probe
 Rcpp::List kin_neighbours_probe(Rcpp::List args, int k);
 RcppExport SEXP _moire_kin_neighbours_probe(SEXP argsSEXP, SEXP kSEXP) {
@@ -479,6 +494,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_origin_log_mass_probe", (DL_FUNC) &_moire_origin_log_mass_probe, 3},
     {"_moire_log_product_probe", (DL_FUNC) &_moire_log_product_probe, 1},
     {"_moire_mh_reject_probe", (DL_FUNC) &_moire_mh_reject_probe, 3},
+    {"_moire_group_parent_terms", (DL_FUNC) &_moire_group_parent_terms, 5},
     {"_moire_kin_neighbours_probe", (DL_FUNC) &_moire_kin_neighbours_probe, 2},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},

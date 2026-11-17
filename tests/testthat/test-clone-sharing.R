@@ -338,6 +338,47 @@ test_that("pairs report their shared descent, and are related at min_shared_desc
                mean(low$post_related))
 })
 
+test_that("a group whose parents are alike shares more than a half", {
+  # Two loci of ten even alleles. Clones 1 (S1, S2), 2 (S3) and 3 (S4) of
+  # one group carry one allele at both loci: its two parents are one
+  # genome there, so two members are identical by descent whichever parent
+  # each takes. Clones 4 (S5) and 5 (S6) of another group differ at both:
+  # its parents differ, and two members share one parent's allele half the
+  # time.
+  step <- list(clone(c(1, 2), c(1, 1), 1L), clone(3, c(1, 1), 1L), clone(4, c(1, 1), 1L),
+               clone(5, c(2, 3), 2L), clone(6, c(4, 5), 2L))
+  chain <- chain_of_clones(list(step, step), 6)
+  chain$allele_freqs <- list(list(list(rep(0.1, 10), rep(0.1, 10)),
+                                  list(rep(0.1, 10), rep(0.1, 10))))
+  fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
+                  group_parents = 2L, descent_share = FALSE)
+  pairs <- moire::summarize_shared_clones(fit)$pairs
+  expect_equal(pair_row(pairs, 1, 3)$post_shared_descent, 0.98^2, tolerance = 1e-6)
+  expect_equal(pair_row(pairs, 3, 4)$post_shared_descent, 0.98^2, tolerance = 1e-6)
+  expect_equal(pair_row(pairs, 5, 6)$post_shared_descent, 0.98^2 / 2, tolerance = 1e-6)
+  expect_equal(pair_row(pairs, 1, 2)$post_shared_descent, 1)
+  expect_equal(pair_row(pairs, 1, 5)$post_shared_descent, 0)
+
+  # The two masses at a locus, by hand, for three clones of allele 1: the
+  # parents one genome (allele 1, or another), and apart (both 1, one of
+  # them, neither).
+  terms <- moire:::group_parent_terms(list(rep(0.1, 10)), matrix(1L, 1, 3), rep(0.98, 3),
+                                      matrix(0.1, 1, 3), 0.02)
+  expect_equal(exp(terms$alike), 0.1 * 0.982^3 + 0.9 * 0.002^3, tolerance = 1e-6)
+  expect_equal(exp(terms$apart), 0.01 * 0.982^3 + 0.18 * 0.492^3 + 0.81 * 0.002^3,
+               tolerance = 1e-6)
+
+  # Between the two: two clones alike at three loci of four, more than
+  # the half and a bit that unrelated parents give.
+  between <- chain_of_clones(list(list(clone(1, c(1, 1), 1L), clone(2, c(1, 1), 1L))), 2)
+  between$clone_founders <- list(cbind(c(1L, 1L, 1L, 2L), c(1L, 1L, 1L, 3L)))
+  between$allele_freqs <- list(rep(list(list(rep(0.1, 10))), 4))
+  law <- list(families = TRUE, parents = 2L, member_share = 0.98, free_origin = FALSE)
+  shared <- moire:::step_shared_descent(between, 1, 2, law)[1, 2]
+  expect_gt(shared, 0.98^2 / 2 + 0.05)
+  expect_lt(shared, 0.98^2 - 0.05)
+})
+
 test_that("without descent shares a group's pairs are related as before", {
   # The parent law without shares: every clone a member.
   group <- list(clone(c(1, 2), c(1, 1), 1L), clone(3, c(1, 1), 1L))
