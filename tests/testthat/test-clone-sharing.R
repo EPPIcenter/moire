@@ -379,6 +379,50 @@ test_that("a group whose parents are alike shares more than a half", {
   expect_lt(shared, 0.98^2 - 0.05)
 })
 
+test_that("two samples of one outcross share a half, and a quarter with the group's members", {
+  # Clone 1 (S1, S2) and clone 2 (S3) are members of one group; clones 3
+  # (S4) and 4 (S5) are an outcross of it at step 1, and partial members
+  # alone at a half at step 2.
+  group <- list(clone(c(1, 2), c(1, 2), 1L), clone(3, c(2, 1), 1L), clone(4, c(1, 3), 1L),
+                clone(5, c(4, 3), 1L))
+  chain <- chain_of_clones(list(group, group), 6)
+  chain$clone_descent_share <- list(c(0.98, 0.98, 0.49, 0.49), c(0.98, 0.98, 0.5, 0.5))
+  chain$clone_outcross <- list(c(0L, 0L, 1L, 1L), c(0L, 0L, 0L, 0L))
+  law <- list(families = TRUE, parents = 2L, member_share = 0.98, free_origin = FALSE)
+  crossed <- moire:::step_shared_descent(chain, 1, 6, law)
+  alone <- moire:::step_shared_descent(chain, 2, 6, law)
+  # The outcross's two clones: its side or its outsider.
+  expect_equal(crossed[4, 5], 0.98^2 / 2)
+  expect_equal(alone[4, 5], 0.5^2 / 2)
+  # An outcross's clone and a member: a half of a member's share with one.
+  expect_equal(crossed[3, 4], 0.98 * 0.49 / 2)
+  expect_equal(crossed[1, 5], 0.98 * 0.49 / 2)
+  expect_equal(crossed[1, 3], 0.98^2 / 2)
+  expect_equal(crossed[1, 2], 1)
+  expect_equal(crossed[1, 6], 0)
+  expect_equal(crossed, t(crossed))
+
+  # Two outcrosses of one group: their clones are a quarter of a member's
+  # pair apart, as two partial members are.
+  two <- list(clone(1, c(1, 2), 1L), clone(2, c(1, 3), 1L), clone(3, c(4, 3), 1L),
+              clone(4, c(2, 5), 1L), clone(5, c(6, 5), 1L))
+  chain <- chain_of_clones(list(two, two), 5)
+  chain$clone_descent_share <- rep(list(c(0.98, 0.49, 0.49, 0.49, 0.49)), 2)
+  chain$clone_outcross <- list(c(0L, 1L, 1L, 2L, 2L), c(0L, 2L, 2L, 1L, 1L))
+  apart <- moire:::step_shared_descent(chain, 1, 5, law)
+  expect_equal(apart[2, 3], 0.98^2 / 2)
+  expect_equal(apart[4, 5], 0.98^2 / 2)
+  expect_equal(apart[2, 4], 0.49^2 / 2)
+
+  # In the pairs: related within the outcross, distant relatives of the
+  # members.
+  fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L)
+  pairs <- moire::summarize_shared_clones(fit)$pairs
+  expect_equal(pair_row(pairs, 2, 3)$post_related, 1)
+  expect_equal(pair_row(pairs, 1, 2)$post_related, 0)
+  expect_equal(pair_row(pairs, 1, 2)$post_co_family, 1)
+})
+
 test_that("without descent shares a group's pairs are related as before", {
   # The parent law without shares: every clone a member.
   group <- list(clone(c(1, 2), c(1, 1), 1L), clone(3, c(1, 1), 1L))

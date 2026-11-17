@@ -51,7 +51,9 @@ founders over the loci (the fit itself takes a group's parents as
 unrelated). So two members of a sibship of unrelated parents are at
 about a half, two of a lineage inbred among itself nearer 1, and a
 member with the offspring of a member and an outsider at half of
-either. With group tables it is the group drift. And \code{post_related}, the posterior
+either. With \code{outcross}, two clones of one outcross (offspring of
+one outsider and one side of the group's parents) are at a half.
+With group tables it is the group drift. And \code{post_related}, the posterior
 probability that they are related: that their shared descent is
 \code{min_shared_descent} or more, or that they share a population other
 than the main one. It is at least \code{post_co_carriage} and at most

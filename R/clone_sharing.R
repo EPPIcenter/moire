@@ -96,7 +96,9 @@
 #'      unrelated). So two members of a sibship of unrelated parents are at
 #'      about a half, two of a lineage inbred among itself nearer 1, and a
 #'      member with the offspring of a member and an outsider at half of
-#'      either. With group tables it is the group drift. And `post_related`, the posterior
+#'      either. With `outcross`, two clones of one outcross (offspring of
+#'      one outsider and one side of the group's parents) are at a half.
+#'      With group tables it is the group drift. And `post_related`, the posterior
 #'      probability that they are related: that their shared descent is
 #'      `min_shared_descent` or more, or that they share a population other
 #'      than the main one. It is at least `post_co_carriage` and at most
@@ -349,8 +351,11 @@ kin_law <- function(mcmc_results) {
 # the two clones' descent shares (a member's for every clone without
 # descent shares) times the chance that the parents' alleles they take are
 # one: 1 / M that they take one parent's, and otherwise the group's parent
-# likeness (parent_likeness()). Under group tables it is the group drift (1
-# if the chain records none).
+# likeness (parent_likeness()). Two clones of one outcross (ADR-0017, step
+# 8) share the group's side or their outsider, each with a half of a
+# member's share: the member's share squared over two, whatever the group's
+# parents. Under group tables it is the group drift (1 if the chain records
+# none).
 step_shared_descent <- function(chain, t, n, law) {
   out <- step_co_carriage(chain, t, n, FALSE) * 1
   if (!law$families) {
@@ -366,6 +371,11 @@ step_shared_descent <- function(chain, t, n, law) {
   } else {
     chain$clone_descent_share[[t]]
   }
+  outcross <- if (is.null(chain$clone_outcross)) {
+    integer(length(family))
+  } else {
+    chain$clone_outcross[[t]]
+  }
   carried <- lapply(chain$carried_clones, `[[`, t)
   host <- rep(seq_len(n), lengths(carried))
   clone <- unlist(carried)
@@ -376,7 +386,8 @@ step_shared_descent <- function(chain, t, n, law) {
       next
     }
     # They take one parent's allele, or two parents' that are one genome's.
-    alike <- parent_likeness(chain, t, unique(clone[members]), share, hosts[1], law, tables)
+    alike <- parent_likeness(chain, t, unique(clone[members]), share, hosts[1], law, tables,
+                             outcross)
     one_allele <- (1 + (law$parents - 1) * alike) / law$parents
     # Each sample by its largest share in the group: two samples whose
     # largest are one clone share it, and are at 1 already.
@@ -384,6 +395,12 @@ step_shared_descent <- function(chain, t, n, law) {
     who <- as.integer(names(top))
     out[who, who] <- pmax(out[who, who],
                           outer(as.vector(top), as.vector(top)) * one_allele)
+    # The samples of one outcross, through its side and its outsider.
+    crossed <- outcross[clone[members]]
+    for (carriers in split(hosts[crossed > 0L], crossed[crossed > 0L])) {
+      who <- unique(carriers)
+      out[who, who] <- pmax(out[who, who], law$member_share^2 / 2)
+    }
   }
   out
 }
@@ -398,8 +415,10 @@ step_shared_descent <- function(chain, t, n, law) {
 # the fit's own law), and the share h that best mixes the two over the
 # loci, max over h of prod_l (h alike_l + (1 - h) apart_l). 0 for a group
 # of one clone, with other than two parents, and where the chain records
-# no tables.
-parent_likeness <- function(chain, t, clones, share, a_carrier, law, tables) {
+# no tables. `outcross` holds each clone's outcross (0 for none), which the
+# law sums as the fit did.
+parent_likeness <- function(chain, t, clones, share, a_carrier, law, tables,
+                            outcross = integer(length(share))) {
   founders <- chain$clone_founders[[t]]
   if (length(clones) < 2L || law$parents != 2L || is.null(tables) || !is.matrix(founders)) {
     return(0)
@@ -419,7 +438,8 @@ parent_likeness <- function(chain, t, clones, share, a_carrier, law, tables) {
     vapply(seq_along(from), function(l) from[[l]][founders[l, c]] / sum(from[[l]]), numeric(1))
   }, numeric(nrow(founders)))
   fresh <- matrix(fresh, nrow = nrow(founders))
-  terms <- group_parent_terms(table, founders, share[clones], fresh, 1 - law$member_share)
+  terms <- group_parent_terms(table, founders, share[clones], fresh, 1 - law$member_share,
+                              outcross[clones])
   peak <- pmax(terms$alike, terms$apart)
   alike <- exp(terms$alike - peak)
   apart <- exp(terms$apart - peak)

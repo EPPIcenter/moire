@@ -258,7 +258,8 @@ Between two samples: the chance that strains of theirs carry one allele by
 descent at a locus. 1 if they share a clone; for clones of one related
 group, the product of their descent shares times the chance that the
 parents' alleles they take are one (with two parents a half, plus half the
-group's **Parent likeness**); the group drift under group tables.
+group's **Parent likeness**); a half of a member's pair for two clones of
+one **Outcross**; the group drift under group tables.
 `post_shared_descent` in `summarize_shared_clones()`, which counts a pair
 as related (`post_related`) at `min_shared_descent` (0.3) or more.
 _Avoid_: relatedness (within a sample), kinship, IBD (Dcifer's pairwise

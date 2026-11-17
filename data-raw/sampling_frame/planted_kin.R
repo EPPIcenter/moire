@@ -38,7 +38,8 @@
 # moves include the sib kind (two hosts' clones as a new related group)
 # from 2026-11-09.
 # KIN_NEIGHBOURS in the environment sets `kin_neighbours` (2026-11-15), and
-# DESCENT_SHARE=true `descent_share` (2026-11-16); descent_gate.R reads
+# DESCENT_SHARE=true `descent_share` (2026-11-16), with which OUTCROSS=true
+# sets `outcross` (2026-11-17); descent_gate.R reads
 # those fits.
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
 # first 26 are the default landscape's. Use a separate <out> per value.
@@ -256,6 +257,11 @@ fit_one <- function(rep, frame, kin, floor) {
   # otherwise none, whatever run_mcmc's default; give it its own <out>.
   if ("descent_share" %in% names(formals(run_mcmc))) {
     start$descent_share <- Sys.getenv("DESCENT_SHARE") == "true"
+  }
+  # OUTCROSS=true lets partial members of a group share an outsider
+  # (`outcross`, ADR-0017 step 8); it needs DESCENT_SHARE=true.
+  if (Sys.getenv("OUTCROSS") == "true") {
+    start$outcross <- TRUE
   }
   t0 <- Sys.time()
   populations <- if (is.null(sites)) list(num_populations = 1L) else
