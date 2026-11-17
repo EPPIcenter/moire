@@ -1606,6 +1606,15 @@ class Chain
     /// partners and clones from half the time. Built with the chain, and
     /// again whenever the observed data change.
     void build_kin_neighbours();
+    /// Outcross exchange, in outcross_exchange.cpp (ADR-0017, step 8): with
+    /// params.outcross, Metropolis-Hastings moves that turn a related group
+    /// of members into one outcross of another group (absorb) or an
+    /// outcross into a group of its own (release), founders unchanged.
+    void update_outcross_exchange(int iteration);
+    int outcross_absorb_attempt{0};
+    int outcross_absorb_accept{0};
+    int outcross_release_attempt{0};
+    int outcross_release_accept{0};
 
    private:
     struct KinShift
@@ -1731,6 +1740,32 @@ class Chain
     /// pair (i, j)'s with i < j, as one new family given i and j's rows
     /// (both clones left out); draws them if draw.
     double kin_sib_founders(int i, int j, int ci, int cj, int family, bool draw);
+    /// The outcross exchange's two directions, one attempt each.
+    void outcross_absorb();
+    void outcross_release();
+    /// Related groups an absorb may take whole: two or more clones, every
+    /// one a member (descent level 0). Reads family_members_.
+    std::vector<int> outcross_absorbable() const;
+    /// Outcrosses a release may make a group of their own: each block's id
+    /// and family, where the family holds a clone outside the block.
+    std::vector<std::pair<int, int>> outcross_releasable() const;
+    /// The absorb's weight of each group that `family` (its clones
+    /// `members`, all members) may join as one new outcross, into
+    /// outcross_weights_ by group id in outcross_targets_: the target's
+    /// terms that depend on the group, which are its founders' mass with
+    /// the outcross over its mass without, its share of the family
+    /// partition's prior and its partial members' blocks' prior. Returns
+    /// their log sum, -inf with no such group. Reads family_members_ and
+    /// the family predictives' founder terms.
+    double outcross_absorb_log_weights(int family, std::vector<int> const &members);
+    std::vector<int> outcross_targets_{};
+    std::vector<double> outcross_weights_{};
+    std::vector<int> outcross_joined_{};
+    /// With free origins, the origin of `members` as a related group of
+    /// their own (`family`, every one a member), from its conditional given
+    /// their founders: each site's weight into origin_weights_ (as
+    /// origin_log_mass), returning their log sum.
+    double outcross_origin_log_mass(int family, std::vector<int> const &members);
 
    public:
     /// Population-group exchange, in population_family_exchange.cpp: a

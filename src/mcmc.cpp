@@ -318,6 +318,13 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
             if (!forming_clones(step))
             {
                 run("clone_families", [&] { chain.update_clone_families(step); });
+                // A related group into an outcross of another and back,
+                // which the family step's one clone at a time cannot do.
+                if (params.outcross)
+                {
+                    run("outcross_exchange",
+                        [&] { chain.update_outcross_exchange(step); });
+                }
             }
             // It merges the pieces a clone formed in; with families held,
             // it places the clones it makes in no family.

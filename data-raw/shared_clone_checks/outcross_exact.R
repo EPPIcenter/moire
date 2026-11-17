@@ -20,8 +20,12 @@
 # the three statistics of the test (every state; states pooled by their
 # clones in outcrosses; states where a group holds an outcross beside
 # another clone, the rest pooled), a fourth with states pooled by their
-# clones in outcrosses and their clones at each level, and z of the share
-# of draws in outcross states against its exact value.
+# clones in outcrosses and their clones at each level, a fifth with states
+# pooled by the outcross exchange's choices (the groups of two or more
+# members it may absorb and the outcrosses it may release), z of the share of draws in
+# outcross states against its exact value, and the outcross exchange's
+# attempts and acceptances by direction. A fourth argument names the moves
+# (comma-separated; default every move).
 
 suppressMessages(devtools::load_all(quiet = TRUE))
 source("tests/testthat/helper-probe.R")
@@ -31,6 +35,11 @@ setting <- if (length(argv) >= 1) argv[1] else "sites"
 draws <- if (length(argv) >= 2) as.integer(argv[2]) else 1000000L
 seed <- if (length(argv) >= 3) as.integer(argv[3]) else 7L
 stopifnot(setting %in% c("sites", "levels", "one", "loci"))
+moves <- if (length(argv) >= 4) {
+  strsplit(argv[4], ",")[[1]]
+} else {
+  c("slots", "founders", "families", "split_merge", "kin", "outcross", "all", "sweep")
+}
 two_loci <- setting == "loci"
 
 set.seed(1)
@@ -64,7 +73,6 @@ chisq_p <- function(prob, count) {
   stats::pchisq(sum((obs - ex)^2 / ex), length(obs) - 1, lower.tail = FALSE)
 }
 
-moves <- c("slots", "founders", "families", "split_merge", "kin", "all", "sweep")
 started <- proc.time()[["elapsed"]]
 res <- moire:::clone_slot_probe(args,
   coi = c(2L, 1L, 1L), z = c(0L, 0L, if (setting == "one") 0L else 1L),
@@ -84,22 +92,33 @@ at_level <- function(level) {
   lengths(regmatches(clones_part, gregexpr(paste0("~", level, ";"), clones_part)))
 }
 by_level <- paste(crossed, at_level(1), at_level(2))
+choices <- paste(res$absorbable, res$releasable)
 cat(sprintf(
-  "%s, seed %d: %d states, joint spread %.2g; mass with an outcross %.4f, of three or more %.4f, beside another clone %.4f\n",
+  "%s, seed %d: %d states, joint spread %.2g; mass with an outcross %.4f, of three or more %.4f, beside another clone %.4f, absorbable %.4f\n",
   setting, seed, length(res$key), res$joint_spread, mass,
-  sum(res$prob[crossed >= 3]), sum(res$prob[res$outcross_beside == 1])
+  sum(res$prob[crossed >= 3]), sum(res$prob[res$outcross_beside == 1]),
+  sum(res$prob[res$absorbable > 0])
 ))
+one <- length(moves) == 1
 for (move in moves) {
-  count <- res$count[[move]]
+  pick <- function(x) if (one) x else x[[move]]
+  count <- pick(res$count)
   share <- sum(count[crossed > 0]) / draws
   cat(sprintf(
-    "%-12s outside %d, moved %d, drift %.1g | p every state %.3g, by outcross clones %.3g, beside %.3g, by levels %.3g | outcross share %.4f, z %.2f\n",
-    move, res$outside[[move]], res$moved[[move]], res$drift[[move]],
+    "%-12s outside %d, moved %d, drift %.1g | p every state %.3g, by outcross clones %.3g, beside %.3g, by levels %.3g, by choices %.3g | outcross share %.4f, z %.2f\n",
+    move, pick(res$outside), pick(res$moved), pick(res$drift),
     chisq_p(res$prob, count),
     chisq_p(as.vector(tapply(res$prob, crossed, sum)), as.vector(tapply(count, crossed, sum))),
     chisq_p(as.vector(tapply(res$prob, beside, sum)), as.vector(tapply(count, beside, sum))),
     chisq_p(as.vector(tapply(res$prob, by_level, sum)), as.vector(tapply(count, by_level, sum))),
+    chisq_p(as.vector(tapply(res$prob, choices, sum)), as.vector(tapply(count, choices, sum))),
     share, (share - mass) / sqrt(mass * (1 - mass) / draws)
   ))
+  ex <- pick(res$exchange)
+  if (sum(ex) > 0) {
+    cat(sprintf("%-12s absorb %d of %d accepted, release %d of %d\n", "",
+                ex[["absorb_accept"]], ex[["absorb_attempt"]],
+                ex[["release_accept"]], ex[["release_attempt"]]))
+  }
 }
 cat(sprintf("%.0f s\n", proc.time()[["elapsed"]] - started))

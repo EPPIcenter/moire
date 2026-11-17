@@ -602,7 +602,8 @@ class ChainProbe
     }
 
     void run_clone_moves(bool slots, bool families, bool split_merge,
-                         bool founders, int iteration, bool kin = false)
+                         bool founders, int iteration, bool kin = false,
+                         bool outcross = false)
     {
         if (kin)
         {
@@ -616,6 +617,10 @@ class ChainProbe
         {
             c.update_clone_families(iteration);
             c.update_clone_origins(iteration);
+        }
+        if (outcross)
+        {
+            c.update_outcross_exchange(iteration);
         }
         if (split_merge)
         {
@@ -1241,7 +1246,8 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
 /// argument list, checking the cached state after every move (see
 /// ChainProbe::state_error). One row per move, with its worst errors, and
 /// the most shared clones, clones in a family and clones in an outcross it
-/// left.
+/// left; the outcross exchange's attempts and acceptances by direction in
+/// the attribute "outcross_exchange".
 // [[Rcpp::export]]
 Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 {
@@ -1302,7 +1308,7 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
     {
         mcmc.sweep(probe.c, s, mcmc.split_merge_due(s), check);
     }
-    return Rcpp::DataFrame::create(
+    Rcpp::DataFrame res = Rcpp::DataFrame::create(
         Rcpp::Named("move") = moves, Rcpp::Named("fresh") = fresh,
         Rcpp::Named("saved") = saved, Rcpp::Named("total") = total,
         Rcpp::Named("fresh_field") = fresh_field,
@@ -1310,6 +1316,13 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
         Rcpp::Named("shared") = shared, Rcpp::Named("in_family") = in_family,
         Rcpp::Named("in_outcross") = in_outcross,
         Rcpp::Named("stringsAsFactors") = false);
+    Chain const &c = probe.c;
+    res.attr("outcross_exchange") = Rcpp::IntegerVector::create(
+        Rcpp::Named("absorb_attempt") = c.outcross_absorb_attempt,
+        Rcpp::Named("absorb_accept") = c.outcross_absorb_accept,
+        Rcpp::Named("release_attempt") = c.outcross_release_attempt,
+        Rcpp::Named("release_accept") = c.outcross_release_accept);
+    return res;
 }
 
 /// A successive-conditional (Geweke 2004) chain on a single chain built
@@ -2374,8 +2387,11 @@ class ChainProbe::CloneStateEnumeration
 /// level is enumerated, and with outcrosses every partition of each
 /// family's partial members into blocks (ADR-0017, steps 6 and 8);
 /// `outcross_clones` gives each state's clones in a block of two or more,
-/// and `outcross_beside` whether a family holds an outcross beside another
-/// clone.
+/// `outcross_beside` whether a family holds an outcross beside another
+/// clone, `absorbable` the families of two or more members beside another
+/// family and `releasable` the outcrosses beside another clone of their
+/// family (the outcross exchange's choices); "outcross" runs the outcross exchange, whose
+/// attempts and acceptances by direction are in `exchange`.
 /// `latent` is [sample][locus] of 0-based
 /// alleles, `z` 0-based. With `shuffle_ids` false each draw keeps the ids
 /// of its state's own order (see ChainProbe::set_chain_state). With
@@ -2396,13 +2412,15 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     {
         Rcpp::stop("the probe needs clone_sharing = TRUE");
     }
-    // Each move's flags: slots, founders, families, split_merge, kin.
-    // "sweep" is every clone move, the kin moves too; "kin" the kin moves
-    // alone (update_kin_tables, which needs kin_table_moves), a few
-    // attempts a draw.
+    // Each move's flags: slots, founders, families, split_merge, kin,
+    // outcross. "sweep" is every clone move, the kin moves too; "kin" the
+    // kin moves alone (update_kin_tables, which needs kin_table_moves), a
+    // few attempts a draw; "outcross" the outcross exchange alone
+    // (update_outcross_exchange, which needs outcross), which "all" and
+    // "sweep" run too when outcross is on.
     struct Kernel
     {
-        bool slots, founders, families, split_merge, kin;
+        bool slots, founders, families, split_merge, kin, outcross;
     };
     std::vector<Kernel> kernels;
     for (const auto &name : move)
@@ -2410,17 +2428,26 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
         const std::string m = Rcpp::as<std::string>(name);
         const bool every = m == "all" or m == "sweep";
         const Kernel k{m == "slots" or m == "both" or every,
-                       m == "founders" or m == "both" or every, m == "families" or every,
-                       m == "split_merge" or every, m == "kin" or m == "sweep"};
+                       m == "founders" or m == "both" or every,
+                       m == "families" or every,
+                       m == "split_merge" or every,
+                       m == "kin" or m == "sweep",
+                       m == "outcross" or (every and params.outcross)};
         if (k.kin and !params.kin_table_moves)
         {
             Rcpp::stop("the kin moves need kin_table_moves = TRUE");
         }
-        if (!k.slots and !k.founders and !k.families and !k.split_merge and !k.kin)
+        if (m == "outcross" and !params.outcross)
+        {
+            Rcpp::stop("the outcross exchange needs outcross = TRUE");
+        }
+        if (!k.slots and !k.founders and !k.families and !k.split_merge and !k.kin and
+            !k.outcross)
         {
             Rcpp::stop(
                 "move must be \"slots\", \"founders\", \"families\", "
-                "\"split_merge\", \"kin\", \"both\", \"all\" or \"sweep\"");
+                "\"split_merge\", \"kin\", \"outcross\", \"both\", \"all\" or "
+                "\"sweep\"");
         }
         if ((k.families or k.split_merge) and !params.clone_families)
         {
@@ -2465,9 +2492,42 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     // law weighs the outcross against the family's other founders.
     std::vector<int> outcross_clones(num_keys, 0);
     std::vector<int> outcross_beside(num_keys, 0);
+    // And the outcross exchange's choices: the families of two or more
+    // members beside another family, which it may absorb (the probe's
+    // settings have free origins or one population, so any other family
+    // will do), and the outcrosses beside another clone of their family,
+    // which it may release.
+    std::vector<int> absorbable(num_keys, 0);
+    std::vector<int> releasable(num_keys, 0);
     for (int q = 0; q < num_keys; ++q)
     {
         auto const &st = exact.states[q];
+        if (!st.descent.empty())
+        {
+            std::map<int, int> size;
+            std::map<int, int> partial;
+            std::map<std::pair<int, int>, int> block;
+            for (std::size_t b = 0; b < st.family.size(); ++b)
+            {
+                if (st.family[b] >= 0)
+                {
+                    ++size[st.family[b]];
+                    partial[st.family[b]] += st.descent[b] != 0;
+                    if (!st.outcross.empty() and st.outcross[b] > 0)
+                    {
+                        ++block[{st.family[b], st.outcross[b]}];
+                    }
+                }
+            }
+            for (auto const &[g, n] : size)
+            {
+                absorbable[q] += n >= 2 and partial[g] == 0 and size.size() >= 2;
+            }
+            for (auto const &[gb, n] : block)
+            {
+                releasable[q] += n < size[gb.first];
+            }
+        }
         for (std::size_t b = 0; b < st.outcross.size(); ++b)
         {
             outcross_clones[q] += st.outcross[b] > 0;
@@ -2491,9 +2551,13 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     Rcpp::List outside_of;
     Rcpp::List moved_of;
     Rcpp::List drift_of;
+    Rcpp::List exchange_of;
     for (std::size_t m = 0; m < kernels.size(); ++m)
     {
         auto const &k = kernels[m];
+        const int exchange_before[4] = {c.outcross_absorb_attempt, c.outcross_absorb_accept,
+                                        c.outcross_release_attempt,
+                                        c.outcross_release_accept};
         std::vector<int> counts(num_keys, 0);
         int outside = 0;
         // Draws the moves changed, so that a move that never fires cannot
@@ -2509,7 +2573,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                     cumulative.begin()),
                 num_keys - 1);
             exact.set_chain_state(exact.states[q], shuffle_ids);
-            probe.run_clone_moves(k.slots, k.families, k.split_merge, k.founders, d, k.kin);
+            probe.run_clone_moves(k.slots, k.families, k.split_merge, k.founders, d, k.kin,
+                                  k.outcross);
             if (d % 500 == 0)
             {
                 drift = std::max(drift, probe.drift_from_fresh());
@@ -2531,6 +2596,11 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
         outside_of[name] = outside;
         moved_of[name] = moved;
         drift_of[name] = drift;
+        exchange_of[name] = Rcpp::IntegerVector::create(
+            Rcpp::Named("absorb_attempt") = c.outcross_absorb_attempt - exchange_before[0],
+            Rcpp::Named("absorb_accept") = c.outcross_absorb_accept - exchange_before[1],
+            Rcpp::Named("release_attempt") = c.outcross_release_attempt - exchange_before[2],
+            Rcpp::Named("release_accept") = c.outcross_release_accept - exchange_before[3]);
     }
 
     // One move: its counts as vectors; several: lists by move.
@@ -2544,7 +2614,9 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
         Rcpp::Named("joint_spread") = hi - lo,
         Rcpp::Named("drift") = one ? drift_of[0] : SEXP(drift_of),
         Rcpp::Named("outcross_clones") = outcross_clones,
-        Rcpp::Named("outcross_beside") = outcross_beside);
+        Rcpp::Named("outcross_beside") = outcross_beside,
+        Rcpp::Named("absorbable") = absorbable, Rcpp::Named("releasable") = releasable,
+        Rcpp::Named("exchange") = one ? exchange_of[0] : SEXP(exchange_of));
 }
 
 /// The group-label move against the exact conditional of one group's

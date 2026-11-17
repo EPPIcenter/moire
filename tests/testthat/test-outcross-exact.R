@@ -56,8 +56,21 @@ outcross_chisq_p <- function(prob, count) {
 # the enumeration); the founders' step passing outcross ids of 0 for the
 # other clones of a group with an outcross (founders and sweep, last
 # statistic, p 8e-9).
+#
+# The outcross exchange ("outcross", and within "sweep") turns a group of
+# two or more members into an outcross of another group and back: 4% of the
+# mass is in states it may absorb from and 8% in states it may release
+# from. A fourth statistic pools the states by the exchange's choices (the
+# groups it may absorb and the outcrosses it may release), where a ratio
+# that leaves out their number is seen. Planted errors in the exchange,
+# each caught by the outcross move alone at 300,000 draws: the number of
+# choices left out (p 3e-15 on that statistic), the sum over the groups
+# an absorb may join left out (p 0 over every state), the blocks' Chinese
+# restaurant process term left out of the ratio (p 3e-84), and the levels'
+# draw left out of it (p 0, at two partial levels in
+# data-raw/shared_clone_checks/outcross_exact.R; at one level it is 0).
 test_that("the clone moves keep the posterior with outcrosses", {
-  moves <- c("slots", "founders", "families", "split_merge", "kin", "sweep")
+  moves <- c("slots", "founders", "families", "split_merge", "kin", "outcross", "sweep")
   res <- moire:::clone_slot_probe(outcross_exact_args(),
     coi = c(2L, 1L, 1L), z = c(0L, 0L, 1L),
     latent = list(list(c(0L, 1L)), list(0L), list(1L)),
@@ -71,12 +84,23 @@ test_that("the clone moves keep the posterior with outcrosses", {
   expect_gt(sum(res$prob[crossed > 0]), 0.25)
   expect_gt(sum(res$prob[crossed >= 3]), 0.03)
   expect_gt(sum(res$prob[res$outcross_beside == 1]), 0.05)
+  expect_gt(sum(res$prob[res$absorbable > 0]), 0.03)
+  choices <- paste(res$absorbable, res$releasable)
   beside <- ifelse(res$outcross_beside == 1, seq_along(res$key), 0L)
+  # Both directions of the exchange accepted, alone and in the sweep.
+  for (move in c("outcross", "sweep")) {
+    ex <- res$exchange[[move]]
+    expect_gt(ex[["absorb_accept"]], 2000L, label = move)
+    expect_gt(ex[["release_accept"]], 2000L, label = move)
+  }
   for (move in moves) {
     count <- res$count[[move]]
     expect_lt(res$drift[[move]], 1e-3, label = move)
     expect_identical(res$outside[[move]], 0L, label = move)
-    expect_gt(res$moved[[move]], 10000L, label = move)
+    expect_gt(res$moved[[move]], if (move == "outcross") 4000L else 10000L, label = move)
+    expect_gt(outcross_chisq_p(as.vector(tapply(res$prob, choices, sum)),
+                               as.vector(tapply(count, choices, sum))),
+              1e-4, label = move)
     expect_gt(outcross_chisq_p(res$prob, count), 1e-4, label = move)
     expect_gt(outcross_chisq_p(as.vector(tapply(res$prob, crossed, sum)),
                                as.vector(tapply(count, crossed, sum))),

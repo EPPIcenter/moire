@@ -48,7 +48,10 @@ test_that("the site field's moves keep the state consistent", {
       expect_true("kin_tables" %in% res$move)
     }
     if (descent) expect_true("partial_member_rate" %in% res$move)
-    if (clones == "outcross") expect_gt(max(res$in_outcross), 0)
+    if (clones == "outcross") {
+      expect_gt(max(res$in_outcross), 0)
+      expect_true("outcross_exchange" %in% res$move)
+    }
     bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
     expect_identical(nrow(bad), 0L, label = paste(bad$move, collapse = ", "))
   }

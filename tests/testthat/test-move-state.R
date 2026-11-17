@@ -34,8 +34,16 @@ expect_clean_state <- function(args) {
     expect_true(all(c("clone_families", "clone_split_merge", "group_drift",
                       "family_joining") %in% res$move))
   }
-  # Outcrosses formed, so the moves met them.
-  if (isTRUE(args$outcross)) expect_gt(max(res$in_outcross), 0)
+  # Outcrosses formed, so the moves met them, and the outcross exchange
+  # changed the state.
+  if (isTRUE(args$outcross)) {
+    expect_gt(max(res$in_outcross), 0)
+    expect_true("outcross_exchange" %in% res$move)
+    ex <- attr(res, "outcross_exchange")
+    expect_gt(ex[["absorb_accept"]] + ex[["release_accept"]], 0)
+  } else {
+    expect_false("outcross_exchange" %in% res$move)
+  }
   expect_clean_moves(res)
 }
 
