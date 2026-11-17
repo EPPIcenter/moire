@@ -23,6 +23,7 @@
 #   Rscript data-raw/sampling_frame/unlabelled_populations.R <lib> <out> simulate <rep> <minority> <drift>
 #   Rscript data-raw/sampling_frame/unlabelled_populations.R <lib> <out> fit <rep> <minority> <drift> <arm>
 #   Rscript data-raw/sampling_frame/unlabelled_populations.R <lib> <out> summarize
+#   Rscript data-raw/sampling_frame/unlabelled_populations.R <lib> <out> convergence
 #
 # CHAINS (4), BURNIN (6000) and SAMPLES (2000) in the environment set the
 # fit. summarize prints, per setting and arm: COI error by population;
@@ -30,6 +31,10 @@
 # between them (close kin: relatedness 0.3 or more at a step, see
 # descent_relatedness.R; under the urn, two samples of one group); the
 # planted kin kept; and how the minority's hosts sit in related groups.
+# convergence prints, per fit, the split R-hat and bulk ESS over the chains
+# of the log-likelihood, the mean COI, the shared clones and the related
+# groups, the largest gap between chains in a sample's mean COI (in pooled
+# posterior sds), and the sweeps a second of a chain (needs posterior).
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -216,9 +221,51 @@ summarize_all <- function() {
   print(agg[order(agg$minority, agg$drift, agg$arm), ], digits = 3, row.names = FALSE)
 }
 
+convergence_all <- function() {
+  files <- list.files(out, "^popfit_r\\d+_m\\d+_f\\d+_[a-z0-9]+\\.rds$")
+  rows <- lapply(files, function(f) {
+    m <- regmatches(f, regexec("popfit_r(\\d+)_m(\\d+)_f(\\d+)_([a-z0-9]+)\\.rds", f))[[1]]
+    x <- readRDS(file.path(out, f))
+    chains <- x$fit$chains
+    steps <- length(chains[[1]]$clone_family)
+    series <- list(
+      llik = function(ch) ch$llik_sample[round(seq(length(ch$llik_sample) / steps, length(ch$llik_sample),
+                                                   length.out = steps))],
+      coi = function(ch) Reduce(`+`, ch$coi) / length(ch$coi),
+      clones = function(ch) vapply(ch$clone_founders, ncol, integer(1)),
+      groups = function(ch) vapply(ch$clone_family, function(v) if (length(v)) max(v) else 0L, integer(1))
+    )
+    stats <- unlist(lapply(names(series), function(s) {
+      draws <- sapply(chains, series[[s]])
+      stats::setNames(c(posterior::rhat(draws), posterior::ess_bulk(draws)), paste0(c("rhat_", "ess_"), s))
+    }))
+    coi <- sapply(chains, function(ch) vapply(ch$coi, mean, numeric(1)))
+    pooled_sd <- vapply(seq_len(nrow(coi)), function(i) {
+      stats::sd(unlist(lapply(chains, function(ch) ch$coi[[i]])))
+    }, numeric(1))
+    gap <- (apply(coi, 1, max) - apply(coi, 1, min)) / pmax(pooled_sd, 0.1)
+    sweeps <- x$fit$args$burnin + x$fit$args$samples_per_chain
+    data.frame(minority = as.integer(m[3]) / 100, drift = as.integer(m[4]) / 100, arm = m[5],
+               rep = as.integer(m[2]), t(stats), coi_gap_max = max(gap), coi_gap_over_1 = sum(gap > 1),
+               minutes = x$minutes, sweeps_per_second = sweeps / (60 * x$minutes))
+  })
+  d <- do.call(rbind, rows)
+  d <- d[order(d$minority, d$drift, d$arm, d$rep), ]
+  saveRDS(d, file.path(out, "pop_convergence.rds"))
+  cat("Per fit\n")
+  print(d, digits = 3, row.names = FALSE)
+  cat("\nBy setting and arm: the worst R-hat and the least ESS over replicates, and the mean speed\n")
+  worst <- stats::aggregate(d[grep("^rhat_|^coi_gap", names(d))], d[c("arm", "drift", "minority")], max)
+  least <- stats::aggregate(d[grep("^ess_", names(d))], d[c("arm", "drift", "minority")], min)
+  speed <- stats::aggregate(d[c("minutes", "sweeps_per_second")], d[c("arm", "drift", "minority")], mean)
+  agg <- cbind(worst, least[grep("^ess_", names(least))], speed[c("minutes", "sweeps_per_second")])
+  print(agg[order(agg$minority, agg$drift, agg$arm), ], digits = 3, row.names = FALSE)
+}
+
 switch(mode,
   simulate = simulate_one(as.integer(a[4]), as.numeric(a[5]), as.numeric(a[6])),
   fit = fit_one(as.integer(a[4]), as.numeric(a[5]), as.numeric(a[6]), a[7]),
   summarize = summarize_all(),
-  stop("mode must be simulate, fit or summarize")
+  convergence = convergence_all(),
+  stop("mode must be simulate, fit, summarize or convergence")
 )
