@@ -1153,6 +1153,70 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    don't yet allow. The 3 to 12 false close kin pairs in the majority in
    every arm, against about 1.4 with deme sites (step 6's gate), are not
    explained.
+8. **Two related groups that share a parent (explored 2026-11-17, branch
+   `explore/nested-kin`; not built).** The model has one level of
+   kinship: a group's parents are strangers. A member m of sibship A that
+   recombines with a stranger gives a sibship B whose clones are siblings
+   of each other (0.5) and half relatives of A (0.25 with its members, 0.5
+   with m). B is then a group of its own, which loses A, or partial
+   members of A, which loses B's own sharing: their other alleles are
+   drawn one clone at a time.
+   - **What the model does with it** (`data-raw/nested_kin/planted.R`,
+     half_relatives.R's landscape and fit, B of three clones, two data
+     sets of two lineage pairs, four chains): 11 of 16 chains and lineage
+     pairs hold B as its own group (B to A 0.00) and 5 as partial members
+     of A at shares 0.59 to 0.66 (B to A 0.27 to 0.37, B to B 0.17 to
+     0.25). One of 48 changes reading after burn-in; chains started from
+     either reading cross in burn-in and then stay, 5 of 48 in their
+     lineage pair's minority. One lineage pair of four splits, on 260
+     pairs. An unrelated B of three clones is its own group in all 16. A
+     B of one clone is a partial member of A in 14 of 16; the other two
+     hold it as duplicate clones in a group of their own, the fault under
+     step 6's split chains (seen in 8 of 48 chains and lineage pairs
+     here, and in one from the planted clones).
+   - **The law** (`reference_law.R`, by enumeration; today's law and
+     descent shares agree with the package to 1e-14 at single-precision
+     tables). With f the founders' chance given two parents' alleles,
+     F_G(a, b) its product over a group's clones and
+     H_G(s) = Σ_x p_x F_G(s, x): a group apart is Σ_s p_s H_G(s); B with
+     a parent that is an unsampled member of A is
+     (1 − η) Σ_s p_s H_A(s) H_B(s) + η own_A own_B; B with the sampled
+     clone m as a parent is own_A · H_B(x_m). At unlinked loci the first
+     is the law of two groups that share one parent, whichever is
+     upstream (1e-14), and of one clone of B it is a partial member at
+     0.48. So direction is not in the data at any number of loci, and
+     the forms considered (a parent named in another group, a parent
+     drawn from another group's, a shared parent) are one; what is
+     identified is the link and the clone that carries the shared allele
+     at every locus. The literature has the same for diploids without
+     ages (`design/history/nested-kin-literature.md`: sequoia, FRANz),
+     and full sibships within half sibships as the precedent (Thomas and
+     Hill 2002, whose chains also split families until a move joined
+     them whole).
+   - **Whether 26 loci hold it** (`identifiability.R`, founders known,
+     10 alleles, 4 clones of A, mean log-likelihood in favour of the
+     link): against B apart +12.7, +16.0 and +18.8 for 2, 3 and 5 clones
+     of B, and against partial members +10.4, +25.5 and +59.3; with one
+     clone of B there is nothing to tell. With B unrelated the link wins
+     in under 3% of data sets, by 100 to 1 in under 0.5%. At 4 alleles
+     the differences are 0.4 to 0.5 as large (the link wins by 100 to 1
+     in 0.20 of data sets with two clones of B at 26 loci, 0.98 at 100).
+     A sampled m is told from an unsampled one by +7.8 at two clones.
+   - **Whether Zambezi shows it** (`candidate_parents.R`; read, not
+     gated): no. Four pairs of a group and a clone outside it stand
+     clear of chance (0.12 expected), all already partial members at
+     0.62 to 0.72, and no pair of groups (largest z 2.9). A half-level
+     link is expected at z 2.8 to 3.6 there, under the threshold of 4,
+     so this rules out missing parents, not shared parents.
+   - **The build, if taken up.** Partial members of a group that share
+     one outsider, at a share of a half: the shared-parent law at depth
+     one inside the upstream group, so that a group stays one term at
+     every scoring site, with no cycles or direction to hold (about
+     1,300 lines of C++ by the map made for it, as descent shares
+     were). A link applies to two or more clones, as a share does, so
+     that it has one description. It needs the move that turns a whole
+     group into partial members of another and back, which step 6
+     turned down when neither reading was right.
 
 ## Considered options
 
