@@ -1333,6 +1333,46 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      once and the chain stays. The summaries' Bi - Bj shared descent
      reads 0.13 against 0.5 true, the outcross's recorded share, which
      step 8's reading of two clones of one outcross does not yet reach.
+   - **The gate (2026-11-17, a3ccdc7, fitted on this machine; two data
+     sets a setting, four chains of 6,000 + 2,000 sweeps).** Planted
+     nested kin (`data-raw/nested_kin/planted.R`, two lineage pairs a
+     data set), B of three clones:
+
+     | | outcross off | on | on, started with B apart | on, started with B in A's group |
+     |---|---|---|---|---|
+     | chains and lineage pairs holding B and A as one group with an outcross, of 16 | 0 | 16 | 16 | 16 |
+     | B to B shared descent (0.5) | 0.48 or 0.18 | 0.48 | 0.44 to 0.52 | 0.48 |
+     | B to A's other clones (0.25) | 0.00 or 0.29 | 0.25 to 0.28 | 0.25 to 0.27 | |
+     | B to m (0.5) | 0.00 or 0.29 | 0.26 to 0.28 | 0.26 to 0.30 | |
+
+     Without it 11 hold B apart and 5 as partial members, as before. With
+     it no pair is split between chains. From the start with B apart, 3
+     of the 16 hold the mirror of the planted reading, A's clones as the
+     outcross of B's group, which is the known duplicate and reads the
+     same shared descent. B and m read as B and A's other clones do: the
+     outcross names no parent. An unrelated B of three clones is its own
+     group in all 16, at 0.00 with A. A B of one clone is as in step 6:
+     a partial member of A in most chains, apart in 2 of 16 that hold it
+     as duplicates, and in 4 an outcross made of its duplicates (pairs
+     of one planted clone then read 0.86 to 0.95, not 1).
+
+     Planted clones and sibships and no kin (`planted_kin.R`, even and
+     uneven frames, `summary_gate.R`; means of four fits):
+
+     | | kin, off | kin, on | no kin, off | no kin, on |
+     |---|---|---|---|---|
+     | false related pairs | 1.72 | 2.43 | 0.52 | 0.27 |
+     | planted clone pairs, related | 0.977 | 0.971 | | |
+     | planted sibship pairs, related | 0.853 | 0.879 | | |
+     | clones in outcrosses a step | | 0 | | 0 |
+
+     No chain of the eight fits held an outcross at any recorded step
+     (0.04 to 0.5 partial members a step), so the differences are the
+     fits' own spread (false pairs by fit 0.35 to 7.0 on, 0.35 to 4.4
+     off). Fits took 7 to 13 minutes either way, before the open sum
+     below. Passed at this size; not yet run: more data sets, the
+     cluster's landscapes, loci of few alleles, and the Geweke check
+     with outcrosses.
    - **Cost (2026-11-17).** One chain on the planted nested kin
      (nested3, replicate 1; planted.R's fit, one rung), ms a sweep over
      200 sweeps after 1,500, three seeds run twice each, the builds

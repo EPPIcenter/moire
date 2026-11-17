@@ -146,7 +146,12 @@ feature changes state.
   sibship nested in another has a description, and the outcross exchange
   moves a whole group into an outcross of another and back. Exploratory:
   the state probe and the exact probe pass, with the outcross exchange
-  too; the Geweke check and the summaries are not built yet.
+  too, and a first gate on this machine: planted nested kin are read as
+  an outcross by 16 of 16 chains and lineage pairs (none without it), at
+  0.48 within the sibship and 0.25 to 0.28 with the other, an unrelated
+  sibship is never linked, and plain planted kin and no kin give no
+  outcross at all. A sweep with outcrosses present costs 63 ms against
+  61 without. The Geweke check with outcrosses is not built yet.
   The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
