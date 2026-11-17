@@ -182,11 +182,9 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     if (populations) {
       out$post_co_population <- co_population_matrix(chains)[upper]
     }
-    out$post_shared_descent <- share_of_steps(chains, function(chain, t, r) {
-      step_shared_descent(chain, t, n, law)
-    })[upper]
-    out$post_related <- related_matrix(chains, n, families, populations, law,
-                                       min_shared_descent)[upper]
+    descent <- descent_matrices(chains, n, populations, law, min_shared_descent)
+    out$post_shared_descent <- descent$shared[upper]
+    out$post_related <- descent$related[upper]
     out
   }, merge_chains)
   groups <- if (merge_chains) {
@@ -297,6 +295,26 @@ related_at_step <- function(chains, n, by_family, populations, law = NULL,
     if (populations) related <- related | step_co_population(labels[[r]][t, ])
     related
   }
+}
+
+# The mean over the steps of `chains` of each pair's shared descent
+# (`shared`) and of whether it is related (`related`: related_at_step's
+# indicator), each step's shared descent taken once for both.
+descent_matrices <- function(chains, n, populations, law, min_shared_descent) {
+  labels <- if (populations) lapply(chains, label_matrix)
+  steps <- chain_steps(chains)
+  shared <- 0
+  related <- 0
+  for (s in seq_len(nrow(steps))) {
+    r <- steps[s, 1]
+    t <- steps[s, 2]
+    at_step <- step_shared_descent(chains[[r]], t, n, law)
+    shared <- shared + at_step
+    hit <- at_step >= min_shared_descent
+    if (populations) hit <- hit | step_co_population(labels[[r]][t, ])
+    related <- related + hit
+  }
+  list(shared = shared / nrow(steps), related = related / nrow(steps))
 }
 
 require_shared_descent <- function(value) {
