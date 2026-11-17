@@ -1208,15 +1208,55 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      0.62 to 0.72, and no pair of groups (largest z 2.9). A half-level
      link is expected at z 2.8 to 3.6 there, under the threshold of 4,
      so this rules out missing parents, not shared parents.
-   - **The build, if taken up.** Partial members of a group that share
-     one outsider, at a share of a half: the shared-parent law at depth
-     one inside the upstream group, so that a group stays one term at
-     every scoring site, with no cycles or direction to hold (about
-     1,300 lines of C++ by the map made for it, as descent shares
-     were). A link applies to two or more clones, as a share does, so
-     that it has one description. It needs the move that turns a whole
-     group into partial members of another and back, which step 6
-     turned down when neither reading was right.
+   - **Being built (2026-11-17, decided with the user; `outcross`, off
+     by default until its gate).** The definition the code follows:
+     - *State.* Within a related group, its partial members (clones at a
+       descent level below a member's) are partitioned into blocks. A
+       block of one is a partial member as in step 6. A block of two or
+       more is an **outcross**: its clones share one outsider parent and
+       one side of the group's parents. Members are in no block. Every
+       partial member keeps its descent level; the law reads it only
+       while its block is the clone alone, so a clone that joins or
+       leaves a block changes no other clone's state.
+     - *Law.* At a locus, given the group's parents' alleles (P1, P2),
+       an outcross s with founders x_c contributes
+       ½ Σ_r G_s(P_r), with G_s(u) = Σ_X q(X) Π_c g(x_c | u, X) and
+       g(x | u, X) = (1 − η)(1[u = x] + 1[X = x]) / 2 + η q(x): the
+       outsider's allele X and the mismatch's fresh draw come from q,
+       where a partial member's other alleles do (the mean of the sites'
+       tables with free origins, else the group's table). The group's
+       mass is the parents' sum of the members' and single partial
+       members' factors, as before, times each outcross's
+       (`UrnFounderLaw::collapsed_log_mass`'s `outcross`, built first and
+       checked against direct sums; with q = p and exact parents it is
+       Σ_s p_s H_A(s) H_B(s) above, and an outcross of one would be a
+       partial member at (1 − η) / 2).
+     - *Prior.* The levels as in step 6 (a member with chance 1 − ω, each
+       partial level ω over their number). Given which clones of a group
+       are partial, their blocks are a Chinese restaurant process with
+       concentration `outcross_concentration` (9: two partial members of
+       a group share an outsider with prior chance a tenth), fixed.
+     - *Shared descent.* Two clones of one outcross share (1 − η)² / 2;
+       an outcross's clone is recorded at descent share (1 − η) / 2 and
+       shares with the group's other clones as a partial member at that
+       share does.
+     - *Moves.* The family Gibbs step weighs, for a clone and each
+       group, joining each block of that group's partial members beside
+       being a member or a partial member alone at each level; the level
+       of a clone that joins a block is drawn from its prior. The
+       founders' step takes an outcross clone's allele from the ratio of
+       the group's masses. The slot move makes no outcross clone and
+       leaves a slot alone whose clone, carried there only, is in one;
+       the kin moves and the clone split-merge make and remove members
+       only, as in step 6. A group with an outcross is rescored in full
+       by the table moves (the open sums of step 6's cost don't hold
+       it). Then the move that turns a whole group into an outcross of
+       another and back, which step 6 turned down when neither reading
+       was right.
+     - *Known duplicates, left to the prior.* A group that is one
+       outcross and nothing else is a sibship with one parent from q;
+       and of two sibships that share a parent either may hold the other
+       as its outcross. Neither changes a pair's shared descent.
 
 ## Considered options
 

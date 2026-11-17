@@ -243,6 +243,16 @@ at one less the parent mismatch rate, 0.98.
 _Avoid_: membership, admixture proportion, relatedness (two clones of one
 group are related by half the product of their descent shares)
 
+**Outcross**:
+Two or more partial members of one related group that share one outsider
+parent and one side of the group's parents: the offspring of a strain of
+the group's lineage and a stranger. They are siblings of one another
+(shared descent a half) and half relatives of the group's members (a
+quarter). Fitted with `outcross` (ADR-0017, step 8); without it each
+partial member's other alleles are its own.
+_Avoid_: nested kin (the exploration's name for the case), sub-group, half
+sibship, linked group (the group-label move's unit)
+
 **Shared descent**:
 Between two samples: the chance that strains of theirs carry one allele by
 descent at a locus. 1 if they share a clone; for clones of one related
