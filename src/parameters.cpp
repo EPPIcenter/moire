@@ -119,7 +119,11 @@ Parameters::Parameters(const Rcpp::List &args)
     descent_levels = descent_share and args.containsElementNamed("descent_share_levels")
                          ? UtilFunctions::r_to_int(args["descent_share_levels"])
                          : 9;
-    free_origin = args.containsElementNamed("free_origin") and
+    outcross = descent_share and args.containsElementNamed("outcross") and
+               UtilFunctions::r_to_bool(args["outcross"]);
+    outcross_concentration =
+        outcross ? UtilFunctions::r_to_float(args["outcross_concentration"]) : 1.0f;
+    free_origin =args.containsElementNamed("free_origin") and
                   UtilFunctions::r_to_bool(args["free_origin"]);
     {
         SEXP freqs = args.containsElementNamed("site_freqs")

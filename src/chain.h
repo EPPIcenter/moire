@@ -803,8 +803,12 @@ class Chain
     /// no sample, and every clone while families are held, in no family
     /// (-1).
     void count_family_clones();
-    /// The family Gibbs step's options for one clone (-1 for a new family).
+    /// The family Gibbs step's options for one clone (-1 for a new family),
+    /// and with outcrosses each option's block: -1 for its level summed
+    /// out (a member or a partial member alone in its block), otherwise a
+    /// partial member of the family whose block the clone joins.
     std::vector<int> family_options_{};
+    std::vector<int> family_option_block_{};
     /// The slot move's new clone, which enters the family
     /// process carried once (clone_joins_families): the log weight of each
     /// family of `population` it could join (its Ewens term, and its
@@ -854,6 +858,7 @@ class Chain
         std::vector<int> family_clones;
         std::vector<int> family_population;
         std::vector<int> clone_descent;
+        std::vector<int> clone_outcross;
     };
     CloneState save_clone_state() const;
     void restore_clone_state(CloneState state);
@@ -1286,6 +1291,10 @@ class Chain
     // An origin for a term that reads every site's table: a family with a
     // partial member whose other alleles are the mean table's.
     static constexpr int every_site_origin = -2;
+    // The same for a family with an outcross, whose sum the open sum
+    // (UrnFounderLaw::open_fresh) does not hold: rescored in full at every
+    // proposal, at any site.
+    static constexpr int every_site_full_origin = -3;
     std::vector<FounderTerms> founder_terms_{};
     // calculate_clone_hyper_prior's sum; added in calc_new_prior.
     double clone_hyper_prior_{0.0};
@@ -1296,6 +1305,12 @@ class Chain
     /// Gibbs step on every founder of every shared clone given its
     /// carriers and the population table.
     void update_founders(int iteration);
+    /// For a clone in an outcross, the log of its family's founders' mass
+    /// at `locus` with the clone's founder at each allele, into `weights`
+    /// (its founder's conditional, before its carriers' terms).
+    void outcross_founder_log_weights(int clone, int locus,
+                                      std::vector<float> const &table,
+                                      std::vector<double> &weights);
     /// Gibbs step on each clone group's population, its founders summed
     /// out under each population's table, then its founders drawn under
     /// the chosen one. K > 1 only.
@@ -1362,6 +1377,46 @@ class Chain
                           : std::log(static_cast<double>(partial_member_rate) /
                                      descent_levels());
     }
+    // Outcrosses (ADR-0017, step 8; params.outcross): within a family its
+    // partial members are partitioned into blocks, a Chinese restaurant
+    // process at outcross_concentration given which clones are partial.
+    // Each clone id's block: 0 for a member, a partial member alone in its
+    // block, a clone in no family and a free id; otherwise the positive id
+    // of its outcross, a block of two or more. So a positive id is held by
+    // two or more clones, every one in one family (in_family) and partial
+    // (clone_descent != 0), and ids are distinct across all outcrosses
+    // (free_outcross_id). A clone in an outcross keeps its level, which the
+    // law does not read until it is alone in its block again. Only the
+    // family Gibbs step forms or changes an outcross: the slot move leaves
+    // alone a slot whose clone, carried there only, is in one, and the kin
+    // moves and the clone split-merge make and remove members only.
+    std::vector<int> clone_outcross{};
+    bool outcross_active() const { return params.outcross; }
+    /// The smallest positive id no clone holds.
+    int free_outcross_id() const;
+    /// Zero every positive id in `ids` held once (a block of one is a
+    /// partial member alone); whether any positive id is left.
+    static bool keep_outcross_blocks(std::vector<int> &ids);
+    /// log of the outcross prior's factor for a partial member that joins
+    /// a block of `size` clones (size_b / (theta + n)), or starts one
+    /// (size 0: theta / (theta + n)), among `n` other partial members of
+    /// its family.
+    double outcross_join_log_prior(int size, int n) const
+    {
+        const double theta = params.outcross_concentration;
+        return std::log(size > 0 ? static_cast<double>(size) : theta) - std::log(theta + n);
+    }
+    /// The partial members of `members` (clone_descent != 0).
+    int count_partial(std::vector<int> const &members) const;
+    /// log of the founders' mass at `locus` of `members`, the clones of
+    /// `family`, with `clone` (in no family) joined to the block of `with`,
+    /// a partial member of the family: `with`'s outcross, or with `with`
+    /// alone in its block a new outcross of the two. Under the family's
+    /// origin's table, the clone's other alleles from a partial member's
+    /// background (descent_fresh).
+    double outcross_join_log_mass(int family, std::vector<int> const &members, int clone,
+                                  int with, int locus);
+    std::vector<int> family_outcross_{};
     /// Whether a partial member's other alleles are drawn from the mean of
     /// the sites' tables (with free origins: the outsider may be from
     /// anywhere) rather than from its family's origin's table.
@@ -1401,14 +1456,18 @@ class Chain
     /// descent_weights_ (level 0 first): a member's is `member_log` (the
     /// log of its founders' predictive), a partial member's the sum over
     /// loci of log(share part[l] + (1 - share) fresh[l]), each with the
-    /// level's prior. Returns the log of their sum.
+    /// level's prior. With outcrosses a partial member alone in its block
+    /// also takes the outcross prior's factor, `partial_log_factor`
+    /// (outcross_join_log_prior at size 0). Returns the log of their sum.
     double descent_level_weights(double member_log, std::vector<double> const &part,
-                                 std::vector<double> const &fresh);
+                                 std::vector<double> const &fresh,
+                                 double partial_log_factor = 0.0);
     /// The log of descent_level_weights' sum alone, for weighing a family
     /// among others: the partial levels' products run together in linear
     /// space, a log taken for the sum, not for each level.
     double descent_level_log_sum(double member_log, std::vector<double> const &part,
-                                 std::vector<double> const &fresh);
+                                 std::vector<double> const &fresh,
+                                 double partial_log_factor = 0.0);
     std::vector<double> level_shares_{};
     std::vector<double> level_products_{};
     /// A level drawn from descent_weights_.
@@ -1612,6 +1671,7 @@ class Chain
         std::vector<std::pair<int, std::vector<int>>> founders;  // by clone
         std::size_t num_clones;
         std::vector<int> clone_descent;
+        std::vector<int> clone_outcross;
     };
     /// Start an attempt that changes the clones of `samples`: saves the
     /// state and clears kin_founder_change_.

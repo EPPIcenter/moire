@@ -140,7 +140,13 @@ feature changes state.
   a pair's shared descent, with its group's parent likeness, and
   `post_related` at 0.3 or more. On planted kin that calls no more false
   related pairs than a half for every group and reads full siblings at
-  0.52 (Dcifer: 0.66, and hundreds of neighbours significant). The star's history is in
+  0.52 (Dcifer: 0.66, and hundreds of neighbours significant).
+  `outcross` (ADR-0017 step 8, being built 2026-11-17; off by default)
+  lets partial members of one group share an outsider parent, so a
+  sibship nested in another has a description. Exploratory: the state
+  probe and a prior-only check pass; the exact probe, the Geweke check,
+  the summaries and the move that joins whole groups are not built yet.
+  The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
   step 2): `post_related` binned by distance, time apart, site or a

@@ -425,7 +425,7 @@ option_layers <- list(
                 "group_drift_beta", "group_drift_min", "group_drift_max",
                 "group_exchange", "group_parents", "parent_mismatch_rate",
                 "descent_share", "descent_share_alpha", "descent_share_beta",
-                "descent_share_levels",
+                "descent_share_levels", "outcross", "outcross_concentration",
                 "free_origin", "initial_families"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
@@ -486,6 +486,14 @@ option_layers <- list(
         stop("`descent_share_levels` must be a single integer from 1 to 99", call. = FALSE)
       }
       args$descent_share_levels <- levels
+      require_flag(args$outcross, "outcross")
+      if (args$outcross && args$clone_families && !args$descent_share) {
+        stop("`outcross` needs `descent_share`: an outcross's clones are partial ",
+             "members of a related group", call. = FALSE)
+      }
+      args$outcross <- args$outcross && args$descent_share
+      require_positive(args$outcross_concentration, "outcross_concentration")
+      args$outcross_concentration <- as.numeric(args$outcross_concentration)
       require_flag(args$free_origin, "free_origin")
       if (args$free_origin && (!args$fixed_labels || args$group_parents == 0L)) {
         stop("`free_origin` needs `population_labels` and `group_parents` 2 or 3",

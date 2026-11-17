@@ -769,19 +769,45 @@ void MCMC::record_clone_families(Chain const &chain)
     }
     clone_family_store.push_back(std::move(out));
     // With descent shares, each clone's, in the same order, and the
-    // partial members' share of the clones in groups.
+    // partial members' share of the clones in groups. With outcrosses, a
+    // clone of one is at (1 - mismatch) / 2, its parent on the group's side
+    // half its alleles' source, and each clone's outcross: 0 outside one,
+    // else its outcross's 1-based rank among the step's outcrosses.
     if (params.descent_share)
     {
+        const double outcross_share = (1.0 - params.parent_mismatch_rate) / 2.0;
         std::vector<double> shares;
+        std::vector<int> crosses;
+        std::vector<int> cross_rank;
+        int num_crosses = 0;
         for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
         {
-            if (chain.clone_carriers[c] > 0)
+            if (chain.clone_carriers[c] == 0)
             {
-                shares.push_back(chain.descent_share_of(static_cast<int>(c)));
+                continue;
+            }
+            const int s = params.outcross ? chain.clone_outcross[c] : 0;
+            shares.push_back(s > 0 ? outcross_share
+                                   : chain.descent_share_of(static_cast<int>(c)));
+            if (params.outcross)
+            {
+                if (s > 0 and static_cast<int>(cross_rank.size()) <= s)
+                {
+                    cross_rank.resize(s + 1, 0);
+                }
+                if (s > 0 and cross_rank[s] == 0)
+                {
+                    cross_rank[s] = ++num_crosses;
+                }
+                crosses.push_back(s > 0 ? cross_rank[s] : 0);
             }
         }
         clone_descent_store.push_back(std::move(shares));
         partial_member_rate_store.push_back(chain.partial_member_rate);
+        if (params.outcross)
+        {
+            clone_outcross_store.push_back(std::move(crosses));
+        }
     }
     // With free origins, each clone's origin (1-based site), in the same
     // order.

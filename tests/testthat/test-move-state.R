@@ -34,6 +34,8 @@ expect_clean_state <- function(args) {
     expect_true(all(c("clone_families", "clone_split_merge", "group_drift",
                       "family_joining") %in% res$move))
   }
+  # Outcrosses formed, so the moves met them.
+  if (isTRUE(args$outcross)) expect_gt(max(res$in_outcross), 0)
   expect_clean_moves(res)
 }
 
@@ -124,6 +126,22 @@ configurations <- list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
     clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
     descent_share = TRUE, descent_share_beta = 1,
+    population_labels = rep(c("a", "b", "c"), length.out = 25)
+  ),
+  # Outcrosses (ADR-0017, step 8): partial members likely and a small
+  # outcross concentration, so that the family step forms outcrosses and
+  # breaks them and every other move meets them.
+  outcross = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, group_parents = 2,
+    descent_share = TRUE, descent_share_beta = 1, outcross = TRUE,
+    outcross_concentration = 0.3
+  ),
+  outcross_sites = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
+    descent_share = TRUE, descent_share_beta = 1, outcross = TRUE,
+    outcross_concentration = 0.3,
     population_labels = rep(c("a", "b", "c"), length.out = 25)
   ),
   # Drift piled against its bound, so the spare populations' tables are

@@ -175,6 +175,7 @@ void Chain::start_given_clones()
     {
         clone_family.assign(clone_carriers.size(), -1);
         clone_descent.assign(descent_active() ? clone_carriers.size() : 0, 0);
+        clone_outcross.assign(outcross_active() ? clone_carriers.size() : 0, 0);
         family_clones.clear();
         family_population_.clear();
         family_members_.clear();
@@ -368,7 +369,7 @@ int Chain::claim_clone_id(int population)
         }
     }
     clone_population[id] = population;
-    // A clone is born a member.
+    // A clone is born a member, in no outcross.
     if (descent_active())
     {
         if (clone_descent.size() <= static_cast<std::size_t>(id))
@@ -376,6 +377,14 @@ int Chain::claim_clone_id(int population)
             clone_descent.resize(id + 1, 0);
         }
         clone_descent[id] = 0;
+    }
+    if (outcross_active())
+    {
+        if (clone_outcross.size() <= static_cast<std::size_t>(id))
+        {
+            clone_outcross.resize(id + 1, 0);
+        }
+        clone_outcross[id] = 0;
     }
     return id;
 }
@@ -533,16 +542,20 @@ void Chain::index_founder_terms(int locus)
             {
                 terms.value.push_back(family_founder_term(f, locus));
                 // With a partial member whose other alleles are the mean
-                // table's, its term reads every site's table.
+                // table's, its term reads every site's table; with an
+                // outcross too, it is rescored in full.
                 bool every_site = false;
+                bool crossed = false;
                 for (const int c : family_members_[f])
                 {
                     every_site = every_site or
                                  (descent_from_mean() and clone_descent[c] != 0 and
                                   family_members_[f].size() >= 2);
+                    crossed = crossed or (outcross_active() and clone_outcross[c] > 0);
                 }
-                terms.origin.push_back(every_site ? every_site_origin
-                                                  : clone_population[family_members_[f][0]]);
+                terms.origin.push_back(every_site and crossed ? every_site_full_origin
+                                       : every_site           ? every_site_origin
+                                                    : clone_population[family_members_[f][0]]);
                 terms.home.push_back(clone_population[family_members_[f][0]]);
                 terms.unit.push_back(f);
             }
@@ -636,7 +649,12 @@ void Chain::calculate_founder_prior(int locus, int population)
     for (std::size_t t = 0; t < terms.value.size(); ++t)
     {
         const int unit = terms.unit[t];
-        if (terms.origin[t] == every_site_origin)
+        if (terms.origin[t] == every_site_full_origin)
+        {
+            // A family with an outcross: rescored under the proposal.
+            terms.proposed[t] = family_founder_term(unit, locus);
+        }
+        else if (terms.origin[t] == every_site_origin)
         {
             // A family with partial members: its own origin's table moved,
             // the whole term; another site's, its partial members' fresh
@@ -873,6 +891,49 @@ double Chain::family_hyper_log_prior() const
                 res += descent_log_prior(clone_descent[c]);
             }
         }
+        // With outcrosses, each family's partial members' blocks, a Chinese
+        // restaurant process at theta over its n partial members:
+        // theta^blocks prod_blocks (size - 1)! / prod_(i < n) (theta + i).
+        if (outcross_active())
+        {
+            const double theta = params.outcross_concentration;
+            std::vector<int> partial(family_clones.size(), 0);
+            std::vector<int> blocks(family_clones.size(), 0);
+            int ids = 1;
+            for (const int s : clone_outcross)
+            {
+                ids = std::max(ids, s + 1);
+            }
+            std::vector<int> block_size(ids, 0);
+            for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+            {
+                if (!in_family(c) or clone_descent[c] == 0)
+                {
+                    continue;
+                }
+                ++partial[clone_family[c]];
+                const int s = clone_outcross[c];
+                if (s == 0 or block_size[s]++ == 0)
+                {
+                    ++blocks[clone_family[c]];
+                }
+            }
+            for (const int size : block_size)
+            {
+                if (size > 1)
+                {
+                    res += std::lgamma(static_cast<double>(size));
+                }
+            }
+            for (std::size_t g = 0; g < family_clones.size(); ++g)
+            {
+                if (partial[g] > 0)
+                {
+                    res += blocks[g] * std::log(theta) + std::lgamma(theta) -
+                           std::lgamma(theta + partial[g]);
+                }
+            }
+        }
         const double w = partial_member_rate;
         const double da = params.descent_share_alpha;
         const double db = params.descent_share_beta;
@@ -1026,6 +1087,14 @@ void Chain::update_clone_slots(int iteration)
         for (int s = 0; s < n; ++s)
         {
             const int held = slot_scratch_[s];
+            // A clone carried here only and in an outcross stays: the move
+            // makes no outcross clone, so it could not propose the reverse.
+            // On the other states it is the Gibbs step restricted to them.
+            if (held >= 0 and outcross_active() and clone_carriers[held] == 1 and
+                clone_outcross[held] > 0)
+            {
+                continue;
+            }
             auto &carried = carried_clones[i];
             if (held >= 0)
             {
@@ -1131,7 +1200,12 @@ void Chain::update_founders(int iteration)
         {
             const auto &table = p[clone_population[c]][l];
             weights.resize(table.size());
-            if (in_family(c))
+            if (outcross_active() and clone_outcross[c] > 0)
+            {
+                // In an outcross: the family's founders' mass at each allele.
+                outcross_founder_log_weights(c, l, table, weights);
+            }
+            else if (in_family(c))
             {
                 // The founder's prior given its family's other founders.
                 family_locus_log_mass(clone_family[c], table,
@@ -1196,6 +1270,30 @@ void Chain::update_founders(int iteration)
     }
     accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
+}
+
+void Chain::outcross_founder_log_weights(int clone, int locus,
+                                         std::vector<float> const &table,
+                                         std::vector<double> &weights)
+{
+    // The clone's founder enters the parents' sum through its outcross's
+    // factor, which has no closed form per allele: the sum at each allele,
+    // as the share of the family's mass the founder takes.
+    const int family = clone_family[clone];
+    const int held = clone_founders[clone][locus];
+    double peak = -std::numeric_limits<double>::infinity();
+    for (std::size_t a = 0; a < table.size(); ++a)
+    {
+        clone_founders[clone][locus] = static_cast<int>(a);
+        weights[a] =
+            family_locus_log_mass(family, table, family_members_[family], -1, locus, nullptr);
+        peak = std::max(peak, weights[a]);
+    }
+    clone_founders[clone][locus] = held;
+    for (double &w : weights)
+    {
+        w -= peak;
+    }
 }
 
 void Chain::update_clone_fill(int iteration)

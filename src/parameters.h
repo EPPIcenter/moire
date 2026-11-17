@@ -167,6 +167,12 @@ class Parameters
     // The partial members' shares: level j of descent_levels is at
     // j / (descent_levels + 1), 0.1 to 0.9 at the default 9.
     int descent_levels;
+    // With descent shares, outcrosses (ADR-0017, step 8): a related group's
+    // partial members are partitioned into blocks by a Chinese restaurant
+    // process at outcross_concentration, and a block of two or more shares
+    // one outsider parent and one side of the group's parents.
+    bool outcross;
+    float outcross_concentration;
     // With known sites (fixed_labels) and the parent law: each related
     // group, and each clone in no group, has an origin, a site drawn
     // uniformly, whose table its founders are drawn from, whatever sites

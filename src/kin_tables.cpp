@@ -330,7 +330,8 @@ std::vector<int> Chain::kin_affected(std::vector<int> sites) const
 Chain::KinSave Chain::begin_kin_proposal(std::vector<int> const &samples)
 {
     KinSave save{clone_carriers, clone_population, clone_family, family_clones,
-                 family_population_, {}, {}, clone_founders.size(), clone_descent};
+                 family_population_, {}, {}, clone_founders.size(), clone_descent,
+                 clone_outcross};
     for (const int s : samples)
     {
         save.carried.emplace_back(s, carried_clones[s]);
@@ -366,6 +367,7 @@ void Chain::restore_kin_state(KinSave save)
     family_clones = std::move(save.family_clones);
     family_population_ = std::move(save.family_population);
     clone_descent = std::move(save.clone_descent);
+    clone_outcross = std::move(save.clone_outcross);
     forget_changed_families();
 }
 

@@ -410,6 +410,24 @@
 #'  9, the default, gives 0.1, 0.2, ..., 0.9, finer than about 26 loci
 #'  resolve a share (to about 0.15); each level adds to the cost of
 #'  weighing a clone against a group.
+#' @param outcross Logical. With `descent_share`, let two or more partial
+#'  members of one related group form an outcross: the offspring of a
+#'  strain of the group's lineage and one stranger, so that they share the
+#'  stranger's alleles as well as one side of the group's parents. They
+#'  are then siblings of one another (shared descent a half) and half
+#'  relatives of the group's members, where without this each partial
+#'  member's other alleles are its own. A related group nested in
+#'  another, such as the offspring of one member and an outsider, can be
+#'  held this way rather than as a group of its own. Each chain gains
+#'  `clone_outcross` (per recorded step, for each clone in
+#'  `clone_family`'s order, 0 or the outcross it is in), and a clone of
+#'  an outcross is recorded in `clone_descent_share` at half a member's
+#'  share. Exploratory, off by default (ADR-0017, step 8).
+#' @param outcross_concentration Positive numeric. With `outcross`, how
+#'  readily a group's partial member starts its own outcross rather than
+#'  joining another's (a Chinese restaurant process over the group's
+#'  partial members). The default, 9, gives two partial members of one
+#'  group a prior chance of a tenth of sharing an outsider.
 #' @param free_origin Logical. With `population_labels` and `group_parents`
 #'  2 or 3, give each related group an origin, a site drawn uniformly,
 #'  whose table its parents are drawn from, whatever sites its carriers are
@@ -852,6 +870,8 @@ run_mcmc <-
            descent_share_alpha = 1,
            descent_share_beta = 9,
            descent_share_levels = 9L,
+           outcross = FALSE,
+           outcross_concentration = 9,
            group_drift_max = 0.9,
            family_join_alpha = 1,
            family_join_beta = 1,

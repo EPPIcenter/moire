@@ -25,14 +25,17 @@ site_field_coords <- cbind(c(0, 10, 20, 0, 10), c(0, 0, 0, 10, 10))
 test_that("the site field's moves keep the state consistent", {
   data <- site_field_data()
   # "descent": descent shares with partial members made likely, whose
-  # other alleles read every site's table (ADR-0017, step 6).
-  for (clones in c("none", "clones", "kin_tables", "kin_shift", "descent")) {
+  # other alleles read every site's table (ADR-0017, step 6); "outcross":
+  # outcrosses too (step 8), whose groups the table moves rescore in full.
+  for (clones in c("none", "clones", "kin_tables", "kin_shift", "descent", "outcross")) {
+    descent <- clones %in% c("descent", "outcross")
     extra <- if (clones != "none") {
       list(clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
            free_origin = TRUE, max_coi = 6,
-           kin_table_moves = clones %in% c("kin_tables", "kin_shift", "descent"),
+           kin_table_moves = clones %in% c("kin_tables", "kin_shift", "descent", "outcross"),
            kin_table_shift = if (clones == "kin_shift") 2 else 0,
-           descent_share = clones == "descent", descent_share_beta = 1)
+           descent_share = descent, descent_share_beta = 1,
+           outcross = clones == "outcross", outcross_concentration = 0.3)
     } else {
       list()
     }
@@ -41,10 +44,11 @@ test_that("the site field's moves keep the state consistent", {
       site_coordinates = site_field_coords, burnin = 20), extra))
     res <- moire:::sweep_state_probe(args, sweeps = 30)
     expect_true("p" %in% res$move)
-    if (clones %in% c("kin_tables", "kin_shift", "descent")) {
+    if (clones %in% c("kin_tables", "kin_shift", "descent", "outcross")) {
       expect_true("kin_tables" %in% res$move)
     }
-    if (clones == "descent") expect_true("partial_member_rate" %in% res$move)
+    if (descent) expect_true("partial_member_rate" %in% res$move)
+    if (clones == "outcross") expect_gt(max(res$in_outcross), 0)
     bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
     expect_identical(nrow(bad), 0L, label = paste(bad$move, collapse = ", "))
   }

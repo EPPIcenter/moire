@@ -301,6 +301,10 @@ Rcpp::List run_mcmc(Rcpp::List args)
         {
             res.add("clone_descent_share", mcmc.clone_descent_store);
             res.add("partial_member_rate", mcmc.partial_member_rate_store);
+            if (params.outcross)
+            {
+                res.add("clone_outcross", mcmc.clone_outcross_store);
+            }
         }
         res.add("group_drift", mcmc.group_drift_store);
         res.add("family_joining_rate", mcmc.family_joining_store);

@@ -63,6 +63,7 @@ ran with:
 | `clone_families` | logical | `clone_families` (which needs `clone_sharing`) |
 | `group_exchange` | logical | `group_exchange` with clone families and K > 1: the **Group exchange move** runs (ADR-0016, ticket 16) |
 | `group_parents` | integer | `group_parents` with clone families, else 0: 0 for the urn's group tables, 2 or 3 for ADR-0017's parent law (a related group of that many parent genomes, summed out) |
+| `outcross` | logical | `outcross` with descent shares: a related group's partial members are partitioned into blocks, and a block of two or more is an **Outcross** (ADR-0017, step 8); `chain$clone_outcross` is recorded |
 | `free_origin` | logical | `free_origin` with clone families: each related group has an origin, a site drawn uniformly, whose table its parents come from (ADR-0017, step 4); `clone_population` is then the origin, not the carriers' site |
 | `fixed_site_freqs` | logical | Whether `site_freqs` fixed the sites' tables (validation runs) |
 | `site_field` | logical | `site_field` with known sites: the sites' tables under a Gaussian-process prior across the sites, in place of the F-model (ADR-0017, step 4); no drift is sampled |
@@ -249,8 +250,9 @@ families). Exploratory.
 |---|---|---|---|
 | `clone_family` | list over steps of integer | **Related group** (the code's **Clone family**) | Element `c` is the group of the clone with id `c` at that step (the columns of `clone_founders`); groups are numbered 1, 2, ... with no gaps. Every clone with a carrier, carried once included, is in a group once clone formation ends; during it no group holds a clone, and each clone is alone in a group of its own, numbered after them. |
 | `clone_origin` | list over steps of integer | **Origin** of each clone's related group | Only with `model$free_origin`. Element `c` is the site (1-based, in the order of `population_labels`' sites) the group of clone `c` arose at, in the order of `clone_family`. |
-| `clone_descent_share` | list over steps of numeric | **Descent share** (κ) of each clone | Only with `model$descent_share`. Element `c` is the share of clone `c`, in the order of `clone_family`: 0.98 (one less `parent_mismatch_rate`) for a member, or one of `descent_share_levels` values inside (0, 1) for a partial member (0.1 to 0.9 by default). |
-| `partial_member_rate` | numeric over steps | The share of the clones in groups that are partial members | Only with `model$descent_share`. |
+| `clone_descent_share` | list over steps of numeric | **Descent share** (κ) of each clone | Only with `model$descent_share`. Element `c` is the share of clone `c`, in the order of `clone_family`: 0.98 (one less `parent_mismatch_rate`) for a member, or one of `descent_share_levels` values inside (0, 1) for a partial member (0.1 to 0.9 by default). With `model$outcross`, a clone of an outcross is recorded at 0.49 (one less `parent_mismatch_rate`, halved): its share of the group's parents' alleles, whatever level it holds. |
+| `partial_member_rate` | numeric over steps | The share of the clones in groups that are partial members | Only with `model$descent_share`. Clones of outcrosses count as partial members. |
+| `clone_outcross` | list over steps of integer | **Outcross** of each clone | Only with `model$outcross`. Element `c` is clone `c`'s, in the order of `clone_family`: 0 for a member or a partial member in no outcross, else its outcross's number, 1, 2, ... at each step, held by the two or more partial members of one related group that form it. Outcross numbers are arbitrary and differ between steps, as family numbers do. |
 | `group_drift` | numeric over steps | **Group drift** (F) | One value for every group. With `model$group_parents` above 0 the parent law has no F: the series holds its starting value and no summary reads it. |
 | `family_joining_rate` | numeric over steps | **Family joining rate** (ξ) | The family concentration at a step is (n - 1)(1 - ξ) / ξ over its n clones in groups. |
 

@@ -441,6 +441,10 @@ class ChainProbe
                         mismatch(families_ok and c.family_clones == r.family_clones));
             // The group tables live only inside the group-label move.
             e.add_fresh("group_tables", mismatch(!c.urn_law.held));
+            if (c.outcross_active())
+            {
+                e.add_fresh("clone_outcross", mismatch(families_ok and outcross_ok()));
+            }
         }
         // The moves keep each population's members in no particular order.
         auto members = c.samples_by_population_;
@@ -625,6 +629,61 @@ class ChainProbe
 
     float sample_unif() { return c.sampler.sample_unif(); }
 
+    /// Whether the outcrosses hold their invariants (Chain::clone_outcross):
+    /// a positive id held by two or more clones, all partial members of
+    /// one family, and 0 for every other clone.
+    bool outcross_ok() const
+    {
+        const int num_clones = static_cast<int>(c.clone_family.size());
+        if (static_cast<int>(c.clone_outcross.size()) != num_clones)
+        {
+            return false;
+        }
+        for (int k = 0; k < num_clones; ++k)
+        {
+            const int s = c.clone_outcross[k];
+            if (s < 0)
+            {
+                return false;
+            }
+            if (s == 0)
+            {
+                continue;
+            }
+            if (!c.in_family(k) or c.clone_descent[k] == 0)
+            {
+                return false;
+            }
+            int held = 0;
+            for (int d = 0; d < num_clones; ++d)
+            {
+                if (c.clone_outcross[d] == s)
+                {
+                    ++held;
+                    if (!c.in_family(d) or c.clone_family[d] != c.clone_family[k])
+                    {
+                        return false;
+                    }
+                }
+            }
+            if (held < 2)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    /// Clones in an outcross at the current state.
+    int outcross_clones() const
+    {
+        int res = 0;
+        for (const int s : c.clone_outcross)
+        {
+            res += s > 0;
+        }
+        return res;
+    }
+
     /// Shared clones, and clones in a family, at the current state.
     int shared_clones() const
     {
@@ -711,7 +770,8 @@ class ChainProbe
                                 std::vector<std::vector<int>> const &founders,
                                 std::vector<int> const &family, bool shuffle_ids,
                                 std::vector<int> const &origin = {},
-                                std::vector<int> const &descent = {})
+                                std::vector<int> const &descent = {},
+                                std::vector<int> const &outcross = {})
     {
         const int num_clones = static_cast<int>(carriers.size());
         std::vector<int> id(num_clones);
@@ -725,14 +785,21 @@ class ChainProbe
         // With free origins a clone's population is its origin, state that
         // initialize_likelihood keeps.
         c.clone_population.assign(num_clones, 0);
-        // Every clone a member unless `descent` gives its level.
+        // Every clone a member unless `descent` gives its level, and in no
+        // outcross unless `outcross` gives its id (positive ids as
+        // arbitrary as clone ids).
         c.clone_descent.assign(c.descent_active() ? num_clones : 0, 0);
+        c.clone_outcross.assign(c.outcross_active() ? num_clones : 0, 0);
         for (int b = 0; b < num_clones; ++b)
         {
             c.clone_founders[id[b]] = founders[b];
             if (c.descent_active() and !descent.empty())
             {
                 c.clone_descent[id[b]] = descent[b];
+            }
+            if (c.outcross_active() and !outcross.empty())
+            {
+                c.clone_outcross[id[b]] = outcross[b];
             }
             if (!origin.empty())
             {
@@ -1130,7 +1197,8 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
 /// Runs `sweeps` burn-in sweeps of a single chain built from run_mcmc's
 /// argument list, checking the cached state after every move (see
 /// ChainProbe::state_error). One row per move, with its worst errors, and
-/// the most shared clones and clones in a family it left.
+/// the most shared clones, clones in a family and clones in an outcross it
+/// left.
 // [[Rcpp::export]]
 Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 {
@@ -1150,11 +1218,13 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
     std::vector<std::string> saved_field;
     std::vector<int> shared;
     std::vector<int> in_family;
+    std::vector<int> in_outcross;
     const MCMC::MoveHook check = [&](const char *move) {
         const auto e = probe.state_error();
         const double t = probe.drift_from_fresh();
         const int n_shared = params.clone_sharing ? probe.shared_clones() : 0;
         const int n_in_family = probe.clones_in_families();
+        const int n_in_outcross = probe.outcross_clones();
         auto at = std::find(moves.begin(), moves.end(), move);
         if (at == moves.end())
         {
@@ -1166,11 +1236,13 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
             saved_field.push_back(e.saved_field);
             shared.push_back(n_shared);
             in_family.push_back(n_in_family);
+            in_outcross.push_back(n_in_outcross);
             return;
         }
         const auto i = at - moves.begin();
         shared[i] = std::max(shared[i], n_shared);
         in_family[i] = std::max(in_family[i], n_in_family);
+        in_outcross[i] = std::max(in_outcross[i], n_in_outcross);
         if (e.fresh > fresh[i])
         {
             fresh[i] = e.fresh;
@@ -1193,6 +1265,7 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
         Rcpp::Named("fresh_field") = fresh_field,
         Rcpp::Named("saved_field") = saved_field,
         Rcpp::Named("shared") = shared, Rcpp::Named("in_family") = in_family,
+        Rcpp::Named("in_outcross") = in_outcross,
         Rcpp::Named("stringsAsFactors") = false);
 }
 

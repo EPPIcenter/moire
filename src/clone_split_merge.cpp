@@ -77,7 +77,8 @@ void Chain::update_clone_split_merge(int iteration)
 Chain::CloneState Chain::save_clone_state() const
 {
     return {carried_clones, clone_founders,  clone_carriers,     clone_population,
-            clone_family,   family_clones,   family_population_, clone_descent};
+            clone_family,   family_clones,   family_population_, clone_descent,
+            clone_outcross};
 }
 
 void Chain::restore_clone_state(CloneState state)
@@ -90,6 +91,7 @@ void Chain::restore_clone_state(CloneState state)
     family_clones = std::move(state.family_clones);
     family_population_ = std::move(state.family_population);
     clone_descent = std::move(state.clone_descent);
+    clone_outcross = std::move(state.clone_outcross);
     forget_changed_families();
 }
 

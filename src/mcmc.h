@@ -83,6 +83,9 @@ class MCMC
     std::vector<std::vector<int>> clone_family_store{};
     std::vector<std::vector<double>> clone_descent_store{};
     std::vector<double> partial_member_rate_store{};
+    // With outcrosses, [step] each clone's outcross (0 for none), as
+    // record_clone_families numbers them.
+    std::vector<std::vector<int>> clone_outcross_store{};
     std::vector<std::vector<int>> clone_origin_store{};
     std::vector<float> group_drift_store{};
     std::vector<float> family_joining_store{};
