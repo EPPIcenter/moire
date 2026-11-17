@@ -1186,6 +1186,10 @@ void Chain::update_founders(int iteration)
     {
         collect_family_members();
     }
+    // The founders' step changes no table: a partial member's other
+    // alleles' masses (and every allele's, for an outcross's founder) from
+    // the mean table taken once.
+    const MeanTables mean_tables(*this);
     // Clones in random order. Ids say nothing about the clone state in the
     // posterior, but the chain does not keep them exchangeable (a new clone
     // takes the lowest free id), so a scan in id order would make the
@@ -1226,9 +1230,7 @@ void Chain::update_founders(int iteration)
                     for (std::size_t a = 0; a < table.size(); ++a)
                     {
                         const double pa = table[a] / total;
-                        const double fresh = descent_from_mean()
-                                                 ? mean_table_mass(l, static_cast<int>(a))
-                                                 : pa;
+                        const double fresh = descent_from_mean() ? mean_tables_[l][a] : pa;
                         weights[a] = urn_law.share_predictive(weights[a], pa, share, fresh);
                     }
                 }

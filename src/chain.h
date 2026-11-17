@@ -1506,7 +1506,7 @@ class Chain
     bool mean_tables_current_{false};
     /// Fills mean_tables_ and marks it current for its lifetime: for the
     /// moves that change no table (the slot move, the family step, the
-    /// origins' step).
+    /// origins' step, the founders' step).
     struct MeanTables
     {
         explicit MeanTables(Chain &chain) : c(chain)
