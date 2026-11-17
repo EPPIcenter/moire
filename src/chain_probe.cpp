@@ -3907,14 +3907,17 @@ Rcpp::List exchange_round_trip_probe(Rcpp::List args, int sweeps, int trials,
 /// step 6) and `fresh` the mass of its allele where its other alleles are
 /// drawn from (the table's if not given); `share` and `share_fresh` (by
 /// allele) are those of the one more founder that `share_predictive` is
-/// for (`predictive` is at 1 - mismatch, from the table).
+/// for (`predictive` is at 1 - mismatch, from the table). `outcross`, if
+/// given, holds each founder's outcross id (0 for none); with an outcross
+/// `log_mass_open` is NA, as open_fresh does not sum outcrosses.
 // [[Rcpp::export]]
 Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders,
                              int parents, double mismatch, double drift = 0.5,
                              Rcpp::Nullable<Rcpp::NumericVector> shares = R_NilValue,
                              double share = 1.0,
                              Rcpp::Nullable<Rcpp::NumericVector> fresh = R_NilValue,
-                             Rcpp::Nullable<Rcpp::NumericVector> share_fresh = R_NilValue)
+                             Rcpp::Nullable<Rcpp::NumericVector> share_fresh = R_NilValue,
+                             Rcpp::Nullable<Rcpp::IntegerVector> outcross = R_NilValue)
 {
     UrnFounderLaw law;
     law.parents = parents;
@@ -3937,13 +3940,20 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
         const Rcpp::NumericVector given(fresh);
         founder_fresh.assign(given.begin(), given.end());
     }
+    std::vector<int> founder_outcross;
+    if (outcross.isNotNull())
+    {
+        const Rcpp::IntegerVector given(outcross);
+        founder_outcross.assign(given.begin(), given.end());
+    }
+    std::vector<int> const *crosses = outcross.isNotNull() ? &founder_outcross : nullptr;
     const double mass = law.collapsed_log_mass(
         table, founders, &predictive, founder_shares.empty() ? nullptr : &founder_shares,
-        founder_fresh.empty() ? nullptr : &founder_fresh);
+        founder_fresh.empty() ? nullptr : &founder_fresh, crosses);
     // The mass alone, which for a single founder takes its own path.
     const double mass_alone = law.collapsed_log_mass(
         table, founders, nullptr, founder_shares.empty() ? nullptr : &founder_shares,
-        founder_fresh.empty() ? nullptr : &founder_fresh);
+        founder_fresh.empty() ? nullptr : &founder_fresh, crosses);
     double total = 0.0;
     for (const float pa : table)
     {
@@ -3960,7 +3970,11 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
     // The same mass with the partial members' fresh masses left open
     // (open_fresh) and then filled in: the table moves' path.
     double mass_open = mass_alone;
-    if (!founder_shares.empty() and !founder_fresh.empty() and parents > 0)
+    if (UrnFounderLaw::any_outcross(crosses))
+    {
+        mass_open = NA_REAL;
+    }
+    else if (!founder_shares.empty() and !founder_fresh.empty() and parents > 0)
     {
         std::vector<char> open(founders.size(), 0);
         std::vector<double> open_fresh;

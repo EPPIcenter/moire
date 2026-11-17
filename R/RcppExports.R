@@ -53,8 +53,8 @@ exchange_round_trip_probe <- function(args, sweeps, trials, between) {
     .Call(`_moire_exchange_round_trip_probe`, args, sweeps, trials, between)
 }
 
-founder_law_probe <- function(table, founders, parents, mismatch, drift = 0.5, shares = NULL, share = 1.0, fresh = NULL, share_fresh = NULL) {
-    .Call(`_moire_founder_law_probe`, table, founders, parents, mismatch, drift, shares, share, fresh, share_fresh)
+founder_law_probe <- function(table, founders, parents, mismatch, drift = 0.5, shares = NULL, share = 1.0, fresh = NULL, share_fresh = NULL, outcross = NULL) {
+    .Call(`_moire_founder_law_probe`, table, founders, parents, mismatch, drift, shares, share, fresh, share_fresh, outcross)
 }
 
 origin_log_mass_probe <- function(tables, rows, refill = 0L) {
@@ -69,8 +69,8 @@ mh_reject_probe <- function(args, seed, log_ratio) {
     .Call(`_moire_mh_reject_probe`, args, seed, log_ratio)
 }
 
-group_parent_terms <- function(tables, founders, shares, fresh, mismatch) {
-    .Call(`_moire_group_parent_terms`, tables, founders, shares, fresh, mismatch)
+group_parent_terms <- function(tables, founders, shares, fresh, mismatch, outcross = NULL) {
+    .Call(`_moire_group_parent_terms`, tables, founders, shares, fresh, mismatch, outcross)
 }
 
 kin_neighbours_probe <- function(args, k) {

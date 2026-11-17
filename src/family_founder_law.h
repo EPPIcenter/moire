@@ -123,11 +123,32 @@ class UrnFounderLaw
     /// another fresh mass, share * table + (1 - share) * fresh, not the
     /// table's: Chain::lone_partial_log_ratio); parent_part() and
     /// share_predictive() give another's.
+    ///
+    /// `outcross`, if given, holds each founder's outcross id under the
+    /// parents (0 for none): founders of one positive id form an outcross,
+    /// partial members that are siblings of one another, the offspring of
+    /// a recombinant of the parents and one outsider. At a locus they share
+    /// the outsider's allele X, a draw from their background q, and the
+    /// parent u on the group's side, one of the parents chosen uniformly,
+    /// and each is u's allele or X's, chosen uniformly, or at rate
+    /// `mismatch` a fresh draw from q:
+    ///   g(x | u, X) = (1 - mismatch) (1(u = x) + 1(X = x)) / 2 + mismatch q(x),
+    /// so the outcross's factor given the parents is the mean over u of
+    ///   G(u) = sum_X q(X) prod_(c in outcross) g(x_c | u, X).
+    /// A founder's share is not used in an outcross: with the parents its
+    /// share is (1 - mismatch) / 2, and an outcross of one founder is a
+    /// partial member at that share. q enters only as `fresh` (the table's
+    /// if not given), so every founder of one outcross must have its fresh
+    /// mass from the same q; X other than the alleles the outcross shows
+    /// takes the rest of q's mass. With every id 0 the law is as without.
     double collapsed_log_mass(std::vector<float> const &table,
                               std::vector<int> const &founders,
                               std::vector<double> *predictive,
                               std::vector<double> const *shares = nullptr,
-                              std::vector<double> const *fresh = nullptr) const;
+                              std::vector<double> const *fresh = nullptr,
+                              std::vector<int> const *outcross = nullptr) const;
+    /// Whether `outcross` puts any founder in an outcross.
+    static bool any_outcross(std::vector<int> const *outcross);
     /// collapsed_log_mass under the parents with everything summed but the
     /// fresh masses of the founders marked in `open`: the sum is then
     ///   sum_t weight[t] prod_(i open) (carry[i][t] + rest[i] fresh_i)
@@ -135,7 +156,8 @@ class UrnFounderLaw
     /// fresh masses of the open founders (in their order among the
     /// founders). For a table move that changes only where partial members
     /// draw their other alleles from: the tuples' weights, with their
-    /// logs, are taken once.
+    /// logs, are taken once. Outcrosses are not summed here: an `outcross`
+    /// with any id above 0 stops with an error.
     struct OpenFresh
     {
         std::vector<double> weight{};  // [tuple], relative to exp(peak)
@@ -145,7 +167,8 @@ class UrnFounderLaw
     };
     void open_fresh(std::vector<float> const &table, std::vector<int> const &founders,
                     std::vector<double> const &shares, std::vector<double> const &fresh,
-                    std::vector<char> const &open, OpenFresh &out) const;
+                    std::vector<char> const &open, OpenFresh &out,
+                    std::vector<int> const *outcross = nullptr) const;
     static double open_fresh_log_mass(OpenFresh const &sum,
                                       std::vector<double> const &fresh);
     /// The sum over the parents' tuples the last parents' mass took, in
@@ -158,11 +181,13 @@ class UrnFounderLaw
     /// collapsed_log_mass, whose parents are separate draws, this says
     /// over many loci how alike a family's parents are: an inbred
     /// lineage's are one genome at most loci, a sibship of unrelated
-    /// parents' at none.
+    /// parents' at none. An outcross (`outcross` as collapsed_log_mass
+    /// takes it) has the factor G(P) given that genome's allele P.
     double one_parent_log_mass(std::vector<float> const &table,
                                std::vector<int> const &founders,
                                std::vector<double> const &shares,
-                               std::vector<double> const &fresh) const;
+                               std::vector<double> const &fresh,
+                               std::vector<int> const *outcross = nullptr) const;
     /// The parents' part of the predictive `predictive` (of a founder at
     /// 1 - mismatch) of an allele whose normalised table mass is `pa`: the
     /// chance that a parent's allele, chosen uniformly, is it.
@@ -198,7 +223,8 @@ class UrnFounderLaw
                           std::vector<int> const &founders,
                           std::vector<double> *predictive,
                           std::vector<double> const *shares = nullptr,
-                          std::vector<double> const *fresh = nullptr);
+                          std::vector<double> const *fresh = nullptr,
+                          std::vector<int> const *outcross = nullptr);
     /// log of the founder mass at a locus of two clones whose carriers'
     /// summed tempered rows are `rows_a` and `rows_b`, taken as one new
     /// family under `table`, its founders summed out. The clone
@@ -237,7 +263,15 @@ class UrnFounderLaw
                             std::vector<int> const &founders,
                             std::vector<double> *predictive,
                             std::vector<double> const *shares,
-                            std::vector<double> const *fresh) const;
+                            std::vector<double> const *fresh,
+                            std::vector<int> const *outcross) const;
+    /// The outcrosses of `outcross` over the founders' classes in shown_of_
+    /// (k alleles shown, then "other"): each founder's outcross, or -1,
+    /// into outcross_index_, and each outcross's G at a parent's allele of
+    /// class j into outcross_given_[s * (k + 1) + j], q(x) being `fresh` or
+    /// else shown_p_. Returns the number of outcrosses.
+    int outcross_terms(std::vector<int> const &outcross, int k,
+                       std::vector<double> const *fresh) const;
     /// The Dirichlet shape theta table + counts of `founders`.
     void table_shape(std::vector<float> const &table, std::vector<int> const &founders,
                      std::vector<double> &shape) const;
@@ -258,6 +292,11 @@ class UrnFounderLaw
     mutable std::vector<double> tuple_log_{};
     mutable std::vector<int> tuple_{};
     mutable std::vector<int> counts_{};
+    mutable std::vector<int> outcross_ids_{};
+    mutable std::vector<int> outcross_index_{};
+    mutable std::vector<double> outcross_given_{};
+    mutable std::vector<int> outcross_shown_{};
+    mutable std::vector<double> outcross_shown_q_{};
     std::vector<double> part_weights_{};
     std::vector<float> draw_weights_{};
     std::vector<float> draw_probs_{};
