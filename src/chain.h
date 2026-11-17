@@ -1404,6 +1404,13 @@ class Chain
     /// level's prior. Returns the log of their sum.
     double descent_level_weights(double member_log, std::vector<double> const &part,
                                  std::vector<double> const &fresh);
+    /// The log of descent_level_weights' sum alone, for weighing a family
+    /// among others: the partial levels' products run together in linear
+    /// space, a log taken for the sum, not for each level.
+    double descent_level_log_sum(double member_log, std::vector<double> const &part,
+                                 std::vector<double> const &fresh);
+    std::vector<double> level_shares_{};
+    std::vector<double> level_products_{};
     /// A level drawn from descent_weights_.
     int draw_descent_level();
     /// For `clone` as one more clone of `family` (which it is not in): the
@@ -1430,6 +1437,11 @@ class Chain
     /// step): filled as each starts.
     void fill_mean_tables();
     std::vector<std::vector<double>> mean_tables_{};
+    // With it, each site's table's total, [locus][site]; and for the slot
+    // move's new clone, its carrier's rows' mass under each site's table,
+    // [locus][site].
+    std::vector<std::vector<double>> site_totals_{};
+    std::vector<std::vector<double>> site_mass_{};
     // Whether mean_tables_ holds the tables as they are: through a move
     // that changes no table and holds a MeanTables.
     bool mean_tables_current_{false};

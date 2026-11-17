@@ -118,7 +118,7 @@ Parameters::Parameters(const Rcpp::List &args)
                              : 1.0f;
     descent_levels = descent_share and args.containsElementNamed("descent_share_levels")
                          ? UtilFunctions::r_to_int(args["descent_share_levels"])
-                         : 19;
+                         : 9;
     free_origin = args.containsElementNamed("free_origin") and
                   UtilFunctions::r_to_bool(args["free_origin"]);
     {

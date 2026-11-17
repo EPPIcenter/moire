@@ -62,6 +62,8 @@ class OriginTables
     /// site d: add_log_mass's factors, apart.
     void locus_masses(std::vector<std::vector<double>> const &weights,
                       std::vector<std::vector<double>> &out) const;
+    /// Site d's table's total at locus l.
+    double total(std::size_t locus, std::size_t site) const { return totals_[locus][site]; }
     /// The same for rows of log weights, [locus][allele].
     void add_row_log_mass(std::vector<std::vector<double>> const &rows,
                           std::vector<double> &by_site);

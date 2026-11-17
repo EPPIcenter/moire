@@ -383,7 +383,7 @@
 #'  taking one of the group's parents' alleles rather than a fresh draw
 #'  from the population's frequencies. A member's is one less
 #'  `parent_mismatch_rate`, as every clone's is without this; a partial
-#'  member's is one of 0.05, 0.10, ..., 0.95, so a clone can be the
+#'  member's is one of 0.1, 0.2, ..., 0.9, so a clone can be the
 #'  offspring of a member and an outsider (about a half) without being
 #'  either a member or unrelated. The share is summed out where a clone's
 #'  group is drawn, so what the loci can resolve sets how weak a relative
@@ -399,7 +399,9 @@
 #'  share is uniform over its values.
 #' @param descent_share_levels Integer, 1 to 99. The number of values a
 #'  partial member's descent share takes, evenly spaced inside (0, 1):
-#'  19, the default, gives 0.05, 0.10, ..., 0.95.
+#'  9, the default, gives 0.1, 0.2, ..., 0.9, finer than about 26 loci
+#'  resolve a share (to about 0.15); each level adds to the cost of
+#'  weighing a clone against a group.
 #' @param free_origin Logical. With `population_labels` and `group_parents`
 #'  2 or 3, give each related group an origin, a site drawn uniformly,
 #'  whose table its parents are drawn from, whatever sites its carriers are
@@ -841,7 +843,7 @@ run_mcmc <-
            descent_share = FALSE,
            descent_share_alpha = 1,
            descent_share_beta = 9,
-           descent_share_levels = 19L,
+           descent_share_levels = 9L,
            group_drift_max = 0.9,
            family_join_alpha = 1,
            family_join_beta = 1,

@@ -111,9 +111,11 @@ prior <- list(
   parent_mismatch_rate = 0.02,
   # ADR-0017, step 6: DESCENT_SHARE=true (with GROUP_PARENTS) gives each
   # clone a descent share, a member's (1 - parent_mismatch_rate) or, for
-  # the share of clones `partial_member_rate` draws, one of 0.05 to 0.95.
+  # the share of clones `partial_member_rate` draws, one of
+  # `descent_share_levels` values evenly spaced inside (0, 1).
   descent_share = Sys.getenv("DESCENT_SHARE", "false") == "true",
-  descent_share_alpha = 2, descent_share_beta = 3
+  descent_share_alpha = 2, descent_share_beta = 3,
+  descent_share_levels = as.integer(Sys.getenv("DESCENT_LEVELS", "9"))
 )
 max_coi <- 40
 max_eps <- 2
@@ -188,16 +190,18 @@ draw_truth <- function() {
   })
   founders <- matrix(0L, num_loci, num_clones)
   sizes <- tabulate(family, num_families)
-  # Each clone's descent level: 0 a member, 1 to 19 a share of 0.05 a level.
+  # Each clone's descent level: 0 a member, or j of the levels a share of
+  # j / (levels + 1).
   partial_rate <- if (prior$descent_share) {
     stats::rbeta(1, prior$descent_share_alpha, prior$descent_share_beta)
   } else {
     0
   }
   descent <- ifelse(stats::runif(num_clones) < partial_rate,
-                    sample.int(19L, num_clones, replace = TRUE), 0L)
+                    sample.int(prior$descent_share_levels, num_clones, replace = TRUE), 0L)
   if (!prior$descent_share) descent <- integer(num_clones)
-  share <- ifelse(descent == 0L, 1 - prior$parent_mismatch_rate, 0.05 * descent)
+  share <- ifelse(descent == 0L, 1 - prior$parent_mismatch_rate,
+                  descent / (prior$descent_share_levels + 1))
   for (l in seq_len(num_loci)) {
     p <- freqs[[l]]
     founders[l, ] <- sample.int(num_alleles, num_clones, replace = TRUE, prob = p)

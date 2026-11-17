@@ -218,7 +218,7 @@ truth_summaries <- function(truth) {
     # or more.
     partial_member_rate = truth$partial_member_rate,
     partial_members = sum(truth$descent[ids] != 0L),
-    partial_share_sum = sum(0.05 * truth$descent[ids]),
+    partial_share_sum = sum(truth$descent[ids] / (prior$descent_share_levels + 1)),
     partial_in_families_2plus = sum(truth$descent[ids] != 0L & in_2plus, na.rm = TRUE))
 }
 

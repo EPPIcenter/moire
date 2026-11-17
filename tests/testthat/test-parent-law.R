@@ -195,6 +195,10 @@ test_that("descent_share is checked and needs the parent law", {
   expect_true(r$args$descent_share)
   expect_true(r$model$descent_share)
   expect_identical(c(r$args$descent_share_alpha, r$args$descent_share_beta), c(1, 9))
+  expect_identical(r$args$descent_share_levels, 9L)
+  expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
+                       group_parents = 2, descent_share = TRUE, descent_share_levels = 0),
+               "`descent_share_levels` must be a single integer from 1 to 99")
   expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
                        descent_share = TRUE),
                "`descent_share` needs `group_parents` 2 or 3")
@@ -216,7 +220,7 @@ test_that("a fit with descent shares records each clone's share", {
   shares <- unlist(chain$clone_descent_share)
   # A member's share (one less the parent mismatch rate) or a level's.
   member <- abs(shares - 0.98) < 1e-6
-  expect_true(all(member | abs(shares * 20 - round(shares * 20)) < 1e-9))
+  expect_true(all(member | abs(shares * 10 - round(shares * 10)) < 1e-9))
   expect_true(any(!member))
   expect_true(all(chain$partial_member_rate > 0 & chain$partial_member_rate < 1))
   expect_true(all(is.finite(chain$llik_sample)))

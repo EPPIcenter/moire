@@ -598,8 +598,12 @@ class ChainProbe
     }
 
     void run_clone_moves(bool slots, bool families, bool split_merge,
-                         bool founders, int iteration)
+                         bool founders, int iteration, bool kin = false)
     {
+        if (kin)
+        {
+            c.update_kin_tables(iteration);
+        }
         if (slots)
         {
             c.update_clone_slots(iteration);
@@ -2100,7 +2104,14 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     const bool founders = move == "founders" or move == "both" or move == "all";
     const bool families = move == "families" or move == "all";
     const bool split_merge = move == "split_merge" or move == "all";
-    if (!slots and !founders and !families and !split_merge)
+    // "kin": the kin moves alone (update_kin_tables, which needs
+    // kin_table_moves), a few attempts a draw.
+    const bool kin = move == "kin";
+    if (kin and !params.kin_table_moves)
+    {
+        Rcpp::stop("the kin moves need kin_table_moves = TRUE");
+    }
+    if (!slots and !founders and !families and !split_merge and !kin)
     {
         Rcpp::stop(
             "move must be \"slots\", \"founders\", \"families\", "
@@ -2162,7 +2173,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                              cumulative.begin()),
             num_keys - 1);
         exact.set_chain_state(exact.states[q], shuffle_ids);
-        probe.run_clone_moves(slots, families, split_merge, founders, d);
+        probe.run_clone_moves(slots, families, split_merge, founders, d, kin);
         if (d % 500 == 0)
         {
             drift = std::max(drift, probe.drift_from_fresh());

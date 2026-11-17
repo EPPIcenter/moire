@@ -966,7 +966,14 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      (`UrnFounderLaw::open_fresh`), and a proposal at one site moves each
      mean by that site's change. Members are counted by allele in the
      sum, as without shares, and the mean table is taken once a move.
-     `descent_share_levels` sets the number of shares (19).
+     On Zambezi (457 samples, about 95 related groups, 173 clones) that
+     left 41% more a sweep, in the slot move and the family step, which
+     weigh a clone against every group at every level: the levels'
+     products now run together in linear space with one log for their
+     sum, and the slot move takes each site's row mass once, which leaves
+     19%. The shares are now 0.1 to 0.9 (`descent_share_levels = 9`), not
+     0.05 to 0.95: 26 loci resolve a share to about 0.15, and each level
+     is a product over the loci for every clone and group.
    - **The exact probe (`test-descent-share.R`).** `clone_slot_probe`
      enumerates every clone state with every clone's level and every
      group's origin, scored from the model's definition, at two sites

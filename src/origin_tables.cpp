@@ -86,17 +86,26 @@ void OriginTables::locus_masses(std::vector<std::vector<double>> const &weights,
     out.resize(columns_.size());
     for (std::size_t l = 0; l < columns_.size(); ++l)
     {
+        // As add_log_mass: the smallest weight times each site's total,
+        // and a term for each allele above it.
         auto &mass = out[l];
-        mass.assign(sites_, 0.0);
+        mass.resize(sites_);
         auto const &w = weights[l];
+        const double low = *std::min_element(w.begin(), w.end());
+        const double *const total = totals_[l].data();
+        for (std::size_t d = 0; d < sites_; ++d)
+        {
+            mass[d] = low * total[d];
+        }
         const double *column = columns_[l].data();
         for (std::size_t a = 0; a < w.size(); ++a, column += sites_)
         {
-            if (w[a] > 0.0)
+            const double above = w[a] - low;
+            if (above > 0.0)
             {
                 for (std::size_t d = 0; d < sites_; ++d)
                 {
-                    mass[d] += column[d] * w[a];
+                    mass[d] += column[d] * above;
                 }
             }
         }
