@@ -457,6 +457,14 @@ carriers to an empty population of their own and drops its clones.
 population-family exchange.
 _Avoid_: swap (that is parallel tempering's), flip
 
+**Outcross exchange move**:
+One Metropolis-Hastings step between the two readings of a sibship whose
+parent is of another group's lineage: an absorb makes a related group of
+two or more members one outcross of another group, and a release makes an
+outcross a related group of its own, founders unchanged. Runs with
+`outcross` (ADR-0017, step 8).
+_Avoid_: group merge, group exchange (the population-family move's)
+
 **Tempered chain**:
 A chain whose likelihood is raised to a temperature below 1 under parallel
 tempering. Only the chain at temperature 1 samples the posterior. Under

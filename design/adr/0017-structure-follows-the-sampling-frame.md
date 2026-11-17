@@ -1282,6 +1282,56 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      partial level (at two levels, the family step's p below 1e-300). Not
      covered: the table moves, three parents and K > 1 without free
      origins.
+   - **The outcross exchange (2026-11-17, `src/outcross_exchange.cpp`).**
+     The move that turns a whole group into an outcross of another and
+     back, founders unchanged. An absorb takes a group B of two or more
+     clones, every one a member, drawn uniformly among such groups; draws
+     the group A it joins (any other group, of its population without
+     free origins) in proportion to the target's terms that depend on A
+     (A's founders' mass with B as one new outcross over its mass
+     without, Γ(n_A + n_B) / Γ(n_A), and Γ(θ + p_A) / Γ(θ + p_A + n_B) of
+     A's p_A partial members' blocks); and draws each of B's clones a
+     partial level uniformly. A release takes an outcross beside another
+     clone of its group, uniformly; its clones become members of a new
+     group, whose origin (free origins) is drawn from its conditional
+     given their founders. Each is the other's exact reverse, and its
+     ratio, for an absorb, is the target's change (scored by the chain:
+     the three groups' founder terms, the family partition with one group
+     fewer, the levels at ω / L against 1 − ω, the blocks with one more,
+     the origin's 1 / D) times [1 / R(y) · q(o_B)] / [1 / N_B(x) · w_A /
+     S(x) · L^(−n_B)], with N_B and R the groups an absorb may take and
+     the outcrosses a release may, and S the sum of the weights w over
+     the groups B may join, taken for a release's reverse on the state
+     after it. With a coin a half each, 4 attempts a sweep after the
+     family step: 2.8 ms of a 131 ms sweep on Zambezi (about 95 groups),
+     1.0 ms of 103 ms on the planted nested kin. With `outcross` off no
+     code path or draw changes: `bit_identity.R` identical in all 18
+     configurations and `bit_identity_groups.R`'s chains in all 12.
+     The exact probe (`clone_slot_probe`'s "outcross", and within "all"
+     and "sweep"; 4% of the test setting's mass is in states it may
+     absorb from and 8% in states it may release from) passes: alone at
+     a million draws p 0.08 to 0.77 over five statistics, absorbs 54,349
+     of 79,478 accepted and releases 54,193 of 160,027; at two partial
+     levels (300,000 draws) p 0.21 to 0.67. A fifth statistic pools the
+     states by the move's choices (the groups it may absorb and the
+     outcrosses it may release). Planted errors, each at 300,000 draws:
+     the counts N_B and R left out (p 3e-15 on the choices, the only
+     statistic that sees it: the test setting rarely has two choices),
+     S left out (p 0 over every state, z 24 on the outcross share), the
+     blocks' term left out of the ratio but not the draw (p 3e-84), the
+     levels' draw left out of the ratio (p 0 at two levels; invisible at
+     one, where it is log 1). The state probe is clean, the move
+     accepted in both outcross configurations and on the planted data.
+     First look (`data-raw/nested_kin/planted.R`, OUTCROSS=true,
+     replicate 1, 4 chains, 3,000 + 1,000 sweeps): nested3 reads B as
+     one outcross of A's group in all 4 chains of both lineage pairs, in
+     every quarter of the run, where before the move one pair split three
+     to one; unrelated3 holds B as its own group in all 8 chains and
+     lineage pairs, B to A 0.00. In 400 sweeps of each the move accepted
+     5 of 1,596 attempts (nested3) and 4 of 819 (unrelated3): it crosses
+     once and the chain stays. The summaries' Bi - Bj shared descent
+     reads 0.13 against 0.5 true, the outcross's recorded share, which
+     step 8's reading of two clones of one outcross does not yet reach.
 
 ## Considered options
 

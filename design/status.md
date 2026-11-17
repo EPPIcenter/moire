@@ -143,9 +143,10 @@ feature changes state.
   0.52 (Dcifer: 0.66, and hundreds of neighbours significant).
   `outcross` (ADR-0017 step 8, being built 2026-11-17; off by default)
   lets partial members of one group share an outsider parent, so a
-  sibship nested in another has a description. Exploratory: the state
-  probe and a prior-only check pass; the exact probe, the Geweke check,
-  the summaries and the move that joins whole groups are not built yet.
+  sibship nested in another has a description, and the outcross exchange
+  moves a whole group into an outcross of another and back. Exploratory:
+  the state probe and the exact probe pass, with the outcross exchange
+  too; the Geweke check and the summaries are not built yet.
   The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
