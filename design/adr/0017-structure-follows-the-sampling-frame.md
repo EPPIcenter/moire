@@ -936,7 +936,15 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      from exact starts, K = 1, two parents, ω ~ Beta(2, 3)): every |z| at
      or below 1.66, the partial members' number, shares and rate among
      them; a 10% error planted in a partial level's weight gives |z| up
-     to 36. With free origins, where the mean table enters, the field's
+     to 36. At nine levels, runs of 12 to 48 chains put the clones and
+     the partial members 2% under the prior at z = −2.6 to −2.9 with all
+     the kin moves or their carrier kind alone, and within 1 with any
+     one of four other moves left out, which no one move's fault would
+     do; 192 chains from one set of starts settle it (300,000 prior
+     draws): with descent shares every count is within 0.3% and |z| 0.9
+     (clones −0.2, partial members −0.5), as without them (within 1.7).
+     The partial members' rate alone sits at 0.3991 in every run against
+     its prior mean of 0.4 (z = −2.2 at 192 chains): open, 0.2%. With free origins, where the mean table enters, the field's
      own check (`data-raw/site_field/geweke.R descent`, partial members
      common): two sets of 64 chains of 100,000 sweeps against 400,000
      prior draws, seven field summaries each. The first set's field
