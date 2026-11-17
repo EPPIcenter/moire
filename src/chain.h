@@ -725,11 +725,13 @@ class Chain
     /// founder prior term (family_founder_term), cached per family
     /// and locus while a move has the cache open (open_family_predictives
     /// to close_family_predictives); with it closed, computed afresh. The
-    /// predictive reads the family's members and their founders, the table
-    /// and the founder law (F, the parents' mismatch rate, held group
-    /// tables). The slot, family, clone split-merge and kin-table moves,
-    /// which open it, change none of these but through join_family and
-    /// leave_family, which forget the family's entries, restore_clone_state
+    /// predictive reads the family's members, their founders, descent
+    /// levels and outcrosses, the table and the founder law (F, the
+    /// parents' mismatch rate, held group tables). The slot, family, clone
+    /// split-merge and kin-table moves, which open it, change none of these
+    /// but through join_family and leave_family, which forget the family's
+    /// entries (the family step changes levels and outcrosses only in the
+    /// families a clone leaves or joins, around those calls), restore_clone_state
     /// and restore_kin_state, which forget every family forgotten since
     /// the last restore or clear_forgotten_families, and the kin-table
     /// moves' table shift
@@ -1257,7 +1259,8 @@ class Chain
     // order: each term's value, its population (the origin), and its unit
     // (a family id, or -1 - c for clone c in no family); `proposed` holds
     // them under a proposed table. They read the tables, the founders,
-    // the families, the clones' populations and the founder law, so they
+    // the families, the clones' descent levels and outcrosses, the clones'
+    // populations and the founder law, so they
     // are valid only inside update_p (F-model) and site_field_sites, which
     // change one table at a time, index them once at the start, and keep a
     // proposal's terms when it is accepted.
