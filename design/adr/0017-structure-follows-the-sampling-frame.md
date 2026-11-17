@@ -1257,6 +1257,31 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
        outcross and nothing else is a sibship with one parent from q;
        and of two sibships that share a parent either may hold the other
        as its outcross. Neither changes a pair's shared descent.
+   - **The exact probe (`test-outcross-exact.R`, 2026-11-17).**
+     `clone_slot_probe` enumerates, beside each clone's level and each
+     group's origin, every partition of each group's partial members into
+     blocks, scored from the definition above (the blocks' Chinese
+     restaurant process, an outcross's levels unread). On step 6's
+     setting with partial members at 2/3 and concentration 1/4 (119,899
+     states, 30% of the mass with an outcross, 4% with one of three), the
+     chain's joint agrees to 1e-6 and the slot move, the founders' step,
+     the family step, the split-merge, the kin moves and all of them leave
+     it (150,000 draws each; chi-squared p 0.07 to 0.77 over every state,
+     and 0.006 at least over the states where a group holds an outcross
+     beside another clone, which a million draws took to 0.15 and above).
+     The longer runs in `data-raw/shared_clone_checks/outcross_exact.R`
+     agree too: a million draws a move on this setting and on one
+     population without free origins, 300,000 at two partial levels
+     (667,456 states) and 400,000 at two loci. Planted errors caught: the
+     family step without θ / (θ + n) for a partial member alone (z −64 on
+     the share of draws with an outcross) or without the block's size for
+     joining it (z −11); the slot move removing an outcross clone carried
+     once (z −213); the founders' step passing outcross ids of 0 for a
+     group's other clones (p 8e-9, over the states where a group holds an
+     outcross beside another clone); a joining clone always at the first
+     partial level (at two levels, the family step's p below 1e-300). Not
+     covered: the table moves, three parents and K > 1 without free
+     origins.
 
 ## Considered options
 
