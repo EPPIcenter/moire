@@ -126,8 +126,11 @@ feature changes state.
   2026-11-16) gives each clone of a group a descent share, so a relative
   between a member and none has a description: planted half relatives
   are called unrelated without it and chains split on three-quarter ones.
-  Exploratory: the state probe and Geweke pass; its simulation gate is
-  not run yet. The star's history is in
+  Exploratory: the exact probe, the state probe and Geweke pass. On
+  simulations it calls no more false close kin and keeps planted clones
+  and sibships; it finds a half relative in 18 chains of 24 (none
+  without it) at about a tenth more run time, but a few chains keep such
+  clusters apart all run (ADR-0017 step 6, 2026-11-16). The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
   step 2): `post_related` binned by distance, time apart, site or a

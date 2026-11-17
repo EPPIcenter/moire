@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1, 1b, 2 and 3 built (steps 1 and 1b fail their gate); step 4 built; step 6 built, its gate not run; step 5 proposed
+status: accepted (2026-10-22) for what it records and parks; "Goals and estimands" decided; "Next" steps 1, 1b, 2 and 3 built (steps 1 and 1b fail their gate); step 4 built; step 6 built (its gate passes on false kin and kept kin; half relatives found, chains not yet agreeing on all); step 5 proposed
 date: 2026-10-22
 ---
 
@@ -210,7 +210,7 @@ Further decisions:
 
 ## Next
 
-Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fail their gate. Step 4 is built, and step 6 with its gate not yet run; step 5 is proposed.
+Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fail their gate. Step 4 is built, and step 6, whose gate passes but for chain agreement on half relatives; step 5 is proposed.
 
 1. **A floor of 0.4 on group drift** (`group_drift_min`), so that a
    related group means kin, not local drift. This is ticket 10's cap
@@ -991,6 +991,50 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      four together each leave it (chi-squared p 0.34 to 0.83). It caught
      the founders' step still mixing in the mean table for a partial
      member alone (p 0.016 before the fix).
+   - **The gate (2026-11-16, 8bbf767: nine levels; the fits of 7c2555d,
+     19 levels, read the same).** Close kin is relatedness 0.3 or more at
+     a step (`data-raw/sampling_frame/descent_relatedness.R`): a member
+     with a member is 0.48, with a half relative 0.25.
+
+     (a) No kin planted, and (b) clones and full sibships planted
+     (`descent_gate.R`; six fits each, means a fit):
+
+     | | no kin, without | no kin, with | kin, without | kin, with |
+     |---|---|---|---|---|
+     | false close kin pairs | 0.08 | 0.10 | 1.38 | 1.39 |
+     | false pairs in one group | 0.08 | 0.11 | 1.38 | 3.37 |
+     | planted clone pairs, close | | | 0.958 | 0.937 |
+     | planted sibship pairs, close | | | 0.874 | 0.881 |
+     | partial members a step | 0 | 0.07 | 0 | 0.43 |
+     | COI mean absolute error | 0.189 | 0.186 | 0.169 | 0.168 |
+     | minutes | 15.7 | 17.3 | 18.9 | 20.5 |
+
+     Both pass: no more false close kin, the planted kin kept (the
+     clones' 0.02 is within six fits' spread; 7c2555d's were 0.968).
+
+     (c) Lineage pairs at a planted share (`half_relatives.R`; 24 chains
+     a share; relatedness between the cluster's hosts and the lineage's):
+
+     | Share | True | Linked, without | Linked, with | Read | Share when linked | Lineage pairs split, of 6 |
+     |---|---|---|---|---|---|---|
+     | 0 | 0 | 0 | 4 | 0.009 | 0.12 | 0 |
+     | 0.25 | 0.12 | 0 | 8 | 0.044 | 0.22 | 0 |
+     | 0.5 | 0.24 | 0 | 18 | 0.173 | 0.43 | 2 |
+     | 0.75 | 0.37 | 11 | 23 | 0.323 | 0.69 | 1 |
+     | 1 | 0.49 | 24 | 24 | 0.480 | 0.98 | 0 |
+
+     (linked: in one related group at more than half a chain's steps).
+     A half relative is found by 18 chains of 24 where none found it, at
+     a share of 0.43, and a three-quarter one by 23; a quarter is not
+     resolved at 26 loci, and an unrelated cluster is linked at a share
+     near 0.1 in 4 chains, never as close kin. False close kin pairs are
+     0.9 to 1.9 a fit, as without descent shares; false pairs in one
+     group are 20 to 72 at shares 0 to 0.5 (one weak partial member of a
+     lineage of 20 hosts is 20 pairs) and 4 to 9 above. Fits took 24 to
+     25 minutes against 22 to 28. Not passed: chains don't all agree at
+     0.5 and 0.75 (three and one of 24 keep the clusters apart all
+     run), so the relatedness read is under the truth; a chain that
+     starts with two groups apart needs a move that joins whole groups.
    - **A first look (one replicate, 1,500 + 500 sweeps, 4 chains).**
      Planted share 0.75: the cluster's clone is in the lineage's group at
      0.99 of steps or more in every chain, at a share of 0.67 to 0.72.
