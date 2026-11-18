@@ -114,8 +114,14 @@ prior <- list(
   # the share of clones `partial_member_rate` draws, one of
   # `descent_share_levels` values evenly spaced inside (0, 1).
   descent_share = Sys.getenv("DESCENT_SHARE", "false") == "true",
-  descent_share_alpha = 2, descent_share_beta = 3,
-  descent_share_levels = as.integer(Sys.getenv("DESCENT_LEVELS", "9"))
+  descent_share_alpha = as.numeric(Sys.getenv("DESCENT_ALPHA", "2")),
+  descent_share_beta = as.numeric(Sys.getenv("DESCENT_BETA", "3")),
+  descent_share_levels = as.integer(Sys.getenv("DESCENT_LEVELS", "9")),
+  # ADR-0017, step 8: OUTCROSS=true (with DESCENT_SHARE) partitions each
+  # group's partial members into blocks by a Chinese restaurant process
+  # at OUTCROSS_CONCENTRATION; a block of two or more is an outcross.
+  outcross = Sys.getenv("OUTCROSS", "false") == "true",
+  outcross_concentration = as.numeric(Sys.getenv("OUTCROSS_CONCENTRATION", "9"))
 )
 max_coi <- 40
 max_eps <- 2
@@ -202,6 +208,22 @@ draw_truth <- function() {
   if (!prior$descent_share) descent <- integer(num_clones)
   share <- ifelse(descent == 0L, 1 - prior$parent_mismatch_rate,
                   descent / (prior$descent_share_levels + 1))
+  # Each clone's outcross: 0, or an id, unique over the groups, shared by
+  # the two or more partial members of one block. A clone keeps its level
+  # in an outcross, which its founders do not read.
+  outcross <- integer(num_clones)
+  if (prior$outcross) {
+    next_id <- 0L
+    for (g in seq_len(num_families)) {
+      partial <- which(family == g & descent != 0L)
+      if (length(partial) < 2) next
+      block <- crp(length(partial), prior$outcross_concentration)
+      for (b in which(tabulate(block) >= 2)) {
+        next_id <- next_id + 1L
+        outcross[partial[block == b]] <- next_id
+      }
+    }
+  }
   for (l in seq_len(num_loci)) {
     p <- freqs[[l]]
     founders[l, ] <- sample.int(num_alleles, num_clones, replace = TRUE, prob = p)
@@ -214,6 +236,20 @@ draw_truth <- function() {
           fresh, sample.int(num_alleles, length(members), replace = TRUE, prob = p),
           parents[sample.int(prior$group_parents, length(members), replace = TRUE)]
         )
+        # An outcross's clones share one side u, a parent chosen
+        # uniformly, and the outsider's allele X from the table: each is
+        # u's or X's, chosen uniformly, or at the parents' mismatch rate a
+        # fresh draw.
+        for (s in setdiff(unique(outcross[members]), 0L)) {
+          cross <- which(outcross == s)
+          u <- parents[sample.int(prior$group_parents, 1L)]
+          x <- sample.int(num_alleles, 1L, prob = p)
+          inherited <- ifelse(stats::runif(length(cross)) < 0.5, u, x)
+          founders[l, cross] <- ifelse(
+            stats::runif(length(cross)) < prior$parent_mismatch_rate,
+            sample.int(num_alleles, length(cross), replace = TRUE, prob = p), inherited
+          )
+        }
         next
       }
       q <- rdirichlet((1 - drift) / drift * p)
@@ -224,6 +260,7 @@ draw_truth <- function() {
   list(lambda = lambda, coi = coi, rho = rho, gamma = gamma, eta = eta,
        drift = drift, xi = xi, family = family,
        descent = as.integer(descent), partial_member_rate = partial_rate,
+       outcross = outcross,
        carried = lapply(carried, as.integer), freqs = freqs,
        founders = founders,
        eps_pos = stats::rbeta(num_samples, prior$eps_pos_alpha, prior$eps_pos_beta),

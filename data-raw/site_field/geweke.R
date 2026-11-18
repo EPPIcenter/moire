@@ -7,14 +7,20 @@
 # field a Gaussian process with covariance s R, every table's entries at
 # least 1e-12 (the support).
 #
-#   Rscript data-raw/site_field/geweke.R <lib> [steps] [plain|clones|kin|descent] [chains] [out.rds]
+#   Rscript data-raw/site_field/geweke.R <lib> [steps] [plain|clones|kin|descent|outcross] [chains] [out.rds]
 #
 # `kin` is `clones` with the kin-table moves (`kin_table_moves`), and
 # `descent` is `kin` with descent shares (`descent_share`, ADR-0017 step 6)
 # and partial members made common (Beta(1, 1) on their rate): a partial
 # member's other alleles are the mean of the sites' tables, so its group's
 # founders read every site's table, and the field's moves must keep the
-# field's prior all the same. With
+# field's prior all the same. `outcross` is `descent` with outcrosses
+# (`outcross`, ADR-0017 step 8) at OUTCROSS_CONCENTRATION in the
+# environment (default 1, so that they are common): an outcross's G reads
+# the mean table, which the table moves refill in their open sum. Its
+# report adds the outcrosses and their clones less their exact means
+# given the clone count (shared_clone_checks/outcross_means.R), mean 0
+# under the prior. With
 # out.rds, the chains' field draws and state summaries are saved, so that
 # the clone summaries of `clones` and `kin` runs can be compared: both keep
 # the same joint, so they should agree.
@@ -31,7 +37,9 @@ a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
 steps <- if (length(a) >= 2) as.integer(a[2]) else 20000L
 mode <- if (length(a) >= 3) a[3] else "plain"
-clone_sharing <- mode %in% c("clones", "kin", "descent")
+clone_sharing <- mode %in% c("clones", "kin", "descent", "outcross")
+descent <- mode %in% c("descent", "outcross")
+outcross_concentration <- as.numeric(Sys.getenv("OUTCROSS_CONCENTRATION", "1"))
 num_chains <- if (length(a) >= 4) as.integer(a[4]) else 4L
 out_file <- if (length(a) >= 5) a[5] else NA
 suppressMessages(library(moire, lib.loc = lib))
@@ -51,8 +59,9 @@ range <- c(5, 60)
 extra <- if (clone_sharing) {
   list(clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
        free_origin = TRUE, max_coi = 4,
-       kin_table_moves = mode %in% c("kin", "descent"),
-       descent_share = mode == "descent", descent_share_beta = 1)
+       kin_table_moves = mode %in% c("kin", "descent", "outcross"),
+       descent_share = descent, descent_share_beta = 1,
+       outcross = mode == "outcross", outcross_concentration = outcross_concentration)
 } else {
   list(max_coi = 4)
 }
@@ -65,6 +74,7 @@ chains <- parallel::mclapply(seq_len(num_chains), function(i) {
   list(field = as.data.frame(res$site_field), summaries = as.data.frame(res$summaries))
 }, mc.cores = num_chains)
 if (!is.na(out_file)) saveRDS(chains, out_file)
+summaries <- lapply(chains, `[[`, "summaries")
 chains <- lapply(chains, `[[`, "field")
 
 # The prior, simulated.
@@ -125,3 +135,22 @@ report <- do.call(rbind, lapply(names(prior), function(nm) {
 cat(sprintf("%d chains of %d recorded steps, mode %s\n",
             num_chains, nrow(chains[[1]]), mode))
 print(report, digits = 3, row.names = FALSE)
+
+if (mode == "outcross") {
+  # run_mcmc()'s priors on the groups (family_join_*) and the partial
+  # members (descent_share_alpha), and the share's Beta(1, 1) above.
+  source("data-raw/shared_clone_checks/outcross_means.R")
+  given <- lapply(summaries, function(s) {
+    outcross_given_clones(as.matrix(s), outcross_concentration, 1, 1, 1, 1)
+  })
+  means <- t(vapply(given, colMeans, numeric(2)))
+  counts <- t(vapply(summaries, function(s) {
+    colMeans(s[, c("clones", "partial_members", "outcrosses", "outcross_clones")])
+  }, numeric(4)))
+  cat("Clone counts (chain means):\n")
+  print(colMeans(counts), digits = 3)
+  cat("Outcrosses and their clones less their exact means given the clone count:\n")
+  print(data.frame(mean = colMeans(means), se = apply(means, 2, sd) / sqrt(nrow(means)),
+                   z = colMeans(means) / (apply(means, 2, sd) / sqrt(nrow(means)))),
+        digits = 3)
+}

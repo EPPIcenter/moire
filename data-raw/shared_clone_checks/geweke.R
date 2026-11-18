@@ -57,6 +57,23 @@
 # simulator draws each clone's level, and the summaries add the partial
 # members' rate, their number, their shares' sum and those in groups of
 # two or more.
+#
+# OUTCROSS=true with GROUP_PARENTS=2 DESCENT_SHARE=true runs outcrosses
+# (ADR-0017, step 8; `outcross`): the simulator partitions each group's
+# partial members into blocks by a Chinese restaurant process at
+# OUTCROSS_CONCENTRATION (default 9, outcross_concentration's), and an
+# outcross's clones share one side of the group's parents and one
+# outsider's allele at each locus; the start hands the chain the blocks.
+# Summaries add the outcrosses and their clones, and the report adds two
+# rows that compare each with its exact mean given the clone count
+# (`*_given_clones`: the count less that mean, whose prior mean is 0;
+# outcross_means.R). At the default concentration outcrosses
+# are rare in 30 samples: OUTCROSS_CONCENTRATION=1 and DESCENT_ALPHA=3
+# DESCENT_BETA=2 (the partial members' Beta prior, default 2 and 3) make
+# them common. The parent law runs at K = 1 only here (NUM_POPULATIONS > 1
+# has no known sites), where the table moves rescore a group in full; the
+# open sum they keep with free origins is checked by
+# data-raw/site_field/geweke.R's `outcross` mode.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -219,14 +236,32 @@ truth_summaries <- function(truth) {
     partial_member_rate = truth$partial_member_rate,
     partial_members = sum(truth$descent[ids] != 0L),
     partial_share_sum = sum(truth$descent[ids] / (prior$descent_share_levels + 1)),
-    partial_in_families_2plus = sum(truth$descent[ids] != 0L & in_2plus, na.rm = TRUE))
+    partial_in_families_2plus = sum(truth$descent[ids] != 0L & in_2plus, na.rm = TRUE),
+    outcrosses = length(setdiff(unique(truth$outcross[ids]), 0L)),
+    outcross_clones = sum(truth$outcross[ids] != 0L))
+}
+
+# Each draw's outcrosses and their clones less their exact means at its
+# clone count (outcross_means.R): mean 0 under the prior.
+source("data-raw/shared_clone_checks/outcross_means.R")
+given_clones <- function(s) {
+  if (!prior$outcross) {
+    return(cbind(outcrosses_given_clones = 0 * s[, "clones"],
+                 outcross_clones_given_clones = 0 * s[, "clones"]))
+  }
+  outcross_given_clones(s, prior$outcross_concentration, prior$descent_share_alpha,
+                        prior$descent_share_beta, prior$family_join_alpha,
+                        prior$family_join_beta)
 }
 
 set.seed(1)
 draws <- t(vapply(seq_len(prior_draws), function(i) truth_summaries(draw_truth()),
-                  numeric(21)))
+                  numeric(23)))
+draws <- cbind(draws, given_clones(draws))
 
-sampler_prior <- if (families) prior else prior[!grepl("^(family|group|descent)_", names(prior))]
+sampler_prior <- if (families) prior else {
+  prior[!grepl("^(family|group|descent|outcross)_?", names(prior))]
+}
 chain_args <- function(data, burnin) {
   do.call(probe_args, c(
     list(data, is_missing = data$is_missing, clone_sharing = TRUE,
@@ -255,6 +290,7 @@ start_state <- function(truth, data) {
        founders = matrix(as.integer(truth$founders - 1L), num_loci, num_clones),
        family = as.integer(ifelse(is.na(family), -1L, family - 1L)),
        descent = truth$descent, partial_member_rate = truth$partial_member_rate,
+       outcross = truth$outcross,
        freqs = truth$freqs, coi_rate = truth$lambda, rho = truth$rho,
        gamma = truth$gamma, eta = truth$eta,
        group_drift = if (families) truth$drift else 0,
@@ -289,6 +325,7 @@ cat(sprintf("%d chains x %d sweeps (K = %d, families %s, %s start, skipping %s),
             if (length(skip)) paste(skip, collapse = ", ") else "nothing",
             as.numeric(difftime(Sys.time(), started, units = "mins"))))
 
+runs <- lapply(runs, function(r) cbind(r, given_clones(r)))
 chain_means <- t(vapply(runs, colMeans, numeric(ncol(runs[[1]]))))
 quantities <- colnames(draws)
 report <- data.frame(
@@ -297,6 +334,15 @@ report <- data.frame(
   geweke = colMeans(chain_means[, quantities, drop = FALSE]),
   geweke_se = apply(chain_means[, quantities, drop = FALSE], 2, sd) / sqrt(chains)
 )
+# The rows given the clone count against their exact mean, 0; the
+# simulator's own mean, printed below, checks it.
+exact <- grepl("_given_clones$", quantities)
+simulator_given <- report[exact, c("prior", "prior_se")]
+report[exact, c("prior", "prior_se")] <- 0
 report$z <- (report$geweke - report$prior) / sqrt(report$prior_se^2 + report$geweke_se^2)
 print(report, digits = 4)
+if (prior$outcross) {
+  cat("The simulator against the exact means given the clone count (z of its mean against 0):\n")
+  print(cbind(simulator_given, z = simulator_given$prior / simulator_given$prior_se), digits = 4)
+}
 if (!is.na(out)) saveRDS(list(draws = draws, runs = runs, report = report), out)
