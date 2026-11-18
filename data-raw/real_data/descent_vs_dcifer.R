@@ -68,15 +68,16 @@ ink2 <- "#52514e"
 blue <- c("#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b")
 d <- with[with$flagged, ]
 p <- ggplot(d, aes(shared, dcifer)) +
-  geom_abline(slope = 1, intercept = 0, colour = "#b8b7b2", linewidth = 0.4) +
   geom_bin2d(binwidth = c(0.04, 0.04)) +
+  geom_abline(slope = 1, intercept = 0, colour = "#0b0b0b", linewidth = 0.4) +
   scale_fill_gradientn(colours = blue, trans = "log10", name = "Pairs") +
   coord_fixed(xlim = c(0, 1), ylim = c(0, 1), expand = FALSE) +
   labs(title = "Shared descent against Dcifer's estimate, pair by pair",
        subtitle = sprintf("%s: the %d pairs either flags (Dcifer significant, or shared descent 0.1 or more)",
-                          dc$region, nrow(d)),
+                          if (dc$region == "all") "Namibia" else dc$region, nrow(d)),
        x = "Shared descent (this model, posterior mean)", y = "Dcifer's relatedness estimate",
-       caption = "The line is where the two are equal. Dcifer takes COI and allele frequencies from a one-population fit.") +
+       caption = paste("The line is where the two are equal. Dcifer takes COI and allele frequencies from",
+                       if (identical(dc$estimates, "dcifer")) "its own estimators." else "a one-population fit.")) +
   theme_minimal(base_size = 11) +
   theme(text = element_text(colour = ink), axis.text = element_text(colour = ink2),
         panel.grid.minor = element_blank(), panel.grid.major = element_line(colour = "#e4e3df", linewidth = 0.3),

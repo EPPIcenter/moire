@@ -173,6 +173,7 @@ if (!is.na(k_fit_path)) {
   print(within_population, row.names = FALSE, digits = 2)
 }
 
-saveRDS(list(region = region, coi = coi, afreq = afreq, rhat = rhat,
+saveRDS(list(region = region, estimates = if (own) "dcifer" else "moire",
+             coi = coi, afreq = afreq, rhat = rhat,
              pval = pval, clonal = clonal, within_population = within_population,
              minutes = minutes), out)
