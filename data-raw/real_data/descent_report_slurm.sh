@@ -1,9 +1,10 @@
 #!/bin/bash
 # What to read from a known_sites_fit.R fit with descent shares (ADR-0017,
 # step 6), on CoreHPC, so that text and figures come back and not the fit:
-# chain_agreement.R, chain_interpretation.R, kin_trace.R, descent_summary.R
-# and descent_plots.R on $MOIRE_DIR/out/$MOIRE_FIT, the last two beside
-# $MOIRE_DIR/out/$MOIRE_WITHOUT, a fit of the same data without them. The
+# chain_agreement.R, chain_interpretation.R, kin_trace.R, outcross_report.R,
+# descent_summary.R and descent_plots.R on $MOIRE_DIR/out/$MOIRE_FIT, the
+# last two beside $MOIRE_DIR/out/$MOIRE_WITHOUT, a fit of the same data
+# without them. The
 # text goes to $MOIRE_DIR/out/$MOIRE_TAG-<script>.txt and the figures to
 # $MOIRE_DIR/out/$MOIRE_TAG-plots. $MOIRE_LIB (default Rlib) names the
 # library under $MOIRE_DIR that holds moire, so that a build newer than a
@@ -42,5 +43,6 @@ run() {
 run chain_agreement "$fit"
 run chain_interpretation "$fit" "$agreement"
 run kin_trace "$fit" "$agreement" "$out/$MOIRE_TAG-trace.rds"
+run outcross_report "$fit" "$out/$MOIRE_TAG-outcross.rds"
 run descent_summary "$fit" "$without"
 run descent_plots "$fit" "$without" "$out/$MOIRE_TAG-plots"
