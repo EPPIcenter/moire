@@ -13,7 +13,9 @@
 # (4000), THIN (5), CHAINS (4), CORES (CHAINS) and SEED (2026) in the
 # environment, and DESCENT_SHARE=true for a descent share for each clone of
 # a related group (`descent_share`, ADR-0017 step 6; without it none,
-# whatever run_mcmc's default). Progress goes to stdout (verbose = TRUE).
+# whatever run_mcmc's default), with which OUTCROSS=true lets a group's
+# partial members form outcrosses (`outcross`, step 8). Progress goes to
+# stdout (verbose = TRUE).
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -43,6 +45,7 @@ cat(sprintf("%s: %d samples, %d loci, %d sites\n", region,
             length(data$sample_ids), length(data$loci), length(sites)))
 
 descent <- Sys.getenv("DESCENT_SHARE") == "true"
+outcross <- Sys.getenv("OUTCROSS") == "true"
 t0 <- Sys.time()
 fit <- do.call(run_mcmc, c(list(
   data, data$is_missing,
@@ -55,7 +58,8 @@ fit <- do.call(run_mcmc, c(list(
   thin = env_int("THIN", "5"),
   num_chains = chains, num_cores = env_int("CORES", chains),
   seed = env_int("SEED", "2026"), verbose = TRUE
-), if ("descent_share" %in% names(formals(run_mcmc))) list(descent_share = descent)))
+), if ("descent_share" %in% names(formals(run_mcmc))) list(descent_share = descent),
+   if (outcross) list(outcross = TRUE)))
 minutes <- as.numeric(difftime(Sys.time(), t0, units = "mins"))
 saveRDS(list(fit = fit, region = region, sites = sites, minutes = minutes),
         fit_path)

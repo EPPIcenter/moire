@@ -42,7 +42,8 @@
 # sets `outcross` (2026-11-17); descent_gate.R reads
 # those fits.
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
-# first 26 are the default landscape's. Use a separate <out> per value.
+# first 26 are the default landscape's. NUM_ALLELES (default 10) sets the
+# alleles a locus. Use a separate <out> per value.
 # planted_kin.sh runs the lot.
 
 a <- commandArgs(trailingOnly = TRUE)
@@ -108,7 +109,8 @@ landscape_for <- function(rep) {
   landscape <- simulate_landscape(side = side, size = 100L, migration = 0.05,
                                   mutation = 1e-3,
                                   num_loci = as.integer(Sys.getenv("NUM_LOCI", "26")),
-                                  num_alleles = 10L, generations = 4000L)
+                                  num_alleles = as.integer(Sys.getenv("NUM_ALLELES", "10")),
+                                  generations = 4000L)
   saveRDS(landscape, path)
   landscape
 }

@@ -15,6 +15,7 @@
 #   by distance    the share of not-kin pairs that are close kin, by the
 #                  hosts' distance (km)
 #   partial        clones a step at a descent share below a member's
+#   outcross       clones a step in an outcross (`outcross`, step 8)
 #   coi_mae        mean absolute error of the posterior mean COI
 #
 #   Rscript data-raw/sampling_frame/descent_gate.R <lib> <floor> <label>=<out> ...
@@ -58,13 +59,17 @@ for (spec in a[-(1:2)]) {
         vapply(ch$clone_descent_share, function(v) sum(v < 0.97), 0)
       })))
     }
+    outcross <- mean(unlist(lapply(fit$chains, function(ch) {
+      vapply(ch$clone_outcross, function(v) sum(v > 0L), 0)
+    })))
+    if (is.nan(outcross)) outcross <- 0
     coi <- summarize_coi(fit)$post_coi_mean
     rows[[length(rows) + 1]] <- data.frame(
       arm = label, data = m[4], rep = as.integer(m[2]), frame = m[3],
       clones = if (any(kind[up] %in% "clone" & kin[up])) mean(close[up][kin[up] & kind[up] %in% "clone"]) else NA,
       sibs = if (any(kind[up] %in% "sibship" & kin[up])) mean(close[up][kin[up] & kind[up] %in% "sibship"]) else NA,
       false_close = sum(close[up][not_kin]), false_linked = sum(linked[up][not_kin]),
-      t(by_bin), partial = partial,
+      t(by_bin), partial = partial, outcross = outcross,
       coi_mae = mean(abs(coi - sim$sample_cois[ids])), minutes = x$minutes
     )
     rm(fit, x, R)

@@ -2,7 +2,9 @@
 # known_sites_fit.R as a Slurm job on CoreHPC, from the package source in
 # $MOIRE_DIR/src with moire built into $MOIRE_DIR/Rlib, the fit saved to
 # $MOIRE_DIR/out/$MOIRE_FIT. Pass BURNIN, SAMPLES, CHAINS and so on with
-# --env. Submit from the package root with
+# --env. $MOIRE_LIB (default Rlib) names the library under $MOIRE_DIR that
+# holds moire, so that a newer build can sit beside one a running job
+# loaded. Submit from the package root with
 #
 #   chpc submit data-raw/real_data/known_sites_slurm.sh \
 #     --env MOIRE_DIR=<dir> --env MOIRE_FIT=<name>.rds \
@@ -17,7 +19,8 @@
 
 set -euo pipefail
 module load CBI r/4.5.2
-export R_LIBS_USER=$MOIRE_DIR/Rlib
+lib="$MOIRE_DIR/${MOIRE_LIB:-Rlib}"
+export R_LIBS_USER="$lib:$MOIRE_DIR/Rlib"
 cd "$MOIRE_DIR/src"
-Rscript data-raw/real_data/known_sites_fit.R "$MOIRE_DIR/Rlib" \
+Rscript data-raw/real_data/known_sites_fit.R "$lib" \
   "$MOIRE_DIR/out/$MOIRE_FIT" "$MOIRE_REGION"
