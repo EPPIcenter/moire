@@ -7,8 +7,9 @@
 # text goes to $MOIRE_DIR/out/$MOIRE_TAG-<script>.txt and the figures to
 # $MOIRE_DIR/out/$MOIRE_TAG-plots. $MOIRE_LIB (default Rlib) names the
 # library under $MOIRE_DIR that holds moire, so that a build newer than a
-# running fit's can sit beside it. Submit from the package root, after the
-# fit with -- --dependency=afterok:<job>:
+# running fit's can sit beside it. $MOIRE_ONLY, if set, names the scripts
+# to run (space separated), to rerun one that failed. Submit from the
+# package root, after the fit with -- --dependency=afterok:<job>:
 #
 #   chpc submit data-raw/real_data/descent_report_slurm.sh \
 #     --env MOIRE_DIR=<dir> --env MOIRE_FIT=<name>.rds \
@@ -34,6 +35,7 @@ agreement="${fit%.rds}_agreement.rds"
 run() {
   name=$1
   shift
+  if [ -n "${MOIRE_ONLY:-}" ] && [[ " $MOIRE_ONLY " != *" $name "* ]]; then return; fi
   Rscript "data-raw/real_data/$name.R" "$lib" "$@" > "$out/$MOIRE_TAG-$name.txt" 2>&1 ||
     echo "$name failed" >> "$out/$MOIRE_TAG-failed.txt"
 }
