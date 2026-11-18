@@ -170,30 +170,9 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     stop("these results were not fit with `clone_sharing = TRUE`")
   }
   require_shared_descent(min_shared_descent)
-  law <- kin_law(mcmc_results)
   ids <- mcmc_results$args$data$sample_ids
-  n <- length(ids)
-  upper <- sample_pairs(n)
   families <- fit_model(mcmc_results)$clone_families
-  populations <- population_route(mcmc_results)
-  pairs <- per_chain(mcmc_results, function(chains) {
-    out <- data.frame(
-      sample_1 = ids[upper[, 1]],
-      sample_2 = ids[upper[, 2]],
-      post_co_carriage = co_carriage_matrix(chains, n)[upper],
-      stringsAsFactors = FALSE
-    )
-    if (families) {
-      out$post_co_family <- co_carriage_matrix(chains, n, by_family = TRUE)[upper]
-    }
-    if (populations) {
-      out$post_co_population <- co_population_matrix(chains)[upper]
-    }
-    descent <- descent_matrices(chains, n, populations, law, min_shared_descent)
-    out$post_shared_descent <- descent$shared[upper]
-    out$post_related <- descent$related[upper]
-    out
-  }, merge_chains)
+  pairs <- shared_clone_pairs(mcmc_results, merge_chains, min_shared_descent)
   groups <- if (merge_chains) {
     list(mcmc_results$chains)
   } else {
@@ -225,6 +204,37 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     }
   }
   out
+}
+
+# summarize_shared_clones()'s `pairs` table: one row per pair of samples,
+# with the share of steps at which they carry one clone, clones of one
+# related group and (through populations) are in one population, their mean
+# shared descent, and the share of steps at which they are related.
+shared_clone_pairs <- function(mcmc_results, merge_chains = TRUE, min_shared_descent = 0.3) {
+  law <- kin_law(mcmc_results)
+  ids <- mcmc_results$args$data$sample_ids
+  n <- length(ids)
+  upper <- sample_pairs(n)
+  families <- fit_model(mcmc_results)$clone_families
+  populations <- population_route(mcmc_results)
+  per_chain(mcmc_results, function(chains) {
+    out <- data.frame(
+      sample_1 = ids[upper[, 1]],
+      sample_2 = ids[upper[, 2]],
+      post_co_carriage = co_carriage_matrix(chains, n)[upper],
+      stringsAsFactors = FALSE
+    )
+    if (families) {
+      out$post_co_family <- co_carriage_matrix(chains, n, by_family = TRUE)[upper]
+    }
+    if (populations) {
+      out$post_co_population <- co_population_matrix(chains)[upper]
+    }
+    descent <- descent_matrices(chains, n, populations, law, min_shared_descent)
+    out$post_shared_descent <- descent$shared[upper]
+    out$post_related <- descent$related[upper]
+    out
+  }, merge_chains)
 }
 
 # Each posterior family's population: the one its carriers' membership
@@ -603,34 +613,40 @@ posterior_sets <- function(pair_share, carriers, n, threshold) {
   linked <- pair_share > threshold
   diag(linked) <- FALSE
   n_steps <- length(carriers)
-  match_cores <- function(cores) {
-    matrix(unlist(lapply(carriers, function(step) {
-      vapply(cores, function(core) {
-        overlap <- vapply(step, function(c) sum(core %in% c), integer(1))
-        hit <- which(overlap > length(core) / 2)
-        if (length(hit)) hit[[1]] else NA_integer_
-      }, integer(1))
-    })), nrow = n_steps, byrow = TRUE)
-  }
+  index <- set_index(carriers, n)
 
   cores <- maximal_cliques(linked)
+  matched <- match_cores(cores, index)
+  # `same[a, b]`, a before b: the two are matched to one set in more than
+  # `threshold` of the steps. A merge changes one core, so only its matches
+  # and its row and column are taken again; the core merged away stays in
+  # place, matched to nothing, so that the others keep their order.
+  same <- matched_together(matched) > threshold * n_steps
+  merged_away <- logical(length(cores))
   repeat {
-    matched <- match_cores(cores)
-    same <- outer(seq_along(cores), seq_along(cores), Vectorize(function(a, b) {
-      a < b && sum(matched[, a] == matched[, b], na.rm = TRUE) > threshold * n_steps
-    }))
-    if (!any(same)) break
-    pair <- which(same, arr.ind = TRUE)[1, ]
-    cores[[pair[1]]] <- sort(union(cores[[pair[1]]], cores[[pair[2]]]))
-    cores <- cores[-pair[2]]
+    first <- match(TRUE, same)
+    if (is.na(first)) break
+    a <- (first - 1L) %% length(cores) + 1L
+    b <- (first - 1L) %/% length(cores) + 1L
+    cores[[a]] <- sort(union(cores[[a]], cores[[b]]))
+    merged_away[b] <- TRUE
+    matched[, b] <- NA_integer_
+    same[b, ] <- FALSE
+    same[, b] <- FALSE
+    matched[, a] <- match_cores(cores[a], index)
+    with_a <- colSums(matched == matched[, a], na.rm = TRUE) > threshold * n_steps
+    same[a, ] <- with_a & seq_along(cores) > a
+    same[, a] <- with_a & seq_along(cores) < a
   }
+  cores <- cores[!merged_away]
+  matched <- matched[, !merged_away, drop = FALSE]
 
   carriage <- vapply(seq_along(cores), function(k) {
-    held <- vapply(seq_along(carriers), function(s) {
-      set <- matched[s, k]
-      if (is.na(set)) logical(n) else seq_len(n) %in% carriers[[s]][[set]]
-    }, logical(n))
-    rowMeans(matrix(held, nrow = n))
+    at <- which(!is.na(matched[, k]))
+    code <- (at - 1) * index$width + matched[at, k]
+    from <- index$code_start[code]
+    held <- index$members[sequence(index$code_start[code + 1] - from, from + 1)]
+    tabulate(held, n) / n_steps
   }, numeric(n))
   carriage <- matrix(carriage, nrow = n)
   carrying <- carriage > threshold
@@ -638,6 +654,76 @@ posterior_sets <- function(pair_share, carriers, n, threshold) {
   first <- vapply(keep, function(k) which(carrying[, k])[1], integer(1))
   keep <- keep[order(-colSums(carrying)[keep], first)]
   list(matched = matched, carriage = carriage, keep = keep)
+}
+
+# `carriers` (a list over steps of sets of sample indices) laid out to be
+# read from either side, so that matching a core costs its samples' sets and
+# not every set of every step. A step's sets take one code each,
+# `(step - 1) * width + set`. `codes` holds the codes of the sets each
+# sample is in, sample by sample from `sample_start` and increasing within a
+# sample; `members` holds each set's samples, code by code from
+# `code_start`. A sample counts once in a set.
+set_index <- function(carriers, n) {
+  width <- max(1L, lengths(carriers))
+  by_step <- lapply(seq_along(carriers), function(s) {
+    sample <- as.integer(unlist(carriers[[s]], use.names = FALSE))
+    set <- rep(seq_along(carriers[[s]]), lengths(carriers[[s]]))
+    once <- !duplicated(set * (n + 1) + sample)
+    list(sample = sample[once], code = (s - 1) * width + set[once])
+  })
+  sample <- as.integer(unlist(lapply(by_step, `[[`, "sample")))
+  code <- as.numeric(unlist(lapply(by_step, `[[`, "code")))
+  list(
+    width = width, n_steps = length(carriers),
+    codes = code[order(sample)], sample_start = c(0, cumsum(tabulate(sample, n))),
+    members = sample, code_start = c(0, cumsum(tabulate(code, length(carriers) * width)))
+  )
+}
+
+# Each core's set at each step, [step x core]: the first set holding more
+# than half of the core's samples, NA where none does.
+match_cores <- function(cores, index) {
+  vapply(cores, function(core) {
+    from <- index$sample_start[core]
+    held <- rle(sort(index$codes[sequence(index$sample_start[core + 1L] - from, from + 1)]))
+    most <- held$values[held$lengths > length(core) / 2]
+    step <- (most - 1) %/% index$width + 1
+    first <- !duplicated(step)
+    out <- rep(NA_integer_, index$n_steps)
+    out[step[first]] <- as.integer((most[first] - 1) %% index$width + 1)
+    out
+  }, integer(index$n_steps))
+}
+
+# The number of steps at which each pair of cores is matched to one set,
+# [core x core], held at the earlier core's row and the later one's column.
+# The matches are sorted by step and set, so two cores matched to one set
+# at a step are `apart` places from each other for some `apart` below the
+# most cores any set holds.
+matched_together <- function(matched) {
+  n_steps <- nrow(matched)
+  n_cores <- ncol(matched)
+  counts <- matrix(0L, n_cores, n_cores)
+  at <- which(!is.na(matched))
+  if (!length(at)) {
+    return(counts)
+  }
+  core <- (at - 1L) %/% n_steps + 1L
+  code <- ((at - 1L) %% n_steps) * as.numeric(max(matched[at])) + matched[at]
+  sorted <- order(code, core)
+  code <- code[sorted]
+  core <- core[sorted]
+  apart <- 1L
+  while (apart < length(code)) {
+    earlier <- seq_len(length(code) - apart)
+    together <- code[earlier] == code[earlier + apart]
+    if (!any(together)) break
+    counts <- counts + tabulate(
+      (core[earlier + apart][together] - 1L) * n_cores + core[earlier][together], n_cores^2
+    )
+    apart <- apart + 1L
+  }
+  counts
 }
 
 # Posterior groups: posterior_sets() over the co-family matrix, with each

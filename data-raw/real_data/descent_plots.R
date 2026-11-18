@@ -14,8 +14,10 @@
 #
 #   Rscript data-raw/real_data/descent_plots.R <lib> <descent fit.rds> <fit without.rds> <out_dir>
 #
-# The pairs come from summarize_shared_clones(), a few minutes a fit; they
-# are kept in <out_dir>/pairs.rds and read from there if it exists.
+# The pairs are summarize_shared_clones()'s `pairs` table alone (the figures
+# read no other, and its posterior clones and groups take as long again),
+# a quarter of a second a recorded step at 2,585 samples; they are kept in
+# <out_dir>/pairs.rds and read from there if it exists.
 
 a <- commandArgs(trailingOnly = TRUE)
 suppressMessages({
@@ -29,8 +31,8 @@ cache <- file.path(out_dir, "pairs.rds")
 if (file.exists(cache)) {
   pairs <- readRDS(cache)
 } else {
-  pairs <- list(with = summarize_shared_clones(on$fit)$pairs,
-                without = summarize_shared_clones(readRDS(a[3])$fit)$pairs)
+  pairs <- list(with = moire:::shared_clone_pairs(on$fit),
+                without = moire:::shared_clone_pairs(readRDS(a[3])$fit))
   saveRDS(pairs, cache)
 }
 
