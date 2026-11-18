@@ -1208,6 +1208,17 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      0.62 to 0.72, and no pair of groups (largest z 2.9). A half-level
      link is expected at z 2.8 to 3.6 there, under the threshold of 4,
      so this rules out missing parents, not shared parents.
+   - **Whether Namibia shows it** (2026-11-17; the same scan on the fit
+     of all 2,585 samples with descent shares, 8bbf767; read, not
+     gated): not between groups. Of 33,684 pairs of groups none reaches
+     z 4 (1.8 expected by chance; largest 3.8). Of 186,150 pairs of a
+     group and a clone outside it, 48 reach z 4 (9.4 expected), 41 of
+     them already partial members of the group and 7 not. The pairs of
+     clones near one group that are identical where both are outside
+     the group's alleles are, in 19 of the top 20, two member clones of
+     one group identical at 0.78 to 0.91 of all loci: one clone held as
+     two, or near-identical relatives, not a second sibship. The
+     outcross has not been fitted to these data.
    - **Being built (2026-11-17, decided with the user; `outcross`, off
      by default until its gate).** The definition the code follows:
      - *State.* Within a related group, its partial members (clones at a
