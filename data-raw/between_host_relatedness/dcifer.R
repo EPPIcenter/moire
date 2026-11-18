@@ -1,16 +1,21 @@
 # How much between-host relatedness is there, and is it clonal? Pairwise
 # IBD between infections with Dcifer (Gerlovina et al. 2022), given
-# MOIRE's estimates of COI and allele frequencies from a K = 1 fit.
+# MOIRE's estimates of COI and allele frequencies from a K = 1 fit, or
+# with ESTIMATES=dcifer Dcifer's own (getCOI() and calcAfreq()), so that
+# nothing of MOIRE's is in it.
 #
 #   Rscript data-raw/between_host_relatedness/dcifer.R <lib> <region> <out.rds> [n] [k_fit.rds]
 #
-# <lib> holds the moire build; <region> is a Region of namibia_data. With
-# [n], a random n of the region's samples are used (seed 1), so regions
-# compare at equal size. With [k_fit.rds], a fit with num_populations > 1 on
+# <lib> holds the moire build; <region> is a Region of namibia_data, or
+# all. With [n], a random n of the region's samples are used (seed 1), so
+# regions compare at equal size. With [k_fit.rds], a fit with num_populations > 1 on
 # the same samples (data-raw/population_mixing/fit.R), the report also
 # gives the mean relatedness within each of its chain-1 populations.
 # MOIRE_CHECK_SWEEPS sets the K = 1 fit's burn-in and samples (default
-# 5000 each). Needs the dcifer package.
+# 5000 each); the fit is kept beside <out.rds> as <out>_k1.rds and read
+# from there if it exists. CORES (default 1) processes share Dcifer's
+# pairs, and VERBOSE=true prints the fit's progress and the pairs'. Needs
+# the dcifer package.
 
 args <- commandArgs(trailingOnly = TRUE)
 lib <- args[1]
@@ -23,41 +28,91 @@ suppressMessages({
   library(dcifer)
 })
 sweeps <- as.integer(Sys.getenv("MOIRE_CHECK_SWEEPS", "5000"))
+cores <- as.integer(Sys.getenv("CORES", "1"))
+verbose <- Sys.getenv("VERBOSE") == "true"
 
 long <- as.data.frame(moire::namibia_data)
-long <- long[long$Region == region, c("sample_id", "locus", "allele")]
+if (region != "all") long <- long[long$Region == region, ]
+long <- long[, c("sample_id", "locus", "allele")]
 if (!is.na(n_keep)) {
   set.seed(1)
   ids <- unique(long$sample_id)
   long <- long[long$sample_id %in% sample(ids, min(n_keep, length(ids))), ]
 }
-data <- load_long_form_data(long)
+data <- load_long_form_data(long, warn_uninformative = FALSE)
 
-# MOIRE at K = 1: per-sample COI and the population's allele frequencies.
 started <- Sys.time()
-fit <- run_mcmc(data, burnin = sweeps, samples_per_chain = sweeps, thin = 5,
-                seed = 2026L, verbose = FALSE)
-coi_moire <- summarize_coi(fit)
-freqs <- calculate_med_allele_freqs(fit)
-afreq <- lapply(seq_along(data$loci), function(l) {
-  f <- freqs[[l]] / sum(freqs[[l]])
-  setNames(f, names(data$data[[l]][[1]]))
-})
-names(afreq) <- data$loci
-
-# Dcifer's data, on the loci MOIRE kept. Its likelihood has no genotyping
-# error, so a sample's COI is at least its Dcifer estimate (the second
-# largest allele count over loci).
+own <- Sys.getenv("ESTIMATES", "moire") == "dcifer"
+# Dcifer's data, on the loci MOIRE kept.
 dsmp <- formatDat(long, "sample_id", "locus", "allele")
 dsmp <- lapply(dsmp, function(s) s[data$loci])
 dsmp <- dsmp[as.character(data$sample_ids)]
-matched <- matchAfreq(dsmp, afreq)
-dsmp <- matched$dsmp
-afreq <- matched$afreq
-coi <- pmax(round(coi_moire$post_coi_med), getCOI(dsmp, lrank = 2), 1L)
+if (own) {
+  coi <- getCOI(dsmp, lrank = 2)
+  afreq <- calcAfreq(dsmp, coi, tol = 1e-5)
+  coi_source <- "Dcifer's own COI and frequencies"
+} else {
+  # MOIRE at K = 1: per-sample COI and the population's allele frequencies.
+  k1_path <- sub("\\.rds$", "_k1.rds", out)
+  if (file.exists(k1_path)) {
+    fit <- readRDS(k1_path)
+  } else {
+    fit <- run_mcmc(data, burnin = sweeps, samples_per_chain = sweeps, thin = 5,
+                    seed = 2026L, verbose = verbose)
+    saveRDS(fit, k1_path)
+  }
+  coi_moire <- summarize_coi(fit)
+  freqs <- calculate_med_allele_freqs(fit)
+  afreq <- lapply(seq_along(data$loci), function(l) {
+    f <- freqs[[l]] / sum(freqs[[l]])
+    setNames(f, names(data$data[[l]][[1]]))
+  })
+  names(afreq) <- data$loci
+
+  # Dcifer's likelihood has no genotyping error, so a sample's COI is at
+  # least its Dcifer estimate (the second largest allele count over loci).
+  matched <- matchAfreq(dsmp, afreq)
+  dsmp <- matched$dsmp
+  afreq <- matched$afreq
+  coi <- pmax(round(coi_moire$post_coi_med), getCOI(dsmp, lrank = 2), 1L)
+  coi_source <- sprintf("MOIRE mean COI %.2f", mean(coi_moire$post_coi_med))
+}
 names(coi) <- names(dsmp)
 
-res <- ibdDat(dsmp, coi, afreq, pval = TRUE, rnull = 0, nr = 1000)
+# ibdDat(dsmp, coi, afreq, pval = TRUE, rnull = 0, nr = 1000), its pairs a
+# sample's row at a time over `cores` processes: the rows are dealt out in
+# turn, since a later row has more pairs.
+ibd_rows <- function(dsmp, coi, afreq, cores, nr = 1000) {
+  log_afreq <- lapply(afreq, log)
+  n <- length(dsmp)
+  one_row <- function(ix) {
+    vapply(seq_len(ix - 1), function(iy) {
+      rxy <- ibdPair(list(dsmp[[ix]], dsmp[[iy]]), c(coi[ix], coi[iy]), log_afreq,
+                     M = 1, pval = TRUE, confreg = FALSE, rnull = 0, side = "right",
+                     mnewton = TRUE, freqlog = TRUE, tol = 1 / nr,
+                     nloc = length(log_afreq))
+      c(rxy$rhat, rxy$pval)
+    }, numeric(2))
+  }
+  batches <- split(2:n, rep_len(seq_len(ceiling((n - 1) / 40)), n - 1))
+  done <- parallel::mclapply(seq_along(batches), function(b) {
+    rows <- lapply(batches[[b]], one_row)
+    if (verbose) message(sprintf("pairs: batch %d of %d", b, length(batches)))
+    rows
+  }, mc.cores = cores, mc.preschedule = FALSE)
+  failed <- vapply(done, inherits, logical(1), "try-error")
+  if (any(failed)) stop(done[[which(failed)[1]]])
+  res <- array(NA_real_, c(n, n, 2),
+               dimnames = list(names(dsmp), names(dsmp), c("estimate", "p_value")))
+  for (b in seq_along(batches)) {
+    for (k in seq_along(batches[[b]])) {
+      ix <- batches[[b]][k]
+      res[ix, seq_len(ix - 1), ] <- t(done[[b]][[k]])
+    }
+  }
+  res
+}
+res <- ibd_rows(dsmp, coi, afreq, cores)
 rhat <- res[, , "estimate"]
 pval <- res[, , "p_value"]
 pairs <- which(lower.tri(rhat), arr.ind = TRUE)
@@ -89,8 +144,7 @@ clonal <- clonal_components(0.9)
 
 cat(sprintf("%s: %d samples, %d pairs, %.1f minutes\n",
             region, nrow(rhat), length(r), minutes))
-cat(sprintf("  MOIRE mean COI %.2f; Dcifer COI used: mean %.2f\n",
-            mean(coi_moire$post_coi_med), mean(coi)))
+cat(sprintf("  %s; Dcifer COI used: mean %.2f\n", coi_source, mean(coi)))
 cat(sprintf("  pairs related (BH q < 0.05): %.2f%%; with r >= 0.5: %.2f%%; r >= 0.9: %.2f%%\n",
             100 * mean(q < 0.05), 100 * mean(q < 0.05 & r >= 0.5),
             100 * mean(q < 0.05 & r >= 0.9)))
