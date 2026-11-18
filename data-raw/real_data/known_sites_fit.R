@@ -14,8 +14,10 @@
 # environment, and DESCENT_SHARE=true for a descent share for each clone of
 # a related group (`descent_share`, ADR-0017 step 6; without it none,
 # whatever run_mcmc's default), with which OUTCROSS=true lets a group's
-# partial members form outcrosses (`outcross`, step 8). Progress goes to
-# stdout (verbose = TRUE).
+# partial members form outcrosses (`outcross`, step 8). MAX_RUNTIME, in
+# minutes, ends each chain there with what it has recorded (`max_runtime`),
+# so that a job's time limit doesn't lose the fit. Progress goes to stdout
+# (verbose = TRUE).
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -57,7 +59,8 @@ fit <- do.call(run_mcmc, c(list(
   samples_per_chain = env_int("SAMPLES", "4000"),
   thin = env_int("THIN", "5"),
   num_chains = chains, num_cores = env_int("CORES", chains),
-  seed = env_int("SEED", "2026"), verbose = TRUE
+  seed = env_int("SEED", "2026"), verbose = TRUE,
+  max_runtime = as.numeric(Sys.getenv("MAX_RUNTIME", "Inf"))
 ), if ("descent_share" %in% names(formals(run_mcmc))) list(descent_share = descent),
    if (outcross) list(outcross = TRUE)))
 minutes <- as.numeric(difftime(Sys.time(), t0, units = "mins"))
