@@ -24,6 +24,8 @@ suppressMessages({
   library(moire, lib.loc = a[1])
   library(ggplot2)
 })
+# A compute node has no X11 for png()'s default device.
+if (capabilities("cairo")) options(bitmapType = "cairo")
 out_dir <- a[4]
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 on <- readRDS(a[2])
