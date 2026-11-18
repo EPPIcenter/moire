@@ -77,7 +77,7 @@ p <- ggplot(spectrum, aes(shared)) +
        caption = paste("Two members of one group share 0.48 if its parents are unrelated, and more the more alike they are. Without",
                        "descent shares a lower value is a pair in one group at only some steps; with them it can also be a pair",
                        "held at a partial share.", sep = "\n"))
-save(p, "1_spectrum", 8, 6)
+save(p, "1_spectrum", 9.5, 6)
 
 # 2. Three kinds of pair by distance: the posterior probability of each.
 first <- as.data.frame(moire::namibia_data)
@@ -161,7 +161,7 @@ p <- ggplot(cells, aes(a, b, fill = shared)) +
        x = NULL, y = NULL,
        caption = "Darkest blocks share a clone (1); mid blue are members of one group (about 0.5 or more); pale cells are distant relatives.") +
   theme(axis.text = element_blank(), panel.grid = element_blank(), legend.position = "right")
-save(p, "3_cluster", 7.5, 6.5)
+save(p, "3_cluster", 8.8, 7.2)
 cat(sprintf("%s: %d pairs with shared descent 0.02 or more; largest cluster %d samples\n",
             region, sum(w$post_shared_descent >= 0.02), length(biggest)))
 print(by_bin[order(by_bin$tier, by_bin$bin), ], digits = 3, row.names = FALSE)
