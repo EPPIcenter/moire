@@ -1373,6 +1373,45 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
      below. Passed at this size; not yet run: more data sets, the
      cluster's landscapes, loci of few alleles, and the Geweke check
      with outcrosses.
+   - **The Geweke check (2026-11-17, bf156db).** `geweke.R`'s `OUTCROSS`
+     (K = 1, `GROUP_PARENTS=2 DESCENT_SHARE=true START=exact`): the
+     simulator draws each group's blocks and an outcross's founders from
+     one side of the parents and one outsider's allele, as in the law
+     above. At concentration 9 and ω ~ Beta(2, 3) a draw holds 0.054
+     outcrosses and 0.114 of their clones; at concentration 1 and ω ~
+     Beta(3, 2), 0.32 and 0.76. Beside the simulator, each count less its
+     exact mean given the clone count (`outcross_means.R`; the groups,
+     levels and blocks do not read the slots), which has no simulator
+     error. With free origins, where the table moves keep the open sum,
+     `site_field/geweke.R outcross` (12 samples at four sites,
+     concentration 1, ω ~ Beta(1, 1); chains initialised and burnt in)
+     checks the field's prior and the same exact counts. 48 chains a
+     setting, 200,000 prior draws at K = 1:
+
+     | z | K = 1, θ 1 (50,000 sweeps) | K = 1, θ 9 (50,000) | free origins, θ 1 (200,000) |
+     |---|---|---|---|
+     | outcrosses | −0.59 | −0.14 | |
+     | outcross clones | −1.04 | −0.08 | |
+     | outcrosses given the clones | −0.15 | 0.21 | 0.96 |
+     | outcross clones given the clones | −0.77 | 0.20 | 0.79 |
+     | partial members | −1.03 | 0.17 | 0.85 (given the clones) |
+     | partial members' rate | −1.81 | −2.04 | 0.43 (against ½) |
+     | largest other | 1.57 | 1.97 | 1.77 (field) |
+
+     The rate's lean is step 6's (0.3991 against 0.4 there; 0.5995
+     against 0.6005 and 0.3991 against 0.4005 here). Planted errors:
+     the family step weighing a block of b by b + 1 (outcrosses given
+     the clones z 66, the rate 40), and the blocks' prior without its
+     normaliser Γ(θ) / Γ(θ + n) (which the outcross exchange's ratio
+     reads; z 49), at K = 1 and θ 1; the open sum without the outcross's
+     factor (field variance z 24, outcrosses given the clones 14). The
+     open sum refilling G only once, so that later proposals score it
+     under a stale mean table, the check misses (every |z| below 2): at
+     12 samples the tables barely read G. The state probe catches it
+     (founder prior 3.7 nats stale after `p`). The ω step has no
+     Chinese restaurant term (a Beta draw from the counts), so no error
+     was planted there. Not covered: three parents, and K > 1 without
+     known sites, where the parent law does not run.
    - **Cost (2026-11-17).** One chain on the planted nested kin
      (nested3, replicate 1; planted.R's fit, one rung), ms a sweep over
      200 sweeps after 1,500, three seeds run twice each, the builds

@@ -151,7 +151,9 @@ feature changes state.
   0.48 within the sibship and 0.25 to 0.28 with the other, an unrelated
   sibship is never linked, and plain planted kin and no kin give no
   outcross at all. A sweep with outcrosses present costs 63 ms against
-  61 without. The Geweke check with outcrosses is not built yet.
+  61 without. The Geweke check with outcrosses passes at K = 1 and with
+  free origins (every |z| at or below 2.04) and catches planted errors
+  in the family step, the blocks' prior and the open sum.
   The star's history is in
   `history/clone-families-star-status.md`.
 - Kin rates by pair covariates, `summarize_kin_rates()` (ADR-0017, "Next"
