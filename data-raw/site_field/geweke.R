@@ -19,8 +19,10 @@
 # environment (default 1, so that they are common): an outcross's G reads
 # the mean table, which the table moves refill in their open sum. Its
 # report adds the outcrosses and their clones less their exact means
-# given the clone count (shared_clone_checks/outcross_means.R), mean 0
-# under the prior. With
+# given the clone count (shared_clone_checks/outcross_means.R), and the
+# partial members' rate and number less theirs, each mean 0 under the
+# prior and free of the simulated prior's error. The field's 20,000 prior
+# draws are few against 48 chains (SEED_OFF pools runs). With
 # out.rds, the chains' field draws and state summaries are saved, so that
 # the clone summaries of `clones` and `kin` runs can be compared: both keep
 # the same joint, so they should agree.
@@ -140,16 +142,20 @@ if (mode == "outcross") {
   # run_mcmc()'s priors on the groups (family_join_*) and the partial
   # members (descent_share_alpha), and the share's Beta(1, 1) above.
   source("data-raw/shared_clone_checks/outcross_means.R")
+  # With them, the partial members' rate against its mean of a half and
+  # their number against half the clones, exact too.
   given <- lapply(summaries, function(s) {
-    outcross_given_clones(as.matrix(s), outcross_concentration, 1, 1, 1, 1)
+    cbind(outcross_given_clones(as.matrix(s), outcross_concentration, 1, 1, 1, 1),
+          partial_member_rate_less_half = s$partial_member_rate - 0.5,
+          partial_members_less_half_clones = s$partial_members - s$clones / 2)
   })
-  means <- t(vapply(given, colMeans, numeric(2)))
+  means <- t(vapply(given, colMeans, numeric(4)))
   counts <- t(vapply(summaries, function(s) {
     colMeans(s[, c("clones", "partial_members", "outcrosses", "outcross_clones")])
   }, numeric(4)))
   cat("Clone counts (chain means):\n")
   print(colMeans(counts), digits = 3)
-  cat("Outcrosses and their clones less their exact means given the clone count:\n")
+  cat("Counts less their exact means given the clone count:\n")
   print(data.frame(mean = colMeans(means), se = apply(means, 2, sd) / sqrt(nrow(means)),
                    z = colMeans(means) / (apply(means, 2, sd) / sqrt(nrow(means)))),
         digits = 3)
