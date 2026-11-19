@@ -396,7 +396,8 @@ void Chain::fill_side_priors(std::vector<int> const &members, SideTerms &terms) 
 }
 
 void Chain::side_level_products(SideTerms const &terms,
-                                std::vector<double> const *const *fresh, int num_fresh)
+                                std::vector<double> const *const *fresh, int num_fresh,
+                                double const *base_logs)
 {
     // A side whose parts equal an earlier side's takes its products: with
     // no clone of the family at a side, the parents are exchangeable and
@@ -418,7 +419,8 @@ void Chain::side_level_products(SideTerms const &terms,
             level_parts_.push_back(&terms.part[s]);
         }
     }
-    level_products(fresh, num_fresh, level_parts_.data(), static_cast<int>(level_parts_.size()));
+    level_products(fresh, num_fresh, level_parts_.data(), static_cast<int>(level_parts_.size()),
+                   base_logs);
 }
 
 double Chain::side_level_log_sum_at(SideTerms const &terms, int f, double partial_log_factor)
@@ -491,7 +493,8 @@ int Chain::draw_side_level(SideTerms const &terms, std::vector<double> const &fr
 
 double Chain::side_outsider_level_log_sum(SideTerms const &terms,
                                           std::vector<std::vector<double>> const &fresh_at,
-                                          int origin, double partial_log_factor)
+                                          int origin, double partial_log_factor,
+                                          std::vector<double> const *base_logs)
 {
     const int sites = static_cast<int>(p.size());
     // The sites whose fresh masses are all positive in one pass.
@@ -507,7 +510,8 @@ double Chain::side_outsider_level_log_sum(SideTerms const &terms,
     }
     if (!level_fresh_.empty())
     {
-        side_level_products(terms, level_fresh_.data(), static_cast<int>(level_fresh_.size()));
+        side_level_products(terms, level_fresh_.data(), static_cast<int>(level_fresh_.size()),
+                            fresh_base_logs(base_logs));
     }
     outsider_weights_.resize(sites);
     for (int e = 0; e < sites; ++e)

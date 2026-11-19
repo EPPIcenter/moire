@@ -774,6 +774,10 @@ class Chain
                                                      std::vector<float> const &table,
                                                      std::vector<int> const &members,
                                                      int locus, int side = 0);
+    /// Whether family's predictives at sides 1 and 2 at `locus` equal its
+    /// predictive at *, bit for bit, as last filled while the cache is
+    /// open (family_predictive); false while it is closed.
+    bool family_sides_alike(int family, int locus) const;
     void open_family_predictives();
     void close_family_predictives();
     void forget_family_predictive(int family);
@@ -787,7 +791,7 @@ class Chain
     std::vector<std::vector<std::vector<double>>> family_log_predictives_{};
     // Per family and locus, bits: 1, the predictive at * is filled, and 8
     // those at sides 1 and 2; 2, 16 and 32, the logs at *, 1 and 2; 4, the
-    // founder prior term.
+    // founder prior term; 64, the predictives at sides 1 and 2 equal *'s.
     std::vector<std::vector<double>> family_terms_{};  // [family][locus]
     std::vector<std::vector<char>> family_predictive_filled_{};  // [family][locus]
     std::vector<int> family_predictive_forgotten_{};
@@ -1764,10 +1768,15 @@ class Chain
     /// descent_level_log_sum's partial levels for every pair of
     /// fresh[f] (positive) and parts[c], in one pass over the loci: pair
     /// (f, c)'s scale and log total at block f * num_parts + c, and each
-    /// fresh's log product. level_log_sum_at then gives what
+    /// fresh's log product, or base_logs[f] if given (as LogProduct takes
+    /// it over the loci in order). level_log_sum_at then gives what
     /// descent_level_log_sum returns for the pair, bit for bit.
     void level_products(std::vector<double> const *const *fresh, int num_fresh,
-                        std::vector<double> const *const *parts, int num_parts);
+                        std::vector<double> const *const *parts, int num_parts,
+                        double const *base_logs = nullptr);
+    /// base_logs ([site]) at the sites level_fresh_ holds, or null.
+    double const *fresh_base_logs(std::vector<double> const *base_logs);
+    std::vector<double> level_fresh_base_{};
     double level_log_sum_at(double member_log, int f, int block,
                             double partial_log_factor) const;
     std::vector<double> level_products_{};
@@ -1785,9 +1794,11 @@ class Chain
     /// levels' sum (descent_level_log_sum) with fresh masses fresh_at[e]
     /// ([site][locus]); each e's log weight into outsider_weights_.
     /// Returns their log sum.
+    /// `base_logs`, if given, holds each site's fresh masses' log product.
     double outsider_level_log_sum(double member_log, std::vector<double> const &part,
                                   std::vector<std::vector<double>> const &fresh_at,
-                                  int origin, double partial_log_factor = 0.0);
+                                  int origin, double partial_log_factor = 0.0,
+                                  std::vector<double> const *base_logs = nullptr);
     /// After outsider_level_log_sum: an outsider origin drawn from its
     /// weights, returned, and a level given it into `level`.
     int draw_outsider_level(double member_log, std::vector<double> const &part,
@@ -1803,6 +1814,8 @@ class Chain
     /// The slot move's new clone's carrier rows summed against each site's
     /// normalised table, [site][locus], with two_origins().
     std::vector<std::vector<double>> new_clone_site_mass_{};
+    /// Each site's new_clone_site_mass_ log product over the loci.
+    std::vector<double> new_clone_site_base_{};
     std::vector<std::vector<double>> new_clone_by_locus_{};
     /// For `clone` as one more clone of `family` (which it is not in): the
     /// parents' part and the fresh mass of its founder at each locus into
@@ -1857,7 +1870,8 @@ class Chain
     /// outsider_weights_.
     double side_outsider_level_log_sum(SideTerms const &terms,
                                        std::vector<std::vector<double>> const &fresh_at,
-                                       int origin, double partial_log_factor = 0.0);
+                                       int origin, double partial_log_factor = 0.0,
+                                       std::vector<double> const *base_logs = nullptr);
     /// After side_outsider_level_log_sum: an outsider origin drawn,
     /// returned, then a side into `side` and a level into `level`.
     int draw_side_outsider_level(SideTerms const &terms,
@@ -1867,7 +1881,7 @@ class Chain
     /// level_products over `fresh` and terms' distinct parts, each side's
     /// part's index among them into side_block_.
     void side_level_products(SideTerms const &terms, std::vector<double> const *const *fresh,
-                             int num_fresh);
+                             int num_fresh, double const *base_logs = nullptr);
     /// side_level_log_sum at fresh f of side_level_products.
     double side_level_log_sum_at(SideTerms const &terms, int f, double partial_log_factor);
     std::array<int, 3> side_block_{};

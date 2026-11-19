@@ -321,13 +321,31 @@ double Chain::descent_level_weights(double member_log, std::vector<double> const
     return UtilFunctions::logSumExp(weights.begin(), weights.end());
 }
 
+double const *Chain::fresh_base_logs(std::vector<double> const *base_logs)
+{
+    if (base_logs == nullptr)
+    {
+        return nullptr;
+    }
+    level_fresh_base_.clear();
+    for (std::size_t e = 0; e < level_fresh_site_.size(); ++e)
+    {
+        if (level_fresh_site_[e] >= 0)
+        {
+            level_fresh_base_.push_back((*base_logs)[e]);
+        }
+    }
+    return level_fresh_base_.data();
+}
+
 bool Chain::fresh_positive(std::vector<double> const &fresh)
 {
     return std::all_of(fresh.begin(), fresh.end(), [](double f) { return f > 0.0; });
 }
 
 void Chain::level_products(std::vector<double> const *const *fresh, int num_fresh,
-                           std::vector<double> const *const *parts, int num_parts)
+                           std::vector<double> const *const *parts, int num_parts,
+                           double const *base_logs)
 {
     const int levels = descent_levels();
     if (static_cast<int>(level_shares_.size()) != levels)
@@ -360,7 +378,10 @@ void Chain::level_products(std::vector<double> const *const *fresh, int num_fres
         for (int f = 0; f < num_fresh; ++f)
         {
             const double fl = (*fresh[f])[l];
-            level_base_[f].multiply(fl);
+            if (base_logs == nullptr)
+            {
+                level_base_[f].multiply(fl);
+            }
             for (int c = 0; c < num_parts; ++c)
             {
                 const double ratio = (*parts[c])[l] / fl - 1.0;
@@ -401,7 +422,7 @@ void Chain::level_products(std::vector<double> const *const *fresh, int num_fres
     }
     for (int f = 0; f < num_fresh; ++f)
     {
-        level_base_log_[f] = level_base_[f].log();
+        level_base_log_[f] = base_logs != nullptr ? base_logs[f] : level_base_[f].log();
     }
 }
 
@@ -451,7 +472,8 @@ int Chain::draw_descent_level()
 
 double Chain::outsider_level_log_sum(double member_log, std::vector<double> const &part,
                                      std::vector<std::vector<double>> const &fresh_at,
-                                     int origin, double partial_log_factor)
+                                     int origin, double partial_log_factor,
+                                     std::vector<double> const *base_logs)
 {
     const int sites = static_cast<int>(p.size());
     // The sites whose fresh masses are all positive in one pass.
@@ -469,7 +491,7 @@ double Chain::outsider_level_log_sum(double member_log, std::vector<double> cons
     {
         const std::vector<double> *part_ptr = &part;
         level_products(level_fresh_.data(), static_cast<int>(level_fresh_.size()), &part_ptr,
-                       1);
+                       1, fresh_base_logs(base_logs));
     }
     outsider_weights_.resize(sites);
     for (int e = 0; e < sites; ++e)
@@ -542,6 +564,8 @@ namespace
 constexpr char predictive_star_bit = 1;
 constexpr char predictive_sides_bit = 8;
 constexpr char log_predictive_bits[3] = {2, 16, 32};
+// The predictives at sides 1 and 2 equal the one at *, bit for bit.
+constexpr char predictive_alike_bit = 64;
 }  // namespace
 
 std::vector<double> const &Chain::family_predictive(int family,
@@ -577,14 +601,25 @@ std::vector<double> const &Chain::family_predictive(int family,
     {
         family_locus_log_mass(family, table, members, -1, locus, &pred[3 * locus],
                               sides_active() ? &family_side_scratch_ : nullptr);
+        filled[locus] &= ~predictive_alike_bit;
         if (sides_active())
         {
             pred[3 * locus + 1].swap(family_side_scratch_[0]);
             pred[3 * locus + 2].swap(family_side_scratch_[1]);
+            if (pred[3 * locus + 1] == pred[3 * locus] and pred[3 * locus + 2] == pred[3 * locus])
+            {
+                filled[locus] |= predictive_alike_bit;
+            }
         }
         filled[locus] |= want;
     }
     return pred[3 * locus + side];
+}
+
+bool Chain::family_sides_alike(int family, int locus) const
+{
+    return family_predictives_open_ and
+           (family_predictive_filled_[family][locus] & predictive_alike_bit) != 0;
 }
 
 std::vector<double> const &Chain::family_log_predictive(int family,
@@ -804,14 +839,18 @@ double Chain::new_clone_family_log_weights(int population)
         origin_tables_.locus_masses(new_clone_exp_, new_clone_by_locus_);
         const int sites = static_cast<int>(p.size());
         new_clone_site_mass_.resize(sites);
+        new_clone_site_base_.resize(sites);
         for (int e = 0; e < sites; ++e)
         {
             new_clone_site_mass_[e].resize(num_loci);
+            LogProduct base;
             for (int l = 0; l < num_loci; ++l)
             {
                 new_clone_site_mass_[e][l] =
                     new_clone_by_locus_[l][e] / origin_tables_.total(l, e);
+                base.multiply(new_clone_site_mass_[e][l]);
             }
+            new_clone_site_base_[e] = base.log();
         }
     }
 
@@ -900,14 +939,16 @@ double Chain::new_clone_family_log_weights(int population)
                 if (sides_active())
                 {
                     sum = two_origins() ? side_outsider_level_log_sum(
-                                              side_terms_, new_clone_site_mass_, origin, alone)
+                                              side_terms_, new_clone_site_mass_, origin, alone,
+                                              &new_clone_site_base_)
                                         : side_level_log_sum(side_terms_, descent_fresh_, alone);
                 }
                 else
                 {
                     sum = two_origins()
                               ? outsider_level_log_sum(member_log, descent_part_,
-                                                       new_clone_site_mass_, origin, alone)
+                                                       new_clone_site_mass_, origin, alone,
+                                                       &new_clone_site_base_)
                               : descent_level_log_sum(member_log, descent_part_,
                                                       descent_fresh_, alone);
                 }
@@ -955,9 +996,10 @@ double Chain::new_clone_family_log_weights(int population)
             {
                 member_log += std::log(new_clone_site_mass_[d][l]);
             }
-            origin_by_site_[d] = peaks + outsider_level_log_sum(member_log,
-                                                                new_clone_site_mass_[d],
-                                                                new_clone_site_mass_, d);
+            origin_by_site_[d] =
+                peaks + outsider_level_log_sum(member_log, new_clone_site_mass_[d],
+                                               new_clone_site_mass_, d, 0.0,
+                                               &new_clone_site_base_);
         }
         w += origin_log_mass(origin_by_site_);
     }
@@ -1015,25 +1057,40 @@ double Chain::new_clone_descent_terms(int family, std::vector<int> const &member
     descent_fresh_ = new_clone_table_fresh(k);
     auto &terms = side_terms_;
     fill_side_priors(members, terms);
+    std::array<LogProduct, 3> member{};
     for (int side = 0; side < terms.sides; ++side)
     {
         terms.part[side].resize(num_loci);
-        LogProduct member;
-        for (int l = 0; l < num_loci; ++l)
+    }
+    for (int l = 0; l < num_loci; ++l)
+    {
+        double star_mass = 0.0;
+        for (int side = 0; side < terms.sides; ++side)
         {
-            auto const &pred = family_predictive(family, p[k][l], members, l, side);
             // The carrier's row summed against the predictive at a member's
-            // share.
-            auto const &exps = new_clone_exp_[l];
-            double mass = 0.0;
-            for (std::size_t a = 0; a < pred.size(); ++a)
+            // share; at a side whose predictive is *'s, *'s sum.
+            double mass = star_mass;
+            if (side == 0 or !family_sides_alike(family, l))
             {
-                mass += pred[a] * exps[a];
+                auto const &pred = family_predictive(family, p[k][l], members, l, side);
+                auto const &exps = new_clone_exp_[l];
+                mass = 0.0;
+                for (std::size_t a = 0; a < pred.size(); ++a)
+                {
+                    mass += pred[a] * exps[a];
+                }
+            }
+            if (side == 0)
+            {
+                star_mass = mass;
             }
             terms.part[side][l] = urn_law.parent_part(mass, descent_fresh_[l]);
-            member.multiply(mass);
+            member[side].multiply(mass);
         }
-        terms.member_log[side] = member.log();
+    }
+    for (int side = 0; side < terms.sides; ++side)
+    {
+        terms.member_log[side] = member[side].log();
     }
     descent_part_ = terms.part[0];
     return terms.member_log[0];
