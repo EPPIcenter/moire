@@ -37,6 +37,15 @@
 # more clones less their exact means given those groups' count (h is a
 # draw of its prior whatever the groups), each mean 0.
 #
+# Every clone mode runs sides too (parent law, second version, (b)): each
+# clone of a group at side * or one parent's, members under a Beta(2, 3)
+# prior on their rate and partial members and outcrosses under Beta(3, 2),
+# neither flat. The report adds both rates less their prior means, and,
+# over the groups of two or more clones, the members at a side, the
+# groups with a member at each side and the partial units at a side less
+# their exact means given the groups' members and units and the rates,
+# each mean 0.
+#
 # SEED_OFF in the environment shifts the chains' seeds (default 100), so
 # that runs saved to out.rds can be pooled.
 #
@@ -54,6 +63,8 @@ descent <- mode %in% c("descent", "outcross")
 outcross_concentration <- as.numeric(Sys.getenv("OUTCROSS_CONCENTRATION", "1"))
 num_chains <- if (length(a) >= 4) as.integer(a[4]) else 4L
 likeness_prior <- c(2, 3)
+member_side_prior <- c(2, 3)
+partial_side_prior <- c(3, 2)
 out_file <- if (length(a) >= 5) a[5] else NA
 suppressMessages(library(moire, lib.loc = lib))
 source("tests/testthat/helper-probe.R")
@@ -75,7 +86,9 @@ extra <- if (clone_sharing) {
        kin_table_moves = mode %in% c("kin", "descent", "outcross"),
        descent_share = descent, descent_share_beta = 1,
        outcross = mode == "outcross", outcross_concentration = outcross_concentration,
-       parent_likeness_alpha = likeness_prior[1], parent_likeness_beta = likeness_prior[2])
+       parent_likeness_alpha = likeness_prior[1], parent_likeness_beta = likeness_prior[2],
+       member_side_alpha = member_side_prior[1], member_side_beta = member_side_prior[2],
+       partial_side_alpha = partial_side_prior[1], partial_side_beta = partial_side_prior[2])
 } else {
   list(max_coi = 4)
 }
@@ -169,6 +182,22 @@ if (clone_sharing) {
   }))
   cat(sprintf("Groups of two or more: %.3g a step\n",
               mean(unlist(lapply(summaries, `[[`, "families_2plus")))))
+  # Sides: the rates against their Beta means, the counts against their
+  # exact means given the groups and the rates.
+  cat("Sides less their exact means:\n")
+  exact_report(lapply(summaries, function(s) {
+    cbind(member_side_rate_less_mean = s$member_side_rate -
+            member_side_prior[1] / sum(member_side_prior),
+          partial_side_rate_less_mean = s$partial_side_rate -
+            partial_side_prior[1] / sum(partial_side_prior),
+          members_sided_given_groups = s$members_sided_2plus - s$members_sided_expected,
+          members_both_sides_given_groups = s$members_both_sides_2plus -
+            s$members_both_sides_expected,
+          partial_sided_given_groups = s$partial_sided_2plus - s$partial_sided_expected)
+  }))
+  cat(sprintf("Members at a side in groups of two or more: %.3g a step; partial units: %.3g\n",
+              mean(unlist(lapply(summaries, `[[`, "members_sided_2plus"))),
+              mean(unlist(lapply(summaries, `[[`, "partial_sided_2plus")))))
 }
 if (descent) {
   # The outsider origins (two origins): psi ~ Beta(1, 1), and each clone's
