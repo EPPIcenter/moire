@@ -828,14 +828,21 @@ void MCMC::record_clone_families(Chain const &chain)
     if (params.free_origin)
     {
         std::vector<int> origin;
+        std::vector<int> outsider;
         for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
         {
             if (chain.clone_carriers[c] > 0)
             {
                 origin.push_back(chain.clone_population[c] + 1);
+                outsider.push_back(chain.outsider_of(static_cast<int>(c)) + 1);
             }
         }
         clone_origin_store.push_back(std::move(origin));
+        clone_outsider_store.push_back(std::move(outsider));
+        if (params.descent_share)
+        {
+            outsider_local_rate_store.push_back(chain.outsider_local_rate);
+        }
     }
 }
 

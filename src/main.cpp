@@ -296,6 +296,11 @@ Rcpp::List run_mcmc(Rcpp::List args)
         if (params.free_origin)
         {
             res.add("clone_origin", mcmc.clone_origin_store);
+            res.add("clone_outsider_origin", mcmc.clone_outsider_store);
+            if (params.descent_share)
+            {
+                res.add("outsider_local_rate", mcmc.outsider_local_rate_store);
+            }
         }
         if (params.descent_share)
         {

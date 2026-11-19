@@ -343,7 +343,7 @@ require_shared_descent <- function(value) {
 # What two clones of one related group share under a fit's founder law:
 # whether it has related groups, their number of parents (0 for group
 # tables), a member's descent share, and whether groups have free origins
-# (a partial member's other alleles are then the mean of the sites').
+# (a partial member's other alleles are then its outsider origin's).
 kin_law <- function(mcmc_results) {
   model <- fit_model(mcmc_results)
   mismatch <- mcmc_results$args$parent_mismatch_rate
@@ -451,8 +451,13 @@ parent_likeness <- function(chain, t, clones, share, a_carrier, law, tables,
   } else {
     share[clones] < law$member_share - 1e-6
   }
+  # A member's other alleles are its group's origin's, a partial member's
+  # its outsider origin's with free origins (parent law, second version).
+  outsider <- if (law$free_origin) chain$clone_outsider_origin[[t]][clones] else
+    rep(origin, length(clones))
   fresh <- vapply(seq_along(clones), function(c) {
-    vapply(seq_along(table), function(l) table[[l]][founders[l, c]] / sum(table[[l]]), numeric(1))
+    from <- if (partial[c]) tables$of(outsider[c]) else table
+    vapply(seq_along(from), function(l) from[[l]][founders[l, c]] / sum(from[[l]]), numeric(1))
   }, numeric(nrow(founders)))
   fresh <- matrix(fresh, nrow = nrow(founders))
   terms <- group_parent_terms(table, founders, share[clones], fresh, 1 - law$member_share,
@@ -474,29 +479,18 @@ parent_likeness <- function(chain, t, clones, share, a_carrier, law, tables,
 }
 
 # A chain's allele tables at step t: `of(population)`, one frequency
-# vector a locus, and `mean()`, their mean over the populations; each
-# taken when first asked for. NULL if the chain records none.
+# vector a locus, taken when first asked for. NULL if the chain records none.
 step_tables <- function(chain, t) {
   if (is.null(chain$allele_freqs)) {
     return(NULL)
   }
   kept <- list()
-  averaged <- NULL
   at <- function(population) lapply(chain$allele_freqs[[population]], `[[`, t)
   list(
     of = function(population) {
       key <- as.character(population)
       if (is.null(kept[[key]])) kept[[key]] <<- at(population)
       kept[[key]]
-    },
-    mean = function() {
-      if (is.null(averaged)) {
-        every <- lapply(seq_along(chain$allele_freqs), at)
-        averaged <<- lapply(seq_along(every[[1]]), function(l) {
-          Reduce(`+`, lapply(every, `[[`, l)) / length(every)
-        })
-      }
-      averaged
     }
   )
 }

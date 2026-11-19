@@ -91,6 +91,11 @@ class MCMC
     // record_clone_families numbers them.
     std::vector<std::vector<int>> clone_outcross_store{};
     std::vector<std::vector<int>> clone_origin_store{};
+    // With free origins, [step] each clone's outsider origin (1-based
+    // site), in clone_origin_store's order, and with descent shares the
+    // outsider local rate psi.
+    std::vector<std::vector<int>> clone_outsider_store{};
+    std::vector<double> outsider_local_rate_store{};
     std::vector<float> group_drift_store{};
     std::vector<float> family_joining_store{};
     void record_clone_families(Chain const &chain);

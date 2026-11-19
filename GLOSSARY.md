@@ -253,6 +253,22 @@ partial member's other alleles are its own.
 _Avoid_: nested kin (the exploration's name for the case), sub-group, half
 sibship, linked group (the group-label move's unit)
 
+**Origin**:
+The **Site** a related group arose at, whose allele frequencies its
+parents are drawn from, whatever sites its carriers are at. Fitted with
+`free_origin` (ADR-0017, step 4); without it a group's origin is its
+carriers' site.
+_Avoid_: home site, source population
+
+**Outsider origin** (\(o'\)):
+The **Site** whose allele frequencies a clone's alleles not taken from its
+related group's parents are drawn from: a partial member's other alleles,
+or an **Outcross**'s outsider parent, which its clones share. Its group's
+**Origin** with the outsider local rate \(\psi\), otherwise any other site
+equally. Fitted with `free_origin` and `descent_share` at two or more sites
+(parent law, second version); otherwise it is the group's origin.
+_Avoid_: second origin, admixture source
+
 **Shared descent**:
 Between two samples: the chance that strains of theirs carry one allele by
 descent at a locus. 1 if they share a clone; for clones of one related
