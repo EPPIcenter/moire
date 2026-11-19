@@ -1396,10 +1396,28 @@ class Chain
     /// log of the prior of descent level `level` for a clone in a family.
     double descent_log_prior(int level) const
     {
-        return level == 0 ? std::log1p(-static_cast<double>(partial_member_rate))
-                          : std::log(static_cast<double>(partial_member_rate) /
-                                     descent_levels());
+        auto &memo = descent_prior_logs_;
+        if (!(memo.rate == partial_member_rate))
+        {
+            memo.rate = partial_member_rate;
+            memo.logs = {std::log1p(-static_cast<double>(partial_member_rate)),
+                         std::log(static_cast<double>(partial_member_rate) /
+                                  descent_levels())};
+        }
+        return memo.logs[level != 0];
     }
+    /// Logs of a function of one rate, kept while the rate holds the value
+    /// they were taken at. The slot move and the family step read the
+    /// descent, side and outsider priors for every family a clone could
+    /// join, and each rate changes only in its own update; the logs are
+    /// those taken afresh, bit for bit.
+    template <int N>
+    struct RateLogs
+    {
+        float rate{std::numeric_limits<float>::quiet_NaN()};
+        std::array<double, N> logs{};
+    };
+    mutable RateLogs<2> descent_prior_logs_{};
     // Outcrosses (ADR-0017, step 8; params.outcross): within a family its
     // partial members are partitioned into blocks, a Chinese restaurant
     // process at outcross_concentration given which clones are partial.
@@ -1439,11 +1457,18 @@ class Chain
     /// log pi(o' = outsider | o = origin, psi).
     double outsider_log_prior(int outsider, int origin) const
     {
-        return outsider == origin
-                   ? std::log(static_cast<double>(outsider_local_rate))
-                   : std::log1p(-static_cast<double>(outsider_local_rate)) -
-                         std::log(static_cast<double>(p.size()) - 1.0);
+        // The number of sites is fixed for a chain.
+        auto &memo = outsider_prior_logs_;
+        if (!(memo.rate == outsider_local_rate))
+        {
+            memo.rate = outsider_local_rate;
+            memo.logs = {std::log(static_cast<double>(outsider_local_rate)),
+                         std::log1p(-static_cast<double>(outsider_local_rate)) -
+                             std::log(static_cast<double>(p.size()) - 1.0)};
+        }
+        return memo.logs[outsider != origin];
     }
+    mutable RateLogs<2> outsider_prior_logs_{};
     /// The units the outsiders' prior counts once each: every clone with a
     /// carrier outside an outcross, and every outcross at its clone of
     /// lowest id; `local` is set to how many have o' = o.
@@ -1560,23 +1585,46 @@ class Chain
     /// log of a member's side prior: zeta / 2 at a side, 1 - zeta at *.
     double member_side_log_prior(int side) const
     {
-        const double zeta = member_side_rate;
-        return side == 0 ? std::log1p(-zeta) : std::log(zeta / 2.0);
+        return side_prior_logs(member_side_logs_, member_side_rate)[side != 0];
     }
     /// log of a partial member's or an outcross's side prior.
     double partial_side_log_prior(int side) const
     {
-        const double omega = partial_side_rate;
-        return side == 0 ? std::log1p(-omega) : std::log(omega / 2.0);
+        return side_prior_logs(partial_side_logs_, partial_side_rate)[side != 0];
     }
+    static std::array<double, 2> const &side_prior_logs(RateLogs<2> &memo, float rate)
+    {
+        if (!(memo.rate == rate))
+        {
+            const double r = rate;
+            memo.rate = rate;
+            memo.logs = {std::log1p(-r), std::log(r / 2.0)};
+        }
+        return memo.logs;
+    }
+    mutable RateLogs<2> member_side_logs_{};
+    mutable RateLogs<2> partial_side_logs_{};
     /// log Z_n(zeta), the chance that n members' sides drawn independently
     /// leave each parent to one member at most:
     /// (1 - zeta)^n + n zeta (1 - zeta)^(n - 1) + n (n - 1) zeta^2 / 4 (1 - zeta)^(n - 2).
     static double member_side_log_norm(int members, double zeta);
     double member_side_log_norm(int members) const
     {
-        return member_side_log_norm(members, member_side_rate);
+        // Kept by the number of members while zeta holds (RateLogs).
+        if (!(side_norm_rate_ == member_side_rate))
+        {
+            side_norm_rate_ = member_side_rate;
+            side_norms_.clear();
+        }
+        while (static_cast<int>(side_norms_.size()) <= members)
+        {
+            side_norms_.push_back(member_side_log_norm(static_cast<int>(side_norms_.size()),
+                                                       member_side_rate));
+        }
+        return side_norms_[members];
     }
+    mutable float side_norm_rate_{std::numeric_limits<float>::quiet_NaN()};
+    mutable std::vector<double> side_norms_{};
     /// Whether `clone` counts as a member for the sides' prior: in a
     /// family at level 0.
     bool side_member(int clone) const
