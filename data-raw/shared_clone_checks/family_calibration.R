@@ -55,8 +55,9 @@
 # here triple both burn-ins (BURNIN_FACTOR in the environment overrides the
 # factor).
 #
-# Independent strains (allow_relatedness = FALSE) keep the lineage count at
-# m, so a sample's present founders never outnumber its lineages. Every
+# Independent strains (allow_relatedness = FALSE, the default here) keep
+# the lineage count at m, so a sample's present founders never outnumber
+# its lineages; RELATED=true runs related strains (below). Every
 # other parameter is drawn from the prior the fit uses: the COI rate from
 # its Gamma, COI zero-truncated Poisson, flat allele-frequency tables (K =
 # 1), and per-sample error rates from their Betas, scaled as the binary
@@ -123,6 +124,15 @@ prior <- list(
   outcross = Sys.getenv("OUTCROSS", "false") == "true",
   outcross_concentration = as.numeric(Sys.getenv("OUTCROSS_CONCENTRATION", "9"))
 )
+# RELATED=true runs the related-strains model (allow_relatedness = TRUE):
+# each sample's relatedness r ~ Beta(r_alpha, r_beta), and at each locus
+# d = 1 + Binom(m - 1, 1 - r) lineages. A present founder takes a lineage,
+# and a locus is drawn given that its present founders fit in its
+# lineages: the lineage count and the founders' presence are redrawn
+# together until they do, which draws the transmission term divided by
+# its mass Z (model review, B2).
+related <- Sys.getenv("RELATED", "false") == "true"
+if (related) prior <- c(prior, list(r_alpha = 1, r_beta = 1))
 max_coi <- 40
 max_eps <- 2
 burnin <- 2000
@@ -264,7 +274,8 @@ draw_truth <- function() {
        carried = lapply(carried, as.integer), freqs = freqs,
        founders = founders,
        eps_pos = stats::rbeta(num_samples, prior$eps_pos_alpha, prior$eps_pos_beta),
-       eps_neg = stats::rbeta(num_samples, prior$eps_neg_alpha, prior$eps_neg_beta))
+       eps_neg = stats::rbeta(num_samples, prior$eps_neg_alpha, prior$eps_neg_beta),
+       r = if (related) stats::rbeta(num_samples, prior$r_alpha, prior$r_beta))
 }
 
 # The data, with each sample's latent genotype at each locus (1-based
@@ -275,9 +286,18 @@ simulate_observations <- function(truth) {
     p <- truth$freqs[[l]]
     latent[[l]] <<- vector("list", num_samples)
     lapply(seq_len(num_samples), function(i) {
-      present <- truth$founders[l, truth$carried[[i]]]
-      present <- present[stats::runif(length(present)) >= truth$eta]
-      fresh <- sample.int(num_alleles, truth$coi[i] - length(present),
+      carried_founders <- truth$founders[l, truth$carried[[i]]]
+      # Independent strains: m lineages, which hold every founder.
+      repeat {
+        present <- carried_founders[stats::runif(length(carried_founders)) >= truth$eta]
+        lineages <- if (is.null(truth$r)) {
+          truth$coi[i]
+        } else {
+          1L + stats::rbinom(1, truth$coi[i] - 1L, 1 - truth$r[i])
+        }
+        if (length(present) <= lineages) break
+      }
+      fresh <- sample.int(num_alleles, lineages - length(present),
                           replace = TRUE, prob = p)
       is_latent <- seq_len(num_alleles) %in% c(present, fresh)
       latent[[l]][[i]] <<- which(is_latent)
@@ -330,7 +350,7 @@ chain_statistics <- function(chain) {
 
 fit_args <- function(data, seed, ...) {
   c(list(data, is_missing = data$is_missing, clone_sharing = TRUE,
-         clone_families = TRUE, allow_relatedness = FALSE, max_coi = max_coi,
+         clone_families = TRUE, allow_relatedness = related, max_coi = max_coi,
          verbose = FALSE, seed = seed, ...), prior)
 }
 

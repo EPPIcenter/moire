@@ -73,6 +73,18 @@ design review on 2026-10-12:
   differences; recombinant relatives are left to clone families
   (ADR-0015). The first default, Beta(1, 19), let a clone absorb relatives
   that differ at one locus in twenty.
+- **The transmission term is divided by its mass** (amended 2026-11-18,
+  `design/specs/model-review.md`, B2). A draw with more present founders
+  than lineages gives no genotype, so summed over latent genotypes the term
+  is Z = sum_d P(d) P(Binom(founders, 1 - η) <= d), not 1. Left undivided,
+  Z multiplied the stated priors at every observed locus of a carrier:
+  about (1 - r) a locus for a sample of COI 2 carrying two clones, pulling
+  its relatedness to 0 and, at fixed r, its COI up. Z depends only on the
+  law, η and how many clones the sample carries, so the term divides by
+  it (`TransmissionProcess::founder_log_mass`), and each locus is drawn
+  given that its present founders fit in its lineages. Under independent
+  strains Z = 1 and nothing changes. The Geweke check missed it because it
+  ran independent strains only; `geweke.R` now takes `RELATED=true`.
 - **The sampler.** The transmission process takes the sample's founders at
   the locus as input (`TransmissionProcess`, `src/transmission_process.h`),
   so the transmission term, the eff-COI factors and the label conditional

@@ -649,6 +649,48 @@ void TransmissionProcess::founder_log_factors(
     }
 }
 
+double TransmissionProcess::founder_log_mass(LineageLaw const &law,
+                                            int num_founders,
+                                            double mismatch_rate)
+{
+    // Every d of the law holds every founder: nothing is lost, and the
+    // term is left bit for bit as it was.
+    if (num_founders <= law.base)
+    {
+        return 0.0;
+    }
+    fill_weights(law);
+    const int top = law.max_lineages();
+    // P(t) for t ~ Binom(num_founders, 1 - eta), the present founders.
+    const double present = 1.0 - mismatch_rate;
+    founder_present_.assign(num_founders + 1, 0.0);
+    double choose = 1.0;
+    for (int t = 0; t <= num_founders; ++t)
+    {
+        founder_present_[t] = choose * std::pow(present, t) *
+                              std::pow(mismatch_rate, num_founders - t);
+        // C(n, t + 1) = C(n, t) (n - t) / (t + 1).
+        choose = choose * (num_founders - t) / (t + 1.0);
+    }
+    // The mass lost, sum over d < num_founders of P(d) P(t > d), and the
+    // mass kept; log1p of the loss while it is small, log of what is kept
+    // otherwise, so neither end loses its precision.
+    double lost = 0.0;
+    double kept = 0.0;
+    for (int d = law.base; d <= top; ++d)
+    {
+        double above = 0.0;
+        double within = 0.0;
+        for (int t = 0; t <= num_founders; ++t)
+        {
+            (t > d ? above : within) += founder_present_[t];
+        }
+        lost += weights_[d - 1] * above;
+        kept += weights_[d - 1] * within;
+    }
+    return lost < 0.5 ? std::log1p(-lost) : std::log(kept);
+}
+
 float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
                                           std::vector<float> const &frequencies,
                                           LineageLaw const &law,
@@ -664,6 +706,8 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
     {
         return -std::numeric_limits<float>::infinity();
     }
+    const double log_mass =
+        founder_log_mass(law, static_cast<int>(founders.size()), mismatch_rate);
     fill_weights(law);
     if (founder_linear_factors(latent, frequencies, founders, mismatch_rate, top))
     {
@@ -674,7 +718,7 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
         }
         if (sum >= min_linear)
         {
-            return static_cast<float>(std::log(sum));
+            return static_cast<float>(std::log(sum) - log_mass);
         }
     }
     founder_log_factors(latent, frequencies, founders, mismatch_rate, top);
@@ -701,7 +745,7 @@ float TransmissionProcess::log_likelihood(std::vector<int> const &latent,
             sum += std::exp(lineage_terms_[d - 1] - peak);
         }
     }
-    return static_cast<float>(peak + std::log(sum));
+    return static_cast<float>(peak + std::log(sum) - log_mass);
 }
 
 double TransmissionProcess::locus_factors(std::vector<int> const &latent,

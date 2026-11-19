@@ -52,6 +52,13 @@
 # default 20 of the 29 other samples); 3 makes the lists matter. The lists
 # are rebuilt with each fresh data set.
 #
+# RELATED=true runs the related-strains model (family_calibration.R's
+# RELATED): each sample's relatedness from its Beta(1, 1) prior, and each
+# locus drawn given that its present founders fit in its lineages, the
+# transmission term divided by its mass (model review, B2). Summaries add
+# the mean relatedness, and relatedness and COI summed over the samples
+# carrying a clone. K = 1 only; use START=exact.
+#
 # GROUP_PARENTS=2 runs the parent law (ADR-0017, step 1b), and with it
 # DESCENT_SHARE=true a descent share for each clone (step 6): the
 # simulator draws each clone's level, and the summaries add the partial
@@ -105,6 +112,7 @@ source_calibration_setting(lib)
 source("tests/testthat/helper-probe.R")
 
 num_populations <- as.integer(Sys.getenv("NUM_POPULATIONS", "1"))
+if (related && num_populations > 1) stop("RELATED=true runs at K = 1 only")
 population_prior <- list(
   population_concentration = 1, drift_alpha = 1, drift_beta = 9,
   hierarchical_drift = FALSE, ancestral_offset = 0, sample_ancestral = TRUE
@@ -238,7 +246,12 @@ truth_summaries <- function(truth) {
     partial_share_sum = sum(truth$descent[ids] / (prior$descent_share_levels + 1)),
     partial_in_families_2plus = sum(truth$descent[ids] != 0L & in_2plus, na.rm = TRUE),
     outcrosses = length(setdiff(unique(truth$outcross[ids]), 0L)),
-    outcross_clones = sum(truth$outcross[ids] != 0L))
+    outcross_clones = sum(truth$outcross[ids] != 0L),
+    # Relatedness (RELATED=true), and relatedness and COI summed over the
+    # samples carrying a clone, which the founders' divisor reads.
+    mean_relatedness = if (related) mean(truth$r) else 0,
+    relatedness_carriers = if (related) sum(truth$r[lengths(truth$carried) > 0]) else 0,
+    coi_carriers = sum(truth$coi[lengths(truth$carried) > 0]))
 }
 
 # Each draw's outcrosses and their clones less their exact means at its
@@ -256,7 +269,7 @@ given_clones <- function(s) {
 
 set.seed(1)
 draws <- t(vapply(seq_len(prior_draws), function(i) truth_summaries(draw_truth()),
-                  numeric(23)))
+                  numeric(26)))
 draws <- cbind(draws, given_clones(draws))
 
 sampler_prior <- if (families) prior else {
@@ -265,7 +278,7 @@ sampler_prior <- if (families) prior else {
 chain_args <- function(data, burnin) {
   do.call(probe_args, c(
     list(data, is_missing = data$is_missing, clone_sharing = TRUE,
-         clone_families = families, allow_relatedness = FALSE, max_coi = max_coi,
+         clone_families = families, allow_relatedness = related, max_coi = max_coi,
          burnin = burnin, samples_per_chain = sweeps, thin = thin,
          kin_table_moves = Sys.getenv("KIN", "true") == "true"),
     if (nzchar(Sys.getenv("KIN_NEIGHBOURS"))) {
@@ -297,7 +310,7 @@ start_state <- function(truth, data) {
        xi = if (families) truth$xi else 0.5,
        z = if (is.null(truth$z)) NULL else as.integer(truth$z - 1L),
        pi = truth$pi, drift = truth$population_drift, p_anc = truth$p_anc,
-       tables = truth$tables)
+       tables = truth$tables, r = truth$r)
 }
 exact_start <- Sys.getenv("START", "") == "exact"
 data <- simulate_observations(draw_truth())

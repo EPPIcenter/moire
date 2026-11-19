@@ -180,6 +180,10 @@ class Chain
         std::vector<double> geo_u{};
         double e_minus_1{0.0};
         std::vector<double> offset{};
+        // Per m, log Z of the carried clones' founders under the law at m
+        // (TransmissionProcess::founder_log_mass), which each locus's sum is
+        // divided by; 0 for a sample carrying none.
+        std::vector<double> log_mass{};
     };
     // ecoi_state_[i] describes sample i at its current e after
     // update_eff_coi (unused while m_i = 1); update_mean_coi reads it, so
@@ -521,6 +525,10 @@ class Chain
     /// founder-free term).
     float founder_transmission(int sample, int locus,
                                std::vector<int> const &founders);
+    /// log Z(n) - log Z(n + 1) under `law`: what the transmission term's
+    /// divisor gives up when a sample carrying n founders takes one more
+    /// (TransmissionProcess::founder_log_mass).
+    double founder_mass_change(LineageLaw const &law, int num_founders);
     /// Sample i's transmission term at a locus with each allele added to
     /// the founders it carries apart from clone `except` (or -1), into
     /// `row` [allele], and without an added one into `base`. Zeros at a

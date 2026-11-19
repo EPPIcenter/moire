@@ -898,6 +898,11 @@ class ChainProbe
         for (int i = 0; i < num_samples; ++i)
         {
             c.m[i] = coi[i];
+            // Relatedness, with the related-strains model.
+            if (c.params.allow_relatedness and start.containsElementNamed("r"))
+            {
+                c.r[i] = static_cast<float>(Rcpp::NumericVector(start["r"])[i]);
+            }
             c.eps_neg[i] = static_cast<float>(eps_neg[i]);
             c.eps_pos[i] = static_cast<float>(eps_pos[i]);
             Rcpp::List by_locus = latent[i];
@@ -1000,7 +1005,8 @@ class ChainProbe
                 "once_in_families_2plus", "founders_at_allele_1",
                 "near_duplicates", "occupied_populations", "largest_population",
                 "partial_member_rate", "partial_members", "partial_share_sum",
-                "partial_in_families_2plus", "outcrosses", "outcross_clones"};
+                "partial_in_families_2plus", "outcrosses", "outcross_clones",
+                "mean_relatedness", "relatedness_carriers", "coi_carriers"};
     }
     std::vector<double> summaries() const
     {
@@ -1072,6 +1078,22 @@ class ChainProbe
         {
             coi += m;
         }
+        // Relatedness over the samples, and relatedness and COI summed over
+        // the samples carrying a clone, where the founders' divisor of the
+        // transmission term reads them (model review, B2).
+        const bool related = c.params.allow_relatedness;
+        double relatedness = 0.0;
+        double carrier_relatedness = 0.0;
+        double carrier_coi = 0.0;
+        for (std::size_t i = 0; i < c.m.size(); ++i)
+        {
+            relatedness += c.r[i];
+            if (!c.carried_clones.empty() and !c.carried_clones[i].empty())
+            {
+                carrier_relatedness += c.r[i];
+                carrier_coi += c.m[i];
+            }
+        }
         // Descent shares: the partial members among the clones in
         // families, their shares' sum, and those in families of two or
         // more, where the share enters the founders.
@@ -1109,7 +1131,10 @@ class ChainProbe
                 partial_share,
                 static_cast<double>(partial_2plus),
                 static_cast<double>(outcrosses()),
-                static_cast<double>(outcross_clones())};
+                static_cast<double>(outcross_clones()),
+                related ? relatedness / static_cast<double>(c.m.size()) : 0.0,
+                related ? carrier_relatedness : 0.0,
+                carrier_coi};
     }
 
     /// The group-label move's draws against the enumerated conditional of
@@ -1354,7 +1379,8 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 /// families `group_drift` (F) and `xi`; with descent shares, optionally
 /// `descent` (each clone's level) with `partial_member_rate`, and with
 /// outcrosses `outcross` (each clone's id, 0 outside a block of two or
-/// more). The chain is then a draw of the joint from its first
+/// more). With related strains (`allow_relatedness`) it needs `r` per
+/// sample too. The chain is then a draw of the joint from its first
 /// sweep, so its summaries follow the prior from the start however slowly
 /// it mixes. Run it with no burn-in in `args`, so that no move adapts and
 /// families are not held.
@@ -1384,14 +1410,15 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
     ChainProbe probe(mcmc.chains[0]);
     if (start.isNotNull())
     {
-        if (params.allow_relatedness or params.co_transmission or
-            !params.clone_sharing or
+        const Rcpp::List given(start);
+        if ((params.allow_relatedness and !given.containsElementNamed("r")) or
+            params.co_transmission or !params.clone_sharing or
             (params.num_populations > 1 and
              (params.hierarchical_drift or params.population_coi)))
         {
             Rcpp::stop(
-                "`start` takes clone sharing with independent strains, and at K > 1 a "
-                "fixed drift prior and one mean COI");
+                "`start` takes clone sharing with independent strains or related "
+                "strains given `r`, and at K > 1 a fixed drift prior and one mean COI");
         }
         probe.put_start_state(Rcpp::List(start));
     }

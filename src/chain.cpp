@@ -863,7 +863,9 @@ void Chain::eff_coi_commit(int sample, EffCoiTerms const &terms,
     for (std::size_t g = 0; g < terms.generic.size(); ++g)
     {
         const int l = terms.generic[g];
-        commit_locus_term(i, l, terms.offset[l] + std::log(lik[g]));
+        commit_locus_term(i, l,
+                          terms.offset[l] + std::log(lik[g]) -
+                              terms.log_mass[new_m - 1]);
     }
     const double q = terms.e_minus_1 / (new_m - 1);
     for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
@@ -1002,6 +1004,8 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
     out.log_rest.assign(max_coi, -std::numeric_limits<double>::infinity());
 
     out.r.assign(max_coi, 0.0f);
+    out.log_mass.assign(max_coi, 0.0);
+    const int num_founders = carried_count(sample);
     out.offset = ecoi_f_offset_;
     out.generic = ecoi_generic_;
     out.geo_u = ecoi_geo_u_;
@@ -1115,9 +1119,19 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
         }
         const double log_geo =
             (mm - 1) * (std::log(geo_mantissa) + geo_exponent * log_two);
+        // A sample carrying clones has every observed locus generic (its
+        // founders make each a founder row), and each locus's sum is
+        // divided by Z at this law.
+        if (num_founders > 0)
+        {
+            out.log_mass[mm - 1] = transmission_.founder_log_mass(
+                LineageLaw::related_strains_by_rate(mm, q), num_founders,
+                founder_mismatch_rate);
+        }
         const double total = ecoi_f_offset_sum_ +
                              (num_generic > 0 ? std::log(mantissa) : 0.0) +
-                             exponent * log_two + log_geo;
+                             exponent * log_two + log_geo -
+                             static_cast<double>(num_generic) * out.log_mass[mm - 1];
 
         const float r_float = static_cast<float>(rr);
         out.r[mm - 1] = r_float;

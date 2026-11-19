@@ -309,6 +309,13 @@ float Chain::founder_transmission(int sample, int locus,
                                      sample_law(sample), founders);
 }
 
+double Chain::founder_mass_change(LineageLaw const &law, int num_founders)
+{
+    const double eta = founder_mismatch_rate;
+    return transmission_.founder_log_mass(law, num_founders, eta) -
+           transmission_.founder_log_mass(law, num_founders + 1, eta);
+}
+
 void Chain::founder_row(int sample, int locus, int except,
                         std::vector<double> &row, double &base)
 {
@@ -328,9 +335,12 @@ void Chain::founder_row(int sample, int locus, int except,
     }
     base = founder_transmission(sample, locus, founder_plus_);
     // A founder outside the latent genotype cannot be present, so adding
-    // it multiplies every lineage term by eta.
+    // it multiplies every lineage term by eta; the term's divisor Z moves
+    // from that of the other founders to that of all of them.
     const double absent =
-        std::log(static_cast<double>(founder_mismatch_rate)) + base;
+        std::log(static_cast<double>(founder_mismatch_rate)) + base +
+        founder_mass_change(sample_law(sample),
+                            static_cast<int>(founder_plus_.size()));
     std::fill(row.begin(), row.end(), absent);
     founder_plus_.push_back(-1);
     for (const int a : latent_genotypes_new[locus][sample])

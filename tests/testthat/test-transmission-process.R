@@ -213,7 +213,16 @@ founder_cases <- list(
 )
 eta <- 0.15
 
-test_that("with founders, the likelihood is the law's average of what the draws give", {
+# The mass the draws put on the latent genotypes, summed over them: a draw
+# with more present founders than lineages gives no genotype, so it is
+# P(Binom(founders, 1 - eta) <= d) averaged over the law. The transmission
+# term is divided by it (model review, B2).
+founder_mass <- function(law, n_founders, eta) {
+  d <- law$base:(law$base + law$trials)
+  sum(law_weight(law, d) * pbinom(d, n_founders, 1 - eta))
+}
+
+test_that("with founders, the likelihood is the law's average of what the draws give, over the mass they give", {
   for (law in laws) {
     for (case in founder_cases) {
       d <- law$base:(law$base + law$trials)
@@ -222,12 +231,50 @@ test_that("with founders, the likelihood is the law's average of what the draws 
       }, numeric(1)))
       got <- probe(case$latent, freqs, law, founders = case$founders,
                    mismatch = eta)$log_likelihood
-      expect_equal(got, log(expected), tolerance = 1e-5)
+      expect_equal(got,
+                   log(expected) - log(founder_mass(law, length(case$founders), eta)),
+                   tolerance = 1e-5)
     }
   }
 })
 
-test_that("with founders, the factors are what d lineages give, and weighted by a law give its likelihood", {
+test_that("with founders, the transmission term is a distribution over the latent genotype", {
+  # Every non-empty set of the four alleles. Founder lists of one, two and
+  # three, a duplicate among them, against laws whose fewest lineages hold
+  # them all and laws whose do not.
+  sets <- unlist(lapply(1:4, function(k) combn(4, k, simplify = FALSE)),
+                 recursive = FALSE)
+  founder_lists <- list(3L, c(1L, 2L), c(4L, 4L), c(1L, 2L, 3L))
+  for (law in c(laws, list(list(base = 1, trials = 2, rate = 0.1)))) {
+    for (founders in founder_lists) {
+      if (length(founders) > law$base + law$trials) next
+      for (mismatch in c(0, 0.05, 0.5)) {
+        total <- sum(vapply(sets, function(g) {
+          exp(probe(g, freqs, law, founders = founders,
+                    mismatch = mismatch)$log_likelihood)
+        }, numeric(1)))
+        expect_equal(total, 1, tolerance = 1e-5,
+                     label = sprintf("base %d, trials %d, %d founders, eta %g",
+                                     law$base, law$trials, length(founders),
+                                     mismatch))
+      }
+    }
+  }
+})
+
+test_that("founders the fewest lineages hold leave the term undivided", {
+  # Independent strains at m = 3 hold three founders at every locus.
+  law <- laws$independent
+  case <- list(latent = c(1L, 2L, 3L), founders = c(1L, 2L, 4L))
+  expected <- sum(vapply(3, function(x) {
+    founder_draws_give(case$latent, freqs, x, case$founders, eta)
+  }, numeric(1)))
+  got <- probe(case$latent, freqs, law, founders = case$founders,
+               mismatch = eta)$log_likelihood
+  expect_equal(got, log(expected), tolerance = 1e-6)
+})
+
+test_that("with founders, the factors are what d lineages give, and weighted by a law and divided by the mass give its likelihood", {
   for (case in founder_cases) {
     res <- probe(case$latent, freqs, laws$related, max_coi = 5,
                  founders = case$founders, mismatch = eta)
@@ -240,7 +287,8 @@ test_that("with founders, the factors are what d lineages give, and weighted by 
     expect_equal(res$log_one_lineage, log(expected[1]), tolerance = 1e-6)
     for (law in laws) {
       d <- law$base:(law$base + law$trials)
-      expect_equal(log(sum(law_weight(law, d) * f[d])),
+      expect_equal(log(sum(law_weight(law, d) * f[d])) -
+                     log(founder_mass(law, length(case$founders), eta)),
                    probe(case$latent, freqs, law, max_coi = 5,
                          founders = case$founders, mismatch = eta)$log_likelihood,
                    tolerance = 1e-5)

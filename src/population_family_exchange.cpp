@@ -134,8 +134,12 @@ Chain::CarrierRows Chain::exchange_rows(int sample, int pop, int except)
         const double base =
             calc_transmission_process(latent, table, law, founder_plus_);
         // A founder outside the latent genotype cannot be present, so adding
-        // it multiplies every lineage term by eta.
-        std::fill(row.begin(), row.end(), weight * (absent + base));
+        // it multiplies every lineage term by eta; the term's divisor Z
+        // moves from that of the other founders to that of all of them.
+        std::fill(row.begin(), row.end(),
+                  weight * (absent + base +
+                            founder_mass_change(
+                                law, static_cast<int>(founder_plus_.size()))));
         founder_plus_.push_back(-1);
         for (const int a : latent)
         {
