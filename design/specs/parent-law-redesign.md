@@ -30,19 +30,44 @@ any code changes. ADR-0017 governs the parent law; this would amend it.
 
 ## Proposed
 
-**(a) Other alleles from the origin's table.** A partial member's alleles
-not from the parents, and an outcross's outsider, are draws from the
-group's origin table, as a group of one's founders are. Every clone's law
-then sums to the origin table when its partners are summed out, in every
-configuration, so adding or dropping a sample leaves it unchanged (Neon G,
-Q1, with qtilde = pbar). What is given up: an outsider from another site is
-modelled as from the group's origin. Under `free_origin` the carriers can
-be anywhere, so cross-site kin are still read through the carriers.
+**(a) Two origins per clone** (decided 2026-11-18; built in two steps).
+Step one, committed (dacc7de): a partial member's other alleles and an
+outcross's outsider come from the group's origin table, not the mean of
+the sites' tables, so a clone's law is the same whatever its group's size.
+That under-reads a migrant's offspring (a clone at site B with one parent
+from group A's site: share 0.42 to 0.48 for 0.5 with members present,
+Neon H Q2). Step two gives every clone a second origin:
 
-Rejected: giving a lone partial member the group mixture (my P1). Neon G
-showed it leaves outcrosses inconsistent and turns a lone clone's descent
-level into an admixture parameter that the partial-member rate would then
-absorb from unrelated singletons.
+- every group G has its origin o_G (the parents' site), uniform over the K
+  sites, as now; every clone c an **outsider origin** o'_c, the site of the
+  alleles it did not take from the parents; an outcross block one o'_b;
+- o'_c = o_G with probability psi, otherwise uniform over the other K - 1
+  sites; psi ~ Beta(1, 1), one for the run (`outsider_local_alpha`,
+  `_beta`);
+- a partial member alone in its block: kappa #_x / 2 + (1 - kappa) pbar_{o'_c};
+- an outcross block: outsider X_b ~ pbar_{o'_b}, and a mismatched allele
+  from (pbar_{o_G} + pbar_{o'_b}) / 2, so that a block clone's marginal has
+  weight exactly 1/2 on each origin (Neon H, outside the questions, 1);
+- a group of one: pbar_{o_G} at level 0, kappa pbar_{o_G} + (1 - kappa)
+  pbar_{o'_c} at a level above 0;
+- one partial-member rate for every clone, alone or in a group, so that
+  neither the law nor the level prior changes when a partner is added or
+  dropped (a separate rate for lone clones would put a prior ratio on every
+  group formed, Neon H Q4a).
+
+Summed over a partner, a member's or partial member's law is the lone
+law, given the origins and not (Neon H Q1). A migrant's offspring is a
+partial member at level 5 with o'_c = B, exactly (Q2). Identified: a
+partial member's o'_c once its group has members (about 40 to 50 loci at
+F = 0.02, 7 to 9 at F = 0.1); a lone clone's admixture only from about 63
+loci at F = 0.02 and 10 at F = 0.1, and then only as an unordered pair of
+sites; psi only from partial members of groups (Q3). Without free origins,
+or at K = 1, o'_c = o_G and the law is step one's.
+
+Rejected: a lone partial member with the mean table (my P1, Neon G) and
+the mean table itself (the old law, inconsistent and biased for the
+migrant's offspring). Deferred: a distance kernel for o'_c around o_G
+when sites have coordinates.
 
 **(b) A side on each clone of a group.** sigma in {1, 2, *}, drawn once per
 clone (and once per outcross block), not per locus:
@@ -116,3 +141,55 @@ Then a pedigree simulation, kept under `data-raw/`: groups with full and
 half siblings through one and opposite parents, nephews, cousins, a sampled
 parent and selfed sibships, at 26 and 150 loci, scoring each pair's
 reported shared descent against its pedigree value and each group's h_G.
+
+## Building two origins: checklist
+
+Done (uncommitted at the time of writing): the founder law
+(`family_founder_law.cpp`) gives a single founder share * table +
+(1 - share) * fresh; an outcross's mismatched allele comes from
+(p + q) / 2; the unused open sums are gone; `test-outcross-law.R` and
+`test-parent-law.R` updated.
+
+Chain, in order, each through `make test-file`, the state probe and the
+exact probes:
+
+1. State. `clone_outsider` per clone id (a site), with `clone_population`
+   in `CloneState`, `KinSave`, `claim_clone_id`, `put_clone_state` and
+   `start_given_clones`; `outsider_local_rate` (psi) with its Beta prior
+   (`outsider_local_alpha`, `_beta`, default 1, 1). Active only with
+   descent shares, free origins and K > 1 (`two_origins()`); otherwise
+   o' = o_G always. Invariant: every clone of one outcross shares o'.
+2. Prior. In `calculate_clone_hyper_prior`: Beta on psi, and log
+   pi(o' | o_G, psi) per clone with carriers, once per outcross block.
+3. Fresh masses from p[o'] for a partial member or an outcross clone in
+   `family_locus_log_mass`, `outcross_join_log_mass`,
+   `family_descent_terms`, `new_clone_descent_terms` (site masses from
+   `origin_tables_.locus_masses`), the founders' step's
+   `share_predictive` (`clone_sharing.cpp` around 1098) and
+   `new_clone_in_family` (around 845); members keep the origin's.
+4. Moves. (a) A Gibbs step on o' per clone in no outcross and per
+   outcross block: weights over sites, the family's founder term at each,
+   times the prior. (b) `update_clone_origins`: each candidate origin's
+   weight adds log pi(o'_c | candidate, psi) for every clone; fresh
+   masses stay at o'. (c) psi from its Beta given the count of clones
+   (blocks) with o' = o_G. (d) The family step: a clone joining an
+   outcross needs its o' equal to the block's; a level for a family of
+   one is drawn from its likelihood now (kappa pbar_o + (1 - kappa)
+   pbar_o'), not the prior. (e) The slot move's new clone: o' summed over
+   sites in each option with partial levels, then drawn; created as a
+   member, o' from its prior. (f) Kin moves and clone split-merge make
+   members: o' from the prior on claim, which cancels in their ratios.
+   (g) Outcross exchange: absorb draws the block's o' from its
+   conditional and puts its density in the ratio; release gives each new
+   member o' from the prior.
+5. Table moves. `FounderTerms` holds each term's sites (origin and the
+   o' of its partial members and outcrosses); a move of site k rescores
+   every term holding k. `forget_shifted_tables` likewise.
+6. Probes. Exact enumeration over o' per partial unit and per lone
+   clone; `put_start_state` takes o'.
+7. Output. `clone_outsider_origin` per step (1-based, with
+   `clone_origin`), `outsider_local_rate` trace; `fit-object.md`;
+   `R/clone_sharing.R` parent likeness reads o'.
+8. Gates. `site_field/geweke.R` descent and outcross modes with psi and
+   the share of clones with o' = o_G among the summaries; a migrant's
+   offspring simulation (`half_relatives.R` arms) for the share read.

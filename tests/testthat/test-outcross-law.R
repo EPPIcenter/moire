@@ -17,10 +17,12 @@ norm_float <- function(table) as_float(table) / sum(as_float(table))
 # the background `q`; an outcross (founders of one positive id) shares an
 # outsider's allele X, drawn from q, and a side u, one of the parents chosen
 # uniformly, each founder being u's allele or X's, chosen uniformly, or at
-# rate eta a draw from q.
-outcross_g <- function(xc, u, X, q, eta) (1 - eta) * ((u == xc) + (X == xc)) / 2 + eta * q[xc]
-outcross_G <- function(xs, u, q, eta) {
-  sum(vapply(seq_along(q), function(X) q[X] * prod(outcross_g(xs, u, X, q, eta)), 0))
+# rate eta a draw from p and q equally (the parent law's second version).
+outcross_g <- function(xc, u, X, p, q, eta) {
+  (1 - eta) * ((u == xc) + (X == xc)) / 2 + eta * (p[xc] + q[xc]) / 2
+}
+outcross_G <- function(xs, u, p, q, eta) {
+  sum(vapply(seq_along(q), function(X) q[X] * prod(outcross_g(xs, u, X, p, q, eta)), 0))
 }
 brute_mass <- function(p, q, x, eta, shares = rep(1 - eta, length(x)),
                        outcross = rep(0L, length(x)), M = 2) {
@@ -35,7 +37,7 @@ brute_mass <- function(p, q, x, eta, shares = rep(1 - eta, length(x)),
       prod((shares * carried + (1 - shares) * q[x])[partial])
     for (s in ids) {
       xs <- x[outcross == s]
-      f <- f * mean(vapply(par, function(u) outcross_G(xs, u, q, eta), 0))
+      f <- f * mean(vapply(par, function(u) outcross_G(xs, u, p, q, eta), 0))
     }
     f
   })))
@@ -47,20 +49,18 @@ brute_one_parent <- function(p, q, x, eta, shares, outcross) {
   ids <- unique(outcross[out])
   log(sum(vapply(seq_along(p), function(P) {
     f <- p[P] * prod((shares * (P == x) + (1 - shares) * fresh)[!out])
-    for (s in ids) f <- f * outcross_G(x[outcross == s], P, q, eta)
+    for (s in ids) f <- f * outcross_G(x[outcross == s], P, p, q, eta)
     f
   }, 0)))
 }
-# The probe, fresh masses from p for members and from q for the rest; its
-# open sum (the table moves' path) built with the rest's from `built_q`.
+# The probe, fresh masses from p for members and from q for the rest.
 probe <- function(table, q, x, eta, shares = rep(1 - eta, length(x)),
-                  outcross = rep(0L, length(x)), M = 2L, built_q = q, ...) {
+                  outcross = rep(0L, length(x)), M = 2L, ...) {
   p <- norm_float(table)
   member <- outcross == 0 & shares == 1 - eta
   fresh <- ifelse(member, p[x], q[x])
   moire:::founder_law_probe(table, x, M, eta, shares = shares, fresh = fresh,
-                            outcross = as.integer(outcross),
-                            open_built = ifelse(member, p[x], built_q[x]), ...)
+                            outcross = as.integer(outcross), ...)
 }
 
 table <- c(0.4, 0.25, 0.2, 0.1, 0.05)
@@ -99,13 +99,6 @@ test_that("an outcross's mass is the direct sum over parents, side and outsider"
         expected <- brute_mass(norm_float(table), q, case$x, eta, shares, case$outcross, M)
         expect_equal(res$log_mass, expected, tolerance = 1e-10)
         expect_equal(res$log_mass_alone, expected, tolerance = 1e-10)
-        # The open sum, built with q and with other backgrounds, filled
-        # with q's masses.
-        for (built_q in list(q, rev(other), c(0.6, 0.1, 0.05, 0.05, 0.2))) {
-          open <- probe(table, q, case$x, eta, shares, case$outcross, M = M,
-                        built_q = built_q)$log_mass_open
-          expect_equal(open, expected, tolerance = 1e-10)
-        }
       }
     }
   }
@@ -119,20 +112,18 @@ test_that("an outcross's mass is the direct sum over parents, side and outsider"
                tolerance = 1e-10)
 })
 
-test_that("an outcross of one founder is a partial member at (1 - eta) / 2", {
-  q <- other
+test_that("an outcross of one founder is a partial member at (1 - eta) / 2 when its outsider is local", {
+  # With q = p a mismatched allele is p's, so the founder takes a parent's
+  # allele at (1 - eta) / 2 and p's otherwise. With another q it takes p's
+  # at eta / 2 besides, so it is no partial member (the law's second
+  # version weighs the two origins a half each instead).
+  p <- norm_float(table)
   for (M in 2:3) {
     for (x in list(c(1L, 2L, 3L), c(1L, 2L, 5L), c(1L, 1L, 1L))) {
-      as_outcross <- probe(table, q, x, eta, outcross = c(0, 0, 1), M = M)
-      as_partial <- probe(table, q, x, eta, shares = c(1 - eta, 1 - eta, (1 - eta) / 2), M = M)
+      as_outcross <- probe(table, p, x, eta, outcross = c(0, 0, 1), M = M)
+      as_partial <- probe(table, p, x, eta, shares = c(1 - eta, 1 - eta, (1 - eta) / 2), M = M)
       expect_equal(as_outcross$log_mass, as_partial$log_mass, tolerance = 1e-12)
       expect_equal(as_outcross$predictive, as_partial$predictive, tolerance = 1e-12)
-      # Its fresh mass from the table, too.
-      p <- norm_float(table)
-      expect_equal(probe(table, p, x, eta, outcross = c(0, 0, 1), M = M)$log_mass,
-                   probe(table, p, x, eta, shares = c(1 - eta, 1 - eta, (1 - eta) / 2),
-                         M = M)$log_mass,
-                   tolerance = 1e-12)
     }
   }
 })

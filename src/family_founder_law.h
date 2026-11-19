@@ -115,14 +115,13 @@ class UrnFounderLaw
     /// 1 - mismatch for every founder otherwise. `fresh`, given with it,
     /// holds the mass of each founder's allele where its other alleles are
     /// drawn from: `table`'s for a member, as without shares, and for a
-    /// partial member whatever the chain draws them from. A single
-    /// founder is the table's draw at any share: a share matters only
-    /// among two or more. The predictive is of one more founder at
-    /// 1 - mismatch, its other alleles from `table`, over the founders'
-    /// mass as the parents' sum has it (for one founder with a share and
-    /// another fresh mass, share * table + (1 - share) * fresh, not the
-    /// table's); parent_part() and
-    /// share_predictive() give another's.
+    /// partial member its outsider origin's table (parent law, second
+    /// version). A single founder's mass is share * table + (1 - share) *
+    /// fresh, the parents summed out, so a clone's law is the same alone
+    /// as summed out of a larger group; a member's is the table's. The
+    /// predictive is of one more founder at 1 - mismatch, its other
+    /// alleles from `table`, over the founders' mass as the parents' sum
+    /// has it; parent_part() and share_predictive() give another's.
     ///
     /// `outcross`, if given, holds each founder's outcross id under the
     /// parents (0 for none): founders of one positive id form an outcross,
@@ -131,16 +130,18 @@ class UrnFounderLaw
     /// the outsider's allele X, a draw from their background q, and the
     /// parent u on the group's side, one of the parents chosen uniformly,
     /// and each is u's allele or X's, chosen uniformly, or at rate
-    /// `mismatch` a fresh draw from q:
-    ///   g(x | u, X) = (1 - mismatch) (1(u = x) + 1(X = x)) / 2 + mismatch q(x),
-    /// so the outcross's factor given the parents is the mean over u of
-    ///   G(u) = sum_X q(X) prod_(c in outcross) g(x_c | u, X).
-    /// A founder's share is not used in an outcross: with the parents its
-    /// share is (1 - mismatch) / 2, and an outcross of one founder is a
-    /// partial member at that share. q enters only as `fresh` (the table's
-    /// if not given), so every founder of one outcross must have its fresh
-    /// mass from the same q; X other than the alleles the outcross shows
-    /// takes the rest of q's mass. With every id 0 the law is as without.
+    /// `mismatch` a draw from the two origins' tables equally, p the
+    /// group's and q the outsider's:
+    ///   g(x | u, X) = (1 - mismatch) (1(u = x) + 1(X = x)) / 2
+    ///                 + mismatch (p(x) + q(x)) / 2,
+    /// so that one clone of an outcross weighs the two origins a half
+    /// each, and the outcross's factor given the parents is the mean over u
+    /// of G(u) = sum_X q(X) prod_(c in outcross) g(x_c | u, X).
+    /// A founder's share is not used in an outcross. q enters only as
+    /// `fresh` (the table's if not given), so every founder of one
+    /// outcross must have its fresh mass from the same q; X other than
+    /// the alleles the outcross shows takes the rest of q's mass. With
+    /// every id 0 the law is as without.
     double collapsed_log_mass(std::vector<float> const &table,
                               std::vector<int> const &founders,
                               std::vector<double> *predictive,
@@ -149,52 +150,6 @@ class UrnFounderLaw
                               std::vector<int> const *outcross = nullptr) const;
     /// Whether `outcross` puts any founder in an outcross.
     static bool any_outcross(std::vector<int> const *outcross);
-    /// collapsed_log_mass under the parents with everything summed but the
-    /// fresh masses of the founders marked in `open`: the sum is then
-    ///   sum_t weight[t] prod_(i single) (carry[i][t] + rest[i] fresh_i)
-    ///                   prod_(s outcross) (1 / M) sum_(r) G_s(P_r(t))
-    /// over the parents' tuples t, which open_fresh_log_mass takes for any
-    /// fresh masses of the open founders (in their order among the
-    /// founders). For a table move that changes only where partial members
-    /// draw their other alleles from: the tuples' weights, with their
-    /// logs, are taken once. Every founder of an outcross (`outcross` as
-    /// collapsed_log_mass takes it) must be open: its G reads q only
-    /// through the fresh masses of the alleles the outcross shows and
-    /// their rest, so it is refilled from them over its classes (each
-    /// allele it shows, and "none" for every other parent's allele)
-    /// without a log.
-    struct OpenCross
-    {
-        std::vector<int> founder{};  // open index of each of its founders
-        std::vector<int> allele{};   // each founder's class among those shown
-        std::vector<int> shown{};    // open index of the first founder of each
-        // [tuple * M + m]: the class of parent m's allele, shown.size()
-        // for one the outcross doesn't show.
-        std::vector<int> parent{};
-        // G by class, scratch for open_fresh_log_mass.
-        mutable std::vector<double> given{};
-    };
-    struct OpenFresh
-    {
-        std::vector<double> weight{};  // [tuple], relative to exp(peak)
-        std::vector<double> carry{};   // [single * tuples + tuple]
-        std::vector<double> rest{};    // [single], 1 - its share
-        std::vector<int> single{};     // [single]: its open index
-        std::vector<OpenCross> crosses{};
-        int parents{0};
-        double mismatch{0.0};
-        double peak{0.0};
-    };
-    void open_fresh(std::vector<float> const &table, std::vector<int> const &founders,
-                    std::vector<double> const &shares, std::vector<double> const &fresh,
-                    std::vector<char> const &open, OpenFresh &out,
-                    std::vector<int> const *outcross = nullptr) const;
-    static double open_fresh_log_mass(OpenFresh const &sum,
-                                      std::vector<double> const &fresh);
-    /// An outcross's G by class into `cross.given`, from the open
-    /// founders' fresh masses `fresh`, as outcross_terms takes it.
-    static void fill_open_cross(OpenCross const &cross, double mismatch,
-                                std::vector<double> const &fresh);
     /// The sum over the parents' tuples the last parents' mass took, in
     /// logs: for one founder too, where the mass returned is the table's.
     double last_parents_log_mass() const { return last_parents_log_mass_; }

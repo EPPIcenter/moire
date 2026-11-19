@@ -103,17 +103,11 @@ test_that("other alleles drawn from another table enter by their own mass", {
       # A member's other alleles are the table's, a partial member's `other`'s.
       fresh <- ifelse(shares == 0.97, table[x], other[x])
       res <- moire:::founder_law_probe(table, x, M, 0.03, shares = shares, fresh = fresh)
-      # One founder is the table's draw at any share (a share matters only
-      # among two or more); the sum over the parents is the rest's.
-      expect_equal(res$log_mass,
-                   if (length(x) == 1) log(table[x]) else
-                     brute_share_mass(table, x, M, shares, fresh),
+      # The sum over the parents, for one founder too: its share of the
+      # table and the rest of the other table (the law's second version).
+      expect_equal(res$log_mass, brute_share_mass(table, x, M, shares, fresh),
                    tolerance = 1e-6)
       expect_equal(res$log_mass_alone, res$log_mass, tolerance = 1e-10)
-      # With the partial members' fresh masses left open and filled in: the
-      # parents' sum, for one founder too.
-      expect_equal(res$log_mass_open, brute_share_mass(table, x, M, shares, fresh),
-                   tolerance = 1e-6)
       # One more founder at share 0.4, its other alleles from `other`.
       more <- moire:::founder_law_probe(table, x, M, 0.03, shares = shares, fresh = fresh,
                                         share = 0.4, share_fresh = other)
