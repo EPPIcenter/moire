@@ -121,7 +121,7 @@ class UrnFounderLaw
     /// 1 - mismatch, its other alleles from `table`, over the founders'
     /// mass as the parents' sum has it (for one founder with a share and
     /// another fresh mass, share * table + (1 - share) * fresh, not the
-    /// table's: Chain::lone_partial_log_ratio); parent_part() and
+    /// table's); parent_part() and
     /// share_predictive() give another's.
     ///
     /// `outcross`, if given, holds each founder's outcross id under the

@@ -1278,31 +1278,7 @@ class Chain
         std::vector<double> proposed{};
         std::vector<int> origin{};
         std::vector<int> unit{};
-        // For a term that reads every site's table (origin
-        // every_site_origin): its family's own origin; its sum with its
-        // partial members' fresh masses left open (alone or in an
-        // outcross), and their alleles, so that a move of another site's
-        // table refills them alone; and
-        // whether the last proposal moved its own origin's table, which
-        // an accepted proposal rebuilds the sum for.
-        std::vector<int> home{};
-        std::vector<UrnFounderLaw::OpenFresh> open{};
-        std::vector<std::vector<int>> open_alleles{};
-        std::vector<char> moved{};
-        // The open alleles' mean-table masses as of `value`, as a proposal
-        // has them, and their mass at each site ([allele * sites + site]),
-        // so that a proposal at one site moves a mean by that site's
-        // change alone; and the site the last proposal moved.
-        std::vector<std::vector<double>> open_mean{};
-        std::vector<std::vector<double>> open_mean_proposed{};
-        std::vector<std::vector<float>> open_at_site{};
-        int moved_site{-1};
     };
-    /// Fill term `t`'s open sum at `locus` from the state.
-    void open_founder_term(FounderTerms &terms, std::size_t t, int locus);
-    // An origin for a term that reads every site's table: a family with a
-    // partial member whose other alleles are the mean table's.
-    static constexpr int every_site_origin = -2;
     std::vector<FounderTerms> founder_terms_{};
     // calculate_clone_hyper_prior's sum; added in calc_new_prior.
     double clone_hyper_prior_{0.0};
@@ -1425,30 +1401,11 @@ class Chain
     double outcross_join_log_mass(int family, std::vector<int> const &members, int clone,
                                   int with, int locus);
     std::vector<int> family_outcross_{};
-    /// Whether a partial member's other alleles are drawn from the mean of
-    /// the sites' tables (with free origins: the outsider may be from
-    /// anywhere) rather than from its family's origin's table.
-    bool descent_from_mean() const { return descent_active() and params.free_origin; }
-    /// The mean over the sites of their tables' mass of `allele` at `locus`.
-    double mean_table_mass(int locus, int allele) const
+    /// The mass of `allele` where a clone in a family whose origin's table
+    /// at `locus` is `table` draws its other alleles: that table, at any
+    /// level (parent law, second version, (a)).
+    static double descent_fresh(std::vector<float> const &table, int allele)
     {
-        double sum = 0.0;
-        for (auto const &site : p)
-        {
-            sum += site[locus][allele];
-        }
-        return sum / static_cast<double>(p.size());
-    }
-    /// The mass of `allele` where a clone at descent `level`, in a family
-    /// whose origin's table at `locus` is `table`, draws its other alleles.
-    double descent_fresh(int level, std::vector<float> const &table, int locus,
-                         int allele) const
-    {
-        if (level != 0 and descent_from_mean())
-        {
-            return mean_tables_current_ ? mean_tables_[locus][allele]
-                                        : mean_table_mass(locus, allele);
-        }
         return table[allele] / table_total(table);
     }
     static double table_total(std::vector<float> const &table)
@@ -1489,50 +1446,6 @@ class Chain
     /// `family`, whose clones are `members`, its founders summed against
     /// the carrier's rows (new_clone_exp_).
     double new_clone_descent_terms(int family, std::vector<int> const &members);
-    /// A level matters only in a family of two or more clones: alone, a
-    /// clone's founders are its origin's table's at any level. A family's
-    /// predictive of one more clone is over its clones' mass as the
-    /// parents' sum has it, which for one partial member whose other
-    /// alleles are the mean table's is not its table mass. This is the log
-    /// of that sum over the table mass, summed over loci, to add to the
-    /// weight of joining a family whose clones are `members` wherever
-    /// families are weighed against each other (0 unless `members` is one
-    /// partial member and descent_from_mean()).
-    double lone_partial_log_ratio(int family, std::vector<int> const &members);
-    /// The mean over the sites of their tables, [locus][allele], for the
-    /// moves that read it for every clone (the slot move and the family
-    /// step): filled as each starts.
-    void fill_mean_tables();
-    std::vector<std::vector<double>> mean_tables_{};
-    // With it, each site's table's total, [locus][site]; and for the slot
-    // move's new clone, its carrier's rows' mass under each site's table,
-    // [locus][site].
-    std::vector<std::vector<double>> site_totals_{};
-    std::vector<std::vector<double>> site_mass_{};
-    // Whether mean_tables_ holds the tables as they are: through a move
-    // that changes no table and holds a MeanTables.
-    bool mean_tables_current_{false};
-    /// Fills mean_tables_ and marks it current for its lifetime: for the
-    /// moves that change no table (the slot move, the family step, the
-    /// origins' step, the founders' step).
-    struct MeanTables
-    {
-        explicit MeanTables(Chain &chain) : c(chain)
-        {
-            if (c.descent_from_mean())
-            {
-                c.fill_mean_tables();
-                c.mean_tables_current_ = true;
-            }
-        }
-        ~MeanTables() { c.mean_tables_current_ = false; }
-        MeanTables(MeanTables const &) = delete;
-        MeanTables &operator=(MeanTables const &) = delete;
-        Chain &c;
-    };
-    std::vector<double> new_clone_mean_mass_{};  // [locus]
-    std::vector<double> lone_ratio_{};       // [family], while predictives are open
-    std::vector<char> lone_ratio_filled_{};  // [family]
     std::vector<double> descent_weights_{};
     std::vector<double> descent_part_{};
     std::vector<double> descent_fresh_{};

@@ -387,12 +387,6 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         weight[o] = (options[o] < 0 ? (shared ? log_delta : 0.0)
                                     : std::log(static_cast<double>(members[o].size()))) +
                     peaks + masses.log();
-        // A family of one partial member: its predictive is over the
-        // parents' sum's mass of it, not its table mass (ADR-0017, step 6).
-        if (options[o] >= 0 and descent_active())
-        {
-            weight[o] += lone_partial_log_ratio(options[o], members[o]);
-        }
     }
 
     std::size_t chosen = options.size() - 1;

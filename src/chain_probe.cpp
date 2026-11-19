@@ -2294,10 +2294,9 @@ class ChainProbe::CloneStateEnumeration
                 if (c.urn_law.parents > 0)
                 {
                     // With descent shares (ADR-0017, step 6) each clone's
-                    // share, and where its other alleles are drawn from:
-                    // the family's table for a member, and for a partial
-                    // member with free origins the mean of the sites'
-                    // tables. One clone alone is its table's draw. With
+                    // share; its other alleles are drawn from the family's
+                    // origin's table (parent law, second version, (a)).
+                    // One clone alone is its table's draw. With
                     // outcrosses each clone's block: an outcross's clones
                     // pass their block's id and a share of NaN, as the law
                     // must not read their levels; their other alleles' mass
@@ -2326,14 +2325,7 @@ class ChainProbe::CloneStateEnumeration
                             const int level = s.descent[b];
                             shares.push_back(level == 0 ? 1.0 - c.urn_law.mismatch
                                                         : c.descent_grid_share(level));
-                            double mean = 0.0;
-                            for (auto const &site : c.p)
-                            {
-                                mean += site[l][a];
-                            }
-                            fresh.push_back(level != 0 and c.params.free_origin
-                                                ? mean / static_cast<double>(c.p.size())
-                                                : table[a] / total);
+                            fresh.push_back(table[a] / total);
                             partial = partial or level != 0;
                         }
                         if (!s.outcross.empty())

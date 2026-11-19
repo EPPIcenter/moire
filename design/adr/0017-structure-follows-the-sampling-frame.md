@@ -1492,3 +1492,24 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
 
 Landscapes outside F_ST 0.05 to 0.10; real coordinates; more than 300
 samples; read counts. Step 1b's variants are on replicate 1 only.
+
+## Amendment, 2026-11-18: a partial member's other alleles from its group's origin
+
+Model review F1 (ii) (`design/specs/model-review.md`,
+`design/specs/parent-law-redesign.md`). With free origins a partial member
+of a group of two or more drew its other alleles from the mean of the
+sites' tables, while a clone alone drew every allele from its origin's.
+The law then changed with the group's size: summed over a partner, a
+clone's law is not the one it has alone, and a clone whose alleles fit no
+single site gained by joining any group as a low-share partial member.
+Its other alleles, and an outcross's outsider, now come from the group's
+origin's table, so every clone's law sums to that table whatever else is
+in its group (exact probes, the state probe and `site_field/geweke.R` in
+`descent` and `outcross` modes, every |z| below 1.4). The mean table and
+the open sums the table moves kept for it are gone; a fit at a fixed seed
+is bit-identical before and after their removal.
+
+This reads a migrant's offspring low again (the 0.35 to 0.40 above for a
+planted 0.5). The next step gives every clone a second origin, the site of
+its non-parental alleles, which represents that case exactly and keeps the
+law the same whatever the group's size.

@@ -59,8 +59,6 @@ void Chain::update_outcross_exchange(int iteration)
     }
     index_family_populations();
     open_family_predictives();
-    // The move changes no table: a partial member's mean table, once.
-    const MeanTables mean_tables(*this);
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     // The founder prior's sums in the current state, which an attempt
     // changes by the terms of the groups it changes (as the kin moves'

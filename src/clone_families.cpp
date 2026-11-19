@@ -143,7 +143,7 @@ double Chain::family_locus_log_mass(int family, std::vector<float> const &table,
             if (descent_active())
             {
                 family_shares_.push_back(descent_share_of(c));
-                family_fresh_.push_back(descent_fresh(clone_descent[c], table, locus, a));
+                family_fresh_.push_back(descent_fresh(table, a));
                 partial = partial or clone_descent[c] != 0;
             }
             if (outcross_active())
@@ -232,7 +232,7 @@ double Chain::outcross_join_log_mass(int family, std::vector<int> const &members
         const int a = clone_founders[c][locus];
         family_founders_.push_back(a);
         family_shares_.push_back(descent_share_of(c));
-        family_fresh_.push_back(descent_fresh(clone_descent[c], table, locus, a));
+        family_fresh_.push_back(descent_fresh(table, a));
         family_outcross_.push_back(c == with ? block : clone_outcross[c]);
     }
     // The clone as a partial member: its share is not read in an outcross,
@@ -240,7 +240,7 @@ double Chain::outcross_join_log_mass(int family, std::vector<int> const &members
     const int a = clone_founders[clone][locus];
     family_founders_.push_back(a);
     family_shares_.push_back(descent_grid_share(1));
-    family_fresh_.push_back(descent_fresh(1, table, locus, a));
+    family_fresh_.push_back(descent_fresh(table, a));
     family_outcross_.push_back(block);
     return family_law().locus_log_mass(family, locus, table, family_founders_, nullptr,
                                        &family_shares_, &family_fresh_, &family_outcross_);
@@ -340,73 +340,6 @@ double Chain::descent_level_log_sum(double member_log, std::vector<double> const
         return high;
     }
     return high + std::log(std::exp(member - high) + std::exp(partial - high));
-}
-
-void Chain::fill_mean_tables()
-{
-    const std::size_t num_loci = genotyping_data.num_loci;
-    mean_tables_.resize(num_loci);
-    site_totals_.resize(num_loci);
-    for (std::size_t l = 0; l < num_loci; ++l)
-    {
-        auto &mean = mean_tables_[l];
-        mean.assign(p[0][l].size(), 0.0);
-        site_totals_[l].resize(p.size());
-        for (std::size_t d = 0; d < p.size(); ++d)
-        {
-            site_totals_[l][d] = table_total(p[d][l]);
-        }
-        for (auto const &site : p)
-        {
-            for (std::size_t a = 0; a < mean.size(); ++a)
-            {
-                mean[a] += site[l][a];
-            }
-        }
-        for (double &m : mean)
-        {
-            m /= static_cast<double>(p.size());
-        }
-    }
-}
-
-double Chain::lone_partial_log_ratio(int family, std::vector<int> const &members)
-{
-    if (!descent_from_mean() or members.size() != 1 or clone_descent[members[0]] == 0)
-    {
-        return 0.0;
-    }
-    const bool cached = family_predictives_open_;
-    if (cached)
-    {
-        if (lone_ratio_filled_.size() < family_clones.size())
-        {
-            lone_ratio_filled_.resize(family_clones.size(), 0);
-            lone_ratio_.resize(family_clones.size(), 0.0);
-        }
-        if (lone_ratio_filled_[family])
-        {
-            return lone_ratio_[family];
-        }
-    }
-    const int c = members[0];
-    const double share = descent_share_of(c);
-    const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    LogProduct ratio;
-    for (int l = 0; l < num_loci; ++l)
-    {
-        auto const &table = p[clone_population[c]][l];
-        const int a = clone_founders[c][l];
-        const double pa = table[a] / table_total(table);
-        ratio.multiply(share + (1.0 - share) * mean_table_mass(l, a) / pa);
-    }
-    const double res = ratio.log();
-    if (cached)
-    {
-        lone_ratio_[family] = res;
-        lone_ratio_filled_[family] = 1;
-    }
-    return res;
 }
 
 int Chain::draw_descent_level()
@@ -512,7 +445,6 @@ void Chain::open_family_predictives()
     {
         std::fill(filled.begin(), filled.end(), 0);
     }
-    std::fill(lone_ratio_filled_.begin(), lone_ratio_filled_.end(), 0);
     family_predictive_forgotten_.clear();
     family_predictives_open_ = true;
 }
@@ -531,10 +463,6 @@ void Chain::forget_family_predictive(int family)
         {
             auto &filled = family_predictive_filled_[family];
             std::fill(filled.begin(), filled.end(), 0);
-        }
-        if (family < static_cast<int>(lone_ratio_filled_.size()))
-        {
-            lone_ratio_filled_[family] = 0;
         }
     }
 }
@@ -676,43 +604,6 @@ double Chain::new_clone_family_log_weights(int population)
         new_clone_total_[l] = total;
     }
 
-    // With descent shares and free origins, the rows' mass under each
-    // site's table, whose mean over the sites is the mean table's.
-    // With descent shares and free origins, the rows' mass under each
-    // site's table: a family's origin's, for the parents' part; their
-    // mean over the sites, the mean table's, where a partial member's
-    // other alleles are drawn from; and all of them for a new family's
-    // origin.
-    const bool site_masses = descent_from_mean() and mean_tables_current_;
-    if (site_masses)
-    {
-        origin_tables_.locus_masses(new_clone_exp_, site_mass_);
-        new_clone_mean_mass_.resize(num_loci);
-        for (int l = 0; l < num_loci; ++l)
-        {
-            double mean = 0.0;
-            for (const double at_site : site_mass_[l])
-            {
-                mean += at_site;
-            }
-            new_clone_mean_mass_[l] = mean / static_cast<double>(site_mass_[l].size());
-        }
-    }
-    else if (descent_from_mean())
-    {
-        fill_mean_tables();
-        new_clone_mean_mass_.resize(num_loci);
-        for (int l = 0; l < num_loci; ++l)
-        {
-            double mass = 0.0;
-            for (std::size_t a = 0; a < mean_tables_[l].size(); ++a)
-            {
-                mass += mean_tables_[l][a] * new_clone_exp_[l][a];
-            }
-            new_clone_mean_mass_[l] = mass;
-        }
-    }
-
     // Each family of the population: under the parent law its clones,
     // under the urn its clones' rows.
     const bool parent_law = urn_law.parents > 0;
@@ -793,8 +684,7 @@ double Chain::new_clone_family_log_weights(int population)
                                       : 0.0;
                 weights.push_back(w + peaks +
                                   descent_level_log_sum(member_log, descent_part_,
-                                                        descent_fresh_, alone) +
-                                  lone_partial_log_ratio(new_family_options_[o], members));
+                                                        descent_fresh_, alone));
                 continue;
             }
             LogProduct masses;
@@ -823,27 +713,7 @@ double Chain::new_clone_family_log_weights(int population)
         weights.push_back(w + peaks + with_row.log() - without.log());
     }
     double w = log_new;
-    if (site_masses)
-    {
-        // A new family's origin, summed over the sites, from the sites'
-        // masses taken above.
-        const std::size_t sites = p.size();
-        std::vector<LogProduct> by_site(sites);
-        for (int l = 0; l < num_loci; ++l)
-        {
-            for (std::size_t d = 0; d < sites; ++d)
-            {
-                by_site[d].multiply(site_mass_[l][d]);
-            }
-        }
-        origin_by_site_.resize(sites);
-        for (std::size_t d = 0; d < sites; ++d)
-        {
-            origin_by_site_[d] = peaks + by_site[d].log();
-        }
-        w += origin_log_mass(origin_by_site_);
-    }
-    else if (params.free_origin)
+    if (params.free_origin)
     {
         // A new family's origin, summed over the sites (drawn by
         // new_clone_in_family).
@@ -878,29 +748,16 @@ double Chain::new_clone_descent_terms(int family, std::vector<int> const &member
         // share and against the family's origin's table.
         double mass = 0.0;
         double from_table = 0.0;
-        if (descent_from_mean() and mean_tables_current_)
+        double total = 0.0;
+        for (std::size_t a = 0; a < pred.size(); ++a)
         {
-            // The table's sum is the slot move's, at the family's origin.
-            const int origin = clone_population[members[0]];
-            for (std::size_t a = 0; a < pred.size(); ++a)
-            {
-                mass += pred[a] * new_clone_exp_[l][a];
-            }
-            from_table = site_mass_[l][origin] / site_totals_[l][origin];
+            mass += pred[a] * new_clone_exp_[l][a];
+            from_table += table[a] * new_clone_exp_[l][a];
+            total += table[a];
         }
-        else
-        {
-            double total = 0.0;
-            for (std::size_t a = 0; a < pred.size(); ++a)
-            {
-                mass += pred[a] * new_clone_exp_[l][a];
-                from_table += table[a] * new_clone_exp_[l][a];
-                total += table[a];
-            }
-            from_table /= total;
-        }
+        from_table /= total;
         descent_part_[l] = urn_law.parent_part(mass, from_table);
-        descent_fresh_[l] = descent_from_mean() ? new_clone_mean_mass_[l] : from_table;
+        descent_fresh_[l] = from_table;
         member.multiply(mass);
     }
     return member.log();
@@ -915,10 +772,6 @@ int Chain::new_clone_in_family(int population)
     // With free origins its origin: its family's, or a new family's from
     // its conditional. Otherwise its carrier's population.
     int level = 0;
-    if (descent_from_mean() and !mean_tables_current_)
-    {
-        fill_mean_tables();
-    }
     if (params.free_origin)
     {
         population = g >= 0 ? family_population_[g] : draw_origin();
@@ -989,8 +842,7 @@ int Chain::new_clone_in_family(int population)
                 // A partial member of a family: the parents' part at its
                 // share, and its other alleles' mass.
                 const double pa = table[a] / total;
-                const double fresh = descent_from_mean() ? mean_tables_[l][a] : pa;
-                prior = urn_law.share_predictive((*pred)[a], pa, share, fresh);
+                prior = urn_law.share_predictive((*pred)[a], pa, share, pa);
             }
             else
             {
@@ -1061,10 +913,9 @@ double Chain::family_descent_terms(int clone, int family)
         auto const &table = p[kg][l];
         auto const &pred = family_predictive(family, table, family_members_[family], l);
         const int a = clone_founders[clone][l];
-        const double pa =
-            table[a] / (mean_tables_current_ ? site_totals_[l][kg] : table_total(table));
+        const double pa = table[a] / table_total(table);
         descent_part_[l] = urn_law.parent_part(pred[a], pa);
-        descent_fresh_[l] = descent_from_mean() ? mean_tables_[l][a] : pa;
+        descent_fresh_[l] = pa;
         // The predictive's logs are kept with it while the cache is open.
         member_log += family_log_predictive(family, table, family_members_[family], l)[a];
     }
@@ -1096,7 +947,6 @@ void Chain::update_clone_families(int iteration)
     const double log_delta =
         n >= 2 ? std::log(family_concentration_at(n, family_joining_rate)) : 0.0;
     open_family_predictives();
-    const MeanTables mean_tables(*this);
 
     for (const int c : order)
     {
@@ -1155,8 +1005,7 @@ void Chain::update_clone_families(int iteration)
                 const double alone =
                     outcross_active() ? outcross_join_log_prior(0, partial) : 0.0;
                 w += descent_level_log_sum(member_log, descent_part_, descent_fresh_,
-                                           alone) +
-                     lone_partial_log_ratio(g, family_members_[g]);
+                                           alone);
             }
             else
             {
@@ -1358,9 +1207,6 @@ void Chain::update_clone_origins(int iteration)
     {
         collect_family_members();
     }
-    // The step changes no table: a partial member's other alleles' mean
-    // table, once.
-    const MeanTables mean_tables(*this);
     origin_by_site_.resize(sites);
     // Each family's origin from its founders' mass, the parents summed out,
     // under each site's table: the founder prior is all an origin enters.

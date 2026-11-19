@@ -452,8 +452,7 @@ parent_likeness <- function(chain, t, clones, share, a_carrier, law, tables,
     share[clones] < law$member_share - 1e-6
   }
   fresh <- vapply(seq_along(clones), function(c) {
-    from <- if (partial[c] && law$free_origin) tables$mean() else table
-    vapply(seq_along(from), function(l) from[[l]][founders[l, c]] / sum(from[[l]]), numeric(1))
+    vapply(seq_along(table), function(l) table[[l]][founders[l, c]] / sum(table[[l]]), numeric(1))
   }, numeric(nrow(founders)))
   fresh <- matrix(fresh, nrow = nrow(founders))
   terms <- group_parent_terms(table, founders, share[clones], fresh, 1 - law$member_share,
