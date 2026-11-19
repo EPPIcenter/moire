@@ -403,6 +403,15 @@ int Chain::claim_clone_id(int population)
         }
         clone_outcross[id] = 0;
     }
+    // At side * until the move that puts it in a family draws one.
+    if (sides_active())
+    {
+        if (clone_side.size() <= static_cast<std::size_t>(id))
+        {
+            clone_side.resize(id + 1, 0);
+        }
+        clone_side[id] = 0;
+    }
     // Its outsider origin at its origin until the move that makes it draws
     // one (draw_outsider, or with its level).
     if (two_origins())
@@ -529,8 +538,8 @@ double Chain::family_founder_term(int family, int locus)
     if (filled.empty())
     {
         filled.assign(genotyping_data.num_loci, 0);
-        family_predictives_[family].resize(genotyping_data.num_loci);
-        family_log_predictives_[family].resize(genotyping_data.num_loci);
+        family_predictives_[family].resize(3 * genotyping_data.num_loci);
+        family_log_predictives_[family].resize(3 * genotyping_data.num_loci);
     }
     auto &terms = family_terms_[family];
     terms.resize(genotyping_data.num_loci);
@@ -749,6 +758,10 @@ void Chain::calculate_clone_hyper_prior()
     if (two_origins())
     {
         clone_hyper_prior_ += outsider_log_prior_sum();
+    }
+    if (sides_active())
+    {
+        clone_hyper_prior_ += side_log_prior_sum();
     }
     // Each origin, uniform over the sites.
     if (params.free_origin)
@@ -1138,10 +1151,16 @@ void Chain::update_founders(int iteration)
             }
             else if (in_family(c))
             {
-                // The founder's prior given its family's other founders.
+                // The founder's prior given its family's other founders, at
+                // its side.
+                const int side = side_of(c);
                 family_locus_log_mass(clone_family[c], table,
-                                      family_members_[clone_family[c]], c, l,
-                                      &weights);
+                                      family_members_[clone_family[c]], c, l, &weights,
+                                      side != 0 ? &family_side_scratch_ : nullptr);
+                if (side != 0)
+                {
+                    weights.swap(family_side_scratch_[side - 1]);
+                }
                 // At a partial member's share, less of the parents' part,
                 // its other alleles from its outsider origin's table. Alone
                 // in its family, its share of the table and the rest of its

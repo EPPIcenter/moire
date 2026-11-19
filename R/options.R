@@ -427,7 +427,9 @@ option_layers <- list(
                 "descent_share", "descent_share_alpha", "descent_share_beta",
                 "descent_share_levels", "outcross", "outcross_concentration",
                 "free_origin", "outsider_local_alpha", "outsider_local_beta",
-                "parent_likeness_alpha", "parent_likeness_beta", "initial_families"),
+                "parent_likeness_alpha", "parent_likeness_beta", "parent_sides",
+                "member_side_alpha", "member_side_beta", "partial_side_alpha",
+                "partial_side_beta", "initial_families"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
       args$group_exchange <- args$group_exchange && args$clone_families &&
@@ -501,10 +503,20 @@ option_layers <- list(
              call. = FALSE)
       }
       for (nm in c("outsider_local_alpha", "outsider_local_beta", "parent_likeness_alpha",
-                   "parent_likeness_beta")) {
+                   "parent_likeness_beta", "member_side_alpha", "member_side_beta",
+                   "partial_side_alpha", "partial_side_beta")) {
         require_positive(args[[nm]], nm)
         args[[nm]] <- as.numeric(args[[nm]])
       }
+      # Sides read two parents (parent law, second version, (b)).
+      if (is.null(args$parent_sides)) {
+        args$parent_sides <- args$clone_families && args$group_parents == 2L
+      }
+      require_flag(args$parent_sides, "parent_sides")
+      if (args$parent_sides && args$clone_families && args$group_parents != 2L) {
+        stop("`parent_sides` needs `group_parents = 2`", call. = FALSE)
+      }
+      args$parent_sides <- args$parent_sides && args$clone_families
       check_start_labels_populations(args)
       args
     }

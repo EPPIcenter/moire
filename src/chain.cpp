@@ -4789,6 +4789,11 @@ void Chain::initialize_likelihood()
         {
             clone_outsider.resize(clone_founders.size(), 0);
         }
+        // Every side at *, which no family's members can collide at.
+        if (sides_active())
+        {
+            clone_side.resize(clone_founders.size(), 0);
+        }
         count_family_clones();
         for (int ii = 0; ii < num_samples; ++ii)
         {

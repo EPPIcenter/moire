@@ -341,7 +341,7 @@ Chain::KinSave Chain::begin_kin_proposal(std::vector<int> const &samples)
 {
     KinSave save{clone_carriers, clone_population, clone_family, family_clones,
                  family_population_, {}, {}, clone_founders.size(), clone_descent,
-                 clone_outcross, clone_outsider, family_likeness};
+                 clone_outcross, clone_outsider, family_likeness, clone_side};
     for (const int s : samples)
     {
         save.carried.emplace_back(s, carried_clones[s]);
@@ -380,6 +380,7 @@ void Chain::restore_kin_state(KinSave save)
     clone_outcross = std::move(save.clone_outcross);
     clone_outsider = std::move(save.clone_outsider);
     family_likeness = std::move(save.family_likeness);
+    clone_side = std::move(save.clone_side);
     forget_changed_families();
 }
 
@@ -609,10 +610,19 @@ double Chain::kin_member_founders(int sample, int family, int clone, bool draw)
     const CarrierRows rows = carrier_rows(sample, clone);
     std::vector<double> pred;
     std::vector<double> terms;
-    double log_q = 0.0;
+    // Its side from the prior over the sides no member holds, then its
+    // founders from the family's predictive at that side.
+    double log_q = draw ? draw_member_side(clone, members)
+                        : member_side_log_density(clone, members);
+    const int side = side_of(clone);
     for (int l = 0; l < num_loci; ++l)
     {
-        family_locus_log_mass(family, p[k][l], members, -1, l, &pred);
+        family_locus_log_mass(family, p[k][l], members, -1, l, &pred,
+                              side != 0 ? &family_side_scratch_ : nullptr);
+        if (side != 0)
+        {
+            pred.swap(family_side_scratch_[side - 1]);
+        }
         terms.resize(pred.size());
         for (std::size_t a = 0; a < pred.size(); ++a)
         {
@@ -945,9 +955,11 @@ void Chain::kin_pair_attempt()
         clone_carriers[c] = 2;
         if (families_active())
         {
-            // A group of its own, its parent likeness from the prior.
+            // A group of its own, its parent likeness and the clone's side
+            // from the prior.
             const int g = free_family_id();
             log_q += draw_likeness(g);
+            log_q += draw_lone_side(c);
             join_family(c, g);
         }
         kin_clone_founder_change(c, 1.0);
@@ -993,7 +1005,7 @@ void Chain::kin_pair_attempt()
     double log_q = 0.0;
     if (in_family(c))
     {
-        log_q += likeness_log_prior_of(clone_family[c]);
+        log_q += likeness_log_prior_of(clone_family[c]) + lone_side_log_density(c);
         leave_family(c);
     }
     if (!shift_site_field(shifts, field) or !std::isfinite(log_pair))
@@ -1097,6 +1109,11 @@ double Chain::kin_sib_founders(int i, int j, int ci, int cj, int family, bool dr
     }
     std::vector<double> pred;
     std::vector<int> one(1);
+    // With sides, the first founder at ci's and the second's predictive at
+    // cj's.
+    const std::vector<int> one_side(1, side_of(ci));
+    const int second_side = side_of(cj);
+    SidePredictives by_side;
     for (int l = 0; l < num_loci; ++l)
     {
         auto const &table = p[origin][l];
@@ -1108,10 +1125,12 @@ double Chain::kin_sib_founders(int i, int j, int ci, int cj, int family, bool dr
         {
             one[0] = x;
             const double first = family_law().locus_log_mass(
-                family, l, table, one, &pred, nullptr, nullptr, nullptr, likeness_of(family));
+                family, l, table, one, &pred, nullptr, nullptr, nullptr, likeness_of(family),
+                sides_active() ? &one_side : nullptr, sides_active() ? &by_side : nullptr);
+            auto const &second = second_side == 0 ? pred : by_side[second_side - 1];
             for (int y = 0; y < k; ++y)
             {
-                terms[x * k + y] = first + std::log(pred[y]) + a[l][x] + b[l][y];
+                terms[x * k + y] = first + std::log(second[y]) + a[l][x] + b[l][y];
             }
         }
         int pick;
@@ -1157,9 +1176,10 @@ void Chain::kin_sib_attempt()
         const int cj = kin_claim_clone(saved, z[i]);
         clone_carriers[cj] = 1;
         const int f = free_family_id();
-        // The group's parent likeness from its prior, then the founders
-        // given it.
+        // The group's parent likeness and its members' sides from their
+        // prior, then the founders given them.
         double log_q = draw_likeness(f);
+        log_q += draw_member_sides({ci, cj});
         log_q += kin_sib_founders(i, j, ci, cj, f, true);
         log_q += draw_outsider(ci);
         log_q += draw_outsider(cj);
@@ -1215,7 +1235,8 @@ void Chain::kin_sib_attempt()
         reject_kin_shift(std::move(saved), field);
         return;
     }
-    const double log_q = likeness_log_prior_of(f) + kin_sib_founders(i, j, ci, cj, f, false) +
+    const double log_q = likeness_log_prior_of(f) + member_sides_log_density({ci, cj}) +
+                         kin_sib_founders(i, j, ci, cj, f, false) +
                          outsider_log_prior_of(ci) + outsider_log_prior_of(cj);
     if (accept_kin_proposal({}, {i, j}, std::move(saved), field,
                             log_pair + log_q - log_pick))

@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 #include "mcmc_utils.h"
 
@@ -78,7 +79,7 @@ Chain::CloneState Chain::save_clone_state() const
 {
     return {carried_clones, clone_founders,  clone_carriers,     clone_population,
             clone_family,   family_clones,   family_population_, clone_descent,
-            clone_outcross, clone_outsider,  family_likeness};
+            clone_outcross, clone_outsider,  family_likeness,    clone_side};
 }
 
 void Chain::restore_clone_state(CloneState state)
@@ -94,6 +95,7 @@ void Chain::restore_clone_state(CloneState state)
     clone_outcross = std::move(state.clone_outcross);
     clone_outsider = std::move(state.clone_outsider);
     family_likeness = std::move(state.family_likeness);
+    clone_side = std::move(state.clone_side);
     forget_changed_families();
 }
 
@@ -359,39 +361,64 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         place_peak_[l] = relative_weights(tx[l], place_weights_[l]);
         peaks += place_peak_[l];
     }
-    std::vector<double> weight(options.size());
+    // With sides, each family's options are the clone's side there as a
+    // member, weighted by its prior given the family's members; a new
+    // family's side is drawn from the prior after, its founders not
+    // reading it. Option o at side s is index o * sides + s.
+    const int sides = sides_active() and shared ? 3 : 1;
+    std::vector<double> weight(options.size() * sides,
+                               -std::numeric_limits<double>::infinity());
+    std::array<int, 3> held{};
     for (std::size_t o = 0; o < options.size(); ++o)
     {
-        LogProduct masses;
-        for (int l = 0; l < num_loci; ++l)
+        const int n_members =
+            sides > 1 and options[o] >= 0 ? count_member_sides(members[o], -1, held) : 0;
+        for (int side = 0; side < sides; ++side)
         {
-            const auto &table = p[k][l];
-            auto const &row = place_weights_[l];
-            double mass = 0.0;
-            if (options[o] < 0)
+            if (options[o] < 0 and side > 0)
             {
-                for (std::size_t a = 0; a < table.size(); ++a)
-                {
-                    mass += table[a] * row[a];
-                }
+                continue;
             }
-            else
+            const double side_prior =
+                sides > 1 and options[o] >= 0
+                    ? member_side_join_log_prior(side, n_members, held)
+                    : 0.0;
+            if (!std::isfinite(side_prior))
             {
-                auto const &predictive =
-                    family_predictive(options[o], table, members[o], l);
-                for (std::size_t a = 0; a < table.size(); ++a)
-                {
-                    mass += predictive[a] * row[a];
-                }
+                continue;
             }
-            masses.multiply(mass);
+            LogProduct masses;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const auto &table = p[k][l];
+                auto const &row = place_weights_[l];
+                double mass = 0.0;
+                if (options[o] < 0)
+                {
+                    for (std::size_t a = 0; a < table.size(); ++a)
+                    {
+                        mass += table[a] * row[a];
+                    }
+                }
+                else
+                {
+                    auto const &predictive =
+                        family_predictive(options[o], table, members[o], l, side);
+                    for (std::size_t a = 0; a < table.size(); ++a)
+                    {
+                        mass += predictive[a] * row[a];
+                    }
+                }
+                masses.multiply(mass);
+            }
+            weight[o * sides + side] =
+                (options[o] < 0 ? (shared ? log_delta : 0.0)
+                                : std::log(static_cast<double>(members[o].size()))) +
+                side_prior + peaks + masses.log();
         }
-        weight[o] = (options[o] < 0 ? (shared ? log_delta : 0.0)
-                                    : std::log(static_cast<double>(members[o].size()))) +
-                    peaks + masses.log();
     }
 
-    std::size_t chosen = options.size() - 1;
+    std::size_t chosen = (options.size() - 1) * sides;
     if (draw)
     {
         clone_log_weights_.assign(weight.begin(), weight.end());
@@ -402,33 +429,42 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         const auto at = std::find(options.begin(), options.end(), family);
         if (at != options.end())
         {
-            chosen = at - options.begin();
+            chosen = (at - options.begin()) * sides + (sides > 1 ? clone_side[clone] : 0);
         }
     }
     double log_q = weight[chosen] - log_sum_exp(weight);
-    // A new family takes its parent likeness from the prior; the clone's
-    // former family, left empty, would have taken its own so.
+    const std::size_t option = chosen / sides;
+    const int side = static_cast<int>(chosen % sides);
+    // A new family takes its parent likeness from the prior, and the clone
+    // its side; the clone's former family, left empty, would have taken
+    // them so.
     int made = -1;
-    if (shared and options[chosen] < 0)
+    if (shared and options[option] < 0)
     {
         if (draw)
         {
             made = free_family_id();
             log_q += draw_likeness(made);
+            log_q += draw_lone_side(clone);
         }
         else if (family >= 0)
         {
             log_q += likeness_log_prior_of(family);
+            log_q += lone_side_log_density(clone);
         }
+    }
+    else if (draw and sides > 1)
+    {
+        clone_side[clone] = side;
     }
     std::vector<double> terms;
     for (int l = 0; l < num_loci; ++l)
     {
-        // The chosen option's log founder prior: a family's log predictive,
-        // a new family's log table.
+        // The chosen option's log founder prior: a family's log predictive
+        // at the side, a new family's log table.
         const auto &table = p[k][l];
         terms.resize(table.size());
-        if (options[chosen] < 0)
+        if (options[option] < 0)
         {
             for (std::size_t a = 0; a < table.size(); ++a)
             {
@@ -438,7 +474,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         else
         {
             auto const &log_prior =
-                family_log_predictive(options[chosen], table, members[chosen], l);
+                family_log_predictive(options[option], table, members[option], l, side);
             for (std::size_t a = 0; a < table.size(); ++a)
             {
                 terms[a] = log_prior[a] + tx[l][a];
@@ -454,7 +490,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
     }
     if (draw and shared)
     {
-        join_family(clone, options[chosen] < 0 ? made : options[chosen]);
+        join_family(clone, options[option] < 0 ? made : options[option]);
     }
     return log_q;
 }

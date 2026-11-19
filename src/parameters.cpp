@@ -137,6 +137,15 @@ Parameters::Parameters(const Rcpp::List &args)
         likeness ? UtilFunctions::r_to_float(args["parent_likeness_alpha"]) : 1.0f;
     parent_likeness_beta =
         likeness ? UtilFunctions::r_to_float(args["parent_likeness_beta"]) : 1.0f;
+    parent_sides = likeness and args.containsElementNamed("parent_sides") and
+                   UtilFunctions::r_to_bool(args["parent_sides"]);
+    const auto side_prior = [&](const char *name) {
+        return parent_sides ? UtilFunctions::r_to_float(args[name]) : 1.0f;
+    };
+    member_side_alpha = side_prior("member_side_alpha");
+    member_side_beta = side_prior("member_side_beta");
+    partial_side_alpha = side_prior("partial_side_alpha");
+    partial_side_beta = side_prior("partial_side_beta");
     {
         SEXP freqs = args.containsElementNamed("site_freqs")
                          ? static_cast<SEXP>(args["site_freqs"])

@@ -4,7 +4,10 @@
 #define CHAIN_H_
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
 #include "family_founder_law.h"
@@ -724,26 +727,33 @@ class Chain
     /// (or -1) of `family` at a locus, under `table`, and if `predictive`
     /// is given the founder distribution of one more clone of the family
     /// (FamilyFounderLaw::locus_log_mass).
+    /// With `side_predictives` given beside `predictive`, it takes the
+    /// predictives at sides 1 and 2 (UrnFounderLaw::collapsed_log_mass).
     double family_locus_log_mass(int family, std::vector<float> const &table,
                                  std::vector<int> const &clones, int except,
-                                 int locus, std::vector<double> *predictive);
+                                 int locus, std::vector<double> *predictive,
+                                 SidePredictives *side_predictives = nullptr);
     /// What the founder law takes for the founders at a locus of `clones`
     /// but `except` under `table`: their founders into family_founders_,
     /// with descent shares their shares and fresh masses (family_shares_,
     /// family_fresh_; `partial` is set if any is a partial member), with
     /// outcrosses their blocks of two or more (family_outcross_; `crossed`
-    /// if any).
+    /// if any), with sides their sides (family_sides_; `sided` if any is
+    /// not *).
     void fill_family_law_inputs(std::vector<float> const &table,
                                 std::vector<int> const &clones, int except, int locus,
-                                bool &partial, bool &crossed);
+                                bool &partial, bool &crossed, bool &sided);
     std::vector<int> family_founders_{};
-    /// family_locus_log_mass's predictive for every clone of `members`, in
-    /// that order, and its log (family_log_predictive), and the family's
+    std::vector<int> family_sides_{};
+    SidePredictives family_side_scratch_{};
+    /// family_locus_log_mass's predictive of one more clone at side `side`
+    /// (0 for *; 1 or 2 with sides_active()) for every clone of `members`,
+    /// in that order, and its log (family_log_predictive), and the family's
     /// founder prior term (family_founder_term), cached per family
     /// and locus while a move has the cache open (open_family_predictives
     /// to close_family_predictives); with it closed, computed afresh. The
     /// predictive reads the family's members, their founders, descent
-    /// levels and outcrosses, the table, the family's parent likeness and
+    /// levels, outcrosses and sides, the table, the family's parent likeness and
     /// the founder law (F, the parents' mismatch rate, held group tables). The slot, family, clone
     /// split-merge and kin-table moves, which open it, change none of these
     /// (nor the family's parent likeness, which a family takes when it is
@@ -759,11 +769,11 @@ class Chain
     std::vector<double> const &family_predictive(int family,
                                                  std::vector<float> const &table,
                                                  std::vector<int> const &members,
-                                                 int locus);
+                                                 int locus, int side = 0);
     std::vector<double> const &family_log_predictive(int family,
                                                      std::vector<float> const &table,
                                                      std::vector<int> const &members,
-                                                     int locus);
+                                                     int locus, int side = 0);
     void open_family_predictives();
     void close_family_predictives();
     void forget_family_predictive(int family);
@@ -772,14 +782,16 @@ class Chain
     void reserve_family_predictives(int families);
     void clear_forgotten_families() { family_predictive_forgotten_.clear(); }
     bool family_predictives_open_{false};
-    std::vector<std::vector<std::vector<double>>> family_predictives_{};  // [family][locus]
-    std::vector<std::vector<std::vector<double>>> family_log_predictives_{};  // [family][locus]
-    // Per family and locus, bits: 1, the predictive is filled; 2, its log;
-    // 4, the founder prior term.
+    // [family][3 locus + side]
+    std::vector<std::vector<std::vector<double>>> family_predictives_{};
+    std::vector<std::vector<std::vector<double>>> family_log_predictives_{};
+    // Per family and locus, bits: 1, the predictive at * is filled, and 8
+    // those at sides 1 and 2; 2, 16 and 32, the logs at *, 1 and 2; 4, the
+    // founder prior term.
     std::vector<std::vector<double>> family_terms_{};  // [family][locus]
     std::vector<std::vector<char>> family_predictive_filled_{};  // [family][locus]
     std::vector<int> family_predictive_forgotten_{};
-    std::vector<double> family_predictive_scratch_{};
+    std::array<std::vector<double>, 3> family_predictive_scratch_{};
     std::vector<double> family_log_predictive_scratch_{};
     /// place_clone's scratch: the carriers' row at each locus less its
     /// peak, exponentiated, [locus][allele], and the peaks.
@@ -882,6 +894,7 @@ class Chain
         std::vector<int> clone_outcross;
         std::vector<int> clone_outsider;
         std::vector<double> family_likeness;
+        std::vector<int> clone_side;
     };
     CloneState save_clone_state() const;
     void restore_clone_state(CloneState state);
@@ -1518,6 +1531,105 @@ class Chain
     // Empty in a fit.
     std::vector<double> likeness_points_{};
     std::vector<double> likeness_point_log_prior_{};
+    // Sides (parent law, second version, (b)): with sides_active() (two
+    // parents and params.parent_sides), each clone id's side, 0 for * (a
+    // parent chosen afresh at each locus) or m in {1, 2} for parent m at
+    // every locus, which the law reads for every clone of a family of two
+    // or more (UrnFounderLaw::collapsed_log_mass). Every clone of one
+    // outcross holds one side, the block's. The prior counts each unit once
+    // (side_units): a member at side m with chance zeta / 2 and at * with
+    // 1 - zeta (member_side_rate); a partial member alone in its block,
+    // and each outcross, at m with chance omega / 2 and at * with 1 - omega
+    // (partial_side_rate). No two members of one family hold one side (two
+    // clones that are one parent would be one clone), and the members'
+    // sides are that product given the restriction, normalised: each
+    // family with n members divides by Z_n(zeta), the chance that n
+    // independent members' sides are allowed (member_side_log_norm), so
+    // that the partition and the levels keep their own priors. A partial
+    // member or an outcross may share a side with a member or with one
+    // another (half siblings; a parent and its offspring by an outsider). A
+    // family of one's founders do not read its side, which there follows
+    // the prior; a clone in no family has no side (0). Empty without
+    // sides_active(), where every side is *.
+    std::vector<int> clone_side{};
+    float member_side_rate{0.0f};
+    float partial_side_rate{0.0f};
+    bool sides_active() const { return likeness_active() and params.parent_sides; }
+    /// The side clone's law takes: 0 without sides_active().
+    int side_of(int clone) const { return sides_active() ? clone_side[clone] : 0; }
+    /// log of a member's side prior: zeta / 2 at a side, 1 - zeta at *.
+    double member_side_log_prior(int side) const
+    {
+        const double zeta = member_side_rate;
+        return side == 0 ? std::log1p(-zeta) : std::log(zeta / 2.0);
+    }
+    /// log of a partial member's or an outcross's side prior.
+    double partial_side_log_prior(int side) const
+    {
+        const double omega = partial_side_rate;
+        return side == 0 ? std::log1p(-omega) : std::log(omega / 2.0);
+    }
+    /// log Z_n(zeta), the chance that n members' sides drawn independently
+    /// leave each parent to one member at most:
+    /// (1 - zeta)^n + n zeta (1 - zeta)^(n - 1) + n (n - 1) zeta^2 / 4 (1 - zeta)^(n - 2).
+    static double member_side_log_norm(int members, double zeta);
+    double member_side_log_norm(int members) const
+    {
+        return member_side_log_norm(members, member_side_rate);
+    }
+    /// Whether `clone` counts as a member for the sides' prior: in a
+    /// family at level 0.
+    bool side_member(int clone) const
+    {
+        return in_family(clone) and (!descent_active() or clone_descent[clone] == 0);
+    }
+    /// The members of `clones` (side_member) but `except`, and how many of
+    /// them hold each side, into `held` (index 1 and 2).
+    int count_member_sides(std::vector<int> const &clones, int except,
+                           std::array<int, 3> &held) const;
+    /// The units the sides' prior counts once each: every clone in a family
+    /// outside an outcross, and every outcross at its clone of lowest id.
+    std::vector<int> side_units() const;
+    /// log of the sides' prior over every unit with each family's
+    /// normaliser, and zeta's and omega's Beta priors.
+    double side_log_prior_sum() const;
+    /// The log prior of one more member at `side` of a family whose members
+    /// hold `held` sides of `members`: zeta's factor and the normaliser's
+    /// change Z_members / Z_(members + 1), or -inf at a side a member holds.
+    double member_side_join_log_prior(int side, int members,
+                                      std::array<int, 3> const &held) const
+    {
+        if (side != 0 and held[side] > 0)
+        {
+            return -std::numeric_limits<double>::infinity();
+        }
+        return member_side_log_prior(side) + member_side_log_norm(members) -
+               member_side_log_norm(members + 1);
+    }
+    /// Draw a new member's side for `clone` of `family` (its other clones
+    /// `members`, the clone not among them) from the prior over the sides
+    /// no member of the family holds; returns its log density (0 without
+    /// sides_active()). member_side_log_density gives the density of
+    /// clone's side so drawn, for the reverse of a move that removes it.
+    double draw_member_side(int clone, std::vector<int> const &members);
+    double member_side_log_density(int clone, std::vector<int> const &members) const;
+    /// Draw the sides of `members`, a new family's members only, from their
+    /// prior given the restriction, exactly; returns its log density (0
+    /// without sides_active()). member_sides_log_density gives that of
+    /// their sides as they are.
+    double draw_member_sides(std::vector<int> const &members);
+    double member_sides_log_density(std::vector<int> const &members) const;
+    /// Gibbs step on each unit's side given its family: over the three
+    /// sides for a member (with the family's other members' held), a
+    /// partial member alone in its block or an outcross, the family's
+    /// founders at every locus times the prior; a family of one's from
+    /// the prior.
+    void update_clone_sides(int iteration);
+    /// zeta given the members' sides (slice sampling, the normalisers
+    /// reading it) and omega from its Beta conditional.
+    void update_side_rates(int iteration);
+    double member_side_log_target(double x, int sided, int star,
+                                  std::vector<int> const &family_members) const;
     /// The smallest positive id no clone holds.
     int free_outcross_id() const;
     /// Zero every positive id in `ids` held once (a block of one is a
@@ -1621,14 +1733,60 @@ class Chain
     /// parents' part and the fresh mass of its founder at each locus into
     /// descent_part_ and descent_fresh_; returns its founders' log
     /// predictive as a member.
+    /// With sides, side_terms_ holds the same at every side.
     double family_descent_terms(int clone, int family);
     /// The same for the slot move's new clone as one more clone of
     /// `family`, whose clones are `members`, its founders summed against
     /// the carrier's rows (new_clone_exp_).
+    /// With sides, side_terms_ holds the same at every side.
     double new_clone_descent_terms(int family, std::vector<int> const &members);
     std::vector<double> descent_weights_{};
     std::vector<double> descent_part_{};
     std::vector<double> descent_fresh_{};
+    /// What one more clone of a family takes at each side (0 for *, 1, 2;
+    /// only * without sides_active()): its founders' log predictive as a
+    /// member, the parents' part of each founder at a partial share, and
+    /// the side's prior as a member (with the members' restriction and the
+    /// normaliser's change) and as a partial member alone in its block.
+    struct SideTerms
+    {
+        int sides{1};
+        std::array<double, 3> member_log{};
+        std::array<std::vector<double>, 3> part{};
+        std::array<double, 3> member_prior{};
+        std::array<double, 3> partial_prior{};
+    };
+    SideTerms side_terms_{};
+    /// The side priors of one more clone of a family whose clones but it
+    /// are `members` into `terms` (sides and priors; 0 without sides).
+    void fill_side_priors(std::vector<int> const &members, SideTerms &terms) const;
+    /// The log of the sum over sides and levels of one more clone's weight
+    /// (descent_level_log_sum at each side, with the sides' priors), each
+    /// side's into side_weights_; `fresh` and `partial_log_factor` as
+    /// descent_level_log_sum takes them. Without descent shares, the
+    /// members' sum over sides.
+    double side_level_log_sum(SideTerms const &terms, std::vector<double> const &fresh,
+                              double partial_log_factor = 0.0);
+    /// After side_level_log_sum: a side drawn from its weights, returned,
+    /// and a level given it into `level`.
+    int draw_side_level(SideTerms const &terms, std::vector<double> const &fresh,
+                        double partial_log_factor, int &level);
+    /// With two origins, side_level_log_sum summed over the outsider origin
+    /// as outsider_level_log_sum sums it; each origin's into
+    /// outsider_weights_.
+    double side_outsider_level_log_sum(SideTerms const &terms,
+                                       std::vector<std::vector<double>> const &fresh_at,
+                                       int origin, double partial_log_factor = 0.0);
+    /// After side_outsider_level_log_sum: an outsider origin drawn,
+    /// returned, then a side into `side` and a level into `level`.
+    int draw_side_outsider_level(SideTerms const &terms,
+                                 std::vector<std::vector<double>> const &fresh_at,
+                                 double partial_log_factor, int &side, int &level);
+    std::array<double, 3> side_weights_{};
+    /// A family of one's side, from the prior for its level (its founders do
+    /// not read it); returns its log density (0 without sides_active()).
+    double draw_lone_side(int clone);
+    double lone_side_log_density(int clone) const;
     std::vector<double> family_shares_{};
     std::vector<double> family_fresh_{};
     /// Gibbs step on the share of a group's clones that are partial
@@ -1684,6 +1842,50 @@ class Chain
     /// The log of xi's conditional at logit(xi) = x, given n clones
     /// in `families` families, with the Jacobian of the logit.
     double family_joining_log_target(double x, int n, int families) const;
+    /// One slice-sampling step of a rate r on the logit scale from x0 =
+    /// logit(r), where `target(x)` is the log of its conditional in x
+    /// (Jacobian included); returns the new r. Stepping out from a bracket
+    /// of width 1, a few units being the conditionals' width there.
+    template <class Target>
+    double slice_logit(double x0, Target const &target)
+    {
+        constexpr double width = 1.0;
+        constexpr int max_steps = 20;
+        const double log_y = target(x0) + std::log(sampler.sample_unif());
+        double left = x0 - width * sampler.sample_unif();
+        double right = left + width;
+        int steps_left = static_cast<int>(max_steps * sampler.sample_unif());
+        int steps_right = max_steps - 1 - steps_left;
+        while (steps_left > 0 and target(left) > log_y)
+        {
+            left -= width;
+            --steps_left;
+        }
+        while (steps_right > 0 and target(right) > log_y)
+        {
+            right += width;
+            --steps_right;
+        }
+        double x1 = x0;
+        for (int attempt = 0; attempt < 100; ++attempt)
+        {
+            x1 = left + (right - left) * sampler.sample_unif();
+            if (target(x1) > log_y)
+            {
+                break;
+            }
+            if (x1 < x0)
+            {
+                left = x1;
+            }
+            else
+            {
+                right = x1;
+            }
+            x1 = x0;
+        }
+        return 1.0 / (1.0 + std::exp(-x1));
+    }
     /// Clone split-merge, in clone_split_merge.cpp: Metropolis-Hastings
     /// steps that merge two clones of one population into one or split a
     /// clone's carriers in two, the clones' families and founders drawn
@@ -1786,6 +1988,7 @@ class Chain
         std::vector<int> clone_outcross;
         std::vector<int> clone_outsider;
         std::vector<double> family_likeness;
+        std::vector<int> clone_side;
     };
     /// Start an attempt that changes the clones of `samples`: saves the
     /// state and clears kin_founder_change_.
@@ -1875,6 +2078,16 @@ class Chain
     /// target's founders' mass with the outcross, into outsider_weights_;
     /// returns their log sum. Reads family_members_.
     double outcross_outsider_log_weights(int target, std::vector<int> const &members);
+    /// With sides, the side of `members` as one new outcross of group
+    /// `target` at outsider origin `outsider` (two origins; else unused):
+    /// each side's prior times the target's founders' mass with the
+    /// outcross there, into outcross_side_weights_; returns their log sum.
+    /// The absorb draws the side from them, after its target and outsider
+    /// origin, which it weighs with the outcross at side *.
+    double outcross_side_log_weights(int target, std::vector<int> const &members,
+                                     int outsider);
+    std::array<double, 3> outcross_side_weights_{};
+    std::vector<int> outcross_saved_sides_{};
     std::vector<int> outcross_saved_outsiders_{};
 
    public:

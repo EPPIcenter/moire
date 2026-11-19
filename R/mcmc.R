@@ -387,6 +387,31 @@
 #'  `clone_family`'s order), which [summarize_shared_clones()] reads for a
 #'  pair's shared descent. Unused with other `group_parents` (parent law,
 #'  second version).
+#' @param parent_sides Logical, or `NULL`. With `group_parents = 2`, give
+#'  each clone of a related group a side: either parent 1 or parent 2 at
+#'  every locus, or `*`, a parent chosen afresh at each locus. A member at
+#'  side m is parent m itself, sampled; a partial member at side m is an
+#'  offspring of parent m and an outsider (a half sibling of the members);
+#'  an outcross at side m has parent m on the group's side at every locus.
+#'  At `*` a member is an offspring of the two parents and a partial member
+#'  an offspring of an unsampled full sibling of the members (a nephew or
+#'  niece). At most one member holds each parent. `NULL` (default) turns
+#'  sides on with `group_parents = 2`. Each chain gains `clone_side` (per
+#'  recorded step, each clone's side, 0 for `*`, in `clone_family`'s order),
+#'  which [summarize_shared_clones()] reads for a pair's shared descent, and
+#'  `member_side_rate` and `partial_side_rate`. Parent law, second version.
+#' @param member_side_alpha,member_side_beta Positive numeric. With
+#'  `parent_sides`, a member is at each parent's side with chance zeta / 2
+#'  and at `*` otherwise, given that no two members of a group share a
+#'  side, zeta ~ Beta(`member_side_alpha`, `member_side_beta`). The default
+#'  Beta(1, 19), mean 0.05, makes a sampled parent rare: with the parents
+#'  apart, one member at a side among members at `*` gives the same law as
+#'  all at `*`, so for a group of members the prior alone decides.
+#' @param partial_side_alpha,partial_side_beta Positive numeric. With
+#'  `parent_sides`, a partial member alone in its block, and each outcross,
+#'  is at each parent's side with chance omega / 2 and at `*` otherwise,
+#'  omega ~ Beta(`partial_side_alpha`, `partial_side_beta`), Beta(1, 1) by
+#'  default.
 #' @param parent_mismatch_rate Number in \eqn{(0, 1)}. With `group_parents`
 #'  2 or 3, the chance that a clone's founder at a locus is a fresh draw
 #'  from the population's frequencies rather than a parent's allele:
@@ -907,6 +932,11 @@ run_mcmc <-
            outsider_local_beta = 1,
            parent_likeness_alpha = 1,
            parent_likeness_beta = 1,
+           parent_sides = NULL,
+           member_side_alpha = 1,
+           member_side_beta = 19,
+           partial_side_alpha = 1,
+           partial_side_beta = 1,
            site_freqs = NULL,
            site_field = FALSE,
            site_coordinates = NULL,

@@ -34,6 +34,8 @@ expect_clean_state <- function(args) {
     expect_true(all(c("clone_families", "clone_split_merge", "group_drift",
                       "family_joining") %in% res$move))
     expect_identical("parent_likeness" %in% res$move, identical(args$group_parents, 2L))
+    expect_identical(all(c("clone_sides", "side_rates") %in% res$move),
+                     isTRUE(args$parent_sides))
   }
   # Outcrosses formed, so the moves met them, and the outcross exchange
   # changed the state.
@@ -160,6 +162,20 @@ configurations <- list(
     clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
     descent_share = TRUE, descent_share_beta = 1, outcross = TRUE,
     outcross_concentration = 0.3, parent_likeness_alpha = 2, parent_likeness_beta = 3,
+    population_labels = rep(c("a", "b", "c"), length.out = 25)
+  ),
+  # Sides (parent law, second version, (b)) made common, members' and
+  # partial members' alike, with every other part of the parent law on,
+  # so that each move meets clones at a side and families with a sampled
+  # parent, and the sides' prior with its normalisers enters the clone
+  # hyper-prior.
+  parent_sides = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
+    descent_share = TRUE, descent_share_beta = 1, outcross = TRUE,
+    outcross_concentration = 0.3, parent_likeness_alpha = 2, parent_likeness_beta = 3,
+    member_side_alpha = 3, member_side_beta = 2, partial_side_alpha = 3,
+    partial_side_beta = 2,
     population_labels = rep(c("a", "b", "c"), length.out = 25)
   ),
   # Drift piled against its bound, so the spare populations' tables are

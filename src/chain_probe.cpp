@@ -448,6 +448,7 @@ class ChainProbe
             }
             e.add_fresh("clone_outsider", mismatch(outsiders_ok()));
             e.add_fresh("family_likeness", mismatch(likeness_ok()));
+            e.add_fresh("clone_side", mismatch(sides_ok()));
         }
         // The moves keep each population's members in no particular order.
         auto members = c.samples_by_population_;
@@ -702,6 +703,49 @@ class ChainProbe
             for (int d = 0; s > 0 and d < num_clones; ++d)
             {
                 if (c.clone_outcross[d] == s and c.clone_outsider[d] != c.clone_outsider[k])
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// Whether the sides hold their invariants (Chain::clone_side): with
+    /// sides one per clone id, each 0, 1 or 2, shared by the clones of each
+    /// outcross, and no two members of a family at one side; none
+    /// otherwise.
+    bool sides_ok() const
+    {
+        if (!c.sides_active())
+        {
+            return c.clone_side.empty();
+        }
+        const int num_clones = static_cast<int>(c.clone_carriers.size());
+        if (static_cast<int>(c.clone_side.size()) != num_clones)
+        {
+            return false;
+        }
+        std::map<std::pair<int, int>, int> held;
+        for (int k = 0; k < num_clones; ++k)
+        {
+            const int side = c.clone_side[k];
+            if (side < 0 or side > 2)
+            {
+                return false;
+            }
+            if (c.clone_carriers[k] == 0 or !c.in_family(k))
+            {
+                continue;
+            }
+            if (c.side_member(k) and side != 0 and ++held[{c.clone_family[k], side}] > 1)
+            {
+                return false;
+            }
+            const int s = c.outcross_active() ? c.clone_outcross[k] : 0;
+            for (int d = 0; s > 0 and d < num_clones; ++d)
+            {
+                if (c.clone_outcross[d] == s and c.clone_side[d] != side)
                 {
                     return false;
                 }

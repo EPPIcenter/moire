@@ -192,6 +192,18 @@ class Parameters
     // (parent law, second version, (c)).
     float parent_likeness_alpha;
     float parent_likeness_beta;
+    // With two parents and parent_sides, each clone of a related group has
+    // a side: * (a parent chosen afresh at each locus) or one parent at
+    // every locus (parent law, second version, (b)). A member is at a side
+    // with chance member_side_rate, Beta(member_side_alpha,
+    // member_side_beta); a partial member alone in its block, or an
+    // outcross, with chance partial_side_rate, Beta(partial_side_alpha,
+    // partial_side_beta).
+    bool parent_sides;
+    float member_side_alpha;
+    float member_side_beta;
+    float partial_side_alpha;
+    float partial_side_beta;
     // With known sites: each site's table fixed at site_freqs
     // ([site][locus][allele]) instead of sampled. For validation against
     // the true tables of a simulation.

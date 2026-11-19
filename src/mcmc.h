@@ -84,6 +84,12 @@ class MCMC
     // With two parents, [step] each clone's group's parent likeness h, in
     // clone_family_store's order.
     std::vector<std::vector<double>> clone_likeness_store{};
+    // With sides, [step] each clone's side (0 for *, 1 or 2), in
+    // clone_family_store's order, and the members' and the partial
+    // members' side rates.
+    std::vector<std::vector<int>> clone_side_store{};
+    std::vector<double> member_side_rate_store{};
+    std::vector<double> partial_side_rate_store{};
     std::vector<std::vector<double>> clone_descent_store{};
     // [step] 1 for each partial member (a clone at a level above 0, in an
     // outcross or not), 0 for a member, so a reader need not tell them

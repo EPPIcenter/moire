@@ -297,6 +297,12 @@ Rcpp::List run_mcmc(Rcpp::List args)
         {
             res.add("clone_parent_likeness", mcmc.clone_likeness_store);
         }
+        if (params.parent_sides)
+        {
+            res.add("clone_side", mcmc.clone_side_store);
+            res.add("member_side_rate", mcmc.member_side_rate_store);
+            res.add("partial_side_rate", mcmc.partial_side_rate_store);
+        }
         if (params.free_origin)
         {
             res.add("clone_origin", mcmc.clone_origin_store);
