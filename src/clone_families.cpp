@@ -724,6 +724,8 @@ double Chain::new_clone_family_log_weights(int population)
         new_clone_mass_[l] = mass;
         new_clone_total_[l] = total;
     }
+    new_clone_fresh_.resize(p.size());
+    new_clone_fresh_ready_.assign(p.size(), 0);
 
     // With two origins, the rows' mass under each site's normalised table:
     // where a partial member's other alleles may be drawn from, and a new
@@ -911,11 +913,37 @@ double Chain::new_clone_family_log_weights(int population)
     return UtilFunctions::logSumExp(weights.begin(), weights.end());
 }
 
+std::vector<double> const &Chain::new_clone_table_fresh(int population)
+{
+    auto &fresh = new_clone_fresh_[population];
+    if (!new_clone_fresh_ready_[population])
+    {
+        const int num_loci = static_cast<int>(genotyping_data.num_loci);
+        fresh.resize(num_loci);
+        for (int l = 0; l < num_loci; ++l)
+        {
+            auto const &table = p[population][l];
+            double from_table = 0.0;
+            double total = 0.0;
+            for (std::size_t a = 0; a < table.size(); ++a)
+            {
+                from_table += table[a] * new_clone_exp_[l][a];
+                total += table[a];
+            }
+            fresh[l] = from_table / total;
+        }
+        new_clone_fresh_ready_[population] = 1;
+    }
+    return fresh;
+}
+
 double Chain::new_clone_descent_terms(int family, std::vector<int> const &members)
 {
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const int k = clone_population[members[0]];
     descent_part_.resize(num_loci);
-    descent_fresh_.resize(num_loci);
+    // The carrier's row summed against the family's origin's table.
+    descent_fresh_ = new_clone_table_fresh(k);
     auto &terms = side_terms_;
     fill_side_priors(members, terms);
     for (int side = 0; side < terms.sides; ++side)
@@ -924,22 +952,16 @@ double Chain::new_clone_descent_terms(int family, std::vector<int> const &member
         LogProduct member;
         for (int l = 0; l < num_loci; ++l)
         {
-            auto const &table = p[clone_population[members[0]]][l];
-            auto const &pred = family_predictive(family, table, members, l, side);
+            auto const &pred = family_predictive(family, p[k][l], members, l, side);
             // The carrier's row summed against the predictive at a member's
-            // share and against the family's origin's table.
+            // share.
+            auto const &exps = new_clone_exp_[l];
             double mass = 0.0;
-            double from_table = 0.0;
-            double total = 0.0;
             for (std::size_t a = 0; a < pred.size(); ++a)
             {
-                mass += pred[a] * new_clone_exp_[l][a];
-                from_table += table[a] * new_clone_exp_[l][a];
-                total += table[a];
+                mass += pred[a] * exps[a];
             }
-            from_table /= total;
-            terms.part[side][l] = urn_law.parent_part(mass, from_table);
-            descent_fresh_[l] = from_table;
+            terms.part[side][l] = urn_law.parent_part(mass, descent_fresh_[l]);
             member.multiply(mass);
         }
         terms.member_log[side] = member.log();
@@ -1156,6 +1178,19 @@ double Chain::family_descent_terms(int clone, int family)
     descent_fresh_.resize(num_loci);
     auto &terms = side_terms_;
     fill_side_priors(members, terms);
+    // The founder's normalised table mass, and a partial member's other
+    // alleles' from its outsider origin, which the family step holds.
+    descent_table_mass_.resize(num_loci);
+    for (int l = 0; l < num_loci; ++l)
+    {
+        const int a = clone_founders[clone][l];
+        const double pa = p[kg][l][a] / family_table_totals_[kg][l];
+        descent_table_mass_[l] = pa;
+        descent_fresh_[l] =
+            two_origins()
+                ? p[clone_outsider[clone]][l][a] / family_table_totals_[clone_outsider[clone]][l]
+                : pa;
+    }
     for (int side = 0; side < terms.sides; ++side)
     {
         terms.part[side].resize(num_loci);
@@ -1165,12 +1200,7 @@ double Chain::family_descent_terms(int clone, int family)
             auto const &table = p[kg][l];
             auto const &pred = family_predictive(family, table, members, l, side);
             const int a = clone_founders[clone][l];
-            const double pa = table[a] / table_total(table);
-            terms.part[side][l] = urn_law.parent_part(pred[a], pa);
-            // A partial member's other alleles from its outsider origin,
-            // which the family step holds.
-            descent_fresh_[l] =
-                two_origins() ? descent_fresh(p[clone_outsider[clone]][l], a) : pa;
+            terms.part[side][l] = urn_law.parent_part(pred[a], descent_table_mass_[l]);
             // The predictive's logs are kept with it while the cache is
             // open.
             member_log += family_log_predictive(family, table, members, l, side)[a];
@@ -1206,6 +1236,15 @@ void Chain::update_clone_families(int iteration)
     const double log_delta =
         n >= 2 ? std::log(family_concentration_at(n, family_joining_rate)) : 0.0;
     open_family_predictives();
+    family_table_totals_.resize(p.size());
+    for (std::size_t k = 0; k < p.size(); ++k)
+    {
+        family_table_totals_[k].resize(num_loci);
+        for (int l = 0; l < num_loci; ++l)
+        {
+            family_table_totals_[k][l] = table_total(p[k][l]);
+        }
+    }
 
     for (const int c : order)
     {

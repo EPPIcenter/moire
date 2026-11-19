@@ -873,6 +873,15 @@ class Chain
     std::vector<double> new_clone_peak_{};
     std::vector<double> new_clone_mass_{};
     std::vector<double> new_clone_total_{};
+    /// The carrier's row's mass under a site's normalised table at each
+    /// locus, sum_a p_a e^(x_a) / sum_a p_a, [site][locus]: what a partial
+    /// member's other alleles take from its family's origin. Read from
+    /// new_clone_exp_ and p; new_clone_family_log_weights marks every site
+    /// stale (new_clone_fresh_ready_) when it fills the rows, and the slot
+    /// move does not change p.
+    std::vector<std::vector<double>> new_clone_fresh_{};
+    std::vector<char> new_clone_fresh_ready_{};
+    std::vector<double> const &new_clone_table_fresh(int population);
     /// A free clone id in `population`, appending one if none is free.
     int claim_clone_id(int population);
 
@@ -1791,6 +1800,12 @@ class Chain
     std::vector<double> descent_weights_{};
     std::vector<double> descent_part_{};
     std::vector<double> descent_fresh_{};
+    /// family_descent_terms' founder's normalised table mass per locus.
+    std::vector<double> descent_table_mass_{};
+    /// Each site's table totals per locus, [site][locus], filled from p at
+    /// the start of the family step, which does not change p, and read in
+    /// it only (family_descent_terms).
+    std::vector<std::vector<double>> family_table_totals_{};
     /// What one more clone of a family takes at each side (0 for *, 1, 2;
     /// only * without sides_active()): its founders' log predictive as a
     /// member, the parents' part of each founder at a partial share, and
