@@ -135,7 +135,13 @@ feature changes state.
   simulations it calls no more false close kin and keeps planted clones
   and sibships; it finds a half relative in 18 chains of 24 (none
   without it) at about a tenth more run time, but a few chains keep such
-  clusters apart all run (ADR-0017 step 6, 2026-11-16).
+  clusters apart all run (ADR-0017 step 6, 2026-11-16). With
+  `free_origin` at two or more sites every clone also has an outsider
+  origin, the site of the alleles it did not take from its group's
+  parents, local with a sampled rate (`outsider_local_alpha`, `_beta`;
+  parent law, second version, built 2026-11-19). Exploratory: the exact
+  probes, the state probe and the site-field Geweke check pass; no
+  simulation gate yet.
   `summarize_shared_clones()` and `summarize_kin_rates()` read the shares:
   a pair's shared descent, with its group's parent likeness, and
   `post_related` at 0.3 or more. On planted kin that calls no more false

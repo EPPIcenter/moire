@@ -12,15 +12,18 @@
 # `kin` is `clones` with the kin-table moves (`kin_table_moves`), and
 # `descent` is `kin` with descent shares (`descent_share`, ADR-0017 step 6)
 # and partial members made common (Beta(1, 1) on their rate): a partial
-# member's other alleles are the mean of the sites' tables, so its group's
-# founders read every site's table, and the field's moves must keep the
-# field's prior all the same. `outcross` is `descent` with outcrosses
-# (`outcross`, ADR-0017 step 8) at OUTCROSS_CONCENTRATION in the
-# environment (default 1, so that they are common): an outcross's G reads
-# the mean table, which the table moves refill in their open sum. Its
-# report adds the outcrosses and their clones less their exact means
-# given the clone count (shared_clone_checks/outcross_means.R), and the
-# partial members' rate and number less theirs, each mean 0 under the
+# member's other alleles are its outsider origin's table's (parent law,
+# second version), so its group's founders read a second site's table,
+# and the field's moves must keep the field's prior all the same. Its
+# report adds the outsider local rate psi less its prior mean of a half,
+# and the clones whose outsider origin is their group's origin less half
+# the clones (each clone's is with chance psi), both exact. `outcross` is
+# `descent` with outcrosses (`outcross`, ADR-0017 step 8) at
+# OUTCROSS_CONCENTRATION in the environment (default 1, so that they are
+# common): an outcross's outsider is drawn from its outsider origin's
+# table. Its report adds the outcrosses and their clones less their exact
+# means given the clone count (shared_clone_checks/outcross_means.R), and
+# the partial members' rate and number less theirs, each mean 0 under the
 # prior and free of the simulated prior's error. The field's 20,000 prior
 # draws are few against 48 chains (SEED_OFF pools runs). With
 # out.rds, the chains' field draws and state summaries are saved, so that
@@ -137,6 +140,23 @@ report <- do.call(rbind, lapply(names(prior), function(nm) {
 cat(sprintf("%d chains of %d recorded steps, mode %s\n",
             num_chains, nrow(chains[[1]]), mode))
 print(report, digits = 3, row.names = FALSE)
+
+# Each chain's summaries less their exact prior means, mean 0, with a z
+# from the spread of the chains' means.
+exact_report <- function(given) {
+  means <- t(vapply(given, colMeans, numeric(ncol(given[[1]]))))
+  se <- apply(means, 2, sd) / sqrt(nrow(means))
+  print(data.frame(mean = colMeans(means), se = se, z = colMeans(means) / se), digits = 3)
+}
+if (descent) {
+  # The outsider origins (two origins): psi ~ Beta(1, 1), and each clone's
+  # outsider origin its group's origin with chance psi.
+  cat("Outsider origins less their exact means:\n")
+  exact_report(lapply(summaries, function(s) {
+    cbind(outsider_local_rate_less_half = s$outsider_local_rate - 0.5,
+          outsider_local_clones_less_half_clones = s$outsider_local_clones - s$clones / 2)
+  }))
+}
 
 if (mode == "outcross") {
   # run_mcmc()'s priors on the groups (family_join_*) and the partial

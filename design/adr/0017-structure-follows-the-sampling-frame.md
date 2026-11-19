@@ -1513,3 +1513,57 @@ This reads a migrant's offspring low again (the 0.35 to 0.40 above for a
 planted 0.5). The next step gives every clone a second origin, the site of
 its non-parental alleles, which represents that case exactly and keeps the
 law the same whatever the group's size.
+
+## Amendment, 2026-11-19: two origins per clone
+
+`design/specs/parent-law-redesign.md`, (a), step two. With free origins at
+two or more sites and descent shares, every clone has an outsider origin
+o', the site of the alleles it does not take from its group's parents,
+beside its group's origin o. o' is o with chance psi and otherwise any
+other site equally, psi ~ Beta(`outsider_local_alpha`,
+`outsider_local_beta`) (default 1, 1), one for the run, counted once for
+each clone outside an outcross and once for each outcross, whose clones
+share one o'. A partial member alone in its block takes its share of its
+group's parents and the rest of p[o']; a group of one at a level above 0
+is share p[o] + (1 - share) p[o'], so its level is drawn from its founders
+and no longer from the prior; an outcross's outsider is a draw from p[o'],
+and its mismatched allele from (p[o] + p[o']) / 2. A member's o' enters
+its prior alone. Without free origins, at one site, or without descent
+shares, o' is o and fits are bit-identical to the first step's.
+
+The chain holds o' for every clone (`clone_outsider`): a Gibbs step over
+the sites for each clone outside an outcross and each outcross, the origin
+step with each unit's o' prior, psi from its Beta conditional, the family
+step with o' held (a clone joins only an outcross of its own o'), the slot
+move's new clone with o' summed out with its level and then drawn, the kin
+moves and the clone split-merge drawing a new member's o' from its prior
+with that density in their ratios, and the outcross exchange drawing an
+absorbed outcross's o' from its conditional given the group it joins (the
+group itself weighed with o' at the absorbed group's origin) and a released
+outcross's members' from their prior. The table moves rescore every founder
+term that reads the moved site, its origin or a partial member's o'. Fits
+record `clone_outsider_origin` and `outsider_local_rate`.
+
+Gates (2026-11-19). The state probe and the full suite pass. The exact
+probes (`test-descent-share.R`, `test-outcross-exact.R`) enumerate the o'
+of every partial member and outcross with its prior and sum out the rest,
+whose o' the law does not read (399,394 and 526,570 states); they hold psi
+at 0.2, since at a half with two sites every o' prior is a half and a move
+that drops it goes unseen. Planted errors they catch, at the test's draws
+or longer (`data-raw/shared_clone_checks/two_origins_exact.R`): the family
+step or the origin step without the o' prior (p 1e-216, p 0), a lone
+partial member's founders as its table's (p 7e-262), the split-merge, the
+absorb and the kin births without their o' densities (p 2e-16, 3e-28,
+4e-10; the kin births only at a fill rate of 0.5, where births are
+common). `site_field/geweke.R`, 12 chains of 20,000 sweeps: `descent`
+every |z| below 1.41, psi less a half z -1.03, the clones with local o'
+less half the clones z -1.20; `outcross` every |z| below 1.50 (psi 0.96,
+local o' 1.50, outcrosses -0.83, partial-member rate -1.45). The same
+check with the origin step's or the family step's o' prior dropped gives
+psi at z -13.7 and -15.7.
+
+Cost: the slot move's new clone sums o' over the K sites for each group it
+could join and over K^2 origin and o' pairs for a new group, each over the
+levels and loci, so with many sites the slot move grows about K-fold. Not
+yet profiled on real data, and no simulation gate (the migrant's offspring
+arms of `half_relatives.R`) has been run.
