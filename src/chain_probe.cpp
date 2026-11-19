@@ -4768,7 +4768,10 @@ Rcpp::List exchange_round_trip_probe(Rcpp::List args, int sweeps, int trials,
 /// given, holds each founder's outcross id (0 for none). With two parents,
 /// `likeness` is the group's parent likeness h, and `alike` and `apart`
 /// are the founders' log masses were the parents one genome and separate
-/// draws (UrnFounderLaw::readings).
+/// draws (UrnFounderLaw::readings). `sides`, if given, holds each
+/// founder's side (0 for *, 1 or 2), and `side_predictive` and
+/// `side_share_predictive` are then the predictive and share predictive of
+/// one more founder at sides 1 and 2 (a list of two).
 // [[Rcpp::export]]
 Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders,
                              int parents, double mismatch, double drift = 0.5,
@@ -4777,7 +4780,8 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
                              Rcpp::Nullable<Rcpp::NumericVector> fresh = R_NilValue,
                              Rcpp::Nullable<Rcpp::NumericVector> share_fresh = R_NilValue,
                              Rcpp::Nullable<Rcpp::IntegerVector> outcross = R_NilValue,
-                             double likeness = 0.0)
+                             double likeness = 0.0,
+                             Rcpp::Nullable<Rcpp::IntegerVector> sides = R_NilValue)
 {
     UrnFounderLaw law;
     law.parents = parents;
@@ -4809,36 +4813,60 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
     std::vector<int> const *crosses = outcross.isNotNull() ? &founder_outcross : nullptr;
     auto const *given_shares = founder_shares.empty() ? nullptr : &founder_shares;
     auto const *given_fresh = founder_fresh.empty() ? nullptr : &founder_fresh;
-    const double mass = law.collapsed_log_mass(table, founders, &predictive, given_shares,
-                                               given_fresh, crosses, likeness);
+    std::vector<int> founder_sides;
+    if (sides.isNotNull())
+    {
+        const Rcpp::IntegerVector given(sides);
+        founder_sides.assign(given.begin(), given.end());
+    }
+    auto const *given_sides = sides.isNotNull() ? &founder_sides : nullptr;
+    SidePredictives by_side;
+    const double mass =
+        law.collapsed_log_mass(table, founders, &predictive, given_shares, given_fresh,
+                               crosses, likeness, given_sides,
+                               parents == 2 ? &by_side : nullptr);
     // The mass alone, which for a single founder takes its own path.
-    const double mass_alone = law.collapsed_log_mass(table, founders, nullptr, given_shares,
-                                                     given_fresh, crosses, likeness);
+    const double mass_alone =
+        law.collapsed_log_mass(table, founders, nullptr, given_shares, given_fresh, crosses,
+                               likeness, given_sides);
     double alike = 0.0;
     double apart = 0.0;
     if (parents == 2)
     {
-        law.readings(table, founders, given_shares, given_fresh, crosses, alike, apart);
+        law.readings(table, founders, given_shares, given_fresh, crosses, alike, apart,
+                     given_sides);
     }
     double total = 0.0;
     for (const float pa : table)
     {
         total += pa;
     }
-    std::vector<double> at_share(predictive.size());
-    for (std::size_t a = 0; a < predictive.size(); ++a)
+    const auto at_share_of = [&](std::vector<double> const &pred) {
+        std::vector<double> res(pred.size());
+        for (std::size_t a = 0; a < pred.size(); ++a)
+        {
+            const double pa = table[a] / total;
+            const double other =
+                share_fresh.isNotNull() ? Rcpp::NumericVector(share_fresh)[a] : pa;
+            res[a] = law.share_predictive(pred[a], pa, share, other);
+        }
+        return res;
+    };
+    Rcpp::List side_pred;
+    Rcpp::List side_share;
+    if (parents == 2)
     {
-        const double pa = table[a] / total;
-        const double other =
-            share_fresh.isNotNull() ? Rcpp::NumericVector(share_fresh)[a] : pa;
-        at_share[a] = law.share_predictive(predictive[a], pa, share, other);
+        side_pred = Rcpp::List::create(by_side[0], by_side[1]);
+        side_share = Rcpp::List::create(at_share_of(by_side[0]), at_share_of(by_side[1]));
     }
     return Rcpp::List::create(Rcpp::Named("log_mass") = mass,
                               Rcpp::Named("log_mass_alone") = mass_alone,
                               Rcpp::Named("predictive") = predictive,
-                              Rcpp::Named("share_predictive") = at_share,
+                              Rcpp::Named("share_predictive") = at_share_of(predictive),
                               Rcpp::Named("theta") = law.theta(),
-                              Rcpp::Named("alike") = alike, Rcpp::Named("apart") = apart);
+                              Rcpp::Named("alike") = alike, Rcpp::Named("apart") = apart,
+                              Rcpp::Named("side_predictive") = side_pred,
+                              Rcpp::Named("side_share_predictive") = side_share);
 }
 
 /// OriginTables on its own: for `tables`, a list per site of one frequency

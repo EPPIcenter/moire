@@ -3,7 +3,12 @@
 #include "clone_groups.h"
 #include "sampler.h"
 
+#include <array>
 #include <vector>
+
+/// The predictives of one more founder at sides 1 and 2 (a parent's own
+/// allele), beside the predictive at side * (UrnFounderLaw).
+using SidePredictives = std::array<std::vector<double>, 2>;
 
 /// A family group's structure for the group-label move: its clone groups
 /// (parts), and for each part's clones the index of their family in
@@ -150,13 +155,30 @@ class UrnFounderLaw
     /// reading's, weighted by its posterior chance given the founders. A
     /// single founder's mass is the same under both, so it does not read h.
     /// At 0, and with three parents or the urn, the parents are separate.
+    ///
+    /// `sides`, with two parents, holds each founder's side (parent law,
+    /// second version, (b)): 0 (*) for a parent chosen afresh at each
+    /// locus, as above, or m in {1, 2} for parent m at every locus. A
+    /// member at side m is parent m, (1 - mismatch) 1(P_m = x) + mismatch
+    /// table(x); a partial member at side m an offspring of parent m and an
+    /// outsider, share 1(P_m = x) + (1 - share) fresh(x); an outcross's
+    /// founders, which share their block's side, take G(P_m) in place of
+    /// the mean over the parents. Where the parents are one genome the
+    /// sides do not enter. Not given, every side is *. With
+    /// `side_predictives` given beside `predictive`, it holds the
+    /// predictives of one more founder at sides 1 and 2; the predictive at
+    /// * is their mean.
     double collapsed_log_mass(std::vector<float> const &table,
                               std::vector<int> const &founders,
                               std::vector<double> *predictive,
                               std::vector<double> const *shares = nullptr,
                               std::vector<double> const *fresh = nullptr,
                               std::vector<int> const *outcross = nullptr,
-                              double likeness = 0.0) const;
+                              double likeness = 0.0,
+                              std::vector<int> const *sides = nullptr,
+                              SidePredictives *side_predictives = nullptr) const;
+    /// Whether `sides` puts any founder at a side other than *.
+    static bool any_side(std::vector<int> const *sides);
     /// Whether `outcross` puts any founder in an outcross.
     static bool any_outcross(std::vector<int> const *outcross);
     /// log of the founders' mass at a locus were the family's two parents
@@ -166,6 +188,7 @@ class UrnFounderLaw
     /// An outcross (`outcross` as collapsed_log_mass takes it) has the
     /// factor G(P). If `predictive` is given, the predictive of one more
     /// founder at 1 - mismatch, its other alleles from `table`.
+    /// The sides do not enter it: every parent is P.
     double one_parent_log_mass(std::vector<float> const &table,
                                std::vector<int> const &founders,
                                std::vector<double> const *shares,
@@ -173,12 +196,14 @@ class UrnFounderLaw
                                std::vector<int> const *outcross = nullptr,
                                std::vector<double> *predictive = nullptr) const;
     /// The founders' log mass at a locus under the two readings of two
-    /// parents, one genome (`alike`) and separate draws (`apart`), each
-    /// summed over the parents for one founder too: a group's parent
-    /// likeness h weighs them as alike h + apart (1 - h).
+    /// parents, one genome (`alike`) and separate draws (`apart`, with the
+    /// founders' `sides`), each summed over the parents for one founder
+    /// too: a group's parent likeness h weighs them as alike h + apart
+    /// (1 - h).
     void readings(std::vector<float> const &table, std::vector<int> const &founders,
                   std::vector<double> const *shares, std::vector<double> const *fresh,
-                  std::vector<int> const *outcross, double &alike, double &apart) const;
+                  std::vector<int> const *outcross, double &alike, double &apart,
+                  std::vector<int> const *sides = nullptr) const;
     /// The parents' part of the predictive `predictive` (of a founder at
     /// 1 - mismatch) of an allele whose normalised table mass is `pa`: the
     /// chance that a parent's allele, chosen uniformly, is it.
@@ -216,7 +241,9 @@ class UrnFounderLaw
                           std::vector<double> const *shares = nullptr,
                           std::vector<double> const *fresh = nullptr,
                           std::vector<int> const *outcross = nullptr,
-                          double likeness = 0.0);
+                          double likeness = 0.0,
+                          std::vector<int> const *sides = nullptr,
+                          SidePredictives *side_predictives = nullptr);
     /// log of the founder mass at a locus of two clones whose carriers'
     /// summed tempered rows are `rows_a` and `rows_b`, taken as one new
     /// family under `table`, its founders summed out. The clone
@@ -256,14 +283,18 @@ class UrnFounderLaw
                             std::vector<double> *predictive,
                             std::vector<double> const *shares,
                             std::vector<double> const *fresh,
-                            std::vector<int> const *outcross) const;
+                            std::vector<int> const *outcross,
+                            std::vector<int> const *sides = nullptr,
+                            SidePredictives *side_predictives = nullptr) const;
     /// collapsed_log_mass with two parents at parent likeness `likeness`.
     double mixed_log_mass(std::vector<float> const &table,
                           std::vector<int> const &founders,
                           std::vector<double> *predictive,
                           std::vector<double> const *shares,
                           std::vector<double> const *fresh,
-                          std::vector<int> const *outcross, double likeness) const;
+                          std::vector<int> const *outcross, double likeness,
+                          std::vector<int> const *sides,
+                          SidePredictives *side_predictives) const;
     /// The outcrosses of `outcross` over the founders' classes in shown_of_
     /// (k alleles shown, then "other"): each founder's outcross, or -1,
     /// into outcross_index_, and each outcross's G at a parent's allele of
@@ -271,6 +302,16 @@ class UrnFounderLaw
     /// else shown_p_. Returns the number of outcrosses.
     int outcross_terms(std::vector<int> const &outcross, int k,
                        std::vector<double> const *fresh) const;
+    /// The class of parent m (0-based) in parents_log_mass's tuple t over
+    /// k shown alleles and "other".
+    static int parent_class(int t, int m, int k)
+    {
+        for (int q = 0; q < m; ++q)
+        {
+            t /= k + 1;
+        }
+        return t % (k + 1);
+    }
     /// The Dirichlet shape theta table + counts of `founders`.
     void table_shape(std::vector<float> const &table, std::vector<int> const &founders,
                      std::vector<double> &shape) const;
@@ -298,6 +339,11 @@ class UrnFounderLaw
     mutable std::vector<double> outcross_shown_q_{};
     mutable std::vector<double> alike_predictive_{};
     mutable std::vector<double> apart_predictive_{};
+    mutable SidePredictives apart_side_predictives_{};
+    // Per founder outside an outcross whose factor is taken alone: a
+    // partial member, or a member at a side; and each outcross's side.
+    mutable std::vector<int> outcross_side_{};
+    mutable std::vector<double> carry_{};
     std::vector<double> part_weights_{};
     std::vector<float> draw_weights_{};
     std::vector<float> draw_probs_{};

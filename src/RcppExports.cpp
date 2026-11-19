@@ -236,8 +236,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // founder_law_probe
-Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders, int parents, double mismatch, double drift, Rcpp::Nullable<Rcpp::NumericVector> shares, double share, Rcpp::Nullable<Rcpp::NumericVector> fresh, Rcpp::Nullable<Rcpp::NumericVector> share_fresh, Rcpp::Nullable<Rcpp::IntegerVector> outcross, double likeness);
-RcppExport SEXP _moire_founder_law_probe(SEXP tableSEXP, SEXP foundersSEXP, SEXP parentsSEXP, SEXP mismatchSEXP, SEXP driftSEXP, SEXP sharesSEXP, SEXP shareSEXP, SEXP freshSEXP, SEXP share_freshSEXP, SEXP outcrossSEXP, SEXP likenessSEXP) {
+Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders, int parents, double mismatch, double drift, Rcpp::Nullable<Rcpp::NumericVector> shares, double share, Rcpp::Nullable<Rcpp::NumericVector> fresh, Rcpp::Nullable<Rcpp::NumericVector> share_fresh, Rcpp::Nullable<Rcpp::IntegerVector> outcross, double likeness, Rcpp::Nullable<Rcpp::IntegerVector> sides);
+RcppExport SEXP _moire_founder_law_probe(SEXP tableSEXP, SEXP foundersSEXP, SEXP parentsSEXP, SEXP mismatchSEXP, SEXP driftSEXP, SEXP sharesSEXP, SEXP shareSEXP, SEXP freshSEXP, SEXP share_freshSEXP, SEXP outcrossSEXP, SEXP likenessSEXP, SEXP sidesSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -252,7 +252,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type share_fresh(share_freshSEXP);
     Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::IntegerVector> >::type outcross(outcrossSEXP);
     Rcpp::traits::input_parameter< double >::type likeness(likenessSEXP);
-    rcpp_result_gen = Rcpp::wrap(founder_law_probe(table, founders, parents, mismatch, drift, shares, share, fresh, share_fresh, outcross, likeness));
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::IntegerVector> >::type sides(sidesSEXP);
+    rcpp_result_gen = Rcpp::wrap(founder_law_probe(table, founders, parents, mismatch, drift, shares, share, fresh, share_fresh, outcross, likeness, sides));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -479,7 +480,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_tempered_choice_probe", (DL_FUNC) &_moire_tempered_choice_probe, 6},
     {"_moire_exchange_probe", (DL_FUNC) &_moire_exchange_probe, 14},
     {"_moire_exchange_round_trip_probe", (DL_FUNC) &_moire_exchange_round_trip_probe, 4},
-    {"_moire_founder_law_probe", (DL_FUNC) &_moire_founder_law_probe, 11},
+    {"_moire_founder_law_probe", (DL_FUNC) &_moire_founder_law_probe, 12},
     {"_moire_origin_log_mass_probe", (DL_FUNC) &_moire_origin_log_mass_probe, 3},
     {"_moire_log_product_probe", (DL_FUNC) &_moire_log_product_probe, 1},
     {"_moire_mh_reject_probe", (DL_FUNC) &_moire_mh_reject_probe, 3},
