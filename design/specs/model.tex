@@ -1,0 +1,1031 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, mathtools}
+\usepackage{booktabs, array, tabularx, longtable}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\Dir}{\operatorname{Dir}}
+\newcommand{\Cat}{\operatorname{Cat}}
+\newcommand{\BetaD}{\operatorname{Beta}}
+\newcommand{\GammaD}{\operatorname{Gamma}}
+\newcommand{\IGammaD}{\operatorname{InvGamma}}
+\newcommand{\Binom}{\operatorname{Binom}}
+\newcommand{\ZTPois}{\operatorname{ZTPois}}
+\newcommand{\Normal}{\operatorname{N}}
+\newcommand{\DirMult}{\operatorname{DirMult}}
+\newcommand{\Unif}{\operatorname{Unif}}
+\newcommand{\Ewens}{\operatorname{Ewens}}
+\newcommand{\panc}{p^{\mathrm{anc}}}
+\newcommand{\one}{\mathbf{1}}
+\newcommand{\Carr}{\mathcal{A}}
+\newcommand{\Clo}{\mathcal{C}}
+\newcommand{\Grp}{\mathcal{G}}
+\newcommand{\Sp}{\operatorname{Sp}}
+\newcommand{\ebar}{\bar\epsilon}
+\newcommand{\opt}[1]{{\def\_{\textunderscore\allowbreak}\texttt{#1}}}
+
+\title{The MOIRE model\\[2pt]
+\large A specification derived from the code (branch \texttt{explore/nested-kin})}
+\date{18 November 2026}
+\author{}
+
+\begin{document}
+\emergencystretch=3em
+\maketitle
+
+\noindent
+This document specifies the statistical model that \texttt{run\_mcmc()}
+fits in the configuration the manuscript describes, and the quantities a
+fit reports. Each equation is derived from the C++ sampler
+(\texttt{src/}) and the R package (\texttt{R/}); the companion file
+\texttt{design/specs/model-trace.md} maps every numbered equation to the
+file and lines that implement it and to the option that turns it on, with
+its default. Where the code and a design document disagree, this document
+follows the code, and the disagreement is listed in
+\texttt{model-trace.md}. Terms are those of \texttt{GLOSSARY.md}.
+
+\tableofcontents
+
+%======================================================================
+\section{Scope and configuration}\label{sec:scope}
+
+The model has five layers, each a generative model with its own priors:
+\begin{enumerate}
+\item the \emph{observation model}: how the observed barcode (and, with
+  read counts, the reads) arise from the latent genotype
+  (Section~\ref{sec:obs});
+\item the \emph{within-host model} and the \emph{transmission process}:
+  COI, relatedness, the lineage-count law and the latent genotype
+  (Section~\ref{sec:within});
+\item background \emph{allele frequencies}: one population, known sites
+  under the F-model, or known sites under the site field
+  (Section~\ref{sec:freq});
+\item \emph{shared clones} and the founder mismatch rate
+  (Section~\ref{sec:clones});
+\item \emph{related groups} under the parent law, with origins, descent
+  shares and outcrosses (Section~\ref{sec:groups}).
+\end{enumerate}
+Section~\ref{sec:joint} assembles the joint density, Section~\ref{sec:marg}
+derives each marginalisation the code performs, Section~\ref{sec:sampler}
+lists what the sampler sums out and what it samples, and
+Section~\ref{sec:report} defines the reported quantities.
+
+\paragraph{The configuration.} The options of \texttt{run\_mcmc()} that
+select it, with the values the manuscript uses where they differ from the
+default:
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Option & Default & This configuration \\
+\midrule
+\opt{allow\_relatedness} & \opt{TRUE} & \opt{TRUE} \\
+\opt{count\_observation} & \opt{NULL} (on iff data carry \opt{read\_counts}) & either \\
+\opt{population\_labels} & \opt{NULL} (one population) & \opt{NULL} or site labels \\
+\opt{site\_field}, \opt{site\_coordinates} & \opt{FALSE}, \opt{NULL} & optional, with site labels \\
+\opt{clone\_sharing} & \opt{FALSE} & \opt{TRUE} \\
+\opt{clone\_families} & \opt{FALSE} & \opt{TRUE} \\
+\opt{group\_parents} & \opt{0} (group tables) & \opt{2} \\
+\opt{free\_origin} & \opt{FALSE} & \opt{TRUE} with site labels \\
+\opt{descent\_share} & \opt{NULL} (on with \opt{group\_parents} $>0$) & on \\
+\opt{outcross} & \opt{FALSE} & \opt{TRUE} \\
+\bottomrule
+\end{tabular}
+\end{center}
+The option rules (\texttt{R/options.R}) that bind this configuration:
+\opt{clone\_families} needs \opt{clone\_sharing}; \opt{clone\_sharing}
+cannot be combined with \opt{co\_transmission} or \opt{spatial};
+\opt{group\_parents} $>0$ needs one population or \opt{population\_labels};
+\opt{free\_origin} needs \opt{population\_labels} and \opt{group\_parents}
+$>0$; \opt{descent\_share} needs \opt{group\_parents} $>0$ and, with the
+site field, \opt{kin\_table\_shift} $=0$ (its default); \opt{outcross}
+needs \opt{descent\_share}; \opt{site\_field} needs \opt{population\_labels}
+with two or more sites, and cannot be combined with \opt{site\_freqs}.
+
+\paragraph{Left out.} The package also fits inferred populations at
+$K>1$ (mixing weights, label moves and the split-merge move, ADR-0003 to
+ADR-0005), the frequency surface and spatial effective-COI prior of
+ADR-0012 (\opt{spatial}), the co-transmission model with fractions
+$\omega_k$ (ADR-0009), targeted tempering, the population-group exchange
+move, and the urn law of related groups (\opt{group\_parents = 0}). None
+of these is specified here.
+
+%======================================================================
+\section{Notation}\label{sec:notation}
+
+\begin{center}
+\begin{longtable}{@{}p{0.34\textwidth}p{0.6\textwidth}@{}}
+\toprule
+Symbol & Meaning (glossary term) \\
+\midrule
+$i = 1,\dots,N$ & samples \\
+$l = 1,\dots,L$; $a \in \{1,\dots,A_l\}$ & loci; alleles at locus $l$ \\
+$k = 1,\dots,K$; $z_i$ & sites (populations); the site of sample $i$, fixed
+  by \opt{population\_labels} ($K=1$, $z_i = 1$ without them) \\
+$O \subseteq \{1..N\}\times\{1..L\}$ & observed (sample, locus) pairs: those
+  not marked missing by \opt{is\_missing} \\
+$y_{il} \in \{0,1\}^{A_l}$ & observed barcode \\
+$n_{ila}$, $D_{il} = \sum_a n_{ila}$ & reads of allele $a$; depth \\
+$g_{il} \subseteq \{1..A_l\}$, $g_{il}\neq\emptyset$ & latent genotype \\
+$\epsilon^+_i$, $\epsilon^-_i$ & false-positive and false-negative rates, on
+  the unit scale \\
+$\kappa_i$ & within-host evenness (count model only) \\
+$m_i$, $r_i$, $e_i$ & COI, relatedness, effective COI \\
+$\lambda$ & COI rate \\
+$d_{il}$ & lineage count \\
+$p_{kl} = (p_{kla})_a$ & allele frequencies of site $k$ at locus $l$ \\
+$\panc_l$; $F_k$ & ancestral frequencies; drift of site $k$ \\
+$u_{la}(k)$; $F_0$, $\ell$, $\nu$ & site field: the field of allele $a$ at
+  site $k$; its variance (drift at distance zero), correlation length and
+  nugget \\
+$\Clo_i$; $\Carr_c$ & shared clones carried by sample $i$; carriers of clone $c$ \\
+$S$; $s_i = \min(m_i, S)$ & \opt{max\_shared\_clones}; clone slots of sample $i$ \\
+$\rho$, $\gamma$, $\eta$ & clone fill rate, clone concentration, founder
+  mismatch rate \\
+$f_{cl}$ & founder of clone $c$ at locus $l$ \\
+$G \in \Grp$; $n_G$; $n$ & related groups; clones in $G$; clones in groups \\
+$\xi$, $\delta(n)$ & family joining rate, family concentration \\
+$o_G$ & origin of group $G$ (a site) \\
+$M$; $P_{Gl1},\dots,P_{GlM}$ & number of parents (\opt{group\_parents},
+  here 2); the parents' alleles \\
+$\eta_P$ & parent mismatch rate (\opt{parent\_mismatch\_rate}), fixed \\
+$v_c \in \{0, 1, \dots, V\}$; $\kappa_c$ & descent level of clone $c$; its
+  descent share \\
+$\varpi$ & partial member rate (\opt{partial\_member\_rate}) \\
+$B_G$ & partition of $G$'s partial members into blocks; a block of two or
+  more is an outcross \\
+$\theta_o$ & \opt{outcross\_concentration} \\
+$\phi_{ij}$; $h_G$ & shared descent of a pair; parent likeness of a group \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\noindent
+The glossary uses $\kappa$ both for within-host evenness and for the descent
+share. Here the index tells them apart: $\kappa_i$ (a sample) is
+evenness, $\kappa_c$ (a clone) a descent share. For a set of alleles $U$,
+$p_{kl}(U) = \sum_{a\in U} p_{kla}$. $\bar p_{kl} = p_{kl}/p_{kl}(\{1..A_l\})$
+is a table renormalised to sum to one; the code renormalises wherever it
+reads a table as a distribution, which matters only to floating-point
+rounding.
+
+\subsection{Conditional independence}\label{sec:ci}
+
+The model makes the following assumptions, which the factorisations below
+encode.
+\begin{enumerate}
+\item \textbf{Loci are independent} given the per-sample and per-clone
+  quantities: the observation, the lineage count, the latent genotype, each
+  founder, each group's parents and each outcross's outsider are drawn
+  independently at each locus. Linkage is not modelled.
+\item \textbf{Samples are independent} given the allele frequencies, the
+  within-host hyperparameters and the shared-clone and related-group state.
+  Dependence between samples enters only through shared clones (common
+  founders) and related groups (common parents).
+\item Given its latent genotype and its error parameters, an observation is
+  independent of everything else. Missing pairs $(i,l)\notin O$ contribute
+  no term at all; they have no latent genotype.
+\item Given $(m_i, r_i)$, the lineage counts $d_{il}$ are independent across
+  loci, and the latent genotype depends on $(m_i, r_i)$ only through
+  $d_{il}$ (the lineage-count law is the seam, ADR-0009).
+\item The non-founder lineages of a sample draw alleles independently from
+  the sample's own site table $p_{z_i l}$, whatever the clones' origins.
+\item Founders of different related groups are independent given the tables;
+  a group's founders are dependent through its parents only.
+\item The observation parameters $(\epsilon^\pm_i, \kappa_i)$, the
+  within-host parameters $(m_i, r_i)$ and the shared-clone state are a
+  priori independent across samples, except for the coupling of
+  $m_i$ with the number of clone slots $s_i$ (Section~\ref{sec:slots}).
+\end{enumerate}
+
+%======================================================================
+\section{Observation model}\label{sec:obs}
+
+\subsection{Presence/absence}\label{sec:obs-binary}
+
+At locus $l$ the per-allele false-negative and false-positive rates of
+sample $i$ are
+\begin{equation}\label{eq:binary-rates}
+e^-_{il} = \frac{\ebar^-\,\epsilon^-_i}{A_l}, \qquad
+e^+_{il} = \frac{\ebar^+\,\epsilon^+_i}{A_l},
+\end{equation}
+with $\ebar^- = \opt{max\_eps\_neg} = 2$ and $\ebar^+ = \opt{max\_eps\_pos} = 2$.
+Each allele is called independently: a latent allele with probability
+$1 - e^-_{il}$, an absent allele with probability $e^+_{il}$. With
+\[
+\mathrm{TP} = |\{a \in g : y_a = 1\}|,\;
+\mathrm{FN} = |g| - \mathrm{TP},\;
+\mathrm{FP} = |\{a : y_a = 1\}| - \mathrm{TP},\;
+\mathrm{TN} = A_l - |\{a : y_a = 1\}| - \mathrm{FN},
+\]
+the observation term is
+\begin{equation}\label{eq:obs-binary}
+\Pr(y_{il} \mid g_{il}, \epsilon^\pm_i) =
+(1 - e^-_{il})^{\mathrm{TP}}\,(e^-_{il})^{\mathrm{FN}}\,
+(1 - e^+_{il})^{\mathrm{TN}}\,(e^+_{il})^{\mathrm{FP}}.
+\end{equation}
+It is a proper distribution over $y_{il} \in \{0,1\}^{A_l}$ for each
+$g_{il}$, being a product of Bernoulli terms. The priors are on the unit
+scale,
+\begin{equation}\label{eq:prior-eps}
+\epsilon^+_i \sim \BetaD(1, 399), \qquad \epsilon^-_i \sim \BetaD(10, 190),
+\end{equation}
+independently across samples (options \opt{eps\_pos\_alpha},
+\opt{eps\_pos\_beta}, \opt{eps\_neg\_alpha}, \opt{eps\_neg\_beta}), so that the
+prior mean of the expected false calls at a locus,
+$A_l\,\mathbb{E}[e^\pm_{il}] = \ebar^\pm\,\mathbb{E}[\epsilon^\pm_i]$, is
+$0.005$ for false positives and $0.1$ for false negatives. The support is
+$\epsilon^\pm_i \in (0,1)$; a value at which a rate in
+\eqref{eq:binary-rates} reaches $1$ gives a non-finite term and is never
+accepted.
+
+\subsection{Read counts}\label{sec:obs-count}
+
+With \opt{count\_observation} on (the default when the data carry read
+counts), the observation is the pair (which alleles were reported, their
+reads), and the term is built from three ingredients.
+
+\paragraph{Reporting floor.} With $\varphi$ the smallest within-locus read
+fraction in the input and $R_0$ the smallest positive read count in the
+input (both recorded by \texttt{load\_long\_form\_data()} as
+\opt{detection\_floor}), and $T = \opt{detection\_reads} = 20$ the detection
+threshold, the reporting floor at depth $D$ is
+\begin{equation}\label{eq:floor}
+\tau(D) = \min\Bigl\{\tfrac12,\ \max\Bigl\{10^{-6},\ \max\bigl(\varphi,\
+  \tfrac{\max(R_0, T) - 1/2}{D}\bigr)\Bigr\}\Bigr\},
+\end{equation}
+the second term inside dropped when $D = 0$ or $\max(R_0,T) = 0$.
+
+\paragraph{Dropout.} A host's strain proportions are
+$\Dir(\kappa_i\one)$. Under this, one of $s$ equally concentrated latent
+alleles has read share $\BetaD(\kappa_i, \kappa_i(s-1))$, and falls under
+the floor with probability $I_{\tau}(\kappa_i, \kappa_i(s-1))$, $I$ the
+regularised incomplete beta function. The assay's own loss has probability
+\[
+q^-_{i} = \min\{\tfrac12,\ \ebar^-\epsilon^-_i / A_{i\star}\},
+\]
+where $A_{i\star}$ is the allele count of the first locus that sample $i$
+does not miss (see model-trace, Open points). The dropout probability of a
+latent allele in a genotype of size $s$ at depth $D$ is
+\begin{equation}\label{eq:dropout}
+\delta_{i}(s, D) = \operatorname{clip}\Bigl(
+\begin{cases}
+q^-_i, & s = 1,\\
+I_{\tau(D)}(\kappa_i, \kappa_i(s-1)) + \bigl(1 - I_{\tau(D)}(\kappa_i,
+  \kappa_i(s-1))\bigr)\, q^-_i, & s \ge 2,
+\end{cases}\Bigr),
+\end{equation}
+clipped to $[10^{-7}, 1 - 10^{-7}]$. The code evaluates $\delta_i$ at a
+representative depth $\bar D_{b(i,l)}$ rather than at $D_{il}$: depths are
+grouped in octaves $b = \lfloor \log_2(D_{il}/D_{\min}) \rfloor$ from the
+smallest positive depth $D_{\min}$, and $\bar D_b$ is the mean depth of the
+bucket. It also evaluates $\delta_i$ at $s^\dagger = \min(|g_{il}|,
+s^{\max}_i)$, $s^{\max}_i = \min\bigl(\opt{max\_coi},\ 3 + \max_{l:(i,l)\in O}
+|\{a : y_{ila}=1\}|\bigr)$, three more than the largest number of
+alleles the sample reports at any locus, capped at \opt{max\_coi}.
+
+\paragraph{Spurious calls.} An absent allele is reported with probability
+$e^+_{il}$ as in \eqref{eq:binary-rates}. Its reads, when it is reported,
+enter the count factor below at concentration $\kappa_i\rho_{il}$,
+$\rho_{il} = \max(10^{-6}, e^+_{il})$.
+
+\paragraph{The term.} Let $S_{il} = \{a : y_{ila} = 1\}$ be the reported
+alleles, and TP, FN, FP, TN as in Section~\ref{sec:obs-binary}. With
+$\delta = \delta_i(s^\dagger, \bar D_{b(i,l)})$ and $\tau = \tau(\bar D_{b(i,l)})$, the term is
+\begin{multline}\label{eq:obs-count}
+\log \Pr(y_{il}, n_{il} \mid g_{il}, \epsilon^\pm_i, \kappa_i) =
+ \mathrm{TP}\log(1-\delta) + \mathrm{FN}\log\delta + \mathrm{TN}\log(1-e^+_{il}) + \mathrm{FP}\log e^+_{il}\\
+ + \one[|S_{il}| \ge 2]\Bigl[\log \DirMult(n_{il,S} \mid D_{il}, \alpha)
+ - \sum_{a \in S_{il}} \log\bigl(1 - I_{\tau}(\alpha_a, \alpha_0 - \alpha_a)\bigr)\Bigr],
+\end{multline}
+where the Dirichlet-multinomial is over the reported alleles only, with
+$\alpha_a = \kappa_i$ for $a\in S_{il}\cap g_{il}$ and $\alpha_a =
+\kappa_i\rho_{il}$ for $a \in S_{il}\setminus g_{il}$, and
+$\alpha_0 = \kappa_i\,\mathrm{TP} + \kappa_i\rho_{il}\,\mathrm{FP}$:
+\begin{multline}\label{eq:dm}
+\log\DirMult(n_S \mid D, \alpha) = \log D! - \sum_{a\in S}\log n_a!
+ + \log\Gamma(\alpha_0) - \log\Gamma(D + \alpha_0)\\
+ + \sum_{a\in S}\bigl[\log\Gamma(n_a + \alpha_a) - \log\Gamma(\alpha_a)\bigr].
+\end{multline}
+The depth $D_{il}$ is the sum of the reported alleles' reads, since the
+loader carries no reads for an unreported allele, so \eqref{eq:dm} is a
+distribution over the reported reads at fixed $D_{il}$. With $|S_{il}| \le 1$
+the reads carry no information (one reported allele has all $D_{il}$
+reads) and the count factor is omitted.
+
+\paragraph{How \eqref{eq:obs-count} relates to a generative model.}
+ADR-0010 describes the observation as (i) a reporting factor, each present
+allele unreported with probability $\delta$ and each absent allele reported
+with probability $e^+$, times (ii) the reads of the reported alleles
+conditioned on each having cleared the floor. Among the reported alleles a
+share is $\BetaD(\alpha_a, \alpha_0 - \alpha_a)$ (Dirichlet aggregation), so
+conditioning the Dirichlet-multinomial on clearing divides it by
+$\prod_{a\in S}(1 - I_\tau(\alpha_a, \alpha_0-\alpha_a))$, treating the
+clearing events as independent, as $\delta$ does. For a true allele the
+reporting factor $1 - \delta = (1 - I_\tau(\kappa, \kappa(s - 1)))(1 - q^-)$
+uses the latent genotype's size $s$ and the normaliser uses the reported
+set; the floor's two factors cancel when the floor hid no latent allele
+($s = \mathrm{TP}$, no spurious call) and otherwise charge the latent
+genotype for the alleles it says the floor hid. For a spurious allele, at
+concentration $\kappa\rho$, the untruncated term puts mass of order
+$\kappa\rho$ on any positive count; the normaliser, also of that order,
+cancels it, so a spurious call pays $e^+$ once and its reads above the
+floor are nearly log-uniform. (Model review A1 and A2: before 2026-11-18 the
+term charged $(1 - q^-)$ per reported true allele and no normaliser,
+favouring one more latent allele by about 1.6 a locus at depth 100 and
+charging a spurious call about $\kappa (e^+)^2$.) The remaining
+approximations are the independence of the clearing events, the shares
+taken among the reported alleles rather than all latent ones, $\delta$ and
+$\tau$ at the bucket depth and at $s^\dagger$, and the assay's share using
+$A_{i\star}$. With $|S_{il}| \le 1$ the reads carry no information and the
+term is the presence/absence term \eqref{eq:obs-binary} with $e^-_{il}$
+replaced by $\delta$.
+
+\paragraph{Prior on evenness.} With the count model,
+\begin{equation}\label{eq:prior-kappa}
+\log\kappa_i \mid \mu_\kappa, \sigma_\kappa \sim \Normal(\mu_\kappa, \sigma_\kappa^2),
+\qquad \mu_\kappa \sim \Normal(-0.7, 1^2),
+\qquad \sigma_\kappa^2 \sim \IGammaD(\text{shape } 2,\ \text{scale } 0.5),
+\end{equation}
+(options \opt{kappa\_mu\_mean}, \opt{kappa\_mu\_sd}, \opt{kappa\_sigma\_shape},
+\opt{kappa\_sigma\_scale}), with $\kappa_i \in (10^{-6}, 10^{6})$. The code
+draws $\mu_\kappa$ and $\sigma_\kappa^2$ from their conjugate conditionals and
+then clamps $\sigma_\kappa$ to $[10^{-3}, 10]$ (model-trace, Open points). The
+priors on $\epsilon^\pm_i$ are those of \eqref{eq:prior-eps}; $\epsilon^-_i$
+is the assay's share of dropout only.
+
+%======================================================================
+\section{Within-host model and transmission process}\label{sec:within}
+
+\subsection{COI and relatedness}
+
+\begin{align}
+\lambda &\sim \GammaD(\text{shape } 0.1,\ \text{scale } 10),
+  \label{eq:prior-lambda}\\
+m_i \mid \lambda &\propto \ZTPois(m_i \mid \lambda)\,\one[m_i \le M_{\max}],
+  \qquad \ZTPois(m\mid\lambda) = \frac{\lambda^m}{m!\,(e^\lambda - 1)},
+  \label{eq:prior-coi}\\
+r_i &\sim \BetaD(1, 1), \label{eq:prior-r}
+\end{align}
+independently across samples given $\lambda$, with $M_{\max} =
+\opt{max\_coi} = 20$ (options \opt{mean\_coi\_shape}, \opt{mean\_coi\_scale},
+\opt{r\_alpha}, \opt{r\_beta}). The code's density for $m_i$ is the
+zero-truncated Poisson's restricted to $\{1,\dots,M_{\max}\}$ without
+renormalisation, so the joint density of $(\lambda, m_1,\dots,m_N)$ is
+$\GammaD(\lambda)\prod_i \ZTPois(m_i\mid\lambda)\one[m_i\le M_{\max}]$ and the
+implied marginal prior of $\lambda$ is the Gamma density times
+$\prod_i \Pr(m_i \le M_{\max} \mid \lambda)$. $\lambda$ is restricted to
+$(10^{-5}, M_{\max})$. The mean COI reported is $\lambda/(1 - e^{-\lambda})$.
+
+\subsection{The lineage-count law}
+
+At each locus the number of distinct lineages is
+\begin{equation}\label{eq:lineage-law}
+d_{il} - 1 \mid m_i, r_i \sim \Binom(m_i - 1,\ 1 - r_i),
+\qquad
+\nu_i(d) = \binom{m_i - 1}{d - 1}(1 - r_i)^{d-1} r_i^{\,m_i - d},
+\quad d = 1,\dots,m_i,
+\end{equation}
+independently across loci: each strain after the first adds a new lineage
+with probability $1 - r_i$. The effective COI is its mean,
+\begin{equation}\label{eq:ecoi}
+e_i = \mathbb{E}[d_{il}] = 1 + (m_i - 1)(1 - r_i).
+\end{equation}
+At $m_i = 1$, $d_{il} = 1$ and $r_i$ does not enter the likelihood.
+
+\subsection{The transmission process}\label{sec:tx}
+
+Each of the $d$ lineages carries one allele drawn independently from the
+sample's site table $\bar p = \bar p_{z_i l}$; the latent genotype is the
+set of distinct alleles drawn. For a non-empty set $g$ with $|g| \le d$,
+\begin{equation}\label{eq:tx-ie}
+\Pr(g_{il} = g \mid d, \bar p) = \sum_{U \subseteq g} (-1)^{|U|}
+  \bigl(\bar p(g) - \bar p(U)\bigr)^d
+= \bar p(g)^d\, \Sp_d(q),
+\qquad q_a = \bar p_a / \bar p(g),\ a \in g,
+\end{equation}
+where the spanning probability is
+\begin{equation}\label{eq:spanning}
+\Sp_d(q) = d!\,[x^d] \prod_{a \in g}\bigl(e^{q_a x} - 1\bigr).
+\end{equation}
+\emph{Derivation.} The event is that every draw lands in $g$ and every
+allele of $g$ is drawn. Inclusion--exclusion over the set $U$ of alleles of
+$g$ not drawn gives the first form. For the second, the counts $(c_a)_{a\in
+g}$ of the $d$ draws are multinomial, and the probability that all
+$c_a \ge 1$ is $\sum_{c_a\ge1,\ \sum c_a = d} d!\prod_a \bar p_a^{c_a}/c_a!
+= d!\,[x^d]\prod_{a\in g}(e^{\bar p_a x} - 1)$; substituting $x \mapsto x/\bar
+p(g)$ factors out $\bar p(g)^d$. The code uses \eqref{eq:spanning}, every
+term of whose expansion is positive. Summing over the lineage count, the
+transmission term is
+\begin{equation}\label{eq:tx}
+\Pr(g_{il} \mid m_i, r_i, \bar p) = \sum_{d = |g_{il}|}^{m_i} \nu_i(d)\,
+  \bar p(g_{il})^d\,\Sp_d(q),
+\end{equation}
+and zero when $|g_{il}| > m_i$. For a one-allele genotype $g = \{a\}$,
+$\Sp_d = 1$ and \eqref{eq:tx} is the probability generating function of
+$d$ at $t = \bar p_a$:
+\begin{equation}\label{eq:tx-one}
+\Pr(g_{il} = \{a\} \mid m_i, r_i, \bar p) = \mathbb{E}[t^{d}]
+ = t\,\bigl(1 - (1 - r_i)(1 - t)\bigr)^{m_i - 1},\qquad t = \bar p_a,
+\end{equation}
+since $d = 1 + \Binom(m_i - 1, 1 - r_i)$ has generating function
+$t(r_i + (1-r_i)t)^{m_i - 1}$.
+
+\subsection{The transmission process with founders}\label{sec:tx-founders}
+
+A sample carrying shared clones brings their founders at the locus,
+$\Phi_{il} = (f_{cl})_{c \in \Clo_i}$, a list (two clones may have one
+founder). Each founder is present independently with probability
+$1 - \eta$, $\eta$ the founder mismatch rate, and a present founder takes
+one of the $d$ lineages; the other lineages are fresh draws from $\bar
+p_{z_i l}$. Let $T \subseteq \Phi_{il}$ be the present founders, $a(T)$
+their alleles as a set, and $t = |T|$ counted with repeats. Then
+\begin{equation}\label{eq:tx-founders}
+\Pr(g_{il} = g \mid d, \Phi_{il}, \eta, \bar p) =
+\sum_{T \subseteq \Phi_{il}} (1 - \eta)^{t}\,\eta^{|\Phi_{il}| - t}\,
+  \one[a(T) \subseteq g]\,\one[t \le d]\;
+  \bar p(g)^{d - t}\, C_{g, a(T)}(d - t),
+\end{equation}
+\begin{equation}\label{eq:coverage}
+C_{g, W}(n) = n!\,[x^n]\; e^{Q_W x}\prod_{a \in g\setminus W}\bigl(e^{q_a x} - 1\bigr),
+\qquad Q_W = \sum_{a \in W} q_a,
+\end{equation}
+with $q$ the renormalised frequencies of $g$ as in \eqref{eq:tx-ie}.
+$C_{g,W}(n)$ is the chance that $n$ draws from $q$ cover every allele of
+$g$ outside $W$; $\bar p(g)^{n}$ is the chance that they stay in $g$.
+\emph{Derivation.} Given $T$, the alleles $a(T)$ are already in the genotype,
+so the $d - t$ fresh draws must land in $g$ and cover $g \setminus a(T)$,
+landing any number of times on $a(T)$. In the exponential generating
+function an allele that must appear contributes $e^{q_a x} - 1$ and an allele
+that may appear any number of times contributes $e^{q_a x}$; the latter
+multiply to $e^{Q_W x}$. A founder absent from $g$ cannot be present, which
+the indicator enforces. With no founders \eqref{eq:tx-founders} is
+\eqref{eq:tx-ie}. The transmission term is
+\begin{equation}\label{eq:tx-full}
+\mathcal{T}_{il}(g_{il}) = \sum_{d = 1}^{m_i}\nu_i(d)\,
+  \Pr(g_{il} \mid d, \Phi_{il}, \eta, \bar p_{z_i l}),
+\end{equation}
+zero when $|g_{il}| > m_i$. For a one-allele genotype $\{a\}$ with $n_a$
+founders at $a$ (founders elsewhere must be absent),
+$\Pr = \sum_{t=0}^{n_a}\binom{n_a}{t}(1-\eta)^t\eta^{|\Phi_{il}|-t}\,\bar p_a^{\,d-t}$
+for $d\ge \max(t,1)$, the special case of \eqref{eq:tx-founders} with
+$C = 1$.
+
+For each set $T$ of present founders with $t \le d$, the fresh draws give
+exactly one genotype containing $a(T)$, so summed over non-empty $g$
+\eqref{eq:tx-founders} is $\Pr(\Binom(|\Phi_{il}|, 1 - \eta) \le d)$: a draw
+with more present founders than lineages gives no genotype. Summed over the
+lineage count, the mass of \eqref{eq:tx-full} is
+\begin{equation}\label{eq:tx-mass}
+Z_i = \sum_{d=1}^{m_i} \nu_i(d)\,\Pr\bigl(\Binom(|\Clo_i|, 1 - \eta) \le d\bigr),
+\end{equation}
+which depends on $m_i$, $r_i$, $\eta$ and the number of clones the sample
+carries, and on nothing at the locus. The latent genotype's prior is the
+transmission term divided by it,
+\begin{equation}\label{eq:tx-normalised}
+\Pr(g_{il} \mid m_i, r_i, \Clo_i, \eta, \bar p) = \mathcal{T}_{il}(g_{il}) / Z_i,
+\end{equation}
+a distribution over $g_{il}$ given the within-host and clone state: each
+locus is drawn given that its present founders fit in its lineages.
+Without the divisor the stated priors on $m_i$, $r_i$ and $\eta$ would be
+multiplied by $Z_i$ at every observed locus (for $m_i = 2$ carrying two
+clones, $Z_i \approx 1 - r_i$). Under independent strains $d = m_i \ge
+|\Clo_i|$ and $Z_i = 1$. The code is \texttt{founder\_log\_mass} in
+\texttt{src/transmission\_process.cpp}.
+
+%======================================================================
+\section{Background allele frequencies}\label{sec:freq}
+
+The site tables $p_{kl}$ enter the likelihood through the fresh lineages
+\eqref{eq:tx-founders} and the founders (Sections~\ref{sec:clones},
+\ref{sec:groups}). Three priors are specified. In each, a table with an entry
+below $10^{-12}$ is outside the support.
+
+\subsection{One population}
+
+Without \opt{population\_labels}, $K = 1$ and
+\begin{equation}\label{eq:p-flat}
+p_{1l} \sim \Dir(\one_{A_l}),
+\end{equation}
+independently across loci: the code adds no prior term for the table, and
+its random walk carries the Jacobian of the logit parameterisation, so the
+target is flat on the simplex.
+
+\subsection{Known sites under the F-model}\label{sec:fmodel}
+
+With \opt{population\_labels} and without \opt{site\_field}, each site is a
+population with labels fixed; there are no mixing weights in the target.
+Following the F-model \cite{TODO-falush-stephens-pritchard-2003-fmodel},
+\begin{align}
+\panc_l &\sim \Dir(\one_{A_l}), \label{eq:prior-anc}\\
+p_{kl} \mid \panc_l, F_k &\sim \Dir\bigl(o\one + \theta_k\,\panc_l\bigr),
+\qquad \theta_k = \frac{1 - F_k}{F_k}, \label{eq:fmodel}\\
+F_k \mid \mu_F, c_F &\sim \BetaD\bigl(\mu_F c_F,\ (1 - \mu_F)c_F\bigr)
+  \text{ truncated to } [10^{-6}, F_{\max}], \label{eq:prior-drift}\\
+\mu_F &\sim \Unif(0, 1), \qquad c_F \sim \GammaD(\text{shape } 2,\ \text{scale } 10),
+  \label{eq:prior-drift-hyper}
+\end{align}
+independently across loci and sites given the ancestor and drifts, with
+$o = \opt{ancestral\_offset} = 0$ and $F_{\max} = \opt{max\_population\_drift}
+= 0.99$. The truncated Beta carries its normalising constant. The
+hyperparameters start at $(\mu_F c_F, (1-\mu_F)c_F) = (\opt{drift\_alpha},
+\opt{drift\_beta}) = (1, 9)$ and are sampled
+(\opt{hierarchical\_drift = TRUE}); the proposals keep $\mu_F \in (10^{-3}, 1 -
+10^{-3})$ and $c_F > 10^{-3}$. The ancestral table is sampled
+(\opt{sample\_ancestral = TRUE}). With $o = 0$, $\mathbb{E}[p_{kla}] =
+\panc_{la}$ and $\operatorname{Var}[p_{kla}] = F_k\,\panc_{la}(1 - \panc_{la})$.
+
+\subsection{Known sites under the site field}\label{sec:site-field}
+
+With \opt{site\_field = TRUE} and \opt{site\_coordinates}, the tables have
+instead
+\begin{align}
+p_{kla} &= \frac{\panc_{la}\,\exp(u_{la}(k))}{\sum_{b}\panc_{lb}\,\exp(u_{lb}(k))},
+  \label{eq:site-table}\\
+u_{la}(\cdot) &\sim \Normal\bigl(\mathbf{0},\ s_{la}\,R\bigr) \text{ over the } K \text{ sites},
+  \label{eq:site-gp}\\
+R_{kk'} &= (1 - \nu)\exp\bigl(-\lVert x_k - x_{k'}\rVert/\ell\bigr) + (\nu + 10^{-8})\,\one[k = k'],
+  \label{eq:site-kernel}\\
+s_{la} &= \frac{F_0}{\tilde a_{la}}, \qquad \tilde a_{la} = \max(\panc_{la}, 0.01),
+  \label{eq:site-scale}\\
+F_0 &\sim \Unif(0,1),\quad \nu \sim \Unif(0,1),\quad \log\ell \sim \Unif(\log\ell_{\min}, \log\ell_{\max}),
+  \quad \panc_l \sim \Dir(\one_{A_l}), \label{eq:site-hyper}
+\end{align}
+independently across loci and alleles given $(F_0, \ell, \nu, \panc)$, with
+$x_k$ the site coordinates in kilometres and, by default, $\ell_{\min}$ half
+the smallest positive distance between two sites and $\ell_{\max}$ twice the
+largest (\opt{site\_field\_length\_range}). There are no drifts $F_k$. The scale
+\eqref{eq:site-scale} is the delta method's match to the F-model through the
+softmax: to first order $p_{a} - \tilde a_{a} = \tilde a_{a}(u_{a} - \sum_b \tilde a_{b} u_{b})$,
+so with the fields independent across alleles $\operatorname{Var} p_a = \tilde a_a^2\bigl((1-\tilde a_a)^2 s_a
++ \sum_{b\ne a}\tilde a_b^2 s_b\bigr)$, which is $F_0\,\tilde a_a(1-\tilde a_a)$ exactly at
+$s_b = F_0/\tilde a_b$. So $F_0$ reads as $F$ at distance
+zero (model review D1: the scale was $F_0(1-\tilde a)/\tilde a$ until 2026-11-18, the
+delta method on $\log p$ without the renormalisation, which gave half the
+F-model's variance at two equal alleles) and $F_0(1-\nu)e^{-\text{dist}/\ell}$ as the drift two sites share; $\nu$
+is a site's own drift. The density of \eqref{eq:site-gp} is
+$\log\Normal(u \mid 0, sR) = -\tfrac12\bigl[K(\log 2\pi + \log s) + \log\det R +
+u^\top R^{-1}u/s\bigr]$. The $A_l$ fields at a locus are not identified
+individually: adding one function of $k$ to every $u_{la}(k)$ leaves
+\eqref{eq:site-table} unchanged; the prior \eqref{eq:site-gp} makes the joint
+proper.
+
+%======================================================================
+\section{Shared clones}\label{sec:clones}
+
+\subsection{Clone slots}\label{sec:slots}
+
+Sample $i$ has $s_i = \min(m_i, S)$ clone slots, $S = \opt{max\_shared\_clones}
+= 3$. Each slot is filled independently with probability $\rho$, and the
+filled slots, over all samples, are seated at shared clones by a Chinese
+restaurant process with concentration $\gamma$. The state the code keeps is
+$\Clo_i$, the set of clones sample $i$ carries, without slot positions. Its
+prior is
+\begin{equation}\label{eq:slots}
+\pi(\{\Clo_i\} \mid m, \rho, \gamma) \;\propto\;
+\prod_{i}\frac{s_i!}{(s_i - |\Clo_i|)!}\,\rho^{|\Clo_i|}(1 - \rho)^{s_i - |\Clo_i|}
+\;\cdot\;
+\underbrace{\gamma^{C}\,\frac{\Gamma(\gamma)}{\Gamma(\gamma + N_f)}\prod_{c}\Gamma(|\Carr_c|)}_{\text{Ewens}(\gamma) \text{ on the filled slots}}
+\;\cdot\; \one[\text{valid}],
+\end{equation}
+where $N_f = \sum_i |\Clo_i|$ is the number of filled slots and $C$ the number
+of clones with a carrier. ``Valid'' means: $|\Clo_i| \le s_i$; no sample holds
+one clone twice; and, without \opt{free\_origin}, every carrier of a clone is
+at the clone's site ($z_i = o_c$ for $i \in \Carr_c$). The code uses
+\eqref{eq:slots} as an unnormalised density: the restriction's normalising
+constant, which depends on $\rho$, $\gamma$ and $m$, is not included, so
+that $\rho$ and $\gamma$ keep conjugate updates. A clone may have a single
+carrier. The priors are
+\begin{equation}\label{eq:prior-clone-hyper}
+\rho \sim \BetaD(1, 1),\qquad
+\gamma \sim \GammaD(\text{shape } 1,\ \text{rate } 0.01),\qquad
+\eta \sim \BetaD(1, \beta_\eta),
+\end{equation}
+(options \opt{clone\_fill\_alpha}, \opt{clone\_fill\_beta},
+\opt{clone\_concentration\_shape}, \opt{clone\_concentration\_rate},
+\opt{founder\_mismatch\_alpha}, \opt{founder\_mismatch\_beta}). When
+\opt{founder\_mismatch\_beta} is \opt{NULL} (default), $\beta_\eta = 10^5$
+with \opt{clone\_families} and \opt{group\_parents} $>0$, as here; $49$ with
+\opt{clone\_families} and group tables; $19$ with clone sharing alone.
+
+\subsection{Founders}\label{sec:founders}
+
+Each clone $c$ with a carrier has a founder $f_{cl}$ at every locus, and a
+site $o_c$ whose table it is drawn from: with related groups, the site of
+its group (Section~\ref{sec:origins}). A clone in no group has
+\begin{equation}\label{eq:founder-lone}
+f_{cl} \sim \Cat(\bar p_{o_c l}),
+\end{equation}
+independently across loci. With \opt{clone\_families} every clone with a
+carrier is in a group (possibly alone) once clone formation ends
+(Section~\ref{sec:sampler}); \eqref{eq:founder-lone} is then the law of a
+group of one clone, \eqref{eq:group-single}.
+
+%======================================================================
+\section{Related groups}\label{sec:groups}
+
+With \opt{clone\_families = TRUE} the clones with a carrier are partitioned
+into related groups (the code's families). Under the parent law
+(\opt{group\_parents = 2}) a group is a set of $M = 2$ parent genomes, and
+each of its clones' founders is one parent's allele or a fresh draw.
+
+\subsection{The partition}
+
+Let $n$ be the number of clones in groups and $\Grp$ the groups. Then
+\begin{equation}\label{eq:family-partition}
+\pi(\Grp \mid \xi) = \delta^{|\Grp|}\,\frac{\Gamma(\delta)}{\Gamma(\delta + n)}
+  \prod_{G\in\Grp}\Gamma(n_G),\qquad
+\delta = \delta(n) = (n - 1)\frac{1 - \xi}{\xi},
+\end{equation}
+the Ewens sampling formula \cite{TODO-ewens-1972-sampling-formula} at
+concentration $\delta(n)$, taken as $1$ for $n \le 1$; and
+\begin{equation}\label{eq:prior-xi}
+\xi \sim \BetaD(1, 1)
+\end{equation}
+(\opt{family\_join\_alpha}, \opt{family\_join\_beta}). Under
+\eqref{eq:family-partition}, the probability that the $n$-th clone, seated
+last, joins an existing group is $(n-1)/(\delta + n - 1) = \xi$, whatever $n$.
+
+\subsection{Origins}\label{sec:origins}
+
+With \opt{free\_origin} and known sites, each group has an origin
+\begin{equation}\label{eq:origin}
+o_G \sim \Unif\{1, \dots, K\},
+\end{equation}
+independently across groups, its clones' sites are $o_c = o_G$, and its
+carriers may be at any site. Without \opt{free\_origin}, a group, its clones
+and their carriers share one site (the validity condition of
+\eqref{eq:slots} extended to groups). With $K = 1$, $o_G = 1$.
+
+\subsection{Descent levels and descent shares}
+
+Each clone $c$ in a group has a descent level $v_c \in \{0, 1, \dots, V\}$,
+$V = \opt{descent\_share\_levels} = 9$, with prior
+\begin{equation}\label{eq:prior-level}
+\Pr(v_c = 0) = 1 - \varpi,\qquad \Pr(v_c = j) = \varpi / V,\ j = 1,\dots,V,
+\end{equation}
+independently across clones in groups (whatever their group's size), and
+\begin{equation}\label{eq:prior-partial-rate}
+\varpi \sim \BetaD(1, 9)
+\end{equation}
+(\opt{descent\_share\_alpha}, \opt{descent\_share\_beta}). A clone at level
+$0$ is a member, with descent share $\kappa_c = 1 - \eta_P$; at level
+$j \ge 1$ it is a partial member with $\kappa_c = j/(V+1)$, so $0.1, \dots,
+0.9$. $\eta_P = \opt{parent\_mismatch\_rate} = 0.02$ is fixed. With
+\opt{descent\_share = FALSE} every clone is at level $0$.
+
+\subsection{Outcross blocks}
+
+With \opt{outcross}, the partial members of each group $G$ (clones with
+$v_c \ge 1$), $p_G$ in number, are partitioned into blocks $B_G$ with prior
+\begin{equation}\label{eq:outcross-crp}
+\pi(B_G \mid \{v_c\}) = \theta_o^{|B_G|}\,\frac{\Gamma(\theta_o)}{\Gamma(\theta_o + p_G)}
+  \prod_{b \in B_G}\Gamma(|b|),\qquad \theta_o = \opt{outcross\_concentration} = 9,
+\end{equation}
+for $p_G \ge 1$, independently across groups. A block of one is a partial
+member; a block of two or more is an outcross. Members are in no block. A
+clone of an outcross keeps its level, which enters \eqref{eq:prior-level}
+but not the founder law below.
+
+\subsection{The parent law}\label{sec:parent-law}
+
+Fix a group $G$ and a locus $l$, and write $\bar p = \bar p_{o_G l}$ for its
+origin's table. The parents' alleles are
+\begin{equation}\label{eq:parents}
+P_{Gl1}, \dots, P_{GlM} \overset{\text{iid}}{\sim} \Cat(\bar p),
+\end{equation}
+independently across loci and groups. Write $\#_x = |\{m : P_{Glm} = x\}|$.
+The founders of $G$'s clones are conditionally independent given the parents
+(and, for an outcross, its outsider and side), with:
+
+\paragraph{Member} ($v_c = 0$, or every clone without \opt{descent\_share}):
+\begin{equation}\label{eq:parent-member}
+\Pr(f_{cl} = x \mid P) = (1 - \eta_P)\,\frac{\#_x}{M} + \eta_P\,\bar p_x.
+\end{equation}
+
+\paragraph{Partial member alone in its block} ($v_c \ge 1$):
+\begin{equation}\label{eq:parent-partial}
+\Pr(f_{cl} = x \mid P) = \kappa_c\,\frac{\#_x}{M} + (1 - \kappa_c)\,\tilde q_x,
+\qquad
+\tilde q = \begin{cases}
+\frac1K\sum_{k=1}^K \bar p_{kl}, & \text{\opt{free\_origin}},\\
+\bar p, & \text{otherwise},
+\end{cases}
+\end{equation}
+so a partial member's other alleles come from the mean of the sites' tables
+with free origins, and from its group's origin's table otherwise. A member's
+law \eqref{eq:parent-member} is \eqref{eq:parent-partial} at $\kappa_c = 1 -
+\eta_P$ with $\tilde q = \bar p$.
+
+\paragraph{Outcross} $b$ (a block of two or more): a side
+$u_b \sim \Unif\{P_{Gl1},\dots,P_{GlM}\}$ (one of the parents, chosen
+uniformly), an outsider's allele $X_b \sim \Cat(\tilde q)$, and for each
+$c \in b$
+\begin{equation}\label{eq:outcross-g}
+\Pr(f_{cl} = x \mid u_b, X_b) = g(x \mid u_b, X_b) =
+(1 - \eta_P)\,\frac{\one[u_b = x] + \one[X_b = x]}{2} + \eta_P\,\tilde q_x.
+\end{equation}
+Summing the outsider out, an outcross contributes, given the parents,
+\begin{equation}\label{eq:outcross-G}
+\frac{1}{M}\sum_{m=1}^{M} H_b(P_{Glm}),\qquad
+H_b(u) = \sum_{X}\tilde q_X\prod_{c \in b} g(f_{cl} \mid u, X).
+\end{equation}
+
+\paragraph{The group's founder law.} With $\mathcal{M}_G$ its members,
+$\mathcal{P}_G$ its partial members alone in their blocks and
+$\mathcal{O}_G$ its outcrosses, the joint law of $G$'s founders at $l$ is,
+for $n_G \ge 2$,
+\begin{multline}\label{eq:group-locus}
+\Pr(f_{Gl}) = \sum_{P \in \{1..A_l\}^M}\ \prod_{m=1}^{M}\bar p_{P_m}
+ \prod_{c\in\mathcal{M}_G}\Bigl[(1-\eta_P)\tfrac{\#_{f_{cl}}}{M} + \eta_P\bar p_{f_{cl}}\Bigr]\\
+ \times\prod_{c\in\mathcal{P}_G}\Bigl[\kappa_c\tfrac{\#_{f_{cl}}}{M} + (1-\kappa_c)\tilde q_{f_{cl}}\Bigr]
+ \prod_{b\in\mathcal{O}_G}\frac1M\sum_{m}H_b(P_m),
+\end{multline}
+and for a group of one clone, at any level,
+\begin{equation}\label{eq:group-single}
+\Pr(f_{cl}) = \bar p_{f_{cl}}.
+\end{equation}
+\eqref{eq:group-single} is a definition, not the $n_G = 1$ case of
+\eqref{eq:group-locus}: for a lone partial member with \opt{free\_origin} the
+latter would be $\kappa_c\bar p_{f_{cl}} + (1-\kappa_c)\tilde q_{f_{cl}}$
+(ADR-0017, step 6, ``A share matters only among two or more clones''). Without
+free origins the two agree, since $\tilde q = \bar p$ and the parents' mass
+sums to one.
+
+Founders of different groups, and of different loci, are independent:
+\begin{equation}\label{eq:founder-prior}
+\pi(f \mid \Grp, o, v, B, p) = \prod_{l}\prod_{G\in\Grp}\Pr(f_{Gl}).
+\end{equation}
+
+%======================================================================
+\section{The joint model}\label{sec:joint}
+
+\subsection{Complete-data likelihood}
+
+Augment the state with the quantities the code sums out: the lineage counts
+$d_{il}$; for each sample, locus and carried clone, the presence indicator
+$\pi_{ilc} \in \{0,1\}$ of its founder; the slot positions of each sample's
+clones; each group's parents $P_{Gl}$; and each outcross's side $u_{bl}$
+and outsider $X_{bl}$. The complete-data likelihood is the product of the
+layers,
+\begin{multline}\label{eq:complete-lik}
+\prod_{(i,l)\in O}
+\underbrace{\Pr(y_{il}\,[,n_{il}] \mid g_{il}, \epsilon^\pm_i\,[,\kappa_i])}_{\eqref{eq:obs-binary}\text{ or }\eqref{eq:obs-count}}
+\;\underbrace{\nu_i(d_{il})}_{\eqref{eq:lineage-law}}
+\prod_{c\in\Clo_i}(1-\eta)^{\pi_{ilc}}\eta^{1-\pi_{ilc}}
+\;\frac{\Pr(g_{il} \mid d_{il}, T_{il}, \bar p_{z_i l})}{Z_i}
+\\ \times
+\prod_{l}\prod_{G}\Bigl[\prod_{m}\bar p_{o_G l, P_{Glm}}
+ \prod_{c\in G}\Pr(f_{cl}\mid P_{Gl}, u, X)
+ \prod_{b\in\mathcal{O}_G}\tfrac1M\,\tilde q_{X_{bl}}\Bigr],
+\end{multline}
+where $T_{il} = \{f_{cl} : c \in\Clo_i,\ \pi_{ilc} = 1\}$ and
+$\Pr(g \mid d, T, \bar p) = \one[a(T)\subseteq g]\one[|T|\le d]\,\bar
+p(g)^{d-|T|}C_{g,a(T)}(d - |T|)$, and $Z_i$ \eqref{eq:tx-mass} conditions
+each locus's lineage count and founder presence on $|T_{il}| \le d_{il}$. The second line is written for groups of
+two or more clones; a group of one contributes \eqref{eq:group-single}.
+
+\subsection{The target}
+
+The posterior density the sampler targets is, up to a constant,
+\begin{multline}\label{eq:joint}
+\prod_{(i,l)\in O}\Pr(y_{il}\mid g_{il},\cdot)\;\mathcal{T}_{il}(g_{il})/Z_i
+\;\times\;\pi(\lambda)\prod_i \ZTPois(m_i\mid\lambda)\one[m_i\le M_{\max}]\,\pi(r_i)\\
+\times\prod_i \pi(\epsilon^+_i)\,\pi(\epsilon^-_i)\,[\pi(\kappa_i\mid\mu_\kappa,\sigma_\kappa)]
+\;\times\;\pi(p)
+\;\times\;\pi(\{\Clo_i\}\mid m,\rho,\gamma)\,\pi(\rho)\,\pi(\gamma)\,\pi(\eta)\\
+\times\;\pi(f\mid\Grp,o,v,B,p)\;\pi(\Grp\mid\xi)\,\pi(\xi)
+\prod_G\pi(o_G)\,\pi(B_G\mid v)\prod_{c}\pi(v_c\mid\varpi)\;\pi(\varpi),
+\end{multline}
+with $\mathcal{T}_{il}$ the transmission term \eqref{eq:tx-full} and $Z_i$ its
+mass \eqref{eq:tx-mass};
+$\pi(p)$ one of \eqref{eq:p-flat}, \eqref{eq:prior-anc}--\eqref{eq:prior-drift-hyper},
+or \eqref{eq:site-table}--\eqref{eq:site-hyper} (the latter a density on
+$(u, F_0, \ell, \nu, \panc)$ from which $p$ is derived); $\pi(\{\Clo_i\})$ from
+\eqref{eq:slots} and \eqref{eq:prior-clone-hyper}; the founder prior
+\eqref{eq:founder-prior}; and \eqref{eq:family-partition}--\eqref{eq:outcross-crp}.
+$\mu_\kappa$ and $\sigma_\kappa$ are drawn from their conditionals and enter
+only through $\pi(\kappa_i\mid\mu_\kappa,\sigma_\kappa)$. Each factor in
+\eqref{eq:joint} is either a likelihood term or a prior term in the code's
+running totals; the bracketed factors appear only with the count model.
+
+%======================================================================
+\section{Marginalisations}\label{sec:marg}
+
+Each derivation below goes from \eqref{eq:complete-lik} to the term in
+\eqref{eq:joint} that the code evaluates.
+
+\subsection{Lineage counts and founder presence}
+
+For one $(i,l)$, sum the presence indicators and then $d_{il}$:
+\begin{equation}\label{eq:marg-T}
+\sum_{\pi_{il\cdot}}\prod_{c}(1-\eta)^{\pi_{ilc}}\eta^{1-\pi_{ilc}}
+\Pr(g\mid d, T_{il}, \bar p)
+= \Pr(g \mid d, \Phi_{il}, \eta, \bar p) \quad\text{of \eqref{eq:tx-founders}},
+\end{equation}
+since each subset $T$ of the carried founders has probability
+$(1-\eta)^{|T|}\eta^{|\Phi|-|T|}$. Then
+\begin{equation}\label{eq:marg-d}
+\sum_{d=1}^{m_i}\nu_i(d)\,\Pr(g\mid d,\Phi_{il},\eta,\bar p) = \mathcal{T}_{il}(g),
+\end{equation}
+which is \eqref{eq:tx-full}. The sum over $T$ has $2^{|\Clo_i|} \le 2^S$
+terms. Without founders, \eqref{eq:marg-d} is \eqref{eq:tx}, and for
+$|g| = 1$ it is \eqref{eq:tx-one}.
+
+\subsection{Slot positions}
+
+If the $f_i = |\Clo_i|$ distinct clones of sample $i$ occupy specific
+positions among its $s_i$ slots, the slot factor is
+$\rho^{f_i}(1-\rho)^{s_i - f_i}$ for each of the $s_i!/(s_i - f_i)!$
+injective placements, and the CRP term depends on the partition only.
+Summing the placements gives
+\begin{equation}\label{eq:marg-slots}
+\sum_{\text{placements}}\rho^{f_i}(1-\rho)^{s_i-f_i} =
+\frac{s_i!}{(s_i - f_i)!}\,\rho^{f_i}(1-\rho)^{s_i-f_i},
+\end{equation}
+the first factor of \eqref{eq:slots}. Because $s_i = \min(m_i, S)$, this
+factor depends on $m_i$ and is part of the COI's conditional.
+
+\subsection{Parents}\label{sec:marg-parents}
+
+Summing the parents out of \eqref{eq:complete-lik} gives \eqref{eq:group-locus}.
+The sum has $A_l^M$ terms; the code reduces it exactly. Let $W$ be the set of
+the $k$ distinct alleles the group's founders show at $l$. Every factor in
+\eqref{eq:group-locus} depends on a parent's allele $P_m$ only through
+whether $P_m$ equals a founder's allele: $\#_{f_{cl}}$ counts parents equal to
+$f_{cl} \in W$, and $H_b(P_m)$ depends on $P_m$ only through the indicators
+$\one[P_m = f_{cl}]$, $c\in b$. So for $P_m \notin W$ every factor takes the value
+it has at any other allele outside $W$, and the sum over those alleles
+collapses to one class, ``other'', of mass $1 - \bar p(W)$:
+\begin{equation}\label{eq:marg-parents}
+\Pr(f_{Gl}) = \sum_{(w_1,\dots,w_M)\in (W\cup\{\star\})^M}\prod_m \bar p_{w_m}
+ \;\Lambda_G(w),\qquad \bar p_\star = 1 - \bar p(W),
+\end{equation}
+where $\Lambda_G(w)$ is the product of the clones' factors with $\#_x$
+counting the $w_m$ equal to $x$ and $\star$ equal to nothing. This has
+$(k+1)^M$ terms.
+
+\subsection{Outsider and side of an outcross}
+
+For an outcross $b$, the outsider's allele is summed with the same
+reduction: with $W_b$ the alleles $b$'s founders show,
+\begin{equation}\label{eq:marg-outcross}
+H_b(u) = \sum_{X\in W_b}\tilde q_X\prod_{c\in b}g(f_{cl}\mid u, X)
+ + \Bigl(1 - \sum_{X\in W_b}\tilde q_X\Bigr)\prod_{c\in b}g(f_{cl}\mid u, \star),
+\end{equation}
+$g(x\mid u,\star) = (1-\eta_P)\one[u = x]/2 + \eta_P\tilde q_x$. Its side,
+uniform over the $M$ parents, gives the factor $\frac1M\sum_m H_b(P_m)$ of
+\eqref{eq:outcross-G}; with $P_m$ in the class $\star$ of
+\eqref{eq:marg-parents}, $\one[u = x] = 0$ for every founder.
+
+\subsection{COI at fixed effective COI}\label{sec:marg-m}
+
+The sampler moves $(m_i, r_i)$ through $e_i$ \eqref{eq:ecoi}. The map
+$(m, r)\mapsto(m, e)$ has $|\partial e/\partial r| = m - 1$, so for $m\ge2$
+the joint conditional density of $(m, e)$ is
+\begin{multline}\label{eq:marg-m}
+p(m, e \mid \cdot) \propto \ZTPois(m\mid\lambda)\,
+\BetaD\Bigl(1 - \tfrac{e - 1}{m - 1}\Bigm| 1, 1\Bigr)\frac{1}{m-1}\\
+\times\frac{s_i!\,\rho^{f_i}(1-\rho)^{s_i-f_i}}{(s_i-f_i)!}
+\prod_{l: (i,l)\in O}\frac{\mathcal{T}_{il}(g_{il})}{Z_i(m, e)},
+\qquad \lceil e\rceil \le m \le M_{\max},
+\end{multline}
+with $s_i = \min(m, S)$, $Z_i(m, e)$ the mass \eqref{eq:tx-mass} at $r = 1 -
+(e - 1)/(m - 1)$, and $m$ also at least the largest $|g_{il}|$. The move
+accepts a proposed $e$ against $\sum_m$ of \eqref{eq:marg-m} and then draws $m$
+from its exact conditional. The atom $m = 1$ (where $e = 1$ and $r_i$ has its
+prior as conditional) is a separate state. This is a sampler device; the
+model is \eqref{eq:prior-coi}--\eqref{eq:prior-r}. $\lambda$ is updated
+likewise, with $m$ summed at fixed $e$.
+
+\subsection{What is not summed}
+
+Group tables (the urn of \opt{group\_parents = 0}) are not part of this
+configuration. Descent levels, outcross blocks and origins are state: they
+are summed out \emph{within} the moves that draw a clone's group (each
+candidate group's weight is a sum over levels, blocks and origins) and then
+drawn, so they are sampled, not marginalised, in the target \eqref{eq:joint}.
+
+%======================================================================
+\section{Summed out and sampled}\label{sec:sampler}
+
+\begin{center}
+\begin{tabular}{@{}p{0.44\textwidth}p{0.5\textwidth}@{}}
+\toprule
+Summed out analytically (never state) & Sampled (state of the chain) \\
+\midrule
+lineage counts $d_{il}$ \eqref{eq:marg-d} &
+latent genotypes $g_{il}$, $(i,l)\in O$ \\
+founder presence $T_{il}$ \eqref{eq:marg-T} &
+$m_i$, $r_i$ (through $e_i$, \eqref{eq:marg-m}); $\lambda$ \\
+slot positions \eqref{eq:marg-slots} &
+$\epsilon^+_i$, $\epsilon^-_i$; $\kappa_i$, $\mu_\kappa$, $\sigma_\kappa$ \\
+parents' alleles $P_{Gl}$ \eqref{eq:marg-parents} &
+$p$; with the F-model $F_k$, $\mu_F$, $c_F$, $\panc$; with the site field
+  $u$, $F_0$, $\ell$, $\nu$, $\panc$ \\
+an outcross's outsider $X_{bl}$ and side $u_{bl}$ \eqref{eq:marg-outcross} &
+carried clones $\Clo_i$; founders $f_{cl}$; $\rho$, $\gamma$, $\eta$ \\
+ & groups $\Grp$; $\xi$; origins $o_G$; levels $v_c$; $\varpi$; blocks $B_G$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+Two schedule features of the sampler are not part of the model. During the
+first \opt{clone\_formation\_fraction} of burn-in (default $0.25$ without
+\opt{population\_labels} and $0$ with them) every clone is in no group,
+its founders follow \eqref{eq:founder-lone}, and the group moves do not run.
+The kin moves (\opt{kin\_table\_moves}) and the outcross exchange are
+Metropolis--Hastings moves on the target \eqref{eq:joint}; with
+\opt{kin\_table\_shift} $=0$ (default) they change no table.
+
+%======================================================================
+\section{Reported quantities}\label{sec:report}
+
+Every reported quantity is a function of the recorded state at each step $t$
+of each chain, summarised over the steps pooled across chains (or per chain).
+
+\paragraph{Within host.} The effective COI at step $t$ is
+\begin{equation}\label{eq:report-ecoi}
+e_i^{(t)} = 1 + (m_i^{(t)} - 1)(1 - r_i^{(t)}),
+\end{equation}
+and \texttt{summarize\_effective\_coi()} reports its quantiles and mean over
+steps; COI and relatedness are reported from their draws. The mean COI is
+$\lambda/(1-e^{-\lambda})$.
+
+\paragraph{Shared descent of a pair.} Let $\Clo_i^{(t)}$ be the clones
+sample $i$ carries at step $t$, $G(c)$ a clone's group, and $\kappa_c$ its
+recorded descent share: $1-\eta_P$ for a member, $v_c/(V+1)$ for a partial
+member alone in its block, and $(1-\eta_P)/2$ for a clone of an outcross. For
+two samples $i \ne j$ define
+\begin{equation}\label{eq:shared-descent}
+\phi_{ij}^{(t)} = \max\Bigl\{
+\one\bigl[\Clo_i^{(t)}\cap\Clo_j^{(t)}\ne\emptyset\bigr],\;
+\max_{G}\ \bar\kappa_{iG}\,\bar\kappa_{jG}\,\frac{1 + (M-1)h_G^{(t)}}{M},\;
+\max_{G}\max_{b\in\mathcal{O}_G}\ \one[i,j \text{ carry } b]\,\frac{(1-\eta_P)^2}{2}
+\Bigr\},
+\end{equation}
+where the maxima over $G$ run over the groups in which both carry a clone,
+$\bar\kappa_{iG} = \max\{\kappa_c : c\in\Clo_i^{(t)}, G(c) = G\}$, and
+$h_G^{(t)}$ is the group's parent likeness \eqref{eq:likeness} ($0$ unless
+$M = 2$). The middle term is the chance that two clones of $G$ carry one
+allele by descent at a locus: each takes a parent's allele with its share,
+and the two parents' alleles they take are one with probability $1/M$
+(the same parent) plus $(M-1)/M$ times the chance that two different parents
+are one genome there. The last term is for two clones of one outcross: each
+takes the side's or the outsider's allele with probability $(1-\eta_P)/2$
+each, and they take the same one with probability one half, giving
+$2\cdot\bigl((1-\eta_P)/2\bigr)^2 = (1-\eta_P)^2/2$.
+
+\paragraph{Related pairs.} A pair is related at step $t$ when
+\begin{equation}\label{eq:related}
+R_{ij}^{(t)} = \one\bigl[\phi_{ij}^{(t)} \ge \phi_{\min}\bigr],\qquad
+\phi_{\min} = \opt{min\_shared\_descent} = 0.3.
+\end{equation}
+(With inferred populations at $K>1$ a pair sharing a population other than
+the main one is also related; this route is off with known sites and with
+$K=1$.) \texttt{summarize\_shared\_clones()} reports, for every pair,
+\begin{equation}\label{eq:post-pair}
+\texttt{post\_shared\_descent}_{ij} = \frac1{|\mathcal{S}|}\sum_{t\in\mathcal{S}}\phi_{ij}^{(t)},
+\qquad
+\texttt{post\_related}_{ij} = \frac1{|\mathcal{S}|}\sum_{t\in\mathcal{S}}R_{ij}^{(t)},
+\end{equation}
+$\mathcal{S}$ the recorded steps, together with the co-carriage probability
+$\frac1{|\mathcal S|}\sum_t\one[\Clo_i^{(t)}\cap\Clo_j^{(t)}\ne\emptyset]$.
+
+\paragraph{Parent likeness.} The fit takes a group's two parents as
+independent draws at every locus. Afterwards, for a group $G$ of two or more
+clones with $M = 2$, at step $t$, with $\bar p$ its origin's table at that
+step, its founders' mass at locus $l$ is computed under two readings:
+parents one genome,
+\begin{equation}\label{eq:alike}
+\mathrm{alike}_l = \sum_{P}\bar p_P\prod_{c\in G\setminus\cup\mathcal{O}_G}\beta_c(P)
+ \prod_{b\in\mathcal{O}_G}H_b(P),\qquad
+\beta_c(P) = \kappa_c\one[f_{cl}=P] + (1-\kappa_c)\,\tilde q^{(c)}_{f_{cl}},
+\end{equation}
+and parents apart, $\mathrm{apart}_l$ equal to \eqref{eq:group-locus} (with
+the parents' sum used even where \eqref{eq:group-single} would apply). Here
+$\tilde q^{(c)}$ is $\bar p$ for a member, and for a partial member the mean of the sites'
+tables with free origins, $\bar p$ otherwise. The parent likeness is the
+mixing weight that maximises the likelihood of the two readings over loci,
+\begin{equation}\label{eq:likeness}
+h_G^{(t)} = \arg\max_{h\in[0,1]}\ \sum_{l}\log\bigl(h\,\mathrm{alike}_l + (1-h)\,\mathrm{apart}_l\bigr),
+\end{equation}
+taken at $0$ or $1$ when the derivative of the (concave) objective has one
+sign over $[0,1]$, and otherwise found numerically. It is $0$ for a group of
+one clone and for $M \neq 2$.
+
+\paragraph{Kin rates.} Given pair covariates (distance bins from
+coordinates, lag bins from dates, same site or site pair, or covariates the
+analyst supplies), each pair with complete covariates falls in one bin
+$\beta$; let $\mathcal{P}_\beta$ be the bin's pairs. The kin rate of the bin at
+step $t$ is
+\begin{equation}\label{eq:kin-rate}
+\varrho_\beta^{(t)} = \frac{1}{|\mathcal{P}_\beta|}\sum_{(i,j)\in\mathcal{P}_\beta} R_{ij}^{(t)},
+\end{equation}
+and \texttt{summarize\_kin\_rates()} reports its quantiles (by default $0.025$,
+$0.5$, $0.975$) and its mean over the steps. The mean equals the mean of
+\texttt{post\_related} over the bin's pairs. Bins are closed on the left;
+pairs with a missing covariate or one outside the breaks are dropped.
+
+\end{document}
