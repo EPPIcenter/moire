@@ -8,7 +8,7 @@
 #
 # For each planted family and posterior draw, at the sites holding its
 # members, the field's deviation h = log p - log anc (row-centred over
-# alleles, scaled by the prior sd sqrt(s_a), s_a = variance (1 - a) / a) is
+# alleles, scaled by the prior sd sqrt(s_a), s_a = variance / a) is
 # split three ways:
 #   background: kriged from the sites with no family member;
 #   nugget:     E[nugget | g] = nugget * (R^-1 g) at the family's sites;
@@ -77,7 +77,7 @@ family_rows <- function(fit, sim, sets_lost, meta) {
       h <- t(vapply(seq_len(K), function(k) log(ch$allele_freqs[[k]][[l]][[t]]), numeric(length(anc))))
       h <- sweep(h, 2, log(anc))
       h <- h - rowMeans(h)
-      sc <- sqrt(v * (1 - pmax(anc, 0.01)) / pmax(anc, 0.01))
+      sc <- sqrt(v / pmax(anc, 0.01))
       h <- sweep(h, 2, sc, "/")
       nug_part <- nug * (Rinv %*% h)
       q <- Rinv %*% h

@@ -178,7 +178,7 @@ predict_field <- function(fit, sim, targets, n_draws = 200) {
       anc <- ch$ancestral_freqs[[l]][[t]]
       h <- t(vapply(seq_len(K), function(k) log(ch$allele_freqs[[k]][[l]][[t]]), numeric(length(anc))))
       h <- sweep(h, 2, log(anc))
-      sc <- v * (1 - pmax(anc, 0.01)) / pmax(anc, 0.01)
+      sc <- v / pmax(anc, 0.01)
       g <- W %*% h + sqrt(outer(cond_var, sc)) * matrix(stats::rnorm(length(targets) * length(anc)), length(targets))
       e <- exp(sweep(g, 2, log(anc), "+"))
       e / rowSums(e)

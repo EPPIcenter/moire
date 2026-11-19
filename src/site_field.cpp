@@ -114,7 +114,7 @@ bool SiteField::build_kernel(double new_length, double new_nugget)
 double SiteField::scale(double anc) const
 {
     const double a = std::max(anc, scale_floor);
-    return variance * (1.0 - a) / a;
+    return variance / a;
 }
 
 double SiteField::log_density(double q, double s) const

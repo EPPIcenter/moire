@@ -468,9 +468,12 @@ Steps 1 to 3 are built (2026-10-31) and step 1b (2026-11-01); steps 1 and 1b fai
    changes. Site d's table is softmax(log anc + g(d)), each locus and
    allele's g an independent Gaussian process across the sites with
    covariance s R, R = (1 − nugget) exp(−dist / length) + nugget I. The
-   scale is s = variance (1 − a) / a at the allele's ancestral frequency a,
-   the delta method's match to the F-model's Var p = F p (1 − p), so the
-   variance reads as F at distance 0; a is floored at 0.01 in the scale,
+   scale is s = variance / a at the allele's ancestral frequency a, the
+   delta method's match through the softmax to the F-model's
+   Var p = F p (1 − p), so the variance reads as F at distance 0 (amended
+   2026-11-18, model review D1: it was variance (1 − a) / a, the delta
+   method on log p without the softmax's renormalisation, which gave half
+   the F-model's variance at two equal alleles); a is floored at 0.01 in the scale,
    since at a = 1e-4 the delta method gives a log-scale s.d. of 100
    √variance and leaves a rare allele's site frequencies free. Variance and
    nugget are uniform, length log-uniform from half the shortest site

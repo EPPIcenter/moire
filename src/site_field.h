@@ -16,15 +16,21 @@
 // mean 0 and covariance s_l,a R, with
 //
 //   R(d, e) = (1 - nugget) exp(-dist(d, e) / length) + nugget [d = e]
-//   s_l,a   = variance (1 - a) / a,  a = max(anc_l,a, scale_floor).
+//   s_l,a   = variance / a,  a = max(anc_l,a, scale_floor).
 //
-// The scale is the delta method's: Var log p = Var p / p^2, and the
-// F-model's Var p = F p (1 - p), so `variance` reads as F at distance 0,
-// and variance (1 - nugget) exp(-dist / length) as the drift two sites
-// share. The nugget is a site's own drift. The floor keeps a rare
-// ancestral allele's log-scale spread at most 99 times the variance: at
-// anc 1e-4 the delta method gives a standard deviation near 100 times
-// sqrt(variance), which would leave that allele's site frequencies free. Priors: variance and nugget
+// The scale is the delta method's through the softmax: to first order
+// p_a - a_a = a_a (g_a - sum_b a_b g_b), so with the fields independent
+// across alleles Var p_a = a_a^2 ((1 - a_a)^2 s_a + sum_{b != a} a_b^2 s_b),
+// which is the F-model's F a_a (1 - a_a) exactly when s_b = F / a_b. So
+// `variance` reads as F at distance 0, and variance (1 - nugget)
+// exp(-dist / length) as the drift two sites share. The nugget is a site's
+// own drift. (Until 2026-11-18 the scale was variance (1 - a) / a, the
+// delta method on log p without the renormalisation, which gave common
+// alleles less spread than F: half of it at two equal alleles; model
+// review, D1.) The floor keeps a rare ancestral allele's log-scale spread
+// at most 100 times the variance: at anc 1e-4 the delta method gives a
+// standard deviation 100 times sqrt(variance), which would leave that
+// allele's site frequencies free. Priors: variance and nugget
 // uniform on (0, 1), length log-uniform on [length_min, length_max], the
 // ancestral table flat Dirichlet.
 //

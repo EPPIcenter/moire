@@ -97,7 +97,7 @@ prior_draw <- function() {
         ok <- FALSE
         break
       }
-      s <- variance * (1 - pmax(anc, 0.01)) / pmax(anc, 0.01)
+      s <- variance / pmax(anc, 0.01)
       g <- sapply(seq_len(alleles), function(a) sqrt(s[a]) * (lower %*% rnorm(num_sites)))
       x <- sweep(g, 2, log(anc), "+")
       p <- exp(x - apply(x, 1, max))
