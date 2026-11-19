@@ -866,7 +866,8 @@ double Chain::new_clone_family_log_weights(int population)
     for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
     {
         if (!in_family(c) or
-            (!params.free_origin and clone_population[c] != population))
+            (!params.free_origin and clone_population[c] != population) or
+            (slot_families_limited_ and !slot_family_allowed_[clone_family[c]]))
         {
             continue;
         }

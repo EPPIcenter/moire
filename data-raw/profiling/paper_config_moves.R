@@ -9,7 +9,7 @@
 #   Rscript data-raw/profiling/paper_config_moves.R <lib> <label> <out.rds> [warmup] [sweeps]
 #
 # SIDES=false in the environment runs with parent_sides = FALSE where the
-# build has that option.
+# build has that option; LIMIT=<k> with slot_group_limit = k.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -42,6 +42,9 @@ opts <- list(
 if ("parent_sides" %in% names(formals(run_mcmc)) &&
     Sys.getenv("SIDES", "true") == "false") {
   opts$parent_sides <- FALSE
+}
+if (nzchar(Sys.getenv("LIMIT"))) {
+  opts$slot_group_limit <- as.integer(Sys.getenv("LIMIT"))
 }
 run_args <- moire:::chain_args(do.call(moire:::resolve_mcmc_args, c(list(data), opts)), 1)
 start <- Sys.time()

@@ -232,6 +232,11 @@ class Parameters
     // draw partners and clones from (kin_neighbours.h); 0 draws them
     // uniformly only.
     int kin_neighbours;
+    // With clone families, how many related groups the slot move's new
+    // clone may join: those whose clones' founders share alleles with the
+    // sample's latent genotypes at the most loci (Chain::fill_slot_families);
+    // 0 for every group.
+    int slot_group_limit;
 
     // Population structure
     int num_populations;

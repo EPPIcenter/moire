@@ -429,7 +429,7 @@ option_layers <- list(
                 "free_origin", "outsider_local_alpha", "outsider_local_beta",
                 "parent_likeness_alpha", "parent_likeness_beta", "parent_sides",
                 "member_side_alpha", "member_side_beta", "partial_side_alpha",
-                "partial_side_beta", "initial_families"),
+                "partial_side_beta", "initial_families", "slot_group_limit"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
       args$group_exchange <- args$group_exchange && args$clone_families &&
@@ -517,6 +517,12 @@ option_layers <- list(
         stop("`parent_sides` needs `group_parents = 2`", call. = FALSE)
       }
       args$parent_sides <- args$parent_sides && args$clone_families
+      limit <- suppressWarnings(as.integer(args$slot_group_limit))
+      if (length(limit) != 1L || is.na(limit) || limit < 0L ||
+        limit != args$slot_group_limit) {
+        stop("`slot_group_limit` must be a single integer, 0 or more", call. = FALSE)
+      }
+      args$slot_group_limit <- limit
       check_start_labels_populations(args)
       args
     }

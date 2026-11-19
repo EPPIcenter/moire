@@ -1336,8 +1336,29 @@ class Chain
     double clone_hyper_prior_{0.0};
     /// Gibbs step on every clone slot of every sample, over each shared
     /// clone the sample does not carry, a new clone with founders from
-    /// their conditional, or empty.
+    /// their conditional, or empty. With params.slot_group_limit, a new
+    /// clone joins only the related groups fill_slot_families allows.
     void update_clone_slots(int iteration);
+    /// With params.slot_group_limit = K above 0, the related groups the
+    /// slot move's new clone may join in a slot of `sample`, into
+    /// slot_family_allowed_ (by family id): of the groups it could join,
+    /// the K whose clones but `except` (-1 for none) hold a founder in the
+    /// sample's latent genotype (slot_latent_) at the most loci, and every
+    /// one tied with the K-th; every one if there are K or fewer. It reads
+    /// the sample's latent genotypes and population and the other clones'
+    /// groups, populations and founders, but no carrier and no clone or
+    /// group id: so with `except` the slot's clone where that clone has no
+    /// other carrier, it is the same for every state the slot can take,
+    /// however the clones and groups are numbered (see update_clone_slots).
+    void fill_slot_families(int sample, int except);
+    bool slot_families_limited_{false};
+    std::vector<char> slot_family_allowed_{};
+    std::vector<int> slot_family_score_{};
+    std::vector<char> slot_family_locus_{};  // [family * loci + locus]
+    std::vector<int> slot_family_candidates_{};
+    std::vector<int> slot_family_ranked_{};
+    /// The sample's latent genotype as indicators, [locus][allele].
+    std::vector<std::vector<char>> slot_latent_{};
     /// Gibbs step on every founder of every shared clone given its
     /// carriers and the population table.
     void update_founders(int iteration);

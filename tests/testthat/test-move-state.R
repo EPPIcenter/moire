@@ -178,6 +178,16 @@ configurations <- list(
     partial_side_beta = 2,
     population_labels = rep(c("a", "b", "c"), length.out = 25)
   ),
+  # The slot move's new clone limited to two groups, with the rest of the
+  # parent law on, so that it weighs some groups and leaves slots it may
+  # not redraw.
+  slot_group_limit = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
+    descent_share = TRUE, descent_share_beta = 1, outcross = TRUE,
+    outcross_concentration = 0.3, member_side_alpha = 3, member_side_beta = 2,
+    population_labels = rep(c("a", "b", "c"), length.out = 25), slot_group_limit = 2L
+  ),
   # Drift piled against its bound, so the spare populations' tables are
   # drawn from Dirichlet concentrations near 0.003.
   drift_near_bound = list(

@@ -118,7 +118,8 @@ run_mcmc(
   site_field_length_range = NULL,
   kin_table_moves = TRUE,
   kin_table_shift = 0,
-  kin_neighbours = 0L
+  kin_neighbours = 0L,
+  slot_group_limit = 0L
 )
 }
 \arguments{
@@ -764,6 +765,14 @@ about once in the number of samples; through a list of 20, about once
 in three on the Namibia data (ADR-0017, step 4). 0, the default, draws
 uniformly only: on planted kin at 300 samples, lists of 20 held no more
 sets than uniform draws did.}
+
+\item{slot_group_limit}{Integer, 0 or more. With \code{clone_families}, the
+number of related groups a sample's new clone may join in the clone
+slot move: the groups whose clones' founders are in the sample's
+latent genotypes at the most loci. The move's cost grows with the
+number of groups it weighs, and a new clone almost never joins a group
+that shares little with the sample. Other moves join any group. 0
+weighs every group.}
 }
 \value{
 List with elements:

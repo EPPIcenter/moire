@@ -47,7 +47,9 @@
 # each mean 0.
 #
 # SEED_OFF in the environment shifts the chains' seeds (default 100), so
-# that runs saved to out.rds can be pooled.
+# that runs saved to out.rds can be pooled. SLOT_GROUP_LIMIT=<k> limits the
+# slot move's new clone to k related groups (`slot_group_limit`) in the
+# clone modes.
 #
 # Several independent chains (4 by default, run in parallel): a summary's
 # z uses the spread of the chains' means, which is honest about the slow
@@ -91,6 +93,9 @@ extra <- if (clone_sharing) {
        partial_side_alpha = partial_side_prior[1], partial_side_beta = partial_side_prior[2])
 } else {
   list(max_coi = 4)
+}
+if (clone_sharing && nzchar(Sys.getenv("SLOT_GROUP_LIMIT"))) {
+  extra$slot_group_limit <- as.integer(Sys.getenv("SLOT_GROUP_LIMIT"))
 }
 chains <- parallel::mclapply(seq_len(num_chains), function(i) {
   args <- do.call(probe_args, c(list(data,

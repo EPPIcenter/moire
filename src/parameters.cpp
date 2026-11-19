@@ -175,6 +175,9 @@ Parameters::Parameters(const Rcpp::List &args)
     kin_neighbours = kin_table_moves and args.containsElementNamed("kin_neighbours")
                          ? UtilFunctions::r_to_int(args["kin_neighbours"])
                          : 0;
+    slot_group_limit = clone_families and args.containsElementNamed("slot_group_limit")
+                           ? UtilFunctions::r_to_int(args["slot_group_limit"])
+                           : 0;
 
     // Population structure
     num_populations = UtilFunctions::r_to_int(args["num_populations"]);

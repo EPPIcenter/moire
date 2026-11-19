@@ -27,6 +27,7 @@
 #include "founder_latent_proposal.h"
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -890,6 +891,62 @@ double Chain::family_hyper_log_prior() const
     return res;
 }
 
+void Chain::fill_slot_families(int sample, int except)
+{
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const int families = static_cast<int>(family_clones.size());
+    slot_family_locus_.assign(static_cast<std::size_t>(families) * num_loci, 0);
+    slot_family_score_.assign(families, -1);
+    slot_family_candidates_.clear();
+    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    {
+        // The groups the new clone could join (new_clone_family_log_weights).
+        if (c == except or !in_family(c) or
+            (!params.free_origin and clone_population[c] != z[sample]))
+        {
+            continue;
+        }
+        const int g = clone_family[c];
+        if (slot_family_score_[g] < 0)
+        {
+            slot_family_score_[g] = 0;
+            slot_family_candidates_.push_back(g);
+        }
+        char *held = &slot_family_locus_[static_cast<std::size_t>(g) * num_loci];
+        for (int l = 0; l < num_loci; ++l)
+        {
+            if (!held[l] and slot_latent_[l][clone_founders[c][l]])
+            {
+                held[l] = 1;
+                ++slot_family_score_[g];
+            }
+        }
+    }
+    // The K highest scores and every group tied with the K-th: no tie is
+    // broken by id, which the model does not have (a new clone or group
+    // takes the lowest free one), so that the set is the same however the
+    // state's clones and groups are numbered.
+    slot_family_allowed_.assign(families, 0);
+    auto &candidates = slot_family_candidates_;
+    const int limit = params.slot_group_limit;
+    int least = 0;
+    if (static_cast<int>(candidates.size()) > limit)
+    {
+        slot_family_ranked_.clear();
+        for (const int g : candidates)
+        {
+            slot_family_ranked_.push_back(slot_family_score_[g]);
+        }
+        std::nth_element(slot_family_ranked_.begin(), slot_family_ranked_.begin() + (limit - 1),
+                         slot_family_ranked_.end(), std::greater<int>());
+        least = slot_family_ranked_[limit - 1];
+    }
+    for (const int g : candidates)
+    {
+        slot_family_allowed_[g] = slot_family_score_[g] >= least;
+    }
+}
+
 void Chain::update_clone_slots(int iteration)
 {
     if (!params.clone_sharing)
@@ -912,6 +969,7 @@ void Chain::update_clone_slots(int iteration)
     // With families active a new clone enters the family process, summed
     // over the families it could join; otherwise over its founders alone.
     const bool new_in_family = families_active();
+    slot_families_limited_ = new_in_family and params.slot_group_limit > 0;
     if (new_in_family)
     {
         if (params.free_origin)
@@ -1019,6 +1077,18 @@ void Chain::update_clone_slots(int iteration)
     {
         const int pop = z[i];
         const int n = std::min(m[i], params.max_shared_clones);
+        if (slot_families_limited_ and n > 0)
+        {
+            slot_latent_.resize(num_loci);
+            for (std::size_t l = 0; l < num_loci; ++l)
+            {
+                slot_latent_[l].assign(genotyping_data.num_alleles[l], 0);
+                for (const int a : latent_genotypes_new[l][i])
+                {
+                    slot_latent_[l][a] = 1;
+                }
+            }
+        }
         slot_scratch_ = carried_clones[i];
         slot_scratch_.resize(n, -1);
         sampler.shuffle_vec(slot_scratch_);
@@ -1038,6 +1108,32 @@ void Chain::update_clone_slots(int iteration)
                 clone_outcross[held] > 0)
             {
                 continue;
+            }
+            // With a limit on the groups a new clone may join, the step
+            // is the Gibbs step restricted to the states in which the
+            // slot is empty, holds a clone carried elsewhere, holds a new
+            // clone in a group of its own or holds a new clone in an
+            // allowed group. The allowed groups are a function of what
+            // the slot's state leaves alone, read without ids
+            // (fill_slot_families: the slot's clone is left out where it
+            // has no other carrier, and with it goes any group it was
+            // alone in), so they are the same from every one of those
+            // states, and the draw from their conditional keeps the
+            // posterior. A slot whose clone, carried here only, is in a
+            // group of two or more that is not allowed is outside them,
+            // and stays: from inside, no draw reaches it, so the step is
+            // the identity there and the restricted Gibbs step elsewhere,
+            // each reversible. The family step and the kin moves join and
+            // leave every group, so the chain still reaches each one.
+            if (slot_families_limited_ and (held >= 0 or !weights_current))
+            {
+                const bool alone = held >= 0 and clone_carriers[held] == 1;
+                fill_slot_families(i, alone ? held : -1);
+                if (alone and in_family(held) and family_clones[clone_family[held]] >= 2 and
+                    !slot_family_allowed_[clone_family[held]])
+                {
+                    continue;
+                }
             }
             auto &carried = carried_clones[i];
             if (held >= 0)
@@ -1090,6 +1186,7 @@ void Chain::update_clone_slots(int iteration)
         any_clones_changed = any_clones_changed or clones_changed;
     }
     close_family_predictives();
+    slot_families_limited_ = false;
     if (any_clones_changed)
     {
         for (std::size_t l = 0; l < num_loci; ++l)

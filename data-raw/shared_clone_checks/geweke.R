@@ -46,6 +46,10 @@
 # clone; the drifts, tables, F and founders are drawn after. Summaries add
 # the occupied populations and the largest one's size. Use START=exact.
 #
+# SLOT_GROUP_LIMIT=<k> limits the slot move's new clone to k related
+# groups (`slot_group_limit`); 1 makes the limit bind wherever a sample
+# could join two groups of different scores.
+#
 # The kin moves (`kin_table_moves`, src/kin_tables.cpp) run, as they do
 # by default with clone sharing (ADR-0017); KIN=false leaves them out.
 # KIN_NEIGHBOURS sets the length of their partner lists (`kin_neighbours`,
@@ -372,6 +376,9 @@ chain_args <- function(data, burnin) {
          kin_table_moves = Sys.getenv("KIN", "true") == "true"),
     if (nzchar(Sys.getenv("KIN_NEIGHBOURS"))) {
       list(kin_neighbours = as.integer(Sys.getenv("KIN_NEIGHBOURS")))
+    },
+    if (nzchar(Sys.getenv("SLOT_GROUP_LIMIT")) && families) {
+      list(slot_group_limit = as.integer(Sys.getenv("SLOT_GROUP_LIMIT")))
     },
     sampler_prior,
     if (num_populations > 1) {
