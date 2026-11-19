@@ -82,6 +82,10 @@ class MCMC
     // differ between steps.
     std::vector<std::vector<int>> clone_family_store{};
     std::vector<std::vector<double>> clone_descent_store{};
+    // [step] 1 for each partial member (a clone at a level above 0, in an
+    // outcross or not), 0 for a member, so a reader need not tell them
+    // apart by share (model review, H1).
+    std::vector<std::vector<int>> clone_partial_store{};
     std::vector<double> partial_member_rate_store{};
     // With outcrosses, [step] each clone's outcross (0 for none), as
     // record_clone_families numbers them.

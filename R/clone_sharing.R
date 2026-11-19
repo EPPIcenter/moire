@@ -442,7 +442,15 @@ parent_likeness <- function(chain, t, clones, share, a_carrier, law, tables,
   }
   table <- tables$of(origin)
   founders <- founders[, clones, drop = FALSE]
-  partial <- share[clones] < law$member_share
+  # Which clones are partial members, as the chain recorded it: a share
+  # does not say, since a member's 1 - parent_mismatch_rate is recorded
+  # from a single-precision rate (model review, H1) and can equal a grid
+  # level (0.9 at a rate of 0.1 with nine levels).
+  partial <- if (!is.null(chain$clone_partial)) {
+    chain$clone_partial[[t]][clones] == 1L
+  } else {
+    share[clones] < law$member_share - 1e-6
+  }
   fresh <- vapply(seq_along(clones), function(c) {
     from <- if (partial[c] && law$free_origin) tables$mean() else table
     vapply(seq_along(from), function(l) from[[l]][founders[l, c]] / sum(from[[l]]), numeric(1))

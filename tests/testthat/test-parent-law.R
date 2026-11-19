@@ -226,6 +226,10 @@ test_that("a fit with descent shares records each clone's share", {
   expect_true(all(member | abs(shares * 10 - round(shares * 10)) < 1e-9))
   expect_true(any(!member))
   expect_true(all(chain$partial_member_rate > 0 & chain$partial_member_rate < 1))
+  # Each clone's partial flag agrees with its share.
+  partial <- unlist(chain$clone_partial)
+  expect_identical(lengths(chain$clone_partial), lengths(chain$clone_family))
+  expect_identical(partial == 1L, !member)
   expect_true(all(is.finite(chain$llik_sample)))
   # Off, a fit has neither field.
   off <- moire::run_mcmc(
@@ -234,6 +238,24 @@ test_that("a fit with descent shares records each clone's share", {
     burnin = 20, samples_per_chain = 20, verbose = FALSE, seed = 3L
   )
   expect_null(off$chains[[1]]$clone_descent_share)
+  expect_null(off$chains[[1]]$clone_partial)
+})
+
+test_that("parent likeness reads members from the partial flag, not the share", {
+  # At a parent mismatch rate the float rounds (0.05), a member's recorded
+  # share is not 1 - 0.05 in double precision (model review, H1).
+  data <- parent_data(clone_sharing_fraction = 0.6)
+  fit <- moire::run_mcmc(
+    data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+    descent_share = TRUE, parent_mismatch_rate = 0.05,
+    burnin = 50, samples_per_chain = 20, verbose = FALSE, seed = 3L
+  )
+  chain <- fit$chains[[1]]
+  shares <- unlist(chain$clone_descent_share)
+  partial <- unlist(chain$clone_partial)
+  expect_true(any(partial == 0L))
+  expect_true(all(shares[partial == 0L] < 0.95))
+  expect_true(all(abs(shares[partial == 0L] - 0.95) < 1e-6))
 })
 
 test_that("a fit with two parents runs and reports no group drift", {

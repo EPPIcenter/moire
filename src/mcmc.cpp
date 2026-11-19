@@ -784,6 +784,7 @@ void MCMC::record_clone_families(Chain const &chain)
     {
         const double outcross_share = (1.0 - params.parent_mismatch_rate) / 2.0;
         std::vector<double> shares;
+        std::vector<int> partial;
         std::vector<int> crosses;
         std::vector<int> cross_rank;
         int num_crosses = 0;
@@ -796,6 +797,7 @@ void MCMC::record_clone_families(Chain const &chain)
             const int s = params.outcross ? chain.clone_outcross[c] : 0;
             shares.push_back(s > 0 ? outcross_share
                                    : chain.descent_share_of(static_cast<int>(c)));
+            partial.push_back(chain.clone_descent[c] != 0 ? 1 : 0);
             if (params.outcross)
             {
                 if (s > 0 and static_cast<int>(cross_rank.size()) <= s)
@@ -810,6 +812,7 @@ void MCMC::record_clone_families(Chain const &chain)
             }
         }
         clone_descent_store.push_back(std::move(shares));
+        clone_partial_store.push_back(std::move(partial));
         partial_member_rate_store.push_back(chain.partial_member_rate);
         if (params.outcross)
         {
