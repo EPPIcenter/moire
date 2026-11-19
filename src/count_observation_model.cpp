@@ -75,6 +75,15 @@ float CountObservationModel::reporting_floor(float depth) const
     return std::min(std::max(tau, 1e-6f), 0.5f);
 }
 
+double CountObservationModel::clear_probability(double a, double b,
+                                               double tau)
+{
+    // 1 - I_tau(a, b), the upper tail, which keeps its precision for the
+    // tiny a of a spurious allele, where it is of order a.
+    const double p = boost::math::ibetac(a, b, tau);
+    return std::max(p, std::numeric_limits<double>::min());
+}
+
 float CountObservationModel::dropout_probability(float kappa, int size,
                                                  float depth,
                                                  float q_neg) const
@@ -201,16 +210,46 @@ void CountObservationModel::compute_sample_cache(
 
         float *norm = &cache.values[off + n + 1];
         const double depth = static_cast<double>(obs.depth);
+        // The reads are those of alleles that cleared the floor, so the
+        // Dirichlet-multinomial over the reported alleles is conditioned on
+        // each clearing it: divided by each one's chance, under its
+        // Beta(alpha_a, alpha_0 - alpha_a) share among the reported alleles,
+        // of a share of at least tau (independence across alleles, as for
+        // the dropout). For a true allele this is the subset's normaliser;
+        // the reporting probability (1 - delta at the latent genotype's
+        // size) is charged in log_likelihood, and the two cancel only when
+        // the floor hid nothing. For a spurious allele, at concentration
+        // kappa rho, it cancels the order-rho mass the untruncated term puts
+        // on its reads, so it pays e+ once, in the reporting factor, and its
+        // reads above the floor are about log-uniform (model review, A1
+        // and A2). Only tp + fp = reported is ever read.
+        const double tau = static_cast<double>(
+            reporting_floor(bucket_depths[std::min(obs.depth_bucket, num_buckets - 1)]));
+        const double k = static_cast<double>(kappa);
+        const double e = static_cast<double>(alpha_err);
         for (int tp = 0; tp <= reported; ++tp)
         {
             for (int fp = 0; fp <= reported; ++fp)
             {
-                const double a0 = static_cast<double>(kappa) * tp +
-                                  static_cast<double>(alpha_err) * fp;
-                norm[tp * (reported + 1) + fp] =
-                    a0 > 0.0 ? static_cast<float>(std::lgamma(a0) -
-                                                  std::lgamma(depth + a0))
-                             : neg_inf;
+                const double a0 = k * tp + e * fp;
+                if (!(a0 > 0.0))
+                {
+                    norm[tp * (reported + 1) + fp] = neg_inf;
+                    continue;
+                }
+                double value = std::lgamma(a0) - std::lgamma(depth + a0);
+                if (tp + fp == reported)
+                {
+                    if (tp > 0)
+                    {
+                        value -= tp * std::log(clear_probability(k, a0 - k, tau));
+                    }
+                    if (fp > 0)
+                    {
+                        value -= fp * std::log(clear_probability(e, a0 - e, tau));
+                    }
+                }
+                norm[tp * (reported + 1) + fp] = static_cast<float>(value);
             }
         }
     }
@@ -305,23 +344,21 @@ float CountObservationModel::log_likelihood(
     // Guarded because a log term can legitimately be -inf and multiplying
     // it by a zero count would give NaN rather than nothing.
     //
-    // A present allele goes unreported for two reasons, and they enter
-    // differently. The assay can lose it outright, which is a plain
-    // Bernoulli. Or its reads can fall under the floor, which censors the
-    // read distribution -- and where the counts are informative they are
-    // counts that cleared, so their density is conditioned on clearing
-    // and that normaliser cancels the floor's factor. Charging both would
-    // count the floor twice and, because the surviving fractions then
-    // look more even than the host is, would read an uneven host as an
-    // even one. Charging neither, which cancelling the whole term would
-    // do, leaves nothing to hold the assay's rate down and it runs away,
-    // taking the lineage count with it.
+    // A present allele goes unreported for two reasons: the assay loses
+    // it outright, or its reads fall under the floor. Each reported true
+    // allele pays the chance of neither, 1 - delta at the latent
+    // genotype's size, and the reads are those of alleles that cleared,
+    // so their density is divided by the chance of clearing among the
+    // reported alleles (the normaliser in the cache). The floor's factor
+    // and that normaliser cancel when the floor hid no latent allele;
+    // when it hid some they do not, and the difference is what charges a
+    // latent genotype for the alleles it says the floor hid (model
+    // review, A1). Cancelling them always, as the term once did, favoured
+    // one more latent allele by about 1.6 a locus at depth 100.
     float res = 0.0f;
     if (tp > 0)
     {
-        res += (dm_alleles != nullptr ? terms.log_true_positive
-                                      : by_size[idx * stride]) *
-               tp;
+        res += by_size[idx * stride] * tp;
     }
     if (fn > 0) res += by_size[idx * stride + 1] * fn;
     if (tn > 0) res += terms.log_true_negative * tn;

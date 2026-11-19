@@ -122,3 +122,81 @@ test_that("count dropout is the Beta tail under the reporting floor", {
   expect_equal(moire:::count_reporting_floor(c(10, 0, NA), 0.01, 0, 20),
                c(0.5, 0.01, 0.01), tolerance = 1e-6)
 })
+
+# The count term, recomputed here from its definition (design/specs/model.tex,
+# eq:obs-count, after the model review's A1 and A2): each reported true
+# allele pays 1 - delta at the latent genotype's size, each unreported one
+# delta, each absent allele 1 - e+ or e+; with two or more reported, the
+# Dirichlet-multinomial of their reads divided by each one's chance of
+# clearing the floor as a Beta(alpha_a, alpha_0 - alpha_a) share.
+count_term <- function(latent, calls, reads, kappa, eps_neg, eps_pos,
+                       max_latent, max_eps = 2) {
+  n <- length(calls)
+  depth <- sum(reads)
+  tau <- moire:::count_reporting_floor(depth, 0.01, 0, 20)
+  q_pos <- eps_pos * max_eps / n
+  q_neg <- min(0.5, eps_neg * max_eps / n)
+  s <- min(length(latent), max_latent)
+  delta <- if (s == 1) q_neg else {
+    i <- stats::pbeta(tau, kappa, kappa * (s - 1))
+    i + (1 - i) * q_neg
+  }
+  delta <- min(1 - 1e-7, max(1e-7, delta))
+  in_latent <- seq_len(n) %in% latent
+  reported <- calls == 1
+  tp <- sum(reported & in_latent)
+  fn <- sum(!reported & in_latent)
+  fp <- sum(reported & !in_latent)
+  tn <- sum(!reported & !in_latent)
+  res <- tp * log1p(-delta) + fn * log(delta) + tn * log1p(-q_pos) + fp * log(q_pos)
+  if (sum(reported) >= 2) {
+    rho <- max(1e-6, q_pos)
+    alpha <- ifelse(in_latent, kappa, kappa * rho)[reported]
+    y <- reads[reported]
+    a0 <- sum(alpha)
+    res <- res + lgamma(depth + 1) - sum(lgamma(y + 1)) + lgamma(a0) -
+      lgamma(depth + a0) + sum(lgamma(y + alpha) - lgamma(alpha)) -
+      sum(stats::pbeta(tau, alpha, a0 - alpha, lower.tail = FALSE, log.p = TRUE))
+  }
+  res
+}
+
+test_that("the count term is the reporting factor times the reads conditioned on clearing the floor", {
+  cases <- list(
+    observations$mixed, observations$even,
+    # A low-fraction call beside two major ones, at depth 1000.
+    list(calls = c(1L, 1L, 1L, 0L), reads = c(600, 370, 30, 0))
+  )
+  for (obs in cases) {
+    for (kappa in c(0.3, 2)) {
+      res <- moire:::observation_model_probe(
+        TRUE, obs$calls, obs$reads, max_lineages = 4L,
+        eps_neg = 0.1, eps_pos = 0.05, kappa = kappa, max_latent = 5,
+        draws = 1L, seed = 1L
+      )
+      expected <- vapply(res$genotypes, count_term, numeric(1),
+                         calls = obs$calls, reads = obs$reads, kappa = kappa,
+                         eps_neg = 0.1, eps_pos = 0.05, max_latent = 5)
+      expect_equal(res$log_likelihood, expected, tolerance = 1e-4)
+    }
+  }
+})
+
+test_that("a spurious call pays the false-positive rate once", {
+  # Two major alleles and a 3% call. Read as spurious, the call costs about
+  # e+ against a latent allele's 1 - delta and its share's density; before
+  # the review's A2 it paid e+ again through its reads (about kappa e+).
+  obs <- list(calls = c(1L, 1L, 1L, 0L), reads = c(600, 370, 30, 0))
+  res <- moire:::observation_model_probe(
+    TRUE, obs$calls, obs$reads, max_lineages = 4L,
+    eps_neg = 0.1, eps_pos = 0.02, kappa = 1, max_latent = 5,
+    draws = 1L, seed = 1L
+  )
+  key <- vapply(res$genotypes, paste, character(1), collapse = ",")
+  spurious <- res$log_likelihood[key == "1,2"]
+  latent <- res$log_likelihood[key == "1,2,3"]
+  # e+ per allele here is 0.01: the odds against the third allele being
+  # spurious are within a factor of 30 of 1 / 0.01, not of 1 / 0.01^2.
+  expect_lt(latent - spurious, log(100) + log(30))
+  expect_gt(latent - spurious, log(100) - log(30))
+})

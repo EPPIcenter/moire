@@ -93,6 +93,9 @@ class CountObservationModel : public ObservationModel
     // the summary and the sampler use one definition.
     float reporting_floor(float depth) const;
 
+    // 1 - I_tau(a, b): the chance that a share Beta(a, b) clears tau.
+    static double clear_probability(double a, double b, double tau);
+
    private:
     // Per-allele inclusion probability of the proposal, which both the draw
     // and its density are built from. Written once so the two cannot drift.

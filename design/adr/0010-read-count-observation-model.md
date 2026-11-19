@@ -132,3 +132,26 @@ about the panel. What the counts do fix there is the single-allele tail,
 missed at \(p = 0.00\) and matched at \(p = 0.57\). Testing the
 hypothesis properly needs read counts on a panel of Namibia's diversity.
 Until then \(\omega_k\) keeps the caveats ADR-0009 gave it.
+
+## Amendment, 2026-11-18: the reads conditioned on clearing the floor
+
+Model review A1 and A2 (`design/specs/model-review.md`). The term charged
+each reported true allele the assay's half alone, (1 - q-), on the
+argument that conditioning the reads on clearing the floor cancels the
+floor's factor. That holds only when the floor hid no latent allele: the
+reporting probability uses the latent genotype's size, the read density's
+normaliser the reported set. Dropping both favoured one more latent allele
+than reported by about 1.6 a locus at depth 100. And a spurious call, at
+concentration kappa rho, paid e+ in the reporting factor and again, about
+kappa e+, through its reads, so low-level spurious alleles above the floor
+were read as strains.
+
+The term now charges every reported true allele 1 - delta at the latent
+genotype's size and divides the Dirichlet-multinomial over the reported
+alleles by each one's chance of clearing the floor as a
+Beta(alpha_a, alpha_0 - alpha_a) share among them
+(`CountObservationModel::clear_probability`, the normaliser in the sample
+cache). With no hidden allele and no spurious call it is the old term.
+`tests/testthat/test-observation-model.R` recomputes it in R;
+`data-raw/count_vs_binary/spurious_calls.R` compares effective COI under
+the two terms on data with spurious calls that clear the floor.
