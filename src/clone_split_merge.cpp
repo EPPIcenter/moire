@@ -78,7 +78,7 @@ Chain::CloneState Chain::save_clone_state() const
 {
     return {carried_clones, clone_founders,  clone_carriers,     clone_population,
             clone_family,   family_clones,   family_population_, clone_descent,
-            clone_outcross};
+            clone_outcross, clone_outsider};
 }
 
 void Chain::restore_clone_state(CloneState state)
@@ -92,6 +92,7 @@ void Chain::restore_clone_state(CloneState state)
     family_population_ = std::move(state.family_population);
     clone_descent = std::move(state.clone_descent);
     clone_outcross = std::move(state.clone_outcross);
+    clone_outsider = std::move(state.clone_outsider);
     forget_changed_families();
 }
 
@@ -543,6 +544,9 @@ void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
     log_q_ratio -= log_anchor + log_alloc;
     log_q_ratio -= place_clone(clone, k, piece_tx[0], -1, true);
     log_q_ratio -= place_clone(other, k, piece_tx[1], -1, true);
+    // The new clone's outsider origin from its prior (two origins); the
+    // first keeps its own, as the merge keeps the first anchor's.
+    log_q_ratio -= draw_outsider(other);
     log_q_ratio += clone_anchor_log_prob(i, clone, j, other);
 
     if (accept_clone_proposal(carriers, std::move(saved), log_q_ratio))
@@ -656,6 +660,8 @@ void Chain::propose_clone_merge(int i, int ci, int j, int cj, double log_anchor)
     }
     clone_carriers[ci] = n;
     clone_carriers[cj] = 0;
+    // The split would draw cj's outsider origin from its prior.
+    log_q_ratio += outsider_log_prior_of(cj);
     log_q_ratio -= log_anchor + place_clone(ci, k, tx, -1, true);
     log_q_ratio += clone_anchor_log_prob(i, ci, j, ci);
 

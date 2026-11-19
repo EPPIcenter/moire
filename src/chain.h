@@ -869,6 +869,7 @@ class Chain
         std::vector<int> family_population;
         std::vector<int> clone_descent;
         std::vector<int> clone_outcross;
+        std::vector<int> clone_outsider;
     };
     CloneState save_clone_state() const;
     void restore_clone_state(CloneState state);
@@ -1264,21 +1265,34 @@ class Chain
     std::vector<float> founder_prior_new{};
     std::vector<float> founder_prior_old{};
     // Per locus, the founder prior's terms in calculate_founder_prior's
-    // order: each term's value, its population (the origin), and its unit
-    // (a family id, or -1 - c for clone c in no family); `proposed` holds
-    // them under a proposed table. They read the tables, the founders,
-    // the families, the clones' descent levels and outcrosses, the clones'
-    // populations and the founder law, so they
-    // are valid only inside update_p (F-model) and site_field_sites, which
-    // change one table at a time, index them once at the start, and keep a
+    // order: each term's value, its population (the origin), the other
+    // sites whose tables it reads (with two origins, the outsider origins
+    // of its partial members and outcrosses), and its unit (a family id,
+    // or -1 - c for clone c in no family); `proposed` holds them under a
+    // proposed table. They read the tables, the founders, the families,
+    // the clones' descent levels, outcrosses and outsider origins, the
+    // clones' populations and the founder law, so they are valid only
+    // inside update_p (F-model) and site_field_sites, which change one
+    // table at a time, index them once at the start, and keep a
     // proposal's terms when it is accepted.
     struct FounderTerms
     {
         std::vector<double> value{};
         std::vector<double> proposed{};
         std::vector<int> origin{};
+        std::vector<std::vector<int>> reads{};
         std::vector<int> unit{};
     };
+    /// Whether founder term `t` reads site `site`'s table.
+    static bool founder_term_reads(FounderTerms const &terms, std::size_t t, int site)
+    {
+        return terms.origin[t] == site or
+               std::find(terms.reads[t].begin(), terms.reads[t].end(), site) !=
+                   terms.reads[t].end();
+    }
+    /// The sites other than its origin whose tables family f's founder
+    /// term reads: its partial members' outsider origins (two origins).
+    std::vector<int> family_outsider_sites(int family) const;
     std::vector<FounderTerms> founder_terms_{};
     // calculate_clone_hyper_prior's sum; added in calc_new_prior.
     double clone_hyper_prior_{0.0};
@@ -1376,6 +1390,61 @@ class Chain
     // moves and the clone split-merge make and remove members only.
     std::vector<int> clone_outcross{};
     bool outcross_active() const { return params.outcross; }
+    // Outsider origins (parent law, second version, (a)): with
+    // two_origins(), each clone id's outsider origin o', the site of the
+    // alleles it does not take from its group's parents, beside its
+    // group's origin o (clone_population). A partial member alone in its
+    // block draws its other alleles from p[o'], an outcross's outsider is
+    // a draw from p[o'], and a member's or a clone's in no group o' enters
+    // its prior alone. Every clone of one outcross holds one o'. Its
+    // prior: o with chance psi (outsider_local_rate), otherwise uniform
+    // over the other sites, once for each clone with a carrier outside an
+    // outcross and once for each outcross (outsider_log_prior_sum). Empty
+    // without two_origins(), where o' is o (outsider_of).
+    std::vector<int> clone_outsider{};
+    float outsider_local_rate{0.0f};
+    bool two_origins() const
+    {
+        return descent_active() and params.free_origin and p.size() > 1;
+    }
+    int outsider_of(int clone) const
+    {
+        return two_origins() ? clone_outsider[clone] : clone_population[clone];
+    }
+    /// log pi(o' = outsider | o = origin, psi).
+    double outsider_log_prior(int outsider, int origin) const
+    {
+        return outsider == origin
+                   ? std::log(static_cast<double>(outsider_local_rate))
+                   : std::log1p(-static_cast<double>(outsider_local_rate)) -
+                         std::log(static_cast<double>(p.size()) - 1.0);
+    }
+    /// The units the outsiders' prior counts once each: every clone with a
+    /// carrier outside an outcross, and every outcross at its clone of
+    /// lowest id; `local` is set to how many have o' = o.
+    std::vector<int> outsider_units(int *local = nullptr) const;
+    /// log of the outsiders' prior over every unit, and psi's Beta prior.
+    double outsider_log_prior_sum() const;
+    /// With two origins, the log prior of a clone's outsider origin given
+    /// its origin, which a move that makes the clone as a member draws
+    /// (draw_outsider): the reverse density of the move that removes it
+    /// takes it (0 otherwise).
+    double outsider_log_prior_of(int clone) const
+    {
+        return two_origins()
+                   ? outsider_log_prior(clone_outsider[clone], clone_population[clone])
+                   : 0.0;
+    }
+    /// Draw clone's o' from its prior given its origin; returns its log
+    /// prior (0 without two_origins()), which a move that creates the
+    /// clone as a member puts in its proposal density.
+    double draw_outsider(int clone);
+    /// Gibbs step on each unit's o' over the sites: the founder term of
+    /// its group at each site for a partial member or an outcross, which
+    /// alone read o', times the prior.
+    void update_clone_outsiders(int iteration);
+    /// psi from its Beta conditional given the units with o' = o.
+    void update_outsider_local_rate(int iteration);
     /// The smallest positive id no clone holds.
     int free_outcross_id() const;
     /// Zero every positive id in `ids` held once (a block of one is a
@@ -1408,6 +1477,20 @@ class Chain
     {
         return table[allele] / table_total(table);
     }
+    /// The mass of `allele` at `locus` where `clone`, in a family whose
+    /// origin's table (or a candidate origin's) is `table`, draws the
+    /// alleles it does not take from the parents: `table` for a member,
+    /// and with two_origins() its outsider origin's table for a partial
+    /// member, alone in its block or in an outcross, at any origin.
+    double clone_fresh(int clone, std::vector<float> const &table, int locus,
+                       int allele) const
+    {
+        if (two_origins() and clone_descent[clone] != 0)
+        {
+            return descent_fresh(p[clone_outsider[clone]][locus], allele);
+        }
+        return descent_fresh(table, allele);
+    }
     static double table_total(std::vector<float> const &table)
     {
         double total = 0.0;
@@ -1437,6 +1520,30 @@ class Chain
     std::vector<double> level_products_{};
     /// A level drawn from descent_weights_.
     int draw_descent_level();
+    /// With two_origins(): for one clone of a family of origin `origin`,
+    /// the sum over its outsider origin e of pi(e | origin) times the
+    /// levels' sum (descent_level_log_sum) with fresh masses fresh_at[e]
+    /// ([site][locus]); each e's log weight into outsider_weights_.
+    /// Returns their log sum.
+    double outsider_level_log_sum(double member_log, std::vector<double> const &part,
+                                  std::vector<std::vector<double>> const &fresh_at,
+                                  int origin, double partial_log_factor = 0.0);
+    /// After outsider_level_log_sum: an outsider origin drawn from its
+    /// weights, returned, and a level given it into `level`.
+    int draw_outsider_level(double member_log, std::vector<double> const &part,
+                            std::vector<std::vector<double>> const &fresh_at,
+                            double partial_log_factor, int &level);
+    std::vector<double> outsider_weights_{};
+    /// The masses of `clone`'s founders under each site's table,
+    /// normalised, into lone_masses_ ([site][locus]), and their logs'
+    /// sums into lone_member_log_: a family of one's terms at each origin.
+    void fill_lone_masses(int clone);
+    std::vector<std::vector<double>> lone_masses_{};
+    std::vector<double> lone_member_log_{};
+    /// The slot move's new clone's carrier rows summed against each site's
+    /// normalised table, [site][locus], with two_origins().
+    std::vector<std::vector<double>> new_clone_site_mass_{};
+    std::vector<std::vector<double>> new_clone_by_locus_{};
     /// For `clone` as one more clone of `family` (which it is not in): the
     /// parents' part and the fresh mass of its founder at each locus into
     /// descent_part_ and descent_fresh_; returns its founders' log
@@ -1482,6 +1589,8 @@ class Chain
     OriginTables origin_tables_{};
     std::vector<double> origin_weights_{};
     std::vector<double> origin_by_site_{};
+    // Scratch: a family's units for the outsiders' prior.
+    std::vector<int> outsider_units_{};
     std::vector<float> origin_draw_{};
     std::vector<float> origin_probs_{};
     /// With free_origin, the number of origins: families with clones and
@@ -1602,12 +1711,14 @@ class Chain
         std::size_t num_clones;
         std::vector<int> clone_descent;
         std::vector<int> clone_outcross;
+        std::vector<int> clone_outsider;
     };
     /// Start an attempt that changes the clones of `samples`: saves the
     /// state and clears kin_founder_change_.
     KinSave begin_kin_proposal(std::vector<int> const &samples);
     /// claim_clone_id, with the claimed id's founders saved.
     int kin_claim_clone(KinSave &save, int population);
+
     void restore_kin_state(KinSave save);
     /// The founder prior through an attempt. kin_founder_prior_ is its sum
     /// at each locus (founder_prior_sum) in the current state, taken as
@@ -1684,6 +1795,13 @@ class Chain
     /// their founders: each site's weight into origin_weights_ (as
     /// origin_log_mass), returning their log sum.
     double outcross_origin_log_mass(int family, std::vector<int> const &members);
+    /// With two origins, the outsider origin of `members` (all members of
+    /// a group of their own) as one new outcross of group `target`: each
+    /// site's log weight, its prior given the target's origin and the
+    /// target's founders' mass with the outcross, into outsider_weights_;
+    /// returns their log sum. Reads family_members_.
+    double outcross_outsider_log_weights(int target, std::vector<int> const &members);
+    std::vector<int> outcross_saved_outsiders_{};
 
    public:
     /// Population-group exchange, in population_family_exchange.cpp: a

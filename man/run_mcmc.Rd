@@ -103,6 +103,8 @@ run_mcmc(
   family_join_beta = 1,
   group_exchange = FALSE,
   free_origin = FALSE,
+  outsider_local_alpha = 1,
+  outsider_local_beta = 1,
   site_freqs = NULL,
   site_field = FALSE,
   site_coordinates = NULL,
@@ -573,10 +575,12 @@ member's is one of 0.1, 0.2, ..., 0.9, so a clone can be the
 offspring of a member and an outsider (about a half) without being
 either a member or unrelated. The share is summed out where a clone's
 group is drawn, so what the loci can resolve sets how weak a relative
-is told from none. A share matters only in a group of two or more
-clones. With \code{free_origin} a partial member's other alleles are drawn
-from the mean of the sites' frequencies, and \code{kin_table_shift} must
-be 0. Each chain gains \code{clone_descent_share} (per recorded
+is told from none. Without \code{free_origin} a share matters only in a
+group of two or more clones. With \code{free_origin} at two or more sites,
+a partial member's other alleles are drawn from the frequencies of its
+outsider origin (see \code{outsider_local_alpha}), so a clone alone in its
+group holds a share too. \code{kin_table_shift} must be 0. Each chain gains
+\code{clone_descent_share} (per recorded
 step, a share for each clone, in \code{clone_family}'s order) and
 \code{partial_member_rate}. On simulated kin it calls no more false close
 kin and keeps clones and full sibships, and it finds relatives a
@@ -642,8 +646,20 @@ with \code{clone_families = TRUE}.}
 \item{free_origin}{Logical. With \code{population_labels} and \code{group_parents}
 2 or 3, give each related group an origin, a site drawn uniformly,
 whose table its parents are drawn from, whatever sites its carriers are
-at, rather than tying a group and its carriers to one site. Exploratory
+at, rather than tying a group and its carriers to one site. Each chain
+gains \code{clone_origin} and \code{clone_outsider_origin}. Exploratory
 (ADR-0017, step 4).}
+
+\item{outsider_local_alpha, outsider_local_beta}{Positive numeric. With
+\code{free_origin} and \code{descent_share} at two or more sites, each clone also
+has an outsider origin: the site whose frequencies the alleles it did
+not take from its group's parents are drawn from, as a partial member's
+other alleles or an outcross's outsider. It is the group's origin with
+a chance psi and otherwise any other site, equally; psi has the prior
+Beta(\code{outsider_local_alpha}, \code{outsider_local_beta}), Beta(1, 1) by
+default, and the clones of one outcross share one outsider origin.
+Each chain gains \code{outsider_local_rate}, psi per recorded step, and
+\code{clone_outsider_origin} (parent law, second version).}
 
 \item{site_freqs}{\code{NULL}, or with \code{population_labels} each site's allele
 frequencies, fixed rather than sampled: a list with one list per site

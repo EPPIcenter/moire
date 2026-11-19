@@ -125,6 +125,12 @@ Parameters::Parameters(const Rcpp::List &args)
         outcross ? UtilFunctions::r_to_float(args["outcross_concentration"]) : 1.0f;
     free_origin =args.containsElementNamed("free_origin") and
                   UtilFunctions::r_to_bool(args["free_origin"]);
+    const bool outsiders = free_origin and descent_share and
+                           args.containsElementNamed("outsider_local_alpha");
+    outsider_local_alpha =
+        outsiders ? UtilFunctions::r_to_float(args["outsider_local_alpha"]) : 1.0f;
+    outsider_local_beta =
+        outsiders ? UtilFunctions::r_to_float(args["outsider_local_beta"]) : 1.0f;
     {
         SEXP freqs = args.containsElementNamed("site_freqs")
                          ? static_cast<SEXP>(args["site_freqs"])

@@ -346,6 +346,10 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         if (params.free_origin)
         {
             run("clone_origins", [&] { chain.update_clone_origins(step); });
+            // Each clone's outsider origin and their local rate, with
+            // descent shares at more than one site (two_origins).
+            run("clone_outsiders", [&] { chain.update_clone_outsiders(step); });
+            run("outsider_local_rate", [&] { chain.update_outsider_local_rate(step); });
         }
         run("founders", [&] { chain.update_founders(step); });
         run("clone_fill", [&] { chain.update_clone_fill(step); });

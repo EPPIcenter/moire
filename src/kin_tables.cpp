@@ -268,6 +268,16 @@ void Chain::forget_shifted_tables(FieldSave const &save)
                 forget_family_predictive(g);
             }
         }
+        // With two origins, a family whose partial member draws its other
+        // alleles from the site's table, at another origin.
+        for (int c = 0; two_origins() and c < static_cast<int>(clone_family.size()); ++c)
+        {
+            if (in_family(c) and clone_descent[c] != 0 and clone_outsider[c] == t.site and
+                family_population_[clone_family[c]] != t.site)
+            {
+                forget_family_predictive(clone_family[c]);
+            }
+        }
     }
 }
 
@@ -331,7 +341,7 @@ Chain::KinSave Chain::begin_kin_proposal(std::vector<int> const &samples)
 {
     KinSave save{clone_carriers, clone_population, clone_family, family_clones,
                  family_population_, {}, {}, clone_founders.size(), clone_descent,
-                 clone_outcross};
+                 clone_outcross, clone_outsider};
     for (const int s : samples)
     {
         save.carried.emplace_back(s, carried_clones[s]);
@@ -368,6 +378,7 @@ void Chain::restore_kin_state(KinSave save)
     family_population_ = std::move(save.family_population);
     clone_descent = std::move(save.clone_descent);
     clone_outcross = std::move(save.clone_outcross);
+    clone_outsider = std::move(save.clone_outsider);
     forget_changed_families();
 }
 
@@ -692,7 +703,8 @@ void Chain::kin_member_attempt()
         kin_family_founder_change(f, -1.0);
         const int c = kin_claim_clone(saved, family_population_[f]);
         // Drawn in the state without it: its carrier's row leaves it out.
-        const double log_q = kin_member_founders(i, f, c, true);
+        // With two origins, its outsider origin from its prior.
+        const double log_q = kin_member_founders(i, f, c, true) + draw_outsider(c);
         carried_clones[i].push_back(c);
         clone_carriers[c] = 1;
         join_family(c, f);
@@ -733,8 +745,9 @@ void Chain::kin_member_attempt()
         reject_kin_shift(std::move(saved), field);
         return;
     }
-    // The birth's density, in the state it would start from: this one.
-    const double log_q = kin_member_founders(i, f, c, false);
+    // The birth's density, in the state it would start from: this one,
+    // with its outsider origin's prior.
+    const double log_q = kin_member_founders(i, f, c, false) + outsider_log_prior_of(c);
     if (accept_kin_proposal(kin_affected({z[i]}), {i}, std::move(saved), field,
                             log_q - log_pick))
     {
@@ -924,7 +937,8 @@ void Chain::kin_pair_attempt()
         const double log_pair = kin_pair_log_prob(i, j);
         KinSave saved = begin_kin_proposal({i, j});
         const int c = kin_claim_clone(saved, z[i]);
-        const double log_q = kin_pair_founders(i, j, c, true);
+        double log_q = kin_pair_founders(i, j, c, true);
+        log_q += draw_outsider(c);
         carried_clones[i].push_back(c);
         carried_clones[j].push_back(c);
         clone_carriers[c] = 2;
@@ -980,7 +994,7 @@ void Chain::kin_pair_attempt()
         reject_kin_shift(std::move(saved), field);
         return;
     }
-    const double log_q = kin_pair_founders(i, j, c, false);
+    const double log_q = kin_pair_founders(i, j, c, false) + outsider_log_prior_of(c);
     if (accept_kin_proposal(kin_affected({z[i], z[j]}), carriers, std::move(saved), field,
                             log_pair + log_q - log_pick))
     {
@@ -1135,7 +1149,9 @@ void Chain::kin_sib_attempt()
         const int cj = kin_claim_clone(saved, z[i]);
         clone_carriers[cj] = 1;
         const int f = free_family_id();
-        const double log_q = kin_sib_founders(i, j, ci, cj, f, true);
+        double log_q = kin_sib_founders(i, j, ci, cj, f, true);
+        log_q += draw_outsider(ci);
+        log_q += draw_outsider(cj);
         carried_clones[i].push_back(ci);
         carried_clones[j].push_back(cj);
         join_family(ci, f);
@@ -1188,7 +1204,8 @@ void Chain::kin_sib_attempt()
         reject_kin_shift(std::move(saved), field);
         return;
     }
-    const double log_q = kin_sib_founders(i, j, ci, cj, f, false);
+    const double log_q = kin_sib_founders(i, j, ci, cj, f, false) +
+                         outsider_log_prior_of(ci) + outsider_log_prior_of(cj);
     if (accept_kin_proposal({}, {i, j}, std::move(saved), field,
                             log_pair + log_q - log_pick))
     {

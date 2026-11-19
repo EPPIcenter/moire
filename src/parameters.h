@@ -178,6 +178,14 @@ class Parameters
     // uniformly, whose table its founders are drawn from, whatever sites
     // its carriers are at (ADR-0017, step 4). clone_population holds it.
     bool free_origin;
+    // With free origins and descent shares at more than one site, each
+    // clone's outsider origin, the site of the alleles it did not take from
+    // its group's parents, is its group's origin with chance psi and
+    // otherwise uniform over the other sites; psi has the prior
+    // Beta(outsider_local_alpha, outsider_local_beta) (parent law, second
+    // version, (a)).
+    float outsider_local_alpha;
+    float outsider_local_beta;
     // With known sites: each site's table fixed at site_freqs
     // ([site][locus][allele]) instead of sampled. For validation against
     // the true tables of a simulation.

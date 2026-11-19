@@ -4785,6 +4785,10 @@ void Chain::initialize_likelihood()
         {
             index_clone_populations();
         }
+        if (two_origins())
+        {
+            clone_outsider.resize(clone_founders.size(), 0);
+        }
         count_family_clones();
         for (int ii = 0; ii < num_samples; ++ii)
         {
