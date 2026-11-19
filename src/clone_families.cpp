@@ -1317,21 +1317,34 @@ double Chain::family_descent_terms(int clone, int family)
                 ? p[clone_outsider[clone]][l][a] / family_table_totals_[clone_outsider[clone]][l]
                 : pa;
     }
+    std::array<double, 3> member_log{};
     for (int side = 0; side < terms.sides; ++side)
     {
         terms.part[side].resize(num_loci);
-        double member_log = 0.0;
-        for (int l = 0; l < num_loci; ++l)
+    }
+    for (int l = 0; l < num_loci; ++l)
+    {
+        auto const &table = p[kg][l];
+        const int a = clone_founders[clone][l];
+        for (int side = 0; side < terms.sides; ++side)
         {
-            auto const &table = p[kg][l];
+            // At a side whose predictive is *'s, *'s terms.
+            if (side > 0 and family_sides_alike(family, l))
+            {
+                terms.part[side][l] = terms.part[0][l];
+                member_log[side] += family_log_predictive(family, table, members, l, 0)[a];
+                continue;
+            }
             auto const &pred = family_predictive(family, table, members, l, side);
-            const int a = clone_founders[clone][l];
             terms.part[side][l] = urn_law.parent_part(pred[a], descent_table_mass_[l]);
             // The predictive's logs are kept with it while the cache is
             // open.
-            member_log += family_log_predictive(family, table, members, l, side)[a];
+            member_log[side] += family_log_predictive(family, table, members, l, side)[a];
         }
-        terms.member_log[side] = member_log;
+    }
+    for (int side = 0; side < terms.sides; ++side)
+    {
+        terms.member_log[side] = member_log[side];
     }
     descent_part_ = terms.part[0];
     return terms.member_log[0];
