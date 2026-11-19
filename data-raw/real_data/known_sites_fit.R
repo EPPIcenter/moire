@@ -11,7 +11,9 @@
 #
 # <region> is Zambezi, Kavango or all. BURNIN (default 6000), SAMPLES
 # (4000), THIN (5), CHAINS (4), CORES (CHAINS) and SEED (2026) in the
-# environment, and DESCENT_SHARE=true for a descent share for each clone of
+# environment, SLOT_GROUP_LIMIT=<k> for the slot move's group limit
+# (slot_group_limit; the build's default without it),
+# and DESCENT_SHARE=true for a descent share for each clone of
 # a related group (`descent_share`, ADR-0017 step 6; without it none,
 # whatever run_mcmc's default), with which OUTCROSS=true lets a group's
 # partial members form outcrosses (`outcross`, step 8). MAX_RUNTIME, in
@@ -62,7 +64,9 @@ fit <- do.call(run_mcmc, c(list(
   seed = env_int("SEED", "2026"), verbose = TRUE,
   max_runtime = as.numeric(Sys.getenv("MAX_RUNTIME", "Inf"))
 ), if ("descent_share" %in% names(formals(run_mcmc))) list(descent_share = descent),
-   if (outcross) list(outcross = TRUE)))
+   if (outcross) list(outcross = TRUE),
+   if (nzchar(Sys.getenv("SLOT_GROUP_LIMIT")))
+     list(slot_group_limit = env_int("SLOT_GROUP_LIMIT", "0"))))
 minutes <- as.numeric(difftime(Sys.time(), t0, units = "mins"))
 saveRDS(list(fit = fit, region = region, sites = sites, minutes = minutes),
         fit_path)
