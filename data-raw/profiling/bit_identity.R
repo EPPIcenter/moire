@@ -4,9 +4,11 @@
 # clone families (related groups, the urn) at K = 1 and K = 3 (parallel
 # tempering on), the kin-table moves' paths with known sites (the parent
 # law with free origins, under known tables, fitted tables and the site
-# field with a table shift), and targeted tempering at K = 3 (S chosen by
-# the rule, and S given) with its default terms, against two builds, each in
-# its own R process, and compares the chains with identical(). The
+# field with a table shift), targeted tempering at K = 3 (S chosen by
+# the rule, and S given) with its default terms, and the parent law's second
+# version (descent shares with two origins, parent likeness, sides on and
+# off, outcrosses, the site field, three parents, and one site), against
+# two builds, each in its own R process, and compares the chains with identical(). The
 # kin-table moves are on wherever clone sharing is. At K = 3 the label
 # schedule is fixed (label_gibbs_interval = 1) as well as automatic: the
 # automatic schedule counts transmission evaluations as its cost, so a
@@ -15,6 +17,8 @@
 # Run from the package root:
 #
 #   Rscript data-raw/profiling/bit_identity.R <lib_before> <lib_after>
+#
+# CONFIGS=<regex> in the environment runs only the configurations it matches.
 
 args <- commandArgs(trailingOnly = TRUE)
 
@@ -77,6 +81,15 @@ run_configurations <- function(lib, out) {
               burnin = 300, samples_per_chain = 100)
   coordinates <- cbind(c(0, 10, 0, 25), c(0, 0, 15, 20))
   rownames(coordinates) <- c("a", "b", "c", "d")
+  # The parent law's second version: descent shares with two origins (known
+  # sites, free origins), parent likeness (two parents), sides on and off,
+  # outcrosses, the site field, three parents, and one site (one origin).
+  has_sides <- "parent_sides" %in% names(formals(run_mcmc))
+  sides <- function(on) if (has_sides) list(parent_sides = on) else list()
+  descent <- c(kin, list(descent_share = TRUE))
+  one_site <- list(df, clone_families = TRUE, group_parents = 2L,
+                   descent_share = TRUE, max_shared_clones = 3,
+                   burnin = 300, samples_per_chain = 100)
   cfgs <- list(
     plain_k1 = c(list(d), plain),
     plain_k3_fixed = c(list(d), plain, k3, fixed),
@@ -100,8 +113,22 @@ run_configurations <- function(lib, out) {
                          tempering_min_group = 2L), k3, fixed, near_ladder),
     targeted_given = c(list(df, clone_families = TRUE,
                             tempered_samples = df$sample_ids[1:10]), k3,
-                       near_ladder)
+                       near_ladder),
+    descent_sides = c(descent, sides(TRUE)),
+    descent_no_sides = c(descent, sides(FALSE)),
+    descent_outcross = c(descent, sides(TRUE), list(outcross = TRUE)),
+    descent_outcross_no_sides = c(descent, sides(FALSE), list(outcross = TRUE)),
+    descent_site_field = c(descent, sides(TRUE),
+                           list(site_field = TRUE, site_coordinates = coordinates)),
+    descent_site_field_no_sides = c(descent, sides(FALSE),
+                                    list(site_field = TRUE, site_coordinates = coordinates)),
+    descent_three_parents = utils::modifyList(descent, list(group_parents = 3L)),
+    descent_one_site = c(one_site, sides(TRUE)),
+    descent_one_site_outcross = c(one_site, sides(TRUE), list(outcross = TRUE)),
+    descent_one_site_no_sides = c(one_site, sides(FALSE))
   )
+  # CONFIGS, a regular expression, runs the configurations it matches.
+  cfgs <- cfgs[grepl(Sys.getenv("CONFIGS", "."), names(cfgs))]
   res <- lapply(cfgs, function(cfg) {
     rest <- base[setdiff(names(base), names(cfg))]
     if (isFALSE(cfg$clone_sharing)) rest$max_shared_clones <- rest$kin_neighbours <- NULL
@@ -126,6 +153,6 @@ for (j in 1:2) {
 before <- readRDS(outs[1])
 after <- readRDS(outs[2])
 for (name in names(before)) {
-  cat(sprintf("%-18s %s\n", name,
+  cat(sprintf("%-28s %s\n", name,
               if (identical(before[[name]], after[[name]])) "identical" else "DIFFERENT"))
 }
