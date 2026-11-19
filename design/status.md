@@ -152,7 +152,17 @@ feature changes state.
   0.23 to 0.30 at 26 loci, where the prior holds an outbred h up, and
   0.95 to 0.98 and 0.04 to 0.06 at 150; selfed members' shared descent
   0.92 to 0.96 (ADR-0017, amendment of 2026-11-19). A sweep costs about
-  13% more on that data.
+  13% more on that data. With two parents every clone of a group also has
+  a side, one parent at every locus or a parent chosen afresh at each
+  (`parent_sides`, on with `group_parents = 2`; `member_side_alpha`,
+  `_beta`, `partial_side_alpha`, `_beta`; parent law, second version,
+  (b), built 2026-11-19), so half siblings through one or opposite
+  parents, a sampled parent with its offspring and a member's own
+  offspring have a description. Exploratory: the law's sums, the state
+  probe, the exact probes with sides enumerated and the Geweke checks pass
+  and catch planted errors; on pedigree simulations see ADR-0017's
+  amendment for sides. A sweep costs about 65% more (the family step and
+  the slot move sum three sides).
   `summarize_shared_clones()` and `summarize_kin_rates()` read the shares:
   a pair's shared descent, with its group's parent likeness, and
   `post_related` at 0.3 or more. On planted kin that calls no more false

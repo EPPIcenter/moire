@@ -1667,3 +1667,149 @@ not through h. Unrelated pairs stay at 0.002 or less.
 Cost: a group's term at a locus now sums both readings; on the recovery
 data at 26 loci a sweep takes 31.6 ms of CPU against 28.0 before (about
 13% more).
+
+## Amendment, 2026-11-19: a side on each clone of a group
+
+`design/specs/parent-law-redesign.md`, (b); model review F3. With two
+parents and `parent_sides` (on by default with `group_parents = 2`)
+every clone of a related group has a side: parent 1 or parent 2 at every
+locus, or `*`, a parent chosen afresh at each locus (the law until now).
+A member at side m is parent m, sampled; a partial member at side m an
+offspring of parent m and an outsider, a half sibling of the members; an
+outcross at side m has parent m on the group's side at every locus, its
+clones sharing the block's side. Where the parents are one genome (h's
+reading) the sides do not enter. Half siblings through one parent and
+through opposite parents, a sampled parent with its offspring and a
+member's own offspring are now representable (model.tex, the table under
+eq:side-share).
+
+Prior. A member is at each side with chance zeta / 2 and at `*` with
+1 - zeta, zeta ~ Beta(`member_side_alpha`, `member_side_beta`), default
+(1, 19); a partial member alone in its block, and each outcross, with
+omega / 2 and 1 - omega, omega ~ Beta(`partial_side_alpha`,
+`partial_side_beta`), default (1, 1) (the code's `partial_side_rate` is
+omega, the chance of a side). No two members of a group hold one side
+(they would both be that parent, one clone); a partial member or an
+outcross may share a side with a member or with one another. The
+members' sides are their product given that restriction, normalised: each
+group with n members divides by Z_n(zeta) = (1 - zeta)^n + n zeta
+(1 - zeta)^(n - 1) + n (n - 1) zeta^2 / 4 (1 - zeta)^(n - 2), the chance
+that n independent members' sides are allowed. That is exact and keeps the
+partition, levels and blocks on their own priors (the sides are a proper
+conditional given them) and zeta's marginal prior its Beta; the Gibbs
+moves that add a member carry Z_n / Z_(n + 1) in its weight, the
+Metropolis-Hastings moves rescore the clone hyper-prior that holds the
+normalisers, and zeta is drawn by slice sampling since the normalisers
+read it. The restricted product left unnormalised, as the slot prior is,
+would tilt the partition by prod_G Z_(n_G)(zeta), against groups of many
+members as zeta grows. The default makes a sampled parent rare: with the
+parents apart, one member at a side among members at `*` has exactly the
+law of all at `*` (the members' parents are a uniform split between two
+exchangeable genomes either way), so in a group of members the prior
+decides; it matters to the data through partial members and through two
+members at opposite sides. A group of one's founders do not read its
+clone's side (with any share, outsider origin and h), nor does a group
+whose only unit is one outcross; a group of one's side is a draw of its
+prior, as its h is.
+
+Shared descent of two clones of one group is kappa_c kappa_d
+s(sigma_c, sigma_d): 1 at one side, h at opposite sides, (1 + h) / 2 if
+either is at `*`, an outcross clone's kappa (1 - eta_P) / 2, and two clones
+of one outcross (1 - eta_P)^2 / 2 as before; a pair of samples takes the
+largest over their clones' pairs. Parent and offspring are at
+(1 - eta_P)^2 / 2 at h = 0 whatever the parent's side, a parent and its
+offspring by an outsider at (1 - eta_P) kappa.
+
+The chain. The law (`family_founder_law.cpp`) takes each founder's side
+and returns the predictive of one more founder at sides 1 and 2 beside
+`*`'s from one sum over the parents; the predictive cache keys on side.
+Moves: a Gibbs step on each unit's side given its group (a member over
+the sides no other member holds); omega from its Beta and zeta by slice
+sampling; the family step and the slot move's new clone sum the side
+with the level (and outsider origin) and draw them together, a clone
+joining an outcross taking its block's side; a new group's side from the
+prior; the founders' step at the clone's side; the clone split-merge
+placing a member at a side with its group (the side's prior and
+normaliser change in its weight) and a new group's side from the prior,
+those densities in its ratio; the kin member birth at a side drawn from
+the prior over the free sides, the pair birth's from the prior and the
+sib birth's two from their restricted prior, each density in the ratio;
+the outcross absorb drawing the new block's side from its conditional
+given its target (weighed with the block at `*`) and the release its
+members' sides from their restricted prior. The origin, outsider-origin
+and likeness steps and the table moves score the founder term with the
+sides. Fits record `clone_side`, `member_side_rate` and
+`partial_side_rate`. With `parent_sides = FALSE` every side is `*` and
+fits are bit-identical to the commit before (three configurations: K = 1
+with descent shares, two sites with outcrosses and free origins, members
+only).
+
+Gates (2026-11-19). The law's mass, both readings and the predictive at
+each side against direct sums over both parents, every outcross's
+outsider and h, with shares, fresh masses from another table, outcrosses
+at a side and sides swapped (`test-parent-sides-law.R`, 315 checks). The
+state probe passes in every configuration, with one where sides are
+common (Beta(3, 2) on both rates) and every part of the parent law on.
+The exact probes enumerate every unit's side in groups of two or more,
+with no two members of a group at one side, at zeta 0.5, omega 0.6 and h
+held at 0.4 (`sides_exact.R`; `test-clone-slot-conditional-sides.R` runs
+the first setting in the suite), every move's p-value on every state at
+40,000 draws, joint spread at most 1.3e-6 and no draw outside the
+support:
+
+| setting | states | slots | founders | families | split-merge | sides | kin | outcross | outsiders | sweep |
+|---|---|---|---|---|---|---|---|---|---|---|
+| members, one site | 210,919 | 0.91 | 0.03 | 0.47 | 0.87 | 0.076 | 0.84 (rho 0.5) | | | 0.53 |
+| descent shares | 331,099 | 0.73 | 0.095 | 0.41 | 0.13 | 0.53 (0.0041 at 40,000) | 0.58 | | | 0.18 |
+| with outcrosses | 422,269 | 0.41 | 0.29 | 0.68 | 0.22 | 0.88 | 0.46 | 0.99 (0.0081 at 40,000) | | 0.70 |
+| two sites, two origins | 6,898,468 | 0.36 | 0.86 | 0.84 | 0.18 | 0.45 (0.033 at 40,000) | 0.25 | | 0.55 | 0.75 |
+
+The three low values rerun at 200,000 draws are the ones in the table.
+The descent, outcross, free-origin and likeness probes of the earlier
+steps keep every side at `*` (`parent_sides = FALSE`), which reproduces
+the law they test; their state counts would grow about tenfold with
+sides. Planted errors (`sides_planted.sh`), each caught: every predictive
+at `*` whatever the side (slots p 6e-33, families 1e-49; the split-merge
+at 0.36 does not see it at 40,000 draws), the founders' step at `*`
+(3e-22), a member joining at a side another holds (families 9e-8 and
+about a tenth of the slot and family draws left outside the support),
+the side step without that restriction (1e-15, 3,683 draws outside), a
+member joining without the normaliser's change (slots 5e-15, families
+1e-7), the side step without the prior (p 0), a new group's side left at
+`*` (families 1e-110), the split-merge's new group without its side's
+density (5e-32), the kin member and sib births without theirs (pooled by
+sides 1.5e-9 and by clones 5e-24, at rho 0.5 and 200,000 draws), the
+outcross absorb and release without theirs (8e-11 and 3e-82 at 200,000).
+
+Geweke. `shared_clone_checks/geweke.R` with `GROUP_PARENTS=2
+DESCENT_SHARE=true START=exact`, sides at Beta(2, 3) for members and
+Beta(3, 2) for partial units, 72 chains of 40,000 sweeps: every |z| at or
+below 1.51; the members at a side, the groups with both parents sampled
+and the partial units at a side less their exact means given the groups
+z -1.11, -1.39 and -0.60; zeta and omega against their exact means 1.22
+and 1.42. With `OUTCROSS=true OUTCROSS_CONCENTRATION=1 DESCENT_ALPHA=3
+DESCENT_BETA=2`, two batches of 48 chains against 150,000 simulator
+draws: every |z| at or below 1.90, the side rows 0.07, 0.68 and -0.93,
+zeta 0.73 and omega -0.92 against their exact means (the first batch
+alone had the side rows at 2.21 and -2.07, the second at -1.76 and
+0.80; against the first 20,000 simulator draws xi read 2.78 pooled, the
+simulator's own mean being 2.5 standard errors from its exact 0.5, and
+1.27 against that). Planted: zeta's step without the normalisers gives
+zeta z -11.7 and the groups with both parents sampled 4.8; a new group's
+side left at `*` gives the side rows -3.8 and -4.3 (24 chains each).
+With `RELATED=true` too, 48 chains against 100,000 simulator draws:
+every |z| at or below 1.93, the side rows 0.02, 1.23 and 1.40.
+`site_field/geweke.R`, sides at Beta(2, 3) and Beta(3, 2): `descent` 24
+chains, every |z| at or below 1.73 (side rows at or below 0.91; two
+earlier batches of 12 had field rows at -2.33 and then 2.61, reversing,
+and side rows at or below 1.75); `outcross` 12 chains, every |z| at or
+below 1.48 (side rows at or below 1.28).
+
+With `parent_sides = FALSE` fits are bit-identical to the commit before
+sides (K = 1 with descent shares, two sites with outcrosses and free
+origins, members only).
+
+Cost: on the 26-locus pedigree data below a sweep takes 34.1 ms of CPU
+against 20.6 ms before (best of three, 400 sweeps): the family step goes
+from 4.5 to 12.1 ms and the slot move from 6.0 to 12.0 ms, each now
+summing three sides with the levels; the side step takes 0.65 ms.

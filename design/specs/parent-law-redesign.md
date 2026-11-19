@@ -69,8 +69,11 @@ the mean table itself (the old law, inconsistent and biased for the
 migrant's offspring). Deferred: a distance kernel for o'_c around o_G
 when sites have coordinates.
 
-**(b) A side on each clone of a group.** sigma in {1, 2, *}, drawn once per
-clone (and once per outcross block), not per locus:
+**(b) A side on each clone of a group** (built 2026-11-19; ADR-0017's
+amendment of that day: members' side rate zeta ~ Beta(1, 19) with each
+group's member sides normalised by Z_n(zeta), partial units' omega ~
+Beta(1, 1), `parent_sides` on with two parents). sigma in {1, 2, *}, drawn
+once per clone (and once per outcross block), not per locus:
 
 | | sigma = * | sigma = m |
 |---|---|---|
