@@ -107,6 +107,11 @@ run_mcmc(
   outsider_local_beta = 1,
   parent_likeness_alpha = 1,
   parent_likeness_beta = 1,
+  parent_sides = NULL,
+  member_side_alpha = 1,
+  member_side_beta = 19,
+  partial_side_alpha = 1,
+  partial_side_beta = 1,
   site_freqs = NULL,
   site_field = FALSE,
   site_coordinates = NULL,
@@ -676,6 +681,34 @@ default, and is sampled with the group. Each chain gains
 \code{clone_family}'s order), which \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} reads for a
 pair's shared descent. Unused with other \code{group_parents} (parent law,
 second version).}
+
+\item{parent_sides}{Logical, or \code{NULL}. With \code{group_parents = 2}, give
+each clone of a related group a side: either parent 1 or parent 2 at
+every locus, or \code{*}, a parent chosen afresh at each locus. A member at
+side m is parent m itself, sampled; a partial member at side m is an
+offspring of parent m and an outsider (a half sibling of the members);
+an outcross at side m has parent m on the group's side at every locus.
+At \code{*} a member is an offspring of the two parents and a partial member
+an offspring of an unsampled full sibling of the members (a nephew or
+niece). At most one member holds each parent. \code{NULL} (default) turns
+sides on with \code{group_parents = 2}. Each chain gains \code{clone_side} (per
+recorded step, each clone's side, 0 for \code{*}, in \code{clone_family}'s order),
+which \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} reads for a pair's shared descent, and
+\code{member_side_rate} and \code{partial_side_rate}. Parent law, second version.}
+
+\item{member_side_alpha, member_side_beta}{Positive numeric. With
+\code{parent_sides}, a member is at each parent's side with chance zeta / 2
+and at \code{*} otherwise, given that no two members of a group share a
+side, zeta ~ Beta(\code{member_side_alpha}, \code{member_side_beta}). The default
+Beta(1, 19), mean 0.05, makes a sampled parent rare: with the parents
+apart, one member at a side among members at \code{*} gives the same law as
+all at \code{*}, so for a group of members the prior alone decides.}
+
+\item{partial_side_alpha, partial_side_beta}{Positive numeric. With
+\code{parent_sides}, a partial member alone in its block, and each outcross,
+is at each parent's side with chance omega / 2 and at \code{*} otherwise,
+omega ~ Beta(\code{partial_side_alpha}, \code{partial_side_beta}), Beta(1, 1) by
+default.}
 
 \item{site_freqs}{\code{NULL}, or with \code{population_labels} each site's allele
 frequencies, fixed rather than sampled: a list with one list per site

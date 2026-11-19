@@ -44,14 +44,19 @@ chance that their clones of one related group carry one allele by
 descent at a locus, the largest over their groups in common. With
 \code{group_parents} that is the product of the two clones' descent
 shares times the chance that the parents' alleles they take are
-one: with two parents a half that they take the same parent's,
-and otherwise the group's parent likeness, the chance that its two
-parents are one genome at a locus, which the fit samples with the
-group (\code{parent_likeness_alpha}). So two members of a sibship of
-unrelated parents are at about a half, two of a selfed sibship or
-a lineage inbred among itself nearer 1, and a
-member with the offspring of a member and an outsider at half of
-either. With \code{outcross}, two clones of one outcross (offspring of
+one, the largest over their pairs of clones in the group: with two
+parents 1 if both clones are at one parent's side
+(\code{parent_sides}), the group's parent likeness if they are at
+opposite sides, and if either is at \code{*} a half that they take the
+same parent's plus a half times the parent likeness, the chance
+that the group's two parents are one genome at a locus, which the
+fit samples with the group (\code{parent_likeness_alpha}). So two
+members of a sibship of unrelated parents are at about a half, two
+of a selfed sibship or a lineage inbred among itself nearer 1, a
+sampled parent with its offspring at a half, two half siblings
+through one parent at a quarter and through opposite parents near
+0, and a member with the offspring of a member and an outsider at
+half of either. With \code{outcross}, two clones of one outcross (offspring of
 one outsider and one side of the group's parents) are at a half.
 With group tables it is the group drift. And \code{post_related}, the posterior
 probability that they are related: that their shared descent is
