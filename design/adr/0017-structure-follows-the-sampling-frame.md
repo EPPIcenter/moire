@@ -1813,3 +1813,40 @@ Cost: on the 26-locus pedigree data below a sweep takes 34.1 ms of CPU
 against 20.6 ms before (best of three, 400 sweeps): the family step goes
 from 4.5 to 12.1 ms and the slot move from 6.0 to 12.0 ms, each now
 summing three sides with the levels; the side step takes 0.65 ms.
+
+Pedigrees (`pedigree_sides.R`): 40 hosts of unrelated strains and seven
+groups, each relative in a host of its own beside unrelated strains, 3 to
+10 alleles a locus, mutation 0.02, two data sets each at 26 and 150 loci,
+4 chains of 3,000 + 1,000, fitted on this build and on the commit before
+(sides off there). Posterior mean shared descent by data set, before and
+with sides, at 150 loci:
+
+| group | pair | pedigree | before | with sides |
+|---|---|---|---|---|
+| half | half siblings through one parent | 0.25 | 0.09, 0.16 | 0.21, 0.17 |
+| half | half siblings through opposite parents | 0 | 0.11, 0.12 and 0.10, 0.11 | 0.02, 0.06 and 0.02, 0.11 |
+| half | member and half sibling | 0.25 | 0.13 to 0.30 | 0.15 to 0.31 |
+| cousins | two offspring of one unsampled sibling | 0.25 | 0.18, 0.15 | 0.22, 0.15 |
+| cousins | first cousins | 0.125 | 0.03 to 0.16 | 0.03 to 0.11 |
+| nephew | member and nephew | 0.25 | 0.19 to 0.29 | 0.20 to 0.28 |
+| parent | sampled parent and offspring | 0.5 | 0.51, 0.26 | 0.51, 0.24 |
+| grandchild | member and its offspring | 0.5 | 0.47, 0.55 | 0.47, 0.56 |
+| grandchild | member's sibling and that offspring | 0.25 | 0.21, 0.29 | 0.21, 0.26 |
+| selfed | siblings | 1 | 0.95 | 0.95 |
+
+Unrelated pairs stay at 0.0014 or less (0.0018 before). On the first
+data set the half siblings' sides are read as planted: through one
+parent at one side at 0.97 of steps, through opposite parents at
+opposite sides at 0.96 and 0.99, in every chain. On the second the chains
+disagree (one half sibling at a side at 0.03 to 0.21 by chain, the other
+two at 0.44 to 1.00), with a member held as a partial member in three
+chains of four, as it is before sides (members at 0.31 against 0.5): the
+side step moves one unit at a time, and a group read wrong keeps its
+sides wrong. A sampled parent stays at `*` (at a side at 0.09 and 0.31),
+as the member law cannot tell it from a sibling and the prior favours
+`*`; its shared descent is a member's either way. A member's own
+offspring is read as a partial member at a side (0.81, 0.57), but not at
+its parent's side (one side at 0.06, 0.03): the group does not re-centre
+on the member. At 26 loci neither build groups the relatives at a quarter
+(their shared descent 0.04 or less with and without sides) and the rest
+read as before to within the chains' spread.
