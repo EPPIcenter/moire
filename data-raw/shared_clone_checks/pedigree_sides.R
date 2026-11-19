@@ -40,7 +40,8 @@
 # chains, 3000 burn-in, 1000 samples. One library per process, so run it
 # once per build (on this branch and on its base, 1b8cb2a) to compare.
 # Each fit is saved to <out dir>/fit_l<loci>_s<seed>.rds with its truth,
-# and the report printed and saved to <out dir>/report.txt: per group and
+# and the report printed and saved to <out dir>/report.txt (REUSE=true in
+# the environment reports from the saved fits that exist): per group and
 # pair type its pedigree shared descent, the posterior mean
 # (post_shared_descent) and post_related, averaged over the pairs of the
 # type; with sides, per relative, the posterior chance that it is a member
@@ -188,6 +189,10 @@ simulate <- function(num_loci, seed) {
 }
 
 fit_one <- function(job) {
+  saved <- file.path(out_dir, sprintf("fit_l%d_s%d.rds", job$loci, job$seed))
+  if (Sys.getenv("REUSE") == "true" && file.exists(saved)) {
+    return(readRDS(saved))
+  }
   sim <- simulate(job$loci, job$seed)
   started <- Sys.time()
   fit <- moire::run_mcmc(sim, sim$is_missing,
