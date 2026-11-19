@@ -364,6 +364,11 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
                 run("partial_member_rate",
                     [&] { chain.update_partial_member_rate(step); });
             }
+            // Each group's parent likeness, with two parents.
+            if (params.group_parents == 2)
+            {
+                run("parent_likeness", [&] { chain.update_parent_likeness(step); });
+            }
         }
     }
 }
@@ -779,6 +784,21 @@ void MCMC::record_clone_families(Chain const &chain)
         }
     }
     clone_family_store.push_back(std::move(out));
+    // With two parents, each clone's group's parent likeness, in the same
+    // order (NA for a clone in no group, while groups are held).
+    if (chain.likeness_active())
+    {
+        std::vector<double> likeness;
+        for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
+        {
+            if (chain.clone_carriers[c] > 0)
+            {
+                const int f = chain.clone_family[c];
+                likeness.push_back(f >= 0 ? chain.family_likeness[f] : NA_REAL);
+            }
+        }
+        clone_likeness_store.push_back(std::move(likeness));
+    }
     // With descent shares, each clone's, in the same order, and the
     // partial members' share of the clones in groups. With outcrosses, a
     // clone of one is at (1 - mismatch) / 2, its parent on the group's side

@@ -281,14 +281,16 @@ as related (`post_related`) at `min_shared_descent` (0.3) or more.
 _Avoid_: relatedness (within a sample), kinship, IBD (Dcifer's pairwise
 quantity), close kin (a pair at `min_shared_descent` or more is related)
 
-**Parent likeness**:
-The share of loci at which the two parents of a related group are one
-genome, identical by descent: 0 for a sibship of unrelated parents, towards
-1 for a lineage inbred among itself. A fit takes a group's parents as
-unrelated and sums them out, so it is read afterwards from the group's
-clones' founders over the loci, for the shared descent of its samples.
-_Avoid_: inbreeding coefficient (a property of one genome), group drift
-(the urn's)
+**Parent likeness** (\(h\)):
+The chance that the two parents of a related group are one genome,
+identical by descent, at a locus, independently across loci: near 0 for a
+sibship of unrelated parents, near 1 for a selfed sibship or a lineage
+inbred among itself. Sampled with the group under a Beta prior
+(`parent_likeness_alpha`, `parent_likeness_beta`; parent law, second
+version) with two parents, and read for the shared descent of its
+samples.
+_Avoid_: inbreeding coefficient (a property of one genome), selfing rate
+(a population's), group drift (the urn's)
 
 **Clone family**:
 The option's and the code's name for a **Related group**

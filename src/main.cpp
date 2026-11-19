@@ -293,6 +293,10 @@ Rcpp::List run_mcmc(Rcpp::List args)
     if (params.clone_families)
     {
         res.add("clone_family", mcmc.clone_family_store);
+        if (params.group_parents == 2)
+        {
+            res.add("clone_parent_likeness", mcmc.clone_likeness_store);
+        }
         if (params.free_origin)
         {
             res.add("clone_origin", mcmc.clone_origin_store);

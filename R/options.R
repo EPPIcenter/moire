@@ -427,7 +427,7 @@ option_layers <- list(
                 "descent_share", "descent_share_alpha", "descent_share_beta",
                 "descent_share_levels", "outcross", "outcross_concentration",
                 "free_origin", "outsider_local_alpha", "outsider_local_beta",
-                "initial_families"),
+                "parent_likeness_alpha", "parent_likeness_beta", "initial_families"),
     resolve = function(args, data) {
       require_flag(args$group_exchange, "group_exchange")
       args$group_exchange <- args$group_exchange && args$clone_families &&
@@ -500,7 +500,8 @@ option_layers <- list(
         stop("`free_origin` needs `population_labels` and `group_parents` 2 or 3",
              call. = FALSE)
       }
-      for (nm in c("outsider_local_alpha", "outsider_local_beta")) {
+      for (nm in c("outsider_local_alpha", "outsider_local_beta", "parent_likeness_alpha",
+                   "parent_likeness_beta")) {
         require_positive(args[[nm]], nm)
         args[[nm]] <- as.numeric(args[[nm]])
       }

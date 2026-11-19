@@ -76,6 +76,7 @@ void Chain::initialize_families()
                          : 0.0f;
     urn_law.held = false;
     urn_law.log_tables.clear();
+    family_likeness.clear();
     group_drift_var = 1.0f;
     group_drift_accept = 0;
     families_held_ = false;
@@ -103,7 +104,13 @@ void Chain::start_families(int iteration)
     {
         if (clone_joins_families(c))
         {
-            join_family(c, free_family_id());
+            const int g = free_family_id();
+            // A family of one, whose founders do not read its h.
+            if (likeness_active())
+            {
+                family_likeness[g] = likeness_prior_mean();
+            }
+            join_family(c, g);
         }
     }
     rescore_families();
@@ -124,6 +131,20 @@ double Chain::family_locus_log_mass(int family, std::vector<float> const &table,
                                     std::vector<int> const &clones, int except,
                                     int locus, std::vector<double> *predictive)
 {
+    bool partial = false;
+    bool crossed = false;
+    fill_family_law_inputs(table, clones, except, locus, partial, crossed);
+    return family_law().locus_log_mass(family, locus, table, family_founders_,
+                                       predictive, partial ? &family_shares_ : nullptr,
+                                       partial ? &family_fresh_ : nullptr,
+                                       crossed ? &family_outcross_ : nullptr,
+                                       likeness_of(family));
+}
+
+void Chain::fill_family_law_inputs(std::vector<float> const &table,
+                                   std::vector<int> const &clones, int except, int locus,
+                                   bool &partial, bool &crossed)
+{
     family_founders_.clear();
     family_shares_.clear();
     family_fresh_.clear();
@@ -132,8 +153,8 @@ double Chain::family_locus_log_mass(int family, std::vector<float> const &table,
     // is without them, and takes its path. With outcrosses, each founder's
     // outcross id; one whose partner is `except` is alone in its block,
     // its level read again.
-    bool partial = false;
-    bool crossed = false;
+    partial = false;
+    crossed = false;
     if (outcross_active())
     {
         family_outcross_.clear();
@@ -161,10 +182,6 @@ double Chain::family_locus_log_mass(int family, std::vector<float> const &table,
     {
         crossed = keep_outcross_blocks(family_outcross_);
     }
-    return family_law().locus_log_mass(family, locus, table, family_founders_,
-                                       predictive, partial ? &family_shares_ : nullptr,
-                                       partial ? &family_fresh_ : nullptr,
-                                       crossed ? &family_outcross_ : nullptr);
 }
 
 bool Chain::keep_outcross_blocks(std::vector<int> &ids)
@@ -249,7 +266,8 @@ double Chain::outcross_join_log_mass(int family, std::vector<int> const &members
                                           : descent_fresh(table, a));
     family_outcross_.push_back(block);
     return family_law().locus_log_mass(family, locus, table, family_founders_, nullptr,
-                                       &family_shares_, &family_fresh_, &family_outcross_);
+                                       &family_shares_, &family_fresh_, &family_outcross_,
+                                       likeness_of(family));
 }
 
 double Chain::descent_level_weights(double member_log, std::vector<double> const &part,
@@ -546,6 +564,7 @@ int Chain::free_family_id()
         family_clones.push_back(0);
         family_population_.push_back(-1);
         family_members_.emplace_back();
+        size_family_likeness();
     }
     return id;
 }
@@ -588,6 +607,7 @@ void Chain::count_family_clones()
     }
     family_clones.assign(size, 0);
     family_population_.assign(size, -1);
+    size_family_likeness();
     for (const int f : clone_family)
     {
         if (f >= 0)
@@ -985,7 +1005,10 @@ int Chain::new_clone_in_family(int population)
     }
     if (g < 0)
     {
+        // A family of one, its h from the prior: its founders do not read
+        // it, so the step is the Gibbs draw of the new family with it.
         g = free_family_id();
+        draw_likeness(g);
     }
     join_family(id, g);
     return id;
@@ -1314,7 +1337,10 @@ void Chain::update_clone_families(int iteration)
         }
         if (g1 < 0)
         {
+            // A new family's h from its prior, which its founders, c's
+            // alone, do not read.
             g1 = free_family_id();
+            draw_likeness(g1);
         }
         join_family(c, g1);
         family_members_[g1].push_back(c);
@@ -1604,6 +1630,141 @@ void Chain::update_outsider_local_rate(int iteration)
     outsider_local_rate = sampler.sample_beta(params.outsider_local_alpha + local,
                                               params.outsider_local_beta + units - local,
                                               min_sampled, max_fraction);
+    calculate_clone_hyper_prior();
+    prior = calc_new_prior();
+}
+
+double Chain::likeness_log_prior(double h) const
+{
+    if (!likeness_points_.empty())
+    {
+        const auto at = std::find(likeness_points_.begin(), likeness_points_.end(), h);
+        return at == likeness_points_.end()
+                   ? -std::numeric_limits<double>::infinity()
+                   : likeness_point_log_prior_[at - likeness_points_.begin()];
+    }
+    const double a = params.parent_likeness_alpha;
+    const double b = params.parent_likeness_beta;
+    return (a - 1.0) * std::log(h) + (b - 1.0) * std::log1p(-h) + std::lgamma(a + b) -
+           std::lgamma(a) - std::lgamma(b);
+}
+
+double Chain::draw_likeness(int family)
+{
+    if (!likeness_active())
+    {
+        return 0.0;
+    }
+    double h;
+    if (!likeness_points_.empty())
+    {
+        clone_log_weights_.assign(likeness_point_log_prior_.begin(),
+                                  likeness_point_log_prior_.end());
+        h = likeness_points_[sampler.sample_categorical_log(clone_log_weights_,
+                                                            clone_probs_)];
+    }
+    else
+    {
+        h = sampler.sample_beta(params.parent_likeness_alpha, params.parent_likeness_beta,
+                                min_sampled, max_fraction);
+    }
+    family_likeness[family] = h;
+    return likeness_log_prior(h);
+}
+
+void Chain::size_family_likeness()
+{
+    family_likeness.resize(family_clones.size(), likeness_prior_mean());
+}
+
+void Chain::update_parent_likeness(int iteration)
+{
+    if (!likeness_active() or !families_active() or likeness_points_.size() == 1)
+    {
+        return;
+    }
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    collect_family_members();
+    likeness_alike_.resize(num_loci);
+    likeness_apart_.resize(num_loci);
+    std::vector<double> weights;
+    for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
+    {
+        if (family_clones[g] == 0)
+        {
+            continue;
+        }
+        // Alone, the founders do not read h: its conditional is its prior.
+        if (family_clones[g] == 1)
+        {
+            draw_likeness(g);
+            continue;
+        }
+        auto const &members = family_members_[g];
+        const int k = family_population_[g];
+        for (int l = 0; l < num_loci; ++l)
+        {
+            bool partial = false;
+            bool crossed = false;
+            fill_family_law_inputs(p[k][l], members, -1, l, partial, crossed);
+            family_law().readings(p[k][l], family_founders_,
+                                  partial ? &family_shares_ : nullptr,
+                                  partial ? &family_fresh_ : nullptr,
+                                  crossed ? &family_outcross_ : nullptr,
+                                  likeness_alike_[l], likeness_apart_[l]);
+        }
+        if (!likeness_points_.empty())
+        {
+            // The probes' points: h's exact conditional over them.
+            weights.resize(likeness_points_.size());
+            for (std::size_t j = 0; j < likeness_points_.size(); ++j)
+            {
+                const double h = likeness_points_[j];
+                double w = likeness_point_log_prior_[j];
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    const double with = std::log(h) + likeness_alike_[l];
+                    const double without = std::log1p(-h) + likeness_apart_[l];
+                    const double high = std::max(with, without);
+                    w += high + std::log(std::exp(with - high) + std::exp(without - high));
+                }
+                weights[j] = w;
+            }
+            const double high = *std::max_element(weights.begin(), weights.end());
+            clone_log_weights_.clear();
+            for (const double w : weights)
+            {
+                clone_log_weights_.push_back(static_cast<float>(w - high));
+            }
+            family_likeness[g] = likeness_points_[sampler.sample_categorical_log(
+                clone_log_weights_, clone_probs_)];
+            continue;
+        }
+        // Data augmentation: whether the parents are one genome at each
+        // locus given h, then h given how many loci they are.
+        double h = family_likeness[g];
+        for (int round = 0; round < likeness_rounds; ++round)
+        {
+            int alike = 0;
+            const double log_odds = std::log(h) - std::log1p(-h);
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const double x = log_odds + likeness_alike_[l] - likeness_apart_[l];
+                const double chance = x > 0.0 ? 1.0 / (1.0 + std::exp(-x))
+                                              : std::exp(x) / (1.0 + std::exp(x));
+                alike += sampler.sample_unif() < chance;
+            }
+            h = sampler.sample_beta(params.parent_likeness_alpha + alike,
+                                    params.parent_likeness_beta + num_loci - alike,
+                                    min_sampled, max_fraction);
+        }
+        family_likeness[g] = h;
+    }
+    for (int l = 0; l < num_loci; ++l)
+    {
+        calculate_founder_prior(l);
+        save_founder_prior(l);
+    }
     calculate_clone_hyper_prior();
     prior = calc_new_prior();
 }

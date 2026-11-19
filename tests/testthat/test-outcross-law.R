@@ -192,51 +192,97 @@ test_that("the predictive with an outcross is the ratio of masses and sums to on
   }
 })
 
-test_that("group_parent_terms takes outcrosses: one genome and the parents apart", {
+test_that("the two readings of two parents take outcrosses: one genome and apart", {
   tables <- list(table, c(0.5, 0.3, 0.2), c(0.35, 0.3, 0.2, 0.15))
   backgrounds <- list(other, c(0.2, 0.2, 0.6), c(0.1, 0.4, 0.1, 0.4))
   founders <- rbind(c(1L, 2L, 1L, 3L, 4L, 5L), c(1L, 1L, 2L, 3L, 2L, 3L),
                     c(4L, 1L, 2L, 2L, 3L, 1L))
   shares <- c(1 - eta, 1 - eta, 0.4, 0.5, 0.5, 1 - eta)
-  outcross <- c(0L, 0L, 0L, 1L, 1L, 0L)
-  # Members' fresh masses from the table, the others' (an outcross's every
-  # founder) from the background.
-  fresh_of <- function(outcross) {
-    t(vapply(seq_along(tables), function(l) {
-      ifelse(outcross == 0 & shares == 1 - eta, norm_float(tables[[l]])[founders[l, ]],
-             backgrounds[[l]][founders[l, ]])
-    }, numeric(ncol(founders))))
+  # Two outcrosses, one, and with q = p.
+  for (outcross in list(c(0L, 0L, 0L, 1L, 1L, 0L), c(0L, 2L, 2L, 1L, 1L, 0L))) {
+    for (l in seq_along(tables)) {
+      p <- norm_float(tables[[l]])
+      for (q in list(backgrounds[[l]], p)) {
+        res <- probe(tables[[l]], q, founders[l, ], eta, shares, outcross)
+        expect_equal(res$alike, brute_one_parent(p, q, founders[l, ], eta, shares, outcross),
+                     tolerance = 1e-10)
+        expect_equal(res$apart, brute_mass(p, q, founders[l, ], eta, shares, outcross),
+                     tolerance = 1e-10)
+      }
+    }
   }
-  fresh <- fresh_of(outcross)
-  res <- moire:::group_parent_terms(tables, founders, shares, fresh, eta, outcross = outcross)
-  for (l in seq_along(tables)) {
-    p <- norm_float(tables[[l]])
-    expect_equal(res$alike[l],
-                 brute_one_parent(p, backgrounds[[l]], founders[l, ], eta, shares, outcross),
-                 tolerance = 1e-10)
-    expect_equal(res$apart[l],
-                 brute_mass(p, backgrounds[[l]], founders[l, ], eta, shares, outcross),
-                 tolerance = 1e-10)
+})
+
+# The law at parent likeness h (parent law, second version, (c)): the
+# parents are one genome with chance h, separate draws otherwise.
+brute_mixed <- function(h, p, q, x, eta, shares, outcross) {
+  log(h * exp(brute_one_parent(p, q, x, eta, shares, outcross)) +
+        (1 - h) * exp(brute_mass(p, q, x, eta, shares, outcross)))
+}
+
+test_that("at a parent likeness the mass mixes the readings, with shares and outcrosses", {
+  for (q_table in list(other, table)) {
+    q <- if (identical(q_table, table)) norm_float(table) else q_table
+    for (case in cases) {
+      shares <- with_shares(case)
+      for (h in c(0.3, 0.8, 1)) {
+        res <- probe(table, q, case$x, eta, shares, case$outcross, likeness = h)
+        expected <- brute_mixed(h, norm_float(table), q, case$x, eta, shares, case$outcross)
+        expect_equal(res$log_mass, expected, tolerance = 1e-10)
+        expect_equal(res$log_mass_alone, expected, tolerance = 1e-10)
+      }
+      # At 0 it is the law of separate parents, to the bit.
+      expect_identical(probe(table, q, case$x, eta, shares, case$outcross, likeness = 0),
+                       probe(table, q, case$x, eta, shares, case$outcross))
+    }
   }
-  # Two outcrosses, and with q = p.
-  outcross2 <- c(0L, 2L, 2L, 1L, 1L, 0L)
-  res2 <- moire:::group_parent_terms(tables, founders, shares, fresh_of(outcross2), eta,
-                                     outcross = outcross2)
-  same_q <- t(vapply(seq_along(tables), function(l) {
-    norm_float(tables[[l]])[founders[l, ]]
-  }, numeric(ncol(founders))))
-  res3 <- moire:::group_parent_terms(tables, founders, shares, same_q, eta, outcross = outcross)
-  for (l in seq_along(tables)) {
-    p <- norm_float(tables[[l]])
-    expect_equal(res2$alike[l],
-                 brute_one_parent(p, backgrounds[[l]], founders[l, ], eta, shares, outcross2),
-                 tolerance = 1e-10)
-    expect_equal(res2$apart[l],
-                 brute_mass(p, backgrounds[[l]], founders[l, ], eta, shares, outcross2),
-                 tolerance = 1e-10)
-    expect_equal(res3$alike[l], brute_one_parent(p, p, founders[l, ], eta, shares, outcross),
-                 tolerance = 1e-10)
+})
+
+test_that("at a parent likeness the predictive is the ratio of mixed masses", {
+  for (q in list(other, norm_float(table))) {
+    for (case in cases) {
+      shares <- with_shares(case)
+      p <- norm_float(table)
+      for (h in c(0.3, 1)) {
+        # A member, and a partial member at 0.4 whose other alleles are q's.
+        member <- case$outcross == 0 & shares == 1 - eta
+        res <- moire:::founder_law_probe(table, case$x, 2L, eta, shares = shares,
+                                         fresh = ifelse(member, p[case$x], q[case$x]),
+                                         outcross = as.integer(case$outcross),
+                                         likeness = h, share = 0.4, share_fresh = q)
+        expect_equal(sum(res$predictive), 1, tolerance = 1e-10)
+        base <- brute_mixed(h, p, q, case$x, eta, shares, case$outcross)
+        for (share in c(1 - eta, 0.4)) {
+          ratio <- vapply(seq_along(table), function(a) {
+            exp(brute_mixed(h, p, q, c(case$x, a), eta, c(shares, share),
+                            c(case$outcross, 0)) - base)
+          }, 0)
+          got <- if (share == 0.4) res$share_predictive else res$predictive
+          expect_equal(got, ratio, tolerance = 1e-10)
+        }
+      }
+    }
   }
+})
+
+test_that("a single founder's mass does not read the parent likeness", {
+  p <- norm_float(table)
+  for (x in 1:5) {
+    for (share in c(1 - eta, 0.3)) {
+      fresh <- if (share == 1 - eta) p[x] else other[x]
+      masses <- vapply(c(0, 0.4, 1), function(h) {
+        moire:::founder_law_probe(table, x, 2L, eta, shares = share, fresh = fresh,
+                                  likeness = h)$log_mass
+      }, 0)
+      expect_identical(masses, rep(masses[1], 3))
+      expect_equal(masses[1], log(share * p[x] + (1 - share) * fresh), tolerance = 1e-12)
+    }
+  }
+  # Its predictive of a second founder does: two founders' mass.
+  pair <- function(h) {
+    moire:::founder_law_probe(table, 2L, 2L, eta, likeness = h)$predictive
+  }
+  expect_gt(pair(1)[2], pair(0)[2])
 })
 
 test_that("with no outcross the law is identical to the call without one", {
@@ -255,12 +301,6 @@ test_that("with no outcross the law is identical to the call without one", {
       )
     }
   }
-  founders <- rbind(c(1L, 2L, 1L, 3L), c(2L, 2L, 3L, 1L))
-  fresh <- rbind(other[founders[1, ]], other[founders[2, ]])
-  args <- list(list(table, c(0.5, 0.3, 0.2)), founders, c(1 - eta, 0.5, 1 - eta, 0.3),
-               fresh, eta)
-  expect_identical(do.call(moire:::group_parent_terms, c(args, list(outcross = rep(0L, 4)))),
-                   do.call(moire:::group_parent_terms, args))
 })
 
 test_that("an outcross under the urn is an error", {

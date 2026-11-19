@@ -131,6 +131,12 @@ Parameters::Parameters(const Rcpp::List &args)
         outsiders ? UtilFunctions::r_to_float(args["outsider_local_alpha"]) : 1.0f;
     outsider_local_beta =
         outsiders ? UtilFunctions::r_to_float(args["outsider_local_beta"]) : 1.0f;
+    const bool likeness = clone_families and group_parents == 2 and
+                          args.containsElementNamed("parent_likeness_alpha");
+    parent_likeness_alpha =
+        likeness ? UtilFunctions::r_to_float(args["parent_likeness_alpha"]) : 1.0f;
+    parent_likeness_beta =
+        likeness ? UtilFunctions::r_to_float(args["parent_likeness_beta"]) : 1.0f;
     {
         SEXP freqs = args.containsElementNamed("site_freqs")
                          ? static_cast<SEXP>(args["site_freqs"])

@@ -179,6 +179,8 @@ void Chain::start_given_clones()
         family_clones.clear();
         family_population_.clear();
         family_members_.clear();
+        // Every family's parent likeness at its prior mean.
+        family_likeness.clear();
         std::map<int, int> family_of_label;
         for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
         {
@@ -784,6 +786,17 @@ double Chain::family_hyper_log_prior() const
     }
     const double xi = family_joining_rate;
     res += family_partition_log_prior(clones, families, xi);
+    // Each family's parent likeness, with two parents.
+    if (likeness_active())
+    {
+        for (std::size_t g = 0; g < family_clones.size(); ++g)
+        {
+            if (family_clones[g] > 0)
+            {
+                res += likeness_log_prior(family_likeness[g]);
+            }
+        }
+    }
     // (F - F_min) / (F_max - F_min) ~ Beta(a, b), so F's density carries
     // 1 / (F_max - F_min). The parent law has no F.
     if (params.group_parents == 0)

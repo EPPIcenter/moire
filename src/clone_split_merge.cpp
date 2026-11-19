@@ -78,7 +78,7 @@ Chain::CloneState Chain::save_clone_state() const
 {
     return {carried_clones, clone_founders,  clone_carriers,     clone_population,
             clone_family,   family_clones,   family_population_, clone_descent,
-            clone_outcross, clone_outsider};
+            clone_outcross, clone_outsider,  family_likeness};
 }
 
 void Chain::restore_clone_state(CloneState state)
@@ -93,6 +93,7 @@ void Chain::restore_clone_state(CloneState state)
     clone_descent = std::move(state.clone_descent);
     clone_outcross = std::move(state.clone_outcross);
     clone_outsider = std::move(state.clone_outsider);
+    family_likeness = std::move(state.family_likeness);
     forget_changed_families();
 }
 
@@ -405,6 +406,21 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         }
     }
     double log_q = weight[chosen] - log_sum_exp(weight);
+    // A new family takes its parent likeness from the prior; the clone's
+    // former family, left empty, would have taken its own so.
+    int made = -1;
+    if (shared and options[chosen] < 0)
+    {
+        if (draw)
+        {
+            made = free_family_id();
+            log_q += draw_likeness(made);
+        }
+        else if (family >= 0)
+        {
+            log_q += likeness_log_prior_of(family);
+        }
+    }
     std::vector<double> terms;
     for (int l = 0; l < num_loci; ++l)
     {
@@ -438,7 +454,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
     }
     if (draw and shared)
     {
-        join_family(clone, options[chosen] < 0 ? free_family_id() : options[chosen]);
+        join_family(clone, options[chosen] < 0 ? made : options[chosen]);
     }
     return log_q;
 }

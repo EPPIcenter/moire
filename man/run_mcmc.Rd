@@ -105,6 +105,8 @@ run_mcmc(
   free_origin = FALSE,
   outsider_local_alpha = 1,
   outsider_local_beta = 1,
+  parent_likeness_alpha = 1,
+  parent_likeness_beta = 1,
   site_freqs = NULL,
   site_field = FALSE,
   site_coordinates = NULL,
@@ -660,6 +662,20 @@ Beta(\code{outsider_local_alpha}, \code{outsider_local_beta}), Beta(1, 1) by
 default, and the clones of one outcross share one outsider origin.
 Each chain gains \code{outsider_local_rate}, psi per recorded step, and
 \code{clone_outsider_origin} (parent law, second version).}
+
+\item{parent_likeness_alpha, parent_likeness_beta}{Positive numeric. With
+\code{group_parents = 2}, each related group has a parent likeness h: the
+chance that its two parents are one genome at a locus (independently
+across loci), so that a sibship of unrelated parents is near 0 and a
+selfed one, or a lineage inbred among itself, near 1. The group's
+clones' founders at a locus are those of one parent genome with chance
+h and of two separate ones otherwise. h has the prior
+Beta(\code{parent_likeness_alpha}, \code{parent_likeness_beta}), Beta(1, 1) by
+default, and is sampled with the group. Each chain gains
+\code{clone_parent_likeness} (per recorded step, each clone's group's h, in
+\code{clone_family}'s order), which \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} reads for a
+pair's shared descent. Unused with other \code{group_parents} (parent law,
+second version).}
 
 \item{site_freqs}{\code{NULL}, or with \code{population_labels} each site's allele
 frequencies, fixed rather than sampled: a list with one list per site

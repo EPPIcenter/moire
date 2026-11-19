@@ -447,6 +447,7 @@ class ChainProbe
                 e.add_fresh("clone_outcross", mismatch(families_ok and outcross_ok()));
             }
             e.add_fresh("clone_outsider", mismatch(outsiders_ok()));
+            e.add_fresh("family_likeness", mismatch(likeness_ok()));
         }
         // The moves keep each population's members in no particular order.
         auto members = c.samples_by_population_;
@@ -605,7 +606,8 @@ class ChainProbe
 
     void run_clone_moves(bool slots, bool families, bool split_merge,
                          bool founders, int iteration, bool kin = false,
-                         bool outcross = false, bool outsiders = false)
+                         bool outcross = false, bool outsiders = false,
+                         bool likeness = false)
     {
         if (kin)
         {
@@ -632,6 +634,10 @@ class ChainProbe
         {
             c.update_clone_outsiders(iteration);
         }
+        if (likeness)
+        {
+            c.update_parent_likeness(iteration);
+        }
         if (founders)
         {
             c.update_founders(iteration);
@@ -639,6 +645,33 @@ class ChainProbe
     }
 
     float sample_unif() { return c.sampler.sample_unif(); }
+
+    /// With two parents, every parent likeness one of `points`, of prior
+    /// masses `prior` (normalised), in place of its Beta prior, so that the
+    /// exact probes can enumerate it: one point holds every h there.
+    static void set_likeness_points(Chain &c, Rcpp::NumericVector points,
+                                    Rcpp::NumericVector prior)
+    {
+        if (!c.likeness_active())
+        {
+            return;
+        }
+        if (points.size() != prior.size() or points.size() == 0)
+        {
+            Rcpp::stop("`likeness` and `likeness_prior` must be of one positive length");
+        }
+        double total = 0.0;
+        for (const double m : prior)
+        {
+            total += m;
+        }
+        c.likeness_points_.assign(points.begin(), points.end());
+        c.likeness_point_log_prior_.clear();
+        for (const double m : prior)
+        {
+            c.likeness_point_log_prior_.push_back(std::log(m / total));
+        }
+    }
 
     /// Whether the outsider origins hold their invariants
     /// (Chain::clone_outsider): with two origins one per clone id, a site,
@@ -672,6 +705,31 @@ class ChainProbe
                 {
                     return false;
                 }
+            }
+        }
+        return true;
+    }
+
+    /// Whether the parent likenesses hold their invariants
+    /// (Chain::family_likeness): with two parents one per family id, each
+    /// family with a clone's inside (0, 1), or one of the probes' points.
+    bool likeness_ok() const
+    {
+        if (!c.likeness_active())
+        {
+            return true;
+        }
+        if (c.family_likeness.size() != c.family_clones.size())
+        {
+            return false;
+        }
+        for (std::size_t g = 0; g < c.family_clones.size(); ++g)
+        {
+            const double h = c.family_likeness[g];
+            if (c.family_clones[g] > 0 and
+                !(h > 0.0 and h < 1.0 and std::isfinite(c.likeness_log_prior(h))))
+            {
+                return false;
             }
         }
         return true;
@@ -833,7 +891,9 @@ class ChainProbe
                                 std::vector<int> const &origin = {},
                                 std::vector<int> const &descent = {},
                                 std::vector<int> const &outcross = {},
-                                std::vector<int> const &outsider = {})
+                                std::vector<int> const &outsider = {},
+                                std::vector<int> const &likeness = {},
+                                std::vector<double> const &likeness_values = {})
     {
         const int num_clones = static_cast<int>(carriers.size());
         std::vector<int> id(num_clones);
@@ -927,6 +987,36 @@ class ChainProbe
             {
                 c.clone_family[id[b]] =
                     family[b] < 0 ? -1 : family_id[family[b]];
+            }
+            // With two parents each family's parent likeness: the point
+            // `likeness` gives a clone of it (CloneStateEnumeration), or
+            // the value `likeness_values` gives the family (a prior
+            // simulator's draw), else from its prior.
+            if (c.likeness_active())
+            {
+                c.family_likeness.assign(num_families, c.likeness_prior_mean());
+                std::vector<char> set(num_families, 0);
+                for (int b = 0; b < num_clones and !family.empty(); ++b)
+                {
+                    const int f = family[b];
+                    if (f < 0 or set[f])
+                    {
+                        continue;
+                    }
+                    if (!likeness.empty() and likeness[b] >= 0)
+                    {
+                        c.family_likeness[family_id[f]] = c.likeness_points_[likeness[b]];
+                    }
+                    else if (!likeness_values.empty())
+                    {
+                        c.family_likeness[family_id[f]] = likeness_values[f];
+                    }
+                    else
+                    {
+                        c.draw_likeness(family_id[f]);
+                    }
+                    set[f] = 1;
+                }
             }
         }
         if (shuffle_ids)
@@ -1049,8 +1139,15 @@ class ChainProbe
             }
         }
         std::vector<int> clone_family(family.begin(), family.end());
+        // With two parents, each family's parent likeness (0-based family).
+        std::vector<double> likeness;
+        if (c.likeness_active() and start.containsElementNamed("likeness"))
+        {
+            Rcpp::NumericVector given = start["likeness"];
+            likeness.assign(given.begin(), given.end());
+        }
         put_clone_state(c, carriers, clone_founders, clone_family, true, {}, descent,
-                        outcross);
+                        outcross, {}, {}, likeness);
     }
 
     /// Label-free summaries of the state, as geweke_probe records them.
@@ -1065,7 +1162,8 @@ class ChainProbe
                 "partial_member_rate", "partial_members", "partial_share_sum",
                 "partial_in_families_2plus", "outcrosses", "outcross_clones",
                 "mean_relatedness", "relatedness_carriers", "coi_carriers",
-                "outsider_local_rate", "outsider_local_clones"};
+                "outsider_local_rate", "outsider_local_clones",
+                "likeness_sum_2plus", "likeness_square_sum_2plus"};
     }
     std::vector<double> summaries() const
     {
@@ -1085,12 +1183,24 @@ class ChainProbe
         }
         int families_2plus = 0;
         int in_families_2plus = 0;
-        for (const int n_g : c.family_clones)
+        // With two parents, the parent likeness summed, and squared, over
+        // the families of two or more clones: under the prior each is a
+        // draw of its Beta whatever the families, so the sums' means are
+        // the families' count times its moments.
+        double likeness_sum = 0.0;
+        double likeness_square_sum = 0.0;
+        for (std::size_t g = 0; g < c.family_clones.size(); ++g)
         {
+            const int n_g = c.family_clones[g];
             if (n_g >= 2)
             {
                 ++families_2plus;
                 in_families_2plus += n_g;
+                if (c.likeness_active())
+                {
+                    likeness_sum += c.family_likeness[g];
+                    likeness_square_sum += c.family_likeness[g] * c.family_likeness[g];
+                }
             }
         }
         // Clones carried once in families of two or more, as
@@ -1203,7 +1313,9 @@ class ChainProbe
                 related ? carrier_relatedness : 0.0,
                 carrier_coi,
                 c.two_origins() ? c.outsider_local_rate : 0.0,
-                static_cast<double>(outsider_local_clones)};
+                static_cast<double>(outsider_local_clones),
+                likeness_sum,
+                likeness_square_sum};
     }
 
     /// The group-label move's draws against the enumerated conditional of
@@ -1448,7 +1560,9 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
 /// families `group_drift` (F) and `xi`; with descent shares, optionally
 /// `descent` (each clone's level) with `partial_member_rate`, and with
 /// outcrosses `outcross` (each clone's id, 0 outside a block of two or
-/// more). With related strains (`allow_relatedness`) it needs `r` per
+/// more), and with two parents optionally `likeness` (each family's parent
+/// likeness, by 0-based family; drawn from its prior if not given). With
+/// related strains (`allow_relatedness`) it needs `r` per
 /// sample too. The chain is then a draw of the joint from its first
 /// sweep, so its summaries follow the prior from the start however slowly
 /// it mixes. Run it with no burn-in in `args`, so that no move adapts and
@@ -1645,6 +1759,11 @@ class ChainProbe::CloneStateEnumeration
         // outcross), -1 where it enters only its prior and is summed out;
         // empty otherwise.
         std::vector<int> outsider;
+        // With two parents, each clone's family's parent likeness where the
+        // law reads it (a family of two or more clones), as an index into
+        // the chain's likeness points (Chain::likeness_points_), -1 where
+        // it enters only its prior and is summed out; empty otherwise.
+        std::vector<int> likeness;
     };
 
     explicit CloneStateEnumeration(Chain &chain) : c(chain)
@@ -1809,15 +1928,37 @@ class ChainProbe::CloneStateEnumeration
                                   c.in_family(static_cast<int>(k)) and c.clone_descent[k] != 0;
                 s.outsider.push_back(read ? c.clone_outsider[k] : -1);
             }
+            if (c.likeness_active() and c.families_active())
+            {
+                const int g = c.clone_family[k];
+                int index = -1;
+                if (g >= 0 and c.family_clones[g] >= 2)
+                {
+                    auto const &points = c.likeness_points_;
+                    index = static_cast<int>(
+                        std::find(points.begin(), points.end(), c.family_likeness[g]) -
+                        points.begin());
+                }
+                s.likeness.push_back(index);
+            }
         }
         return s;
     }
 
-    /// The chain's outsider origins' prior over the units whose outsider
-    /// origin the law does not read, which the enumeration sums out.
-    static double unread_outsider_log_prior(Chain const &c)
+    /// The chain's prior of what the law does not read, which the
+    /// enumeration sums out: the outsider origins of the units whose
+    /// outsider origin it does not read, and the parent likeness of each
+    /// family of one clone.
+    static double unread_log_prior(Chain const &c)
     {
         double res = 0.0;
+        for (std::size_t g = 0; c.likeness_active() and g < c.family_clones.size(); ++g)
+        {
+            if (c.family_clones[g] == 1)
+            {
+                res += c.likeness_log_prior(c.family_likeness[g]);
+            }
+        }
         if (!c.two_origins())
         {
             return res;
@@ -1842,7 +1983,65 @@ class ChainProbe::CloneStateEnumeration
     void set_chain_state(State const &s, bool shuffle_ids = true)
     {
         put_clone_state(c, s.carriers, s.founders, s.family, shuffle_ids, s.origin,
-                        s.descent, s.outcross, s.outsider);
+                        s.descent, s.outcross, s.outsider, s.likeness);
+    }
+
+    // With two parents (parent law, second version, (c)), every parent
+    // likeness, one of the chain's points, of each family of two or more
+    // clones, s.likeness set for each and -1 for the other clones: a family
+    // of one's founders do not read it, so its prior sums to 1. One call
+    // otherwise.
+    template <class Emit>
+    void each_likeness(State &s, Emit &&emit)
+    {
+        s.likeness.clear();
+        if (!c.likeness_active() or s.family.empty())
+        {
+            emit();
+            return;
+        }
+        const int n = static_cast<int>(s.carriers.size());
+        std::map<int, int> size;
+        for (int b = 0; b < n; ++b)
+        {
+            if (s.family[b] >= 0)
+            {
+                ++size[s.family[b]];
+            }
+        }
+        std::vector<int> read;
+        for (auto const &[g, count] : size)
+        {
+            if (count >= 2)
+            {
+                read.push_back(g);
+            }
+        }
+        const int points = static_cast<int>(c.likeness_points_.size());
+        long combos = 1;
+        for (std::size_t q = 0; q < read.size(); ++q)
+        {
+            combos *= points;
+        }
+        for (long t = 0; t < combos; ++t)
+        {
+            s.likeness.assign(n, -1);
+            long rem = t;
+            for (const int g : read)
+            {
+                const int j = static_cast<int>(rem % points);
+                rem /= points;
+                for (int b = 0; b < n; ++b)
+                {
+                    if (s.family[b] == g)
+                    {
+                        s.likeness[b] = j;
+                    }
+                }
+            }
+            emit();
+        }
+        s.likeness.clear();
     }
 
     // Every assignment of descent levels to the clones in families (with
@@ -1854,7 +2053,7 @@ class ChainProbe::CloneStateEnumeration
         s.descent.clear();
         if (!c.descent_active())
         {
-            emit();
+            each_likeness(s, emit);
             return;
         }
         std::vector<int> in;
@@ -1958,7 +2157,7 @@ class ChainProbe::CloneStateEnumeration
         s.outsider.clear();
         if (!c.two_origins())
         {
-            emit();
+            each_likeness(s, emit);
             return;
         }
         const int n = static_cast<int>(s.carriers.size());
@@ -2002,7 +2201,7 @@ class ChainProbe::CloneStateEnumeration
                     s.outsider[b] = e;
                 }
             }
-            emit();
+            each_likeness(s, emit);
         }
         s.outsider.clear();
     }
@@ -2088,6 +2287,10 @@ class ChainProbe::CloneStateEnumeration
         if (!s.outsider.empty() and s.outsider[b] >= 0)
         {
             res += "^" + std::to_string(s.outsider[b]);
+        }
+        if (!s.likeness.empty() and s.likeness[b] >= 0)
+        {
+            res += "h" + std::to_string(s.likeness[b]);
         }
         return res;
     }
@@ -2461,12 +2664,19 @@ class ChainProbe::CloneStateEnumeration
                 }
             }
             int k = -1;
+            int likeness = -1;
             for (int b = 0; b < n; ++b)
             {
                 if (s.family[b] == g)
                 {
                     k = s.origin.empty() ? c.z[s.carriers[b][0]] : s.origin[b];
+                    likeness = s.likeness.empty() ? -1 : s.likeness[b];
                 }
+            }
+            // Its parent likeness's prior, where the law reads it.
+            if (likeness >= 0)
+            {
+                w += c.likeness_point_log_prior_[likeness];
             }
             for (std::size_t l = 0; l < c.genotyping_data.num_loci; ++l)
             {
@@ -2534,10 +2744,12 @@ class ChainProbe::CloneStateEnumeration
                             }
                         }
                     }
+                    // With two parents, the family's parent likeness.
+                    const double h = likeness >= 0 ? c.likeness_points_[likeness] : 0.0;
                     w += c.urn_law.collapsed_log_mass(table, founders, nullptr,
                                                       partial ? &shares : nullptr,
                                                       partial ? &fresh : nullptr,
-                                                      crossed ? &crosses : nullptr);
+                                                      crossed ? &crosses : nullptr, h);
                     continue;
                 }
                 std::vector<int> counts(table.size(), 0);
@@ -2619,7 +2831,10 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             double rho, double gamma, double eta, int draws,
                             Rcpp::CharacterVector move, double xi = 0.5,
                             bool shuffle_ids = true, bool hold_families = false,
-                            double group_drift = 0.5)
+                            double group_drift = 0.5,
+                            Rcpp::NumericVector likeness = Rcpp::NumericVector::create(0.4),
+                            Rcpp::NumericVector likeness_prior =
+                                Rcpp::NumericVector::create(1.0))
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -2635,7 +2850,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     // "sweep" run too when outcross is on.
     struct Kernel
     {
-        bool slots, founders, families, split_merge, kin, outcross, outsiders;
+        bool slots, founders, families, split_merge, kin, outcross, outsiders, likeness;
     };
     std::vector<Kernel> kernels;
     for (const auto &name : move)
@@ -2648,7 +2863,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                        m == "split_merge" or every,
                        m == "kin" or m == "sweep",
                        m == "outcross" or (every and params.outcross),
-                       m == "outsiders" or every};
+                       m == "outsiders" or every,
+                       m == "likeness" or every};
         if (k.kin and !params.kin_table_moves)
         {
             Rcpp::stop("the kin moves need kin_table_moves = TRUE");
@@ -2658,12 +2874,12 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
             Rcpp::stop("the outcross exchange needs outcross = TRUE");
         }
         if (!k.slots and !k.founders and !k.families and !k.split_merge and !k.kin and
-            !k.outcross and !k.outsiders)
+            !k.outcross and !k.outsiders and !k.likeness)
         {
             Rcpp::stop(
                 "move must be \"slots\", \"founders\", \"families\", "
-                "\"split_merge\", \"kin\", \"outcross\", \"outsiders\", \"both\", "
-                "\"all\" or \"sweep\"");
+                "\"split_merge\", \"kin\", \"outcross\", \"outsiders\", "
+                "\"likeness\", \"both\", \"all\" or \"sweep\"");
         }
         if ((k.families or k.split_merge) and !params.clone_families)
         {
@@ -2679,6 +2895,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     Chain &c = mcmc.chains[0];
     ChainProbe probe(c);
     probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, group_drift, xi);
+    ChainProbe::set_likeness_points(c, likeness, likeness_prior);
     if (hold_families)
     {
         c.hold_families();
@@ -2696,7 +2913,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     for (int q = 0; q < num_keys; ++q)
     {
         exact.set_chain_state(exact.states[q]);
-        const double d = ChainProbe::fresh(c) - Enumeration::unread_outsider_log_prior(c) -
+        const double d = ChainProbe::fresh(c) - Enumeration::unread_log_prior(c) -
                          Enumeration::log_automorphisms(exact.states[q]) -
                          exact.log_marginal[q];
         lo = std::min(lo, d);
@@ -2790,7 +3007,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                 num_keys - 1);
             exact.set_chain_state(exact.states[q], shuffle_ids);
             probe.run_clone_moves(k.slots, k.families, k.split_merge, k.founders, d, k.kin,
-                                  k.outcross, k.outsiders);
+                                  k.outcross, k.outsiders, k.likeness);
             if (d % 500 == 0)
             {
                 drift = std::max(drift, probe.drift_from_fresh());
@@ -3431,6 +3648,10 @@ Rcpp::List coi_slot_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho,
     }
     Chain &c = mcmc.chains[0];
     set_coi_scenario(c, z, rho, gamma, eta, xi, group_drift, coi_rate);
+    // With two parents every parent likeness held, as clone_slot_probe's
+    // default holds it.
+    ChainProbe::set_likeness_points(c, Rcpp::NumericVector::create(0.4),
+                                    Rcpp::NumericVector::create(1.0));
     return ChainProbe(c).coi_state_draws(draws, moves);
 }
 
@@ -4544,7 +4765,10 @@ Rcpp::List exchange_round_trip_probe(Rcpp::List args, int sweeps, int trials,
 /// drawn from (the table's if not given); `share` and `share_fresh` (by
 /// allele) are those of the one more founder that `share_predictive` is
 /// for (`predictive` is at 1 - mismatch, from the table). `outcross`, if
-/// given, holds each founder's outcross id (0 for none).
+/// given, holds each founder's outcross id (0 for none). With two parents,
+/// `likeness` is the group's parent likeness h, and `alike` and `apart`
+/// are the founders' log masses were the parents one genome and separate
+/// draws (UrnFounderLaw::readings).
 // [[Rcpp::export]]
 Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders,
                              int parents, double mismatch, double drift = 0.5,
@@ -4552,7 +4776,8 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
                              double share = 1.0,
                              Rcpp::Nullable<Rcpp::NumericVector> fresh = R_NilValue,
                              Rcpp::Nullable<Rcpp::NumericVector> share_fresh = R_NilValue,
-                             Rcpp::Nullable<Rcpp::IntegerVector> outcross = R_NilValue)
+                             Rcpp::Nullable<Rcpp::IntegerVector> outcross = R_NilValue,
+                             double likeness = 0.0)
 {
     UrnFounderLaw law;
     law.parents = parents;
@@ -4582,13 +4807,19 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
         founder_outcross.assign(given.begin(), given.end());
     }
     std::vector<int> const *crosses = outcross.isNotNull() ? &founder_outcross : nullptr;
-    const double mass = law.collapsed_log_mass(
-        table, founders, &predictive, founder_shares.empty() ? nullptr : &founder_shares,
-        founder_fresh.empty() ? nullptr : &founder_fresh, crosses);
+    auto const *given_shares = founder_shares.empty() ? nullptr : &founder_shares;
+    auto const *given_fresh = founder_fresh.empty() ? nullptr : &founder_fresh;
+    const double mass = law.collapsed_log_mass(table, founders, &predictive, given_shares,
+                                               given_fresh, crosses, likeness);
     // The mass alone, which for a single founder takes its own path.
-    const double mass_alone = law.collapsed_log_mass(
-        table, founders, nullptr, founder_shares.empty() ? nullptr : &founder_shares,
-        founder_fresh.empty() ? nullptr : &founder_fresh, crosses);
+    const double mass_alone = law.collapsed_log_mass(table, founders, nullptr, given_shares,
+                                                     given_fresh, crosses, likeness);
+    double alike = 0.0;
+    double apart = 0.0;
+    if (parents == 2)
+    {
+        law.readings(table, founders, given_shares, given_fresh, crosses, alike, apart);
+    }
     double total = 0.0;
     for (const float pa : table)
     {
@@ -4606,7 +4837,8 @@ Rcpp::List founder_law_probe(std::vector<float> table, std::vector<int> founders
                               Rcpp::Named("log_mass_alone") = mass_alone,
                               Rcpp::Named("predictive") = predictive,
                               Rcpp::Named("share_predictive") = at_share,
-                              Rcpp::Named("theta") = law.theta());
+                              Rcpp::Named("theta") = law.theta(),
+                              Rcpp::Named("alike") = alike, Rcpp::Named("apart") = apart);
 }
 
 /// OriginTables on its own: for `tables`, a list per site of one frequency

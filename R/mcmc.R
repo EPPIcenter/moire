@@ -374,6 +374,19 @@
 #'  half-sibships, needs `population_labels`, since without known sites
 #'  three parents also take in local drift. Exploratory. Only used with
 #'  `clone_families = TRUE`.
+#' @param parent_likeness_alpha,parent_likeness_beta Positive numeric. With
+#'  `group_parents = 2`, each related group has a parent likeness h: the
+#'  chance that its two parents are one genome at a locus (independently
+#'  across loci), so that a sibship of unrelated parents is near 0 and a
+#'  selfed one, or a lineage inbred among itself, near 1. The group's
+#'  clones' founders at a locus are those of one parent genome with chance
+#'  h and of two separate ones otherwise. h has the prior
+#'  Beta(`parent_likeness_alpha`, `parent_likeness_beta`), Beta(1, 1) by
+#'  default, and is sampled with the group. Each chain gains
+#'  `clone_parent_likeness` (per recorded step, each clone's group's h, in
+#'  `clone_family`'s order), which [summarize_shared_clones()] reads for a
+#'  pair's shared descent. Unused with other `group_parents` (parent law,
+#'  second version).
 #' @param parent_mismatch_rate Number in \eqn{(0, 1)}. With `group_parents`
 #'  2 or 3, the chance that a clone's founder at a locus is a fresh draw
 #'  from the population's frequencies rather than a parent's allele:
@@ -892,6 +905,8 @@ run_mcmc <-
            free_origin = FALSE,
            outsider_local_alpha = 1,
            outsider_local_beta = 1,
+           parent_likeness_alpha = 1,
+           parent_likeness_beta = 1,
            site_freqs = NULL,
            site_field = FALSE,
            site_coordinates = NULL,

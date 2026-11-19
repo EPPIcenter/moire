@@ -45,11 +45,11 @@ descent at a locus, the largest over their groups in common. With
 \code{group_parents} that is the product of the two clones' descent
 shares times the chance that the parents' alleles they take are
 one: with two parents a half that they take the same parent's,
-and otherwise the group's parent likeness, the share of loci at
-which its two parents are one genome, read from its clones'
-founders over the loci (the fit itself takes a group's parents as
-unrelated). So two members of a sibship of unrelated parents are at
-about a half, two of a lineage inbred among itself nearer 1, and a
+and otherwise the group's parent likeness, the chance that its two
+parents are one genome at a locus, which the fit samples with the
+group (\code{parent_likeness_alpha}). So two members of a sibship of
+unrelated parents are at about a half, two of a selfed sibship or
+a lineage inbred among itself nearer 1, and a
 member with the offspring of a member and an outsider at half of
 either. With \code{outcross}, two clones of one outcross (offspring of
 one outsider and one side of the group's parents) are at a half.

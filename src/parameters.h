@@ -186,6 +186,12 @@ class Parameters
     // version, (a)).
     float outsider_local_alpha;
     float outsider_local_beta;
+    // With two parents (group_parents 2), each related group's parent
+    // likeness h, the chance that its parents are one genome at a locus,
+    // has the prior Beta(parent_likeness_alpha, parent_likeness_beta)
+    // (parent law, second version, (c)).
+    float parent_likeness_alpha;
+    float parent_likeness_beta;
     // With known sites: each site's table fixed at site_freqs
     // ([site][locus][allele]) instead of sampled. For validation against
     // the true tables of a simulation.

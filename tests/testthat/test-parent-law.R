@@ -235,7 +235,7 @@ test_that("a fit with descent shares records each clone's share", {
   expect_null(off$chains[[1]]$clone_partial)
 })
 
-test_that("parent likeness reads members from the partial flag, not the share", {
+test_that("a member is told by its partial flag, not its recorded share", {
   # At a parent mismatch rate the float rounds (0.05), a member's recorded
   # share is not 1 - 0.05 in double precision (model review, H1).
   data <- parent_data(clone_sharing_fraction = 0.6)
@@ -250,6 +250,45 @@ test_that("parent likeness reads members from the partial flag, not the share", 
   expect_true(any(partial == 0L))
   expect_true(all(shares[partial == 0L] < 0.95))
   expect_true(all(abs(shares[partial == 0L] - 0.95) < 1e-6))
+})
+
+test_that("three parents read no parent likeness", {
+  table <- c(0.4, 0.25, 0.2, 0.1, 0.05)
+  x <- c(1L, 2L, 1L, 4L)
+  expect_identical(moire:::founder_law_probe(table, x, 3L, 0.03, likeness = 0.6),
+                   moire:::founder_law_probe(table, x, 3L, 0.03))
+  expect_false(identical(moire:::founder_law_probe(table, x, 2L, 0.03, likeness = 0.6)$log_mass,
+                         moire:::founder_law_probe(table, x, 2L, 0.03)$log_mass))
+})
+
+test_that("parent likeness is checked and recorded with two parents only", {
+  data <- parent_data(clone_sharing_fraction = 0.6)
+  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+               parent_likeness_alpha = 2)
+  expect_identical(c(r$args$parent_likeness_alpha, r$args$parent_likeness_beta), c(2, 1))
+  expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+                       parent_likeness_beta = 0), "parent_likeness_beta")
+  expect_warning(resolve(data, clone_sharing = TRUE, parent_likeness_alpha = 2),
+                 "`parent_likeness_alpha` has no effect without `clone_families = TRUE`")
+  fit <- moire::run_mcmc(
+    data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+    burnin = 50, samples_per_chain = 50, verbose = FALSE, seed = 3L
+  )
+  chain <- fit$chains[[1]]
+  expect_identical(lengths(chain$clone_parent_likeness), lengths(chain$clone_family))
+  h <- unlist(chain$clone_parent_likeness)
+  expect_true(all(h > 0 & h < 1))
+  # One h per group at each step.
+  for (t in seq_along(chain$clone_family)) {
+    by_group <- tapply(chain$clone_parent_likeness[[t]], chain$clone_family[[t]],
+                       function(v) length(unique(v)))
+    expect_true(all(by_group == 1))
+  }
+  urn <- moire::run_mcmc(
+    data, clone_sharing = TRUE, clone_families = TRUE,
+    burnin = 20, samples_per_chain = 20, verbose = FALSE, seed = 3L
+  )
+  expect_null(urn$chains[[1]]$clone_parent_likeness)
 })
 
 test_that("a fit with two parents runs and reports no group drift", {

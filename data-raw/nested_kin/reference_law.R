@@ -31,7 +31,7 @@
 #
 # Sourced, it defines the functions (data-raw/nested_kin/identifiability.R
 # checks its faster sums against them). Run, it checks `own` and `partial`
-# against the package (`founder_law_probe` and `group_parent_terms`), the
+# against the package (`founder_law_probe`, its mass and its readings), the
 # link laws against a simulated pedigree, and the identities between the
 # descriptions, and writes what it prints to <out>/reference_law_validation.txt:
 #
@@ -185,8 +185,8 @@ if (sys.nframe() == 0L) {
               length(cases), eta))
 
   # 1. own against the package's parent law: founder_law_probe's log_mass
-  # (which gives one founder the table's mass) and group_parent_terms'
-  # `apart` (the sum over the parents).
+  # (which gives one founder the table's mass) and its readings' `apart`
+  # (the sum over the parents).
   own_diff <- function(round_table) {
     worst <- c(probe = 0, terms = 0)
     for (case in cases) {
@@ -194,10 +194,8 @@ if (sys.nframe() == 0L) {
       for (x in list(case$xa, case$xb, c(case$xa, case$xb))) {
         ours <- log(mass_group(p, x, eta))
         probe <- moire:::founder_law_probe(case$p, x, 2L, eta)$log_mass
-        terms <- moire:::group_parent_terms(
-          list(case$p), matrix(x, nrow = 1), rep(1 - eta, length(x)),
-          matrix(p[x], nrow = 1), eta
-        )$apart
+        terms <- moire:::founder_law_probe(case$p, x, 2L, eta, shares = rep(1 - eta, length(x)),
+                                           fresh = p[x])$apart
         worst <- pmax(worst, abs(c(probe, terms) - ours))
       }
     }
@@ -205,9 +203,9 @@ if (sys.nframe() == 0L) {
   }
   cat("1. own (one related group's mass) against the package, largest |difference| in log mass\n")
   d <- own_diff(FALSE)
-  cat(sprintf("   tables in double:            founder_law_probe %.2e   group_parent_terms %.2e\n", d[1], d[2]))
+  cat(sprintf("   tables in double:            founder_law_probe %.2e   readings' apart %.2e\n", d[1], d[2]))
   d <- own_diff(TRUE)
-  cat(sprintf("   tables rounded to single:    founder_law_probe %.2e   group_parent_terms %.2e\n\n", d[1], d[2]))
+  cat(sprintf("   tables rounded to single:    founder_law_probe %.2e   readings' apart %.2e\n\n", d[1], d[2]))
 
   # 2. partial against the package: A's clones at a member's share, B's at
   # kappa, their other alleles from the table or from another background.
@@ -223,9 +221,8 @@ if (sys.nframe() == 0L) {
         ours <- log(mass_partial(p, case$xa, case$xb, kappa, eta, background))
         probe <- moire:::founder_law_probe(case$p, x, 2L, eta,
                                            shares = shares, fresh = fresh)$log_mass
-        terms <- moire:::group_parent_terms(
-          list(case$p), matrix(x, nrow = 1), shares, matrix(fresh, nrow = 1), eta
-        )$apart
+        terms <- moire:::founder_law_probe(case$p, x, 2L, eta, shares = shares,
+                                           fresh = fresh)$apart
         worst <- pmax(worst, abs(c(probe, terms) - ours))
       }
     }
@@ -235,7 +232,7 @@ if (sys.nframe() == 0L) {
   for (other in c(FALSE, TRUE)) {
     for (round_table in c(FALSE, TRUE)) {
       d <- partial_diff(round_table, other)
-      cat(sprintf("   background %-18s tables %-18s founder_law_probe %.2e   group_parent_terms %.2e\n",
+      cat(sprintf("   background %-18s tables %-18s founder_law_probe %.2e   readings' apart %.2e\n",
                   if (other) "another table," else "the group's table,",
                   if (round_table) "rounded to single:" else "in double:", d[1], d[2]))
     }

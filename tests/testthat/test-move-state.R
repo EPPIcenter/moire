@@ -33,6 +33,7 @@ expect_clean_state <- function(args) {
   if (isTRUE(args$clone_families)) {
     expect_true(all(c("clone_families", "clone_split_merge", "group_drift",
                       "family_joining") %in% res$move))
+    expect_identical("parent_likeness" %in% res$move, identical(args$group_parents, 2L))
   }
   # Outcrosses formed, so the moves met them, and the outcross exchange
   # changed the state.
@@ -150,6 +151,15 @@ configurations <- list(
     clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
     descent_share = TRUE, descent_share_beta = 1, outcross = TRUE,
     outcross_concentration = 0.3,
+    population_labels = rep(c("a", "b", "c"), length.out = 25)
+  ),
+  # Parent likeness (parent law, second version, (c)) under a prior that
+  # is not flat, so that every family's h enters the clone hyper-prior.
+  parent_likeness = list(
+    .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
+    clone_families = TRUE, max_coi = 8, group_parents = 2, free_origin = TRUE,
+    descent_share = TRUE, descent_share_beta = 1, outcross = TRUE,
+    outcross_concentration = 0.3, parent_likeness_alpha = 2, parent_likeness_beta = 3,
     population_labels = rep(c("a", "b", "c"), length.out = 25)
   ),
   # Drift piled against its bound, so the spare populations' tables are

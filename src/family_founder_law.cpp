@@ -12,10 +12,16 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
                                          std::vector<double> *predictive,
                                          std::vector<double> const *shares,
                                          std::vector<double> const *fresh,
-                                         std::vector<int> const *outcross) const
+                                         std::vector<int> const *outcross,
+                                         double likeness) const
 {
     if (parents > 0)
     {
+        if (likeness > 0.0 and parents == 2)
+        {
+            return mixed_log_mass(table, founders, predictive, shares, fresh, outcross,
+                                  likeness);
+        }
         return parents_log_mass(table, founders, predictive, shares, fresh, outcross);
     }
     if (any_outcross(outcross))
@@ -386,137 +392,153 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
 
 double UrnFounderLaw::one_parent_log_mass(std::vector<float> const &table,
                                           std::vector<int> const &founders,
-                                          std::vector<double> const &shares,
-                                          std::vector<double> const &fresh,
-                                          std::vector<int> const *outcross) const
+                                          std::vector<double> const *shares,
+                                          std::vector<double> const *fresh,
+                                          std::vector<int> const *outcross,
+                                          std::vector<double> *predictive) const
 {
+    const std::size_t num_alleles = table.size();
     double total = 0.0;
     for (const float pa : table)
     {
         total += pa;
     }
     const int n = static_cast<int>(founders.size());
-    // An outcross's G by the class of the parent's allele, the alleles
-    // shown in the order the sum below meets them.
-    const bool crossed = any_outcross(outcross);
-    int num_crosses = 0;
-    int k = 0;
-    if (crossed)
-    {
-        shown_.clear();
-        shown_of_.clear();
-        for (const int a : founders)
-        {
-            auto it = std::find(shown_.begin(), shown_.end(), a);
-            shown_of_.push_back(static_cast<int>(it - shown_.begin()));
-            if (it == shown_.end())
-            {
-                shown_.push_back(a);
-            }
-        }
-        k = static_cast<int>(shown_.size());
-        shown_p_.resize(k + 1);
-        for (int j = 0; j < k; ++j)
-        {
-            shown_p_[j] = table[shown_[j]] / total;
-        }
-        num_crosses = outcross_terms(*outcross, k, &fresh);
-    }
-    // The parent's allele is one a founder shows, or another: then every
-    // founder is a fresh draw.
-    double none = 1.0;
-    for (int i = 0; i < n; ++i)
-    {
-        if (crossed and outcross_index_[i] >= 0)
-        {
-            continue;
-        }
-        none *= (1.0 - shares[i]) * fresh[i];
-    }
-    for (int s = 0; s < num_crosses; ++s)
-    {
-        none *= outcross_given_[static_cast<std::size_t>(s) * (k + 1) + k];
-    }
-    double mass = 0.0;
-    double shown_total = 0.0;
-    std::vector<int> shown;
+    const double eta = mismatch;
+    // Without shares every founder is a member, its other alleles the
+    // table's; without fresh masses a founder's are the table's.
+    const auto share_of = [&](int i) { return shares != nullptr ? (*shares)[i] : 1.0 - eta; };
+    const auto fresh_of = [&](int i) {
+        return fresh != nullptr ? (*fresh)[i] : table[founders[i]] / total;
+    };
+    // The alleles shown, in the order the founders show them; the genome's
+    // allele is one of them or another, of the rest's mass.
+    shown_.clear();
+    shown_of_.clear();
     for (const int a : founders)
     {
-        if (std::find(shown.begin(), shown.end(), a) != shown.end())
+        auto it = std::find(shown_.begin(), shown_.end(), a);
+        shown_of_.push_back(static_cast<int>(it - shown_.begin()));
+        if (it == shown_.end())
         {
-            continue;
+            shown_.push_back(a);
         }
-        shown.push_back(a);
-        const double pa = table[a] / total;
-        shown_total += pa;
-        double given = 1.0;
-        for (int i = 0; i < n; ++i)
+    }
+    const int k = static_cast<int>(shown_.size());
+    shown_p_.resize(k + 1);
+    double rest = 1.0;
+    for (int j = 0; j < k; ++j)
+    {
+        shown_p_[j] = table[shown_[j]] / total;
+        rest -= shown_p_[j];
+    }
+    shown_p_[k] = std::max(rest, 0.0);
+    // An outcross's G by the class of the genome's allele.
+    const bool crossed = any_outcross(outcross);
+    const int num_crosses = crossed ? outcross_terms(*outcross, k, fresh) : 0;
+    // The genome's allele in each class, by its table mass times each
+    // founder's chance given it (in "other" every founder is a fresh
+    // draw), in logs, since a large group's product leaves a double.
+    tuple_log_.assign(k + 1, 0.0);
+    for (int j = 0; j <= k; ++j)
+    {
+        double w = std::log(shown_p_[j]);
+        for (int i = 0; i < n and std::isfinite(w); ++i)
         {
             if (crossed and outcross_index_[i] >= 0)
             {
                 continue;
             }
-            given *= (founders[i] == a ? shares[i] : 0.0) + (1.0 - shares[i]) * fresh[i];
+            const double share = share_of(i);
+            w += std::log((shown_of_[i] == j ? share : 0.0) + (1.0 - share) * fresh_of(i));
         }
-        const std::size_t j = shown.size() - 1;
-        for (int s = 0; s < num_crosses; ++s)
+        for (int s = 0; s < num_crosses and std::isfinite(w); ++s)
         {
-            given *= outcross_given_[static_cast<std::size_t>(s) * (k + 1) + j];
+            w += std::log(outcross_given_[static_cast<std::size_t>(s) * (k + 1) + j]);
         }
-        mass += pa * given;
+        tuple_log_[j] = w;
     }
-    mass += std::max(1.0 - shown_total, 0.0) * none;
-    return std::log(mass);
+    const double res = UtilFunctions::logSumExp(tuple_log_.begin(), tuple_log_.end());
+    if (predictive != nullptr)
+    {
+        // One more member: the genome's allele given the founders, or at
+        // rate eta a draw from the table.
+        predictive->resize(num_alleles);
+        const auto post = [&](int j) {
+            return std::isfinite(res) ? std::exp(tuple_log_[j] - res) : 0.0;
+        };
+        const double other = post(k);
+        for (std::size_t a = 0; a < num_alleles; ++a)
+        {
+            const double pa = table[a] / total;
+            const double via_other = shown_p_[k] > 0.0 ? other * pa / shown_p_[k] : 0.0;
+            (*predictive)[a] = (1.0 - eta) * via_other + eta * pa;
+        }
+        for (int j = 0; j < k; ++j)
+        {
+            (*predictive)[shown_[j]] = (1.0 - eta) * post(j) + eta * shown_p_[j];
+        }
+    }
+    return res;
 }
 
-/// For one related group of two parents: at each locus, the log of its
-/// clones' founders' mass were its parents one genome (`alike`) and as
-/// the law has them, separate draws from the table (`apart`). `founders`
-/// is loci x clones (1-based alleles), `shares` the clones' descent
-/// shares, `fresh` (loci x clones) the mass of each founder where its
-/// other alleles are drawn from, `tables` one frequency vector a locus,
-/// `outcross` if given each clone's outcross id (0 for none; the law's
-/// `outcross`). For summarize_shared_clones()'s parent likeness.
-// [[Rcpp::export]]
-Rcpp::List group_parent_terms(Rcpp::List tables, Rcpp::IntegerMatrix founders,
-                              Rcpp::NumericVector shares, Rcpp::NumericMatrix fresh,
-                              double mismatch,
-                              Rcpp::Nullable<Rcpp::IntegerVector> outcross = R_NilValue)
+double UrnFounderLaw::mixed_log_mass(std::vector<float> const &table,
+                                     std::vector<int> const &founders,
+                                     std::vector<double> *predictive,
+                                     std::vector<double> const *shares,
+                                     std::vector<double> const *fresh,
+                                     std::vector<int> const *outcross,
+                                     double likeness) const
 {
-    UrnFounderLaw law;
-    law.parents = 2;
-    law.mismatch = mismatch;
-    const int num_loci = founders.nrow();
-    const int clones = founders.ncol();
-    const std::vector<double> clone_shares(shares.begin(), shares.end());
-    std::vector<int> clone_outcross;
-    if (outcross.isNotNull())
+    const int n = static_cast<int>(founders.size());
+    // No founder, or one without a predictive: the two readings agree (a
+    // single founder's mass is its share of the table and the rest of its
+    // fresh mass whatever the parents), so h is not read.
+    if (n == 0 or (n == 1 and predictive == nullptr))
     {
-        const Rcpp::IntegerVector given(outcross);
-        clone_outcross.assign(given.begin(), given.end());
+        return parents_log_mass(table, founders, predictive, shares, fresh, outcross);
     }
-    std::vector<int> const *crosses = outcross.isNotNull() ? &clone_outcross : nullptr;
-    Rcpp::NumericVector alike(num_loci);
-    Rcpp::NumericVector apart(num_loci);
-    for (int l = 0; l < num_loci; ++l)
+    const double apart = parents_log_mass(table, founders,
+                                          predictive != nullptr ? &apart_predictive_ : nullptr,
+                                          shares, fresh, outcross);
+    const double alike = one_parent_log_mass(
+        table, founders, shares, fresh, outcross,
+        predictive != nullptr ? &alike_predictive_ : nullptr);
+    double res = apart;
+    // The chance that the parents are one genome given the founders.
+    double weight = likeness;
+    if (n >= 2)
     {
-        const Rcpp::NumericVector given = tables[l];
-        const std::vector<float> table(given.begin(), given.end());
-        std::vector<int> at_locus(clones);
-        std::vector<double> fresh_at(clones);
-        for (int c = 0; c < clones; ++c)
+        const double with = std::log(likeness) + alike;
+        const double without = std::log1p(-likeness) + apart;
+        const double high = std::max(with, without);
+        res = high + std::log(std::exp(with - high) + std::exp(without - high));
+        weight = std::exp(with - res);
+    }
+    if (predictive != nullptr)
+    {
+        predictive->resize(apart_predictive_.size());
+        for (std::size_t a = 0; a < apart_predictive_.size(); ++a)
         {
-            at_locus[c] = founders(l, c) - 1;
-            fresh_at[c] = fresh(l, c);
+            (*predictive)[a] =
+                weight * alike_predictive_[a] + (1.0 - weight) * apart_predictive_[a];
         }
-        alike[l] = law.one_parent_log_mass(table, at_locus, clone_shares, fresh_at, crosses);
-        // The law's own mass, by its sum over the parents for one clone too.
-        std::vector<double> predictive;
-        law.collapsed_log_mass(table, at_locus, &predictive, &clone_shares, &fresh_at,
-                               crosses);
-        apart[l] = law.last_parents_log_mass();
     }
-    return Rcpp::List::create(Rcpp::Named("alike") = alike, Rcpp::Named("apart") = apart);
+    return res;
+}
+
+void UrnFounderLaw::readings(std::vector<float> const &table,
+                             std::vector<int> const &founders,
+                             std::vector<double> const *shares,
+                             std::vector<double> const *fresh,
+                             std::vector<int> const *outcross, double &alike,
+                             double &apart) const
+{
+    // The sum over the parents, which a predictive asks for one founder too.
+    parents_log_mass(table, founders, &apart_predictive_, shares, fresh, outcross);
+    apart = founders.empty() ? 0.0 : last_parents_log_mass_;
+    alike = founders.empty() ? 0.0
+                             : one_parent_log_mass(table, founders, shares, fresh, outcross);
 }
 
 void UrnFounderLaw::table_shape(std::vector<float> const &table,
@@ -586,13 +608,15 @@ double UrnFounderLaw::locus_log_mass(int family, int locus,
                                      std::vector<double> *predictive,
                                      std::vector<double> const *shares,
                                      std::vector<double> const *fresh,
-                                     std::vector<int> const *outcross)
+                                     std::vector<int> const *outcross,
+                                     double likeness)
 {
     const bool has_table = held and family < static_cast<int>(log_tables.size()) and
                            !log_tables[family].empty();
     if (!has_table or founders.size() < 2)
     {
-        return collapsed_log_mass(table, founders, predictive, shares, fresh, outcross);
+        return collapsed_log_mass(table, founders, predictive, shares, fresh, outcross,
+                                  likeness);
     }
     if (any_outcross(outcross))
     {

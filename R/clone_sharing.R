@@ -90,11 +90,11 @@
 #'      `group_parents` that is the product of the two clones' descent
 #'      shares times the chance that the parents' alleles they take are
 #'      one: with two parents a half that they take the same parent's,
-#'      and otherwise the group's parent likeness, the share of loci at
-#'      which its two parents are one genome, read from its clones'
-#'      founders over the loci (the fit itself takes a group's parents as
-#'      unrelated). So two members of a sibship of unrelated parents are at
-#'      about a half, two of a lineage inbred among itself nearer 1, and a
+#'      and otherwise the group's parent likeness, the chance that its two
+#'      parents are one genome at a locus, which the fit samples with the
+#'      group (`parent_likeness_alpha`). So two members of a sibship of
+#'      unrelated parents are at about a half, two of a selfed sibship or
+#'      a lineage inbred among itself nearer 1, and a
 #'      member with the offspring of a member and an outsider at half of
 #'      either. With `outcross`, two clones of one outcross (offspring of
 #'      one outsider and one side of the group's parents) are at a half.
@@ -342,16 +342,14 @@ require_shared_descent <- function(value) {
 
 # What two clones of one related group share under a fit's founder law:
 # whether it has related groups, their number of parents (0 for group
-# tables), a member's descent share, and whether groups have free origins
-# (a partial member's other alleles are then its outsider origin's).
+# tables) and a member's descent share.
 kin_law <- function(mcmc_results) {
   model <- fit_model(mcmc_results)
   mismatch <- mcmc_results$args$parent_mismatch_rate
   parents <- model$group_parents
   list(families = isTRUE(model$clone_families),
        parents = if (is.null(parents)) 0L else as.integer(parents),
-       member_share = 1 - if (is.null(mismatch)) 0.02 else mismatch,
-       free_origin = isTRUE(model$free_origin))
+       member_share = 1 - if (is.null(mismatch)) 0.02 else mismatch)
 }
 
 # Each pair of samples' shared descent at step t, [sample x sample]: 1 if
@@ -360,12 +358,14 @@ kin_law <- function(mcmc_results) {
 # over their groups in common. Under the parent law that is the product of
 # the two clones' descent shares (a member's for every clone without
 # descent shares) times the chance that the parents' alleles they take are
-# one: 1 / M that they take one parent's, and otherwise the group's parent
-# likeness (parent_likeness()). Two clones of one outcross (ADR-0017, step
-# 8) share the group's side or their outsider, each with a half of a
-# member's share: the member's share squared over two, whatever the group's
-# parents. Under group tables it is the group drift (1 if the chain records
-# none).
+# one: 1 / M that they take one parent's, and otherwise, with two parents,
+# the group's parent likeness h, the chance that its parents are one
+# genome at a locus, which the chain records per clone
+# (`clone_parent_likeness`): (1 + h) / 2. Two clones of one outcross
+# (ADR-0017, step 8) share the group's side or their outsider, each with a
+# half of a member's share: the member's share squared over two, whatever
+# the group's parents. Under group tables it is the group drift (1 if the
+# chain records none).
 step_shared_descent <- function(chain, t, n, law) {
   out <- step_co_carriage(chain, t, n, FALSE) * 1
   if (!law$families) {
@@ -386,19 +386,18 @@ step_shared_descent <- function(chain, t, n, law) {
   } else {
     chain$clone_outcross[[t]]
   }
+  likeness <- if (law$parents == 2L) chain$clone_parent_likeness[[t]] else
+    numeric(length(family))
   carried <- lapply(chain$carried_clones, `[[`, t)
   host <- rep(seq_len(n), lengths(carried))
   clone <- unlist(carried)
-  tables <- step_tables(chain, t)
   for (members in split(seq_along(clone), family[clone])) {
     hosts <- host[members]
     if (length(unique(hosts)) < 2L) {
       next
     }
     # They take one parent's allele, or two parents' that are one genome's.
-    alike <- parent_likeness(chain, t, unique(clone[members]), share, hosts[1], law, tables,
-                             outcross)
-    one_allele <- (1 + (law$parents - 1) * alike) / law$parents
+    one_allele <- (1 + (law$parents - 1) * likeness[clone[members[1]]]) / law$parents
     # Each sample by its largest share in the group: two samples whose
     # largest are one clone share it, and are at 1 already.
     top <- tapply(share[clone[members]], hosts, max)
@@ -413,86 +412,6 @@ step_shared_descent <- function(chain, t, n, law) {
     }
   }
   out
-}
-
-# A related group's parent likeness at step t: the share of loci at which
-# its two parents are one genome (identical by descent), 0 for a sibship of
-# unrelated parents and towards 1 for a lineage inbred among itself, whose
-# members are then alike at most loci. The fit takes a group's parents as
-# separate draws at every locus and sums them out, so this is read
-# afterwards from the group's clones: at each locus their founders' mass
-# with the parents one genome and with them apart (group_parent_terms(),
-# the fit's own law), and the share h that best mixes the two over the
-# loci, max over h of prod_l (h alike_l + (1 - h) apart_l). 0 for a group
-# of one clone, with other than two parents, and where the chain records
-# no tables. `outcross` holds each clone's outcross (0 for none), which the
-# law sums as the fit did.
-parent_likeness <- function(chain, t, clones, share, a_carrier, law, tables,
-                            outcross = integer(length(share))) {
-  founders <- chain$clone_founders[[t]]
-  if (length(clones) < 2L || law$parents != 2L || is.null(tables) || !is.matrix(founders)) {
-    return(0)
-  }
-  origin <- if (!is.null(chain$clone_origin)) {
-    chain$clone_origin[[t]][clones[1]]
-  } else if (!is.null(chain$population_labels)) {
-    chain$population_labels[[a_carrier]][t]
-  } else {
-    1L
-  }
-  table <- tables$of(origin)
-  founders <- founders[, clones, drop = FALSE]
-  # Which clones are partial members, as the chain recorded it: a share
-  # does not say, since a member's 1 - parent_mismatch_rate is recorded
-  # from a single-precision rate (model review, H1) and can equal a grid
-  # level (0.9 at a rate of 0.1 with nine levels).
-  partial <- if (!is.null(chain$clone_partial)) {
-    chain$clone_partial[[t]][clones] == 1L
-  } else {
-    share[clones] < law$member_share - 1e-6
-  }
-  # A member's other alleles are its group's origin's, a partial member's
-  # its outsider origin's with free origins (parent law, second version).
-  outsider <- if (law$free_origin) chain$clone_outsider_origin[[t]][clones] else
-    rep(origin, length(clones))
-  fresh <- vapply(seq_along(clones), function(c) {
-    from <- if (partial[c]) tables$of(outsider[c]) else table
-    vapply(seq_along(from), function(l) from[[l]][founders[l, c]] / sum(from[[l]]), numeric(1))
-  }, numeric(nrow(founders)))
-  fresh <- matrix(fresh, nrow = nrow(founders))
-  terms <- group_parent_terms(table, founders, share[clones], fresh, 1 - law$member_share,
-                              outcross[clones])
-  peak <- pmax(terms$alike, terms$apart)
-  alike <- exp(terms$alike - peak)
-  apart <- exp(terms$apart - peak)
-  mixed <- function(h) sum(log(h * alike + (1 - h) * apart))
-  # The mixture's log is concave in h: at an end if it rises or falls
-  # all the way there.
-  slope <- function(h) sum((alike - apart) / (h * alike + (1 - h) * apart))
-  if (slope(0) <= 0) {
-    return(0)
-  }
-  if (slope(1) >= 0) {
-    return(1)
-  }
-  stats::optimize(mixed, c(0, 1), maximum = TRUE, tol = 1e-6)$maximum
-}
-
-# A chain's allele tables at step t: `of(population)`, one frequency
-# vector a locus, taken when first asked for. NULL if the chain records none.
-step_tables <- function(chain, t) {
-  if (is.null(chain$allele_freqs)) {
-    return(NULL)
-  }
-  kept <- list()
-  at <- function(population) lapply(chain$allele_freqs[[population]], `[[`, t)
-  list(
-    of = function(population) {
-      key <- as.character(population)
-      if (is.null(kept[[key]])) kept[[key]] <<- at(population)
-      kept[[key]]
-    }
-  )
 }
 
 # The share of steps at which each pair of samples shares a population other

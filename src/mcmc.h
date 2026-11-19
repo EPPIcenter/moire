@@ -81,6 +81,9 @@ class MCMC
     // drift and family joining rate. Family numbers are arbitrary and
     // differ between steps.
     std::vector<std::vector<int>> clone_family_store{};
+    // With two parents, [step] each clone's group's parent likeness h, in
+    // clone_family_store's order.
+    std::vector<std::vector<double>> clone_likeness_store{};
     std::vector<std::vector<double>> clone_descent_store{};
     // [step] 1 for each partial member (a clone at a level above 0, in an
     // outcross or not), 0 for a member, so a reader need not tell them

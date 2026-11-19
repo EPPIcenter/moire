@@ -298,9 +298,10 @@ void Chain::outcross_absorb()
     double log_forward = -std::log(static_cast<double>(groups.size())) +
                          outcross_weights_[pick] - log_s -
                          n_b * std::log(static_cast<double>(descent_levels()));
-    // Reverse: the outcross among the releasable ones after, and B's
-    // origin, from its conditional as the release draws it (B now).
-    double log_reverse = 0.0;
+    // Reverse: the outcross among the releasable ones after, B's parent
+    // likeness from its prior, and B's origin, from its conditional as the
+    // release draws it (B now).
+    double log_reverse = likeness_log_prior_of(b);
     if (params.free_origin)
     {
         const double total = outcross_origin_log_mass(b, members);
@@ -379,6 +380,8 @@ void Chain::outcross_release()
         clone_outcross[c] = 0;
     }
     const int b = free_family_id();
+    // B's parent likeness from its prior, which its origin's weights read.
+    log_forward += draw_likeness(b);
     if (params.free_origin)
     {
         const double total = outcross_origin_log_mass(b, members);

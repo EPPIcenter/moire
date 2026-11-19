@@ -727,6 +727,15 @@ class Chain
     double family_locus_log_mass(int family, std::vector<float> const &table,
                                  std::vector<int> const &clones, int except,
                                  int locus, std::vector<double> *predictive);
+    /// What the founder law takes for the founders at a locus of `clones`
+    /// but `except` under `table`: their founders into family_founders_,
+    /// with descent shares their shares and fresh masses (family_shares_,
+    /// family_fresh_; `partial` is set if any is a partial member), with
+    /// outcrosses their blocks of two or more (family_outcross_; `crossed`
+    /// if any).
+    void fill_family_law_inputs(std::vector<float> const &table,
+                                std::vector<int> const &clones, int except, int locus,
+                                bool &partial, bool &crossed);
     std::vector<int> family_founders_{};
     /// family_locus_log_mass's predictive for every clone of `members`, in
     /// that order, and its log (family_log_predictive), and the family's
@@ -734,10 +743,12 @@ class Chain
     /// and locus while a move has the cache open (open_family_predictives
     /// to close_family_predictives); with it closed, computed afresh. The
     /// predictive reads the family's members, their founders, descent
-    /// levels and outcrosses, the table and the founder law (F, the
-    /// parents' mismatch rate, held group tables). The slot, family, clone
+    /// levels and outcrosses, the table, the family's parent likeness and
+    /// the founder law (F, the parents' mismatch rate, held group tables). The slot, family, clone
     /// split-merge and kin-table moves, which open it, change none of these
-    /// but through join_family and leave_family, which forget the family's
+    /// (nor the family's parent likeness, which a family takes when it is
+    /// made, before its first clone joins it) but through join_family and
+    /// leave_family, which forget the family's
     /// entries (the family step changes levels and outcrosses only in the
     /// families a clone leaves or joins, around those calls), restore_clone_state
     /// and restore_kin_state, which forget every family forgotten since
@@ -870,6 +881,7 @@ class Chain
         std::vector<int> clone_descent;
         std::vector<int> clone_outcross;
         std::vector<int> clone_outsider;
+        std::vector<double> family_likeness;
     };
     CloneState save_clone_state() const;
     void restore_clone_state(CloneState state);
@@ -1445,6 +1457,67 @@ class Chain
     void update_clone_outsiders(int iteration);
     /// psi from its Beta conditional given the units with o' = o.
     void update_outsider_local_rate(int iteration);
+    // Parent likeness (parent law, second version, (c)): with two parents
+    // (likeness_active()), each family id's h, the chance that its two
+    // parents are one genome at a locus, independently across loci: its
+    // founders' law at a locus is h alike + (1 - h) apart
+    // (UrnFounderLaw::collapsed_log_mass). Every family with a clone holds
+    // one, with the prior Beta(parent_likeness_alpha, parent_likeness_beta)
+    // in the target (family_hyper_log_prior); a family of one clone's
+    // founders do not read it, so there it is a draw of its prior, which
+    // its family's predictive of one more clone reads. A move that makes
+    // a family draws its h from the prior (draw_likeness), and a
+    // Metropolis-Hastings move puts that density in its proposal and a
+    // removed family's (likeness_log_prior_of) in its reverse; an h is
+    // changed otherwise only by update_parent_likeness. Sized as
+    // family_clones; the value of a family id without clones is not read.
+    std::vector<double> family_likeness{};
+    bool likeness_active() const
+    {
+        return params.clone_families and params.group_parents == 2;
+    }
+    /// The h family's law takes: 0 without likeness_active().
+    double likeness_of(int family) const
+    {
+        return likeness_active() ? family_likeness[family] : 0.0;
+    }
+    /// log of h's prior density at `h`.
+    double likeness_log_prior(double h) const;
+    /// log of family's h's prior density (0 without likeness_active()).
+    double likeness_log_prior_of(int family) const
+    {
+        return likeness_active() ? likeness_log_prior(family_likeness[family]) : 0.0;
+    }
+    /// Draw family's h from its prior; returns its log density (0 without
+    /// likeness_active()), which a move that makes the family puts in its
+    /// proposal density.
+    double draw_likeness(int family);
+    /// h's prior mean, which a family started without a move takes.
+    double likeness_prior_mean() const
+    {
+        return params.parent_likeness_alpha /
+               (params.parent_likeness_alpha + params.parent_likeness_beta);
+    }
+    /// Size family_likeness as family_clones, a new id at the prior mean.
+    void size_family_likeness();
+    /// Each family's h given its founders: for a family of two or more
+    /// clones, the founders' log mass at each locus under the two readings
+    /// (UrnFounderLaw::readings), then rounds of data augmentation, which
+    /// draw for each locus whether the parents are one genome there given
+    /// h and then h from its Beta conditional given those draws; for a
+    /// family of one, a draw of the prior.
+    void update_parent_likeness(int iteration);
+    /// Rounds of data augmentation per family and sweep: each costs a
+    /// draw per locus, far less than scoring the readings.
+    static constexpr int likeness_rounds = 4;
+    std::vector<double> likeness_alike_{};
+    std::vector<double> likeness_apart_{};
+    // A prior over a few points in place of the Beta, for the exact
+    // probes (ChainProbe): every h is one of likeness_points_, of prior
+    // log mass likeness_point_log_prior_; one point holds every h there.
+    // Empty in a fit.
+    std::vector<double> likeness_points_{};
+    std::vector<double> likeness_point_log_prior_{};
     /// The smallest positive id no clone holds.
     int free_outcross_id() const;
     /// Zero every positive id in `ids` held once (a block of one is a
@@ -1712,6 +1785,7 @@ class Chain
         std::vector<int> clone_descent;
         std::vector<int> clone_outcross;
         std::vector<int> clone_outsider;
+        std::vector<double> family_likeness;
     };
     /// Start an attempt that changes the clones of `samples`: saves the
     /// state and clears kin_founder_change_.

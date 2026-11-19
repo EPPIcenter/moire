@@ -17,8 +17,8 @@ sweep_timing_probe <- function(args, warmup, sweeps) {
     .Call(`_moire_sweep_timing_probe`, args, warmup, sweeps)
 }
 
-clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move, xi = 0.5, shuffle_ids = TRUE, hold_families = FALSE, group_drift = 0.5) {
-    .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, xi, shuffle_ids, hold_families, group_drift)
+clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move, xi = 0.5, shuffle_ids = TRUE, hold_families = FALSE, group_drift = 0.5, likeness = as.numeric( c(0.4)), likeness_prior = as.numeric( c(1.0))) {
+    .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, xi, shuffle_ids, hold_families, group_drift, likeness, likeness_prior)
 }
 
 group_label_probe <- function(args, coi, z, latent, carried, family, tables, eta, draws, group_drift = 0.5) {
@@ -53,8 +53,8 @@ exchange_round_trip_probe <- function(args, sweeps, trials, between) {
     .Call(`_moire_exchange_round_trip_probe`, args, sweeps, trials, between)
 }
 
-founder_law_probe <- function(table, founders, parents, mismatch, drift = 0.5, shares = NULL, share = 1.0, fresh = NULL, share_fresh = NULL, outcross = NULL) {
-    .Call(`_moire_founder_law_probe`, table, founders, parents, mismatch, drift, shares, share, fresh, share_fresh, outcross)
+founder_law_probe <- function(table, founders, parents, mismatch, drift = 0.5, shares = NULL, share = 1.0, fresh = NULL, share_fresh = NULL, outcross = NULL, likeness = 0.0) {
+    .Call(`_moire_founder_law_probe`, table, founders, parents, mismatch, drift, shares, share, fresh, share_fresh, outcross, likeness)
 }
 
 origin_log_mass_probe <- function(tables, rows, refill = 0L) {
@@ -67,10 +67,6 @@ log_product_probe <- function(factors) {
 
 mh_reject_probe <- function(args, seed, log_ratio) {
     .Call(`_moire_mh_reject_probe`, args, seed, log_ratio)
-}
-
-group_parent_terms <- function(tables, founders, shares, fresh, mismatch, outcross = NULL) {
-    .Call(`_moire_group_parent_terms`, tables, founders, shares, fresh, mismatch, outcross)
 }
 
 kin_neighbours_probe <- function(args, k) {
