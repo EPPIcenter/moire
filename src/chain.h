@@ -1759,7 +1759,25 @@ class Chain
                                  std::vector<double> const &fresh,
                                  double partial_log_factor = 0.0);
     std::vector<double> level_shares_{};
+    /// Whether every fresh mass is positive, which level_products needs.
+    static bool fresh_positive(std::vector<double> const &fresh);
+    /// descent_level_log_sum's partial levels for every pair of
+    /// fresh[f] (positive) and parts[c], in one pass over the loci: pair
+    /// (f, c)'s scale and log total at block f * num_parts + c, and each
+    /// fresh's log product. level_log_sum_at then gives what
+    /// descent_level_log_sum returns for the pair, bit for bit.
+    void level_products(std::vector<double> const *const *fresh, int num_fresh,
+                        std::vector<double> const *const *parts, int num_parts);
+    double level_log_sum_at(double member_log, int f, int block,
+                            double partial_log_factor) const;
     std::vector<double> level_products_{};
+    std::vector<double> level_scale_{};
+    std::vector<double> level_log_total_{};
+    std::vector<LogProduct> level_base_{};
+    std::vector<double> level_base_log_{};
+    std::vector<std::vector<double> const *> level_fresh_{};
+    std::vector<int> level_fresh_site_{};
+    std::vector<std::vector<double> const *> level_parts_{};
     /// A level drawn from descent_weights_.
     int draw_descent_level();
     /// With two_origins(): for one clone of a family of origin `origin`,
@@ -1846,6 +1864,13 @@ class Chain
                                  std::vector<std::vector<double>> const &fresh_at,
                                  double partial_log_factor, int &side, int &level);
     std::array<double, 3> side_weights_{};
+    /// level_products over `fresh` and terms' distinct parts, each side's
+    /// part's index among them into side_block_.
+    void side_level_products(SideTerms const &terms, std::vector<double> const *const *fresh,
+                             int num_fresh);
+    /// side_level_log_sum at fresh f of side_level_products.
+    double side_level_log_sum_at(SideTerms const &terms, int f, double partial_log_factor);
+    std::array<int, 3> side_block_{};
     /// A family of one's side, from the prior for its level (its founders do
     /// not read it); returns its log density (0 without sides_active()).
     double draw_lone_side(int clone);

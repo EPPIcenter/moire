@@ -395,16 +395,65 @@ void Chain::fill_side_priors(std::vector<int> const &members, SideTerms &terms) 
     }
 }
 
+void Chain::side_level_products(SideTerms const &terms,
+                                std::vector<double> const *const *fresh, int num_fresh)
+{
+    // A side whose parts equal an earlier side's takes its products: with
+    // no clone of the family at a side, the parents are exchangeable and
+    // every side's predictive is the same.
+    level_parts_.clear();
+    for (int s = 0; s < terms.sides; ++s)
+    {
+        side_block_[s] = static_cast<int>(level_parts_.size());
+        for (int t = 0; t < s; ++t)
+        {
+            if (terms.part[s] == terms.part[t])
+            {
+                side_block_[s] = side_block_[t];
+                break;
+            }
+        }
+        if (side_block_[s] == static_cast<int>(level_parts_.size()))
+        {
+            level_parts_.push_back(&terms.part[s]);
+        }
+    }
+    level_products(fresh, num_fresh, level_parts_.data(), static_cast<int>(level_parts_.size()));
+}
+
+double Chain::side_level_log_sum_at(SideTerms const &terms, int f, double partial_log_factor)
+{
+    side_weights_.fill(-std::numeric_limits<double>::infinity());
+    const int parts = static_cast<int>(level_parts_.size());
+    for (int s = 0; s < terms.sides; ++s)
+    {
+        const double member = terms.member_log[s] + terms.member_prior[s];
+        side_weights_[s] = level_log_sum_at(member, f, f * parts + side_block_[s],
+                                            partial_log_factor + terms.partial_prior[s]);
+    }
+    if (terms.sides == 1)
+    {
+        return side_weights_[0];
+    }
+    return UtilFunctions::logSumExp(side_weights_.begin(), side_weights_.end());
+}
+
 double Chain::side_level_log_sum(SideTerms const &terms, std::vector<double> const &fresh,
                                  double partial_log_factor)
 {
+    if (descent_active() and fresh_positive(fresh))
+    {
+        const std::vector<double> *fresh_ptr = &fresh;
+        side_level_products(terms, &fresh_ptr, 1);
+        return side_level_log_sum_at(terms, 0, partial_log_factor);
+    }
     side_weights_.fill(-std::numeric_limits<double>::infinity());
     for (int s = 0; s < terms.sides; ++s)
     {
         const double member = terms.member_log[s] + terms.member_prior[s];
         side_weights_[s] =
             descent_active()
-                ? descent_level_log_sum(member, terms.part[s], fresh,
+                ? descent_level_weights(member, terms.part[s], fresh,
                                         partial_log_factor + terms.partial_prior[s])
                 : member;
     }
@@ -445,14 +494,31 @@ double Chain::side_outsider_level_log_sum(SideTerms const &terms,
                                           int origin, double partial_log_factor)
 {
     const int sites = static_cast<int>(p.size());
-    std::vector<double> weights(sites);
+    // The sites whose fresh masses are all positive in one pass.
+    level_fresh_.clear();
+    level_fresh_site_.assign(sites, -1);
+    for (int e = 0; e < sites and descent_active(); ++e)
+    {
+        if (fresh_positive(fresh_at[e]))
+        {
+            level_fresh_site_[e] = static_cast<int>(level_fresh_.size());
+            level_fresh_.push_back(&fresh_at[e]);
+        }
+    }
+    if (!level_fresh_.empty())
+    {
+        side_level_products(terms, level_fresh_.data(), static_cast<int>(level_fresh_.size()));
+    }
+    outsider_weights_.resize(sites);
     for (int e = 0; e < sites; ++e)
     {
-        weights[e] = outsider_log_prior(e, origin) +
-                     side_level_log_sum(terms, fresh_at[e], partial_log_factor);
+        const int f = level_fresh_site_[e];
+        outsider_weights_[e] =
+            outsider_log_prior(e, origin) +
+            (f >= 0 ? side_level_log_sum_at(terms, f, partial_log_factor)
+                    : side_level_log_sum(terms, fresh_at[e], partial_log_factor));
     }
-    outsider_weights_ = weights;
-    return UtilFunctions::logSumExp(weights.begin(), weights.end());
+    return UtilFunctions::logSumExp(outsider_weights_.begin(), outsider_weights_.end());
 }
 
 int Chain::draw_side_outsider_level(SideTerms const &terms,

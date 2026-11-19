@@ -321,9 +321,13 @@ double Chain::descent_level_weights(double member_log, std::vector<double> const
     return UtilFunctions::logSumExp(weights.begin(), weights.end());
 }
 
-double Chain::descent_level_log_sum(double member_log, std::vector<double> const &part,
-                                    std::vector<double> const &fresh,
-                                    double partial_log_factor)
+bool Chain::fresh_positive(std::vector<double> const &fresh)
+{
+    return std::all_of(fresh.begin(), fresh.end(), [](double f) { return f > 0.0; });
+}
+
+void Chain::level_products(std::vector<double> const *const *fresh, int num_fresh,
+                           std::vector<double> const *const *parts, int num_parts)
 {
     const int levels = descent_levels();
     if (static_cast<int>(level_shares_.size()) != levels)
@@ -338,49 +342,75 @@ double Chain::descent_level_log_sum(double member_log, std::vector<double> const
     // the fresh masses' product times prod_l (1 - share + share part /
     // fresh), every factor at least 1 - share: the levels run together,
     // rescaled by their largest every few loci so that none leaves a
-    // double's range.
-    for (const double f : fresh)
-    {
-        if (!(f > 0.0))
-        {
-            return descent_level_weights(member_log, part, fresh, partial_log_factor);
-        }
-    }
-    level_products_.assign(levels, 1.0);
-    double *const product = level_products_.data();
+    // double's range. Every pair of a fresh and a part runs in one pass
+    // over the loci; each pair's products, rescalings and sum are those it
+    // takes alone.
+    const int blocks = num_fresh * num_parts;
+    level_products_.assign(static_cast<std::size_t>(blocks) * levels, 1.0);
+    level_scale_.assign(blocks, 0.0);
+    level_log_total_.resize(blocks);
+    level_base_.assign(num_fresh, LogProduct{});
+    level_base_log_.resize(num_fresh);
+    double *const products = level_products_.data();
     const double *const share = level_shares_.data();
-    LogProduct base;
-    double scale = 0.0;
-    const std::size_t num_loci = part.size();
+    const std::size_t num_loci = parts[0]->size();
     constexpr std::size_t check_every = 8;
     for (std::size_t l = 0; l < num_loci; ++l)
     {
-        const double ratio = part[l] / fresh[l] - 1.0;
-        base.multiply(fresh[l]);
-        for (int j = 0; j < levels; ++j)
+        for (int f = 0; f < num_fresh; ++f)
         {
-            product[j] *= 1.0 + share[j] * ratio;
+            const double fl = (*fresh[f])[l];
+            level_base_[f].multiply(fl);
+            for (int c = 0; c < num_parts; ++c)
+            {
+                const double ratio = (*parts[c])[l] / fl - 1.0;
+                double *const product =
+                    products + static_cast<std::size_t>(f * num_parts + c) * levels;
+                for (int j = 0; j < levels; ++j)
+                {
+                    product[j] *= 1.0 + share[j] * ratio;
+                }
+            }
         }
         if ((l + 1) % check_every == 0 or l + 1 == num_loci)
         {
-            const double largest = *std::max_element(product, product + levels);
-            if (largest > 1e100 or (largest < 1e-100 and largest > 0.0))
+            for (int b = 0; b < blocks; ++b)
             {
-                for (int j = 0; j < levels; ++j)
+                double *const product = products + static_cast<std::size_t>(b) * levels;
+                const double largest = *std::max_element(product, product + levels);
+                if (largest > 1e100 or (largest < 1e-100 and largest > 0.0))
                 {
-                    product[j] /= largest;
+                    for (int j = 0; j < levels; ++j)
+                    {
+                        product[j] /= largest;
+                    }
+                    level_scale_[b] += std::log(largest);
                 }
-                scale += std::log(largest);
             }
         }
     }
-    double total = 0.0;
-    for (int j = 0; j < levels; ++j)
+    for (int b = 0; b < blocks; ++b)
     {
-        total += product[j];
+        const double *const product = products + static_cast<std::size_t>(b) * levels;
+        double total = 0.0;
+        for (int j = 0; j < levels; ++j)
+        {
+            total += product[j];
+        }
+        level_log_total_[b] = std::log(total);
     }
+    for (int f = 0; f < num_fresh; ++f)
+    {
+        level_base_log_[f] = level_base_[f].log();
+    }
+}
+
+double Chain::level_log_sum_at(double member_log, int f, int block,
+                               double partial_log_factor) const
+{
     const double member = descent_log_prior(0) + member_log;
-    double partial = descent_log_prior(1) + base.log() + scale + std::log(total);
+    double partial = descent_log_prior(1) + level_base_log_[f] + level_scale_[block] +
+                     level_log_total_[block];
     if (partial_log_factor != 0.0)
     {
         partial += partial_log_factor;
@@ -390,7 +420,27 @@ double Chain::descent_level_log_sum(double member_log, std::vector<double> const
     {
         return high;
     }
-    return high + std::log(std::exp(member - high) + std::exp(partial - high));
+    if (!std::isfinite(high))
+    {
+        return high + std::log(std::exp(member - high) + std::exp(partial - high));
+    }
+    // The larger's exponential is exp(0), 1.
+    const double low = member < partial ? member : partial;
+    return high + std::log(1.0 + std::exp(low - high));
+}
+
+double Chain::descent_level_log_sum(double member_log, std::vector<double> const &part,
+                                    std::vector<double> const &fresh,
+                                    double partial_log_factor)
+{
+    if (!fresh_positive(fresh))
+    {
+        return descent_level_weights(member_log, part, fresh, partial_log_factor);
+    }
+    const std::vector<double> *fresh_ptr = &fresh;
+    const std::vector<double> *part_ptr = &part;
+    level_products(&fresh_ptr, 1, &part_ptr, 1);
+    return level_log_sum_at(member_log, 0, 0, partial_log_factor);
 }
 
 int Chain::draw_descent_level()
@@ -404,12 +454,31 @@ double Chain::outsider_level_log_sum(double member_log, std::vector<double> cons
                                      int origin, double partial_log_factor)
 {
     const int sites = static_cast<int>(p.size());
+    // The sites whose fresh masses are all positive in one pass.
+    level_fresh_.clear();
+    level_fresh_site_.assign(sites, -1);
+    for (int e = 0; e < sites; ++e)
+    {
+        if (fresh_positive(fresh_at[e]))
+        {
+            level_fresh_site_[e] = static_cast<int>(level_fresh_.size());
+            level_fresh_.push_back(&fresh_at[e]);
+        }
+    }
+    if (!level_fresh_.empty())
+    {
+        const std::vector<double> *part_ptr = &part;
+        level_products(level_fresh_.data(), static_cast<int>(level_fresh_.size()), &part_ptr,
+                       1);
+    }
     outsider_weights_.resize(sites);
     for (int e = 0; e < sites; ++e)
     {
+        const int f = level_fresh_site_[e];
         outsider_weights_[e] =
             outsider_log_prior(e, origin) +
-            descent_level_log_sum(member_log, part, fresh_at[e], partial_log_factor);
+            (f >= 0 ? level_log_sum_at(member_log, f, f, partial_log_factor)
+                    : descent_level_weights(member_log, part, fresh_at[e], partial_log_factor));
     }
     return UtilFunctions::logSumExp(outsider_weights_.begin(), outsider_weights_.end());
 }
