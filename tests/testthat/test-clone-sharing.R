@@ -415,6 +415,43 @@ test_that("two samples of one outcross share a half, and a quarter with the grou
   expect_equal(pair_row(pairs, 1, 2)$post_co_family, 1)
 })
 
+test_that("shared descent reads each clone's side", {
+  # One group of six clones, each in its own sample: members 1 (side 1)
+  # and 2 (*), member 3 (side 2), and partial members at share a half, 4
+  # and 5 at side 1 and 6 at side 2 (model.tex, eq:side-share).
+  law <- list(families = TRUE, parents = 2L, member_share = 0.98)
+  group <- lapply(1:6, function(i) clone(i, c(1, 1), 1L))
+  chain <- chain_of_clones(list(group), 6)
+  h <- 0.2
+  chain$clone_parent_likeness <- list(rep(h, 6))
+  chain$clone_descent_share <- list(c(0.98, 0.98, 0.98, 0.5, 0.5, 0.5))
+  chain$clone_side <- list(c(1L, 0L, 2L, 1L, 1L, 2L))
+  out <- moire:::step_shared_descent(chain, 1, 6, law)
+  # A sampled parent and an offspring of both: as two siblings.
+  expect_equal(out[1, 2], 0.98^2 * (1 + h) / 2)
+  # Both parents sampled: their likeness.
+  expect_equal(out[1, 3], 0.98^2 * h)
+  # A parent and its offspring by an outsider; and its mate's.
+  expect_equal(out[1, 4], 0.98 * 0.5)
+  expect_equal(out[1, 6], 0.98 * 0.5 * h)
+  # Half siblings through one parent and through opposite parents.
+  expect_equal(out[4, 5], 0.25)
+  expect_equal(out[4, 6], 0.25 * h)
+  # A member at * against a half sibling.
+  expect_equal(out[2, 6], 0.98 * 0.5 * (1 + h) / 2)
+  expect_equal(out, t(out))
+  # Without sides recorded every clone is at *.
+  chain$clone_side <- NULL
+  star <- moire:::step_shared_descent(chain, 1, 6, law)
+  expect_equal(star[4, 6], 0.25 * (1 + h) / 2)
+  # A sample's largest pair counts: sample 1 also carries clone 6 here,
+  # at the side of sample 3's member.
+  chain$clone_side <- list(c(1L, 0L, 2L, 1L, 1L, 2L))
+  chain$carried_clones[[1]][[1]] <- c(1L, 6L)
+  both <- moire:::step_shared_descent(chain, 1, 6, law)
+  expect_equal(both[1, 3], max(0.98^2 * h, 0.98 * 0.5))
+})
+
 test_that("without descent shares a group's pairs are related as before", {
   # The parent law without shares: every clone a member.
   group <- list(clone(c(1, 2), c(1, 1), 1L), clone(3, c(1, 1), 1L))
