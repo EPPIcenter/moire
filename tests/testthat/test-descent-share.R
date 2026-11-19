@@ -19,6 +19,10 @@ descent_probe_data <- function() {
 # member's. The outsider local rate held at 0.2 (its prior mean): at a
 # half with two sites every outsider origin's prior is a half, and a move
 # that leaves that prior out of its weights or its ratio goes unseen.
+# Every group's parent likeness is held at 0.4 (clone_slot_probe's
+# default), so that the law mixes both readings of the parents in every
+# move; data-raw/shared_clone_checks/parent_likeness_exact.R runs this
+# setting with h on two points.
 descent_probe_args <- function(data, levels = 1L) {
   probe_args(data,
     clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,

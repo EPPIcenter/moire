@@ -11,8 +11,8 @@
 # from that table and its group's origin's equally, need not be its
 # group's table's draws. One partial level (share 1/2) at prior
 # chance 2/3 and outcross_concentration 1/4, so that about 30% of the
-# posterior is in states with an outcross; the outsider local rate at 0.2,
-# as in test-descent-share.R.
+# posterior is in states with an outcross; the outsider local rate at 0.2
+# and every group's parent likeness at 0.4, as in test-descent-share.R.
 outcross_exact_args <- function() {
   set.seed(1)
   data <- moire::simulate_data(
