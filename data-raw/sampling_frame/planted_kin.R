@@ -43,7 +43,8 @@
 # those fits.
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
 # first 26 are the default landscape's. NUM_ALLELES (default 10) sets the
-# alleles a locus. Use a separate <out> per value.
+# alleles a locus, and COI_RATE (default 1.5) the rate of the samples'
+# COI. Use a separate <out> per value.
 # planted_kin.sh runs the lot.
 
 a <- commandArgs(trailingOnly = TRUE)
@@ -61,7 +62,7 @@ spacing <- 10
 # eighth of the hosts. Use a separate <out> per value.
 num_samples <- as.integer(Sys.getenv("NUM_SAMPLES", "300"))
 dense_deme <- 3L * side + 4L
-coi_rate <- 1.5
+coi_rate <- as.numeric(Sys.getenv("COI_RATE", "1.5"))
 # Planted kin per data set: clones (every member carries one strain) and
 # full sibships (each member carries a different recombinant of the same
 # two parents). About 40 of the 300 hosts.
