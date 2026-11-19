@@ -687,14 +687,31 @@ member; a block of two or more is an outcross. Members are in no block. A
 clone of an outcross keeps its level, which enters \eqref{eq:prior-level}
 but not the founder law below.
 
+\subsection{Parent likeness}
+
+With $M = 2$ each group has a parent likeness, the chance that its two
+parents are one genome at a locus,
+\begin{equation}\label{eq:prior-likeness}
+h_G \sim \BetaD(1, 1)
+\end{equation}
+(\opt{parent\_likeness\_alpha}, \opt{parent\_likeness\_beta}),
+independently across groups. A sibship of unrelated parents has $h_G$ near
+$0$; a selfed one, or a lineage inbred among itself, near $1$. With
+$M = 3$ there is no $h_G$ and the parents are always drawn apart.
+
 \subsection{The parent law}\label{sec:parent-law}
 
 Fix a group $G$ and a locus $l$, and write $\bar p = \bar p_{o_G l}$ for its
-origin's table. The parents' alleles are
+origin's table. With $M = 2$, an indicator
+$\alpha_{Gl} \sim \mathrm{Bernoulli}(h_G)$, independently across loci, says
+whether the parents are one genome there. The parents' alleles are
 \begin{equation}\label{eq:parents}
-P_{Gl1}, \dots, P_{GlM} \overset{\text{iid}}{\sim} \Cat(\bar p),
+P_{Gl1}, \dots, P_{GlM} \overset{\text{iid}}{\sim} \Cat(\bar p)
+\quad\text{if } \alpha_{Gl} = 0,\qquad
+P_{Gl1} = P_{Gl2} \sim \Cat(\bar p)\quad\text{if } \alpha_{Gl} = 1
 \end{equation}
-independently across loci and groups. Write $\#_x = |\{m : P_{Glm} = x\}|$.
+($\alpha_{Gl} = 0$ always with $M = 3$), independently across loci and
+groups. Write $\#_x = |\{m : P_{Glm} = x\}|$.
 The founders of $G$'s clones are conditionally independent given the parents
 (and, for an outcross, its outsider and side), with:
 
@@ -741,7 +758,26 @@ for $n_G \ge 2$,
  \times\prod_{c\in\mathcal{P}_G}\Bigl[\kappa_c\tfrac{\#_{f_{cl}}}{M} + (1-\kappa_c)\tilde q_{f_{cl}}\Bigr]
  \prod_{b\in\mathcal{O}_G}\frac1M\sum_{m}H_b(P_m),
 \end{multline}
-and for a group of one clone, at any level,
+which is $\mathrm{apart}_l$, the founders' mass with the parents drawn
+apart. Were they one genome $P$,
+\begin{equation}\label{eq:alike}
+\mathrm{alike}_l = \sum_{P}\bar p_P
+ \prod_{c\in\mathcal{M}_G}\bigl[(1-\eta_P)\one[f_{cl}=P] + \eta_P\bar p_{f_{cl}}\bigr]
+ \prod_{c\in\mathcal{P}_G}\bigl[\kappa_c\one[f_{cl}=P] + (1-\kappa_c)\tilde q_{f_{cl}}\bigr]
+ \prod_{b\in\mathcal{O}_G}H_b(P),
+\end{equation}
+\eqref{eq:group-locus} with $\#_x/M$ replaced by $\one[x = P]$ and the
+outcross's side $P$. With $M = 2$ the group's law at $l$, $\alpha_{Gl}$
+summed out, is
+\begin{equation}\label{eq:group-mixed}
+\Pr(f_{Gl} \mid h_G) = h_G\,\mathrm{alike}_l + (1 - h_G)\,\mathrm{apart}_l,
+\end{equation}
+and the predictive of one more founder is each reading's predictive
+weighted by its posterior chance given $f_{Gl}$,
+$h_G\,\mathrm{alike}_l / \Pr(f_{Gl}\mid h_G)$ and its complement. With
+$M = 3$ it is $\mathrm{apart}_l$. For a group of one clone the two
+readings agree, so its law does not read $h_G$. For a group of one clone,
+at any level,
 \begin{equation}\label{eq:group-single}
 \Pr(f_{cl}) = \bar p_{f_{cl}}.
 \end{equation}
@@ -752,9 +788,10 @@ latter would be $\kappa_c\bar p_{f_{cl}} + (1-\kappa_c)\tilde q_{f_{cl}}$
 free origins the two agree, since $\tilde q = \bar p$ and the parents' mass
 sums to one.
 
-Founders of different groups, and of different loci, are independent:
+Founders of different groups, and of different loci, are independent given
+the groups' parent likenesses:
 \begin{equation}\label{eq:founder-prior}
-\pi(f \mid \Grp, o, v, B, p) = \prod_{l}\prod_{G\in\Grp}\Pr(f_{Gl}).
+\pi(f \mid \Grp, o, v, B, h, p) = \prod_{l}\prod_{G\in\Grp}\Pr(f_{Gl} \mid h_G).
 \end{equation}
 
 %======================================================================
@@ -765,7 +802,8 @@ Founders of different groups, and of different loci, are independent:
 Augment the state with the quantities the code sums out: the lineage counts
 $d_{il}$; for each sample, locus and carried clone, the presence indicator
 $\pi_{ilc} \in \{0,1\}$ of its founder; the slot positions of each sample's
-clones; each group's parents $P_{Gl}$; and each outcross's side $u_{bl}$
+clones; each group's parents $P_{Gl}$ and, with $M = 2$, whether they are
+one genome, $\alpha_{Gl}$; and each outcross's side $u_{bl}$
 and outsider $X_{bl}$. The complete-data likelihood is the product of the
 layers,
 \begin{multline}\label{eq:complete-lik}
@@ -775,7 +813,7 @@ layers,
 \prod_{c\in\Clo_i}(1-\eta)^{\pi_{ilc}}\eta^{1-\pi_{ilc}}
 \;\frac{\Pr(g_{il} \mid d_{il}, T_{il}, \bar p_{z_i l})}{Z_i}
 \\ \times
-\prod_{l}\prod_{G}\Bigl[\prod_{m}\bar p_{o_G l, P_{Glm}}
+\prod_{l}\prod_{G}\Bigl[h_G^{\alpha_{Gl}}(1-h_G)^{1-\alpha_{Gl}}\prod_{m\le M - \alpha_{Gl}}\bar p_{o_G l, P_{Glm}}
  \prod_{c\in G}\Pr(f_{cl}\mid P_{Gl}, u, X)
  \prod_{b\in\mathcal{O}_G}\tfrac1M\,\tilde q_{X_{bl}}\Bigr],
 \end{multline}
@@ -794,8 +832,8 @@ The posterior density the sampler targets is, up to a constant,
 \times\prod_i \pi(\epsilon^+_i)\,\pi(\epsilon^-_i)\,[\pi(\kappa_i\mid\mu_\kappa,\sigma_\kappa)]
 \;\times\;\pi(p)
 \;\times\;\pi(\{\Clo_i\}\mid m,\rho,\gamma)\,\pi(\rho)\,\pi(\gamma)\,\pi(\eta)\\
-\times\;\pi(f\mid\Grp,o,v,B,p)\;\pi(\Grp\mid\xi)\,\pi(\xi)
-\prod_G\pi(o_G)\,\pi(B_G\mid v)\prod_{c}\pi(v_c\mid\varpi)\;\pi(\varpi),
+\times\;\pi(f\mid\Grp,o,v,B,h,p)\;\pi(\Grp\mid\xi)\,\pi(\xi)
+\prod_G\pi(o_G)\,\pi(h_G)\,\pi(B_G\mid v)\prod_{c}\pi(v_c\mid\varpi)\;\pi(\varpi),
 \end{multline}
 with $\mathcal{T}_{il}$ the transmission term \eqref{eq:tx-full} and $Z_i$ its
 mass \eqref{eq:tx-mass};
@@ -967,8 +1005,8 @@ two samples $i \ne j$ define
 \end{equation}
 where the maxima over $G$ run over the groups in which both carry a clone,
 $\bar\kappa_{iG} = \max\{\kappa_c : c\in\Clo_i^{(t)}, G(c) = G\}$, and
-$h_G^{(t)}$ is the group's parent likeness \eqref{eq:likeness} ($0$ unless
-$M = 2$). The middle term is the chance that two clones of $G$ carry one
+$h_G^{(t)}$ is the group's parent likeness \eqref{eq:prior-likeness} at
+step $t$, which the chain records for each clone ($0$ unless $M = 2$). The middle term is the chance that two clones of $G$ carry one
 allele by descent at a locus: each takes a parent's allele with its share,
 and the two parents' alleles they take are one with probability $1/M$
 (the same parent) plus $(M-1)/M$ times the chance that two different parents
@@ -993,27 +1031,12 @@ $K=1$.) \texttt{summarize\_shared\_clones()} reports, for every pair,
 $\mathcal{S}$ the recorded steps, together with the co-carriage probability
 $\frac1{|\mathcal S|}\sum_t\one[\Clo_i^{(t)}\cap\Clo_j^{(t)}\ne\emptyset]$.
 
-\paragraph{Parent likeness.} The fit takes a group's two parents as
-independent draws at every locus. Afterwards, for a group $G$ of two or more
-clones with $M = 2$, at step $t$, with $\bar p$ its origin's table at that
-step, its founders' mass at locus $l$ is computed under two readings:
-parents one genome,
-\begin{equation}\label{eq:alike}
-\mathrm{alike}_l = \sum_{P}\bar p_P\prod_{c\in G\setminus\cup\mathcal{O}_G}\beta_c(P)
- \prod_{b\in\mathcal{O}_G}H_b(P),\qquad
-\beta_c(P) = \kappa_c\one[f_{cl}=P] + (1-\kappa_c)\,\tilde q^{(c)}_{f_{cl}},
-\end{equation}
-and parents apart, $\mathrm{apart}_l$ equal to \eqref{eq:group-locus} (with
-the parents' sum used even where \eqref{eq:group-single} would apply). Here
-$\tilde q^{(c)}$ is $\bar p$ for a member, and for a partial member the mean of the sites'
-tables with free origins, $\bar p$ otherwise. The parent likeness is the
-mixing weight that maximises the likelihood of the two readings over loci,
-\begin{equation}\label{eq:likeness}
-h_G^{(t)} = \arg\max_{h\in[0,1]}\ \sum_{l}\log\bigl(h\,\mathrm{alike}_l + (1-h)\,\mathrm{apart}_l\bigr),
-\end{equation}
-taken at $0$ or $1$ when the derivative of the (concave) objective has one
-sign over $[0,1]$, and otherwise found numerically. It is $0$ for a group of
-one clone and for $M \neq 2$.
+\paragraph{Parent likeness.} The chain samples each group's $h_G$ with the
+group \eqref{eq:group-mixed}, and records $h_G^{(t)}$ for each clone of $G$
+(\texttt{clone\_parent\_likeness}), so \eqref{eq:shared-descent} reads its
+draw at each step: two members of a selfed sibship are near $(1-\eta_P)^2$,
+two of a sibship of unrelated parents near $(1-\eta_P)^2/2$, with the
+uncertainty in $h_G$ carried into the posterior mean.
 
 \paragraph{Kin rates.} Given pair covariates (distance bins from
 coordinates, lag bins from dates, same site or site pair, or covariates the

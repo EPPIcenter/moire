@@ -103,8 +103,8 @@ option `x` with default `d`.
 | `eq:shared-descent` | `R/clone_sharing.R:357-416` (`step_shared_descent`); shares recorded in `src/mcmc.cpp:783-812`; `kin_law()` `R/clone_sharing.R:343-356` | `summarize_shared_clones()` |
 | `eq:related` | `R/clone_sharing.R:300-317` (`related_at_step`), `320-335`; population route `264-267`, `530-535` | `min_shared_descent (0.3)` |
 | `eq:post-pair` | `R/clone_sharing.R:213-238`, `320-335`, `506-528` | `summarize_shared_clones(merge_chains = TRUE)` |
-| `eq:alike` | `src/family_founder_law.cpp:376-453` (`one_parent_log_mass`), `455-504` (`group_parent_terms`) | — |
-| `eq:likeness` | `R/clone_sharing.R:418-470` (`parent_likeness`) | applies with `group_parents = 2` |
+| `eq:alike`, `eq:group-mixed` | `src/family_founder_law.cpp` (`one_parent_log_mass`, `mixed_log_mass`, `readings`); the chain's h per group `src/chain.h` (`family_likeness`), its step `src/clone_families.cpp` (`update_parent_likeness`) | `group_parents = 2` |
+| `eq:prior-likeness` | `src/clone_families.cpp` (`likeness_log_prior`, `draw_likeness`), `src/clone_sharing.cpp` (`family_hyper_log_prior`); recorded per clone in `src/mcmc.cpp` (`clone_likeness_store`) | `parent_likeness_alpha (1)`, `parent_likeness_beta (1)` |
 | `eq:kin-rate` | `R/kin_rates.R:98-158`, `292-302` (`pair_bins`); `R/draws.R:19-24` | `summarize_kin_rates(lower_quantile = 0.025, upper_quantile = 0.975, min_shared_descent = 0.3)` |
 
 ## Where documents and code differ

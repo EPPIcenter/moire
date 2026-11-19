@@ -1567,3 +1567,103 @@ could join and over K^2 origin and o' pairs for a new group, each over the
 levels and loci, so with many sites the slot move grows about K-fold. Not
 yet profiled on real data, and no simulation gate (the migrant's offspring
 arms of `half_relatives.R`) has been run.
+
+## Amendment, 2026-11-19: parent likeness in the model
+
+`design/specs/parent-law-redesign.md`, (c); model review F5. With two
+parents (`group_parents = 2`) every related group holds a parent likeness
+h, the chance that its two parents are one genome at a locus,
+independently across loci, with the prior Beta(`parent_likeness_alpha`,
+`parent_likeness_beta`) (default 1, 1). The group's founders at a locus
+are h alike + (1 - h) apart: apart is the law as it was (the parents
+separate draws from the origin's table), alike the same with one parent
+genome drawn and both parents equal to it, and descent shares, the two
+origins' fresh masses, outcross blocks and mismatches are as before under
+each reading. The predictive of one more founder is each reading's,
+weighted by its posterior chance given the founders. A single founder's
+mass is the same under both, so a group of one does not read h. With
+three parents or group tables nothing changes, and the options are
+unused. Until now the sampler held every group's parents unrelated and h
+was a bounded maximum-likelihood estimate per recorded step, biased up
+at the boundary (0.09 at 26 loci for unrelated parents); that estimator
+is gone.
+
+Every family id with a clone holds an h, its prior in the target. A group
+of one's h is then a draw of its prior that only its predictive reads,
+which keeps every move's ratio exact without creating h when a group
+reaches two clones (which would put a prior ratio on every join, and make
+the family step's weight for joining a group of one an integral over h).
+A move that makes a group draws its h from the prior: the family step and
+the slot move's new clone as part of their Gibbs draws, and the clone
+split-merge, the kin pair and sib births and the outcross release with
+that density in their proposal and a removed group's in their reverse.
+`update_parent_likeness` draws each group's h given its founders by data
+augmentation, four rounds a sweep: whether the parents are one genome at
+each locus given h, from the two readings' masses, then h from its Beta
+given how many loci they are. Fits record `clone_parent_likeness`, each
+clone's group's h per step, and `summarize_shared_clones()` reads it for
+a pair's shared descent, (1 + h) / 2 for two clones of one group.
+
+Gates (2026-11-19). The law's mass and predictive against direct sums
+over the parents, with shares, fresh masses from another table and
+outcrosses (`test-outcross-law.R`). The state probe passes in every
+configuration, with one under a Beta(2, 3) prior and two origins, and
+catches the likeness step left without rescoring the founder prior
+(founder prior 1.9 nats off). The exact probes hold h at 0.4
+(`test-descent-share.R`, `test-outcross-exact.R`) or put it on two
+points, 0.15 and 0.8 at 0.3 and 0.7, which they enumerate for each group
+of two or more (`test-clone-slot-conditional-likeness.R`, 34,504 states;
+`parent_likeness_exact.R` in the descent setting, 794,764 states, and the
+outcross setting, 1,091,020): every move's p-value above 0.05, with the
+likeness move and the kin moves. Planted errors
+(`parent_likeness_planted.sh`), each at p below 1e-4: every group's
+predictive at h = 0 (slots, founders, families p 0); the clone
+split-merge's new group without h's prior density (p 1e-12); the family
+step's new group at a fixed h (p 0); the likeness step without h's prior
+(p 0); the kin pair and sib births without it (p 4e-5 and 2e-6, by clone
+count, in the descent setting at a fill rate of 0.5 and 300,000 draws;
+unseen at 0.9, where births are rare); a clone joining an outcross
+weighed at h = 0 (p 2e-5 at 400,000 draws); the outcross absorb without
+the absorbed group's h density (p 5e-126 on the exchange's choices at
+1,000,000 draws). `shared_clone_checks/geweke.R` with
+`GROUP_PARENTS=2 DESCENT_SHARE=true START=exact` and h ~ Beta(2, 3), 72
+chains of 40,000 sweeps: every |z| below 1.6, h summed over the groups of
+two or more less its exact mean given their count z 1.55 (a first batch
+of 24 chains gave 2.34; the next 48 alone 0.29). With
+`OUTCROSS=true OUTCROSS_CONCENTRATION=1 DESCENT_ALPHA=3 DESCENT_BETA=2`,
+48 chains: every |z| at or below 1.37 (h rows 1.25 and 1.10).
+`site_field/geweke.R`, 12 chains of 20,000 steps under Beta(2, 3):
+`descent` every |z| at or below 1.93 (h rows -0.17, -0.07), `outcross` at
+or below 1.99 (0.77, 0.91). Planted in that check, 24 chains: the
+likeness step without h's prior z 48.9, the family step's new group at a
+fixed h z 11.2; the clone split-merge's birth without h's density
+unseen (z 1.12), since it moves only groups of one's h, which the
+summaries pool out.
+
+Recovery (`parent_likeness_recovery.R`): 84 hosts, three selfed and three
+outbred crosses of four offspring at mutation 0.02, the rest unrelated,
+two data sets each at 26 and 150 loci, 4 chains of 3,000 + 1,000, every
+chain agreeing to 0.1 or better. The posterior mean h of the group
+holding a cross's clones, by data set:
+
+| | selfed (truth 1) | outbred (truth 0) |
+|---|---|---|
+| 26 loci | 0.89, 0.80 | 0.30, 0.23 |
+| 26 loci, exact given the true group | 0.92 to 0.94 | 0.09 to 0.28 |
+| 150 loci | 0.98, 0.95 | 0.06, 0.04 |
+| 150 loci, exact given the true group | 0.97 to 0.99 | 0.02 to 0.09 |
+
+The exact row is h's posterior with the four offspring one group's
+members at their true founders: at 26 loci the prior holds an outbred h
+near a quarter, at 150 the loci decide it, and the fits follow. The
+members' shared descent is 0.92 and 0.94 for selfed sibships at 26 loci
+and 0.95 and 0.96 at 150 (pedigree 1; two members reach at most
+(1 - 0.02)^2 = 0.96), related at every step; for outbred ones 0.31 and
+0.56 at 26 loci and 0.45 and 0.42 at 150 (pedigree 0.5, members at h = 0
+0.48), short because their pairs are related at only 0.56 and 1.00, and
+0.83 and 0.78, of steps (a sibling held apart or as a partial member),
+not through h. Unrelated pairs stay at 0.002 or less.
+
+Cost: a group's term at a locus now sums both readings; on the recovery
+data at 26 loci a sweep takes 31.6 ms of CPU against 28.0 before (about
+13% more).

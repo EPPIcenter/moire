@@ -141,7 +141,18 @@ feature changes state.
   parents, local with a sampled rate (`outsider_local_alpha`, `_beta`;
   parent law, second version, built 2026-11-19). Exploratory: the exact
   probes, the state probe and the site-field Geweke check pass; no
-  simulation gate yet.
+  simulation gate yet. With two parents every group also holds a parent
+  likeness h, the chance that its parents are one genome at a locus,
+  sampled with the group (`parent_likeness_alpha`, `_beta`; parent law,
+  second version, (c), built 2026-11-19), in place of the estimate
+  read after the fit. Exploratory: the law's sums, the state probe, the
+  exact probes with h on two points and the Geweke checks pass and catch
+  planted errors. On simulated sibships it follows h's exact posterior
+  given the true group: selfed ones read 0.80 to 0.89 and outbred ones
+  0.23 to 0.30 at 26 loci, where the prior holds an outbred h up, and
+  0.95 to 0.98 and 0.04 to 0.06 at 150; selfed members' shared descent
+  0.92 to 0.96 (ADR-0017, amendment of 2026-11-19). A sweep costs about
+  13% more on that data.
   `summarize_shared_clones()` and `summarize_kin_rates()` read the shares:
   a pair's shared descent, with its group's parent likeness, and
   `post_related` at 0.3 or more. On planted kin that calls no more false

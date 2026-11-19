@@ -101,7 +101,8 @@ its sibling (by re-centring the parent on the member). Still not: more than
 one generation below a sampled clone beyond that, and pedigrees needing
 more than two founding parents.
 
-**(c) Parent likeness in the model.** Each group of two or more clones has
+**(c) Parent likeness in the model** (built 2026-11-19; ADR-0017's
+amendment of that day). Each group of two or more clones has
 h_G, the chance that its two parents are one genome at a locus, with a Beta
 prior, sampled with the group. The group's law at a locus is
 h_G alike + (1 - h_G) apart, the two readings already defined for the
