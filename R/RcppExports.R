@@ -17,8 +17,8 @@ sweep_timing_probe <- function(args, warmup, sweeps) {
     .Call(`_moire_sweep_timing_probe`, args, warmup, sweeps)
 }
 
-clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move, xi = 0.5, shuffle_ids = TRUE, hold_families = FALSE, group_drift = 0.5, likeness = as.numeric( c(0.4)), likeness_prior = as.numeric( c(1.0))) {
-    .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, xi, shuffle_ids, hold_families, group_drift, likeness, likeness_prior)
+clone_slot_probe <- function(args, coi, z, latent, rho, gamma, eta, draws, move, xi = 0.5, shuffle_ids = TRUE, hold_families = FALSE, group_drift = 0.5, likeness = as.numeric( c(0.4)), likeness_prior = as.numeric( c(1.0)), member_side = 0.3, partial_side = 0.5) {
+    .Call(`_moire_clone_slot_probe`, args, coi, z, latent, rho, gamma, eta, draws, move, xi, shuffle_ids, hold_families, group_drift, likeness, likeness_prior, member_side, partial_side)
 }
 
 group_label_probe <- function(args, coi, z, latent, carried, family, tables, eta, draws, group_drift = 0.5) {

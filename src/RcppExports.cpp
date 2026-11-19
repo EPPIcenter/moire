@@ -68,8 +68,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // clone_slot_probe
-Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, Rcpp::CharacterVector move, double xi, bool shuffle_ids, bool hold_families, double group_drift, Rcpp::NumericVector likeness, Rcpp::NumericVector likeness_prior);
-RcppExport SEXP _moire_clone_slot_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP moveSEXP, SEXP xiSEXP, SEXP shuffle_idsSEXP, SEXP hold_familiesSEXP, SEXP group_driftSEXP, SEXP likenessSEXP, SEXP likeness_priorSEXP) {
+Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi, Rcpp::IntegerVector z, Rcpp::List latent, double rho, double gamma, double eta, int draws, Rcpp::CharacterVector move, double xi, bool shuffle_ids, bool hold_families, double group_drift, Rcpp::NumericVector likeness, Rcpp::NumericVector likeness_prior, double member_side, double partial_side);
+RcppExport SEXP _moire_clone_slot_probe(SEXP argsSEXP, SEXP coiSEXP, SEXP zSEXP, SEXP latentSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP drawsSEXP, SEXP moveSEXP, SEXP xiSEXP, SEXP shuffle_idsSEXP, SEXP hold_familiesSEXP, SEXP group_driftSEXP, SEXP likenessSEXP, SEXP likeness_priorSEXP, SEXP member_sideSEXP, SEXP partial_sideSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -88,7 +88,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type group_drift(group_driftSEXP);
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type likeness(likenessSEXP);
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type likeness_prior(likeness_priorSEXP);
-    rcpp_result_gen = Rcpp::wrap(clone_slot_probe(args, coi, z, latent, rho, gamma, eta, draws, move, xi, shuffle_ids, hold_families, group_drift, likeness, likeness_prior));
+    Rcpp::traits::input_parameter< double >::type member_side(member_sideSEXP);
+    Rcpp::traits::input_parameter< double >::type partial_side(partial_sideSEXP);
+    rcpp_result_gen = Rcpp::wrap(clone_slot_probe(args, coi, z, latent, rho, gamma, eta, draws, move, xi, shuffle_ids, hold_families, group_drift, likeness, likeness_prior, member_side, partial_side));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -471,7 +473,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 2},
     {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 9},
     {"_moire_sweep_timing_probe", (DL_FUNC) &_moire_sweep_timing_probe, 3},
-    {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 15},
+    {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 17},
     {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 10},
     {"_moire_coi_slot_probe", (DL_FUNC) &_moire_coi_slot_probe, 10},
     {"_moire_coi_swap_probe", (DL_FUNC) &_moire_coi_swap_probe, 9},

@@ -27,7 +27,10 @@ outcross_exact_args <- function() {
     descent_share = TRUE, descent_share_levels = 1L,
     descent_share_alpha = 2, descent_share_beta = 1,
     outcross = TRUE, outcross_concentration = 0.25,
-    outsider_local_alpha = 1, outsider_local_beta = 4
+    outsider_local_alpha = 1, outsider_local_beta = 4,
+    # Every side at * (the law before sides): test-clone-slot-conditional-sides.R
+    # enumerates them.
+    parent_sides = FALSE
   )
 }
 

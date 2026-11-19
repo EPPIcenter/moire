@@ -129,7 +129,22 @@ prior <- list(
   # default, so that a move that leaves h's prior density out of its ratio
   # shows.
   parent_likeness_alpha = as.numeric(Sys.getenv("LIKENESS_ALPHA", "2")),
-  parent_likeness_beta = as.numeric(Sys.getenv("LIKENESS_BETA", "3"))
+  parent_likeness_beta = as.numeric(Sys.getenv("LIKENESS_BETA", "3")),
+  # Parent law, second version, (b): with GROUP_PARENTS=2 each clone of a
+  # group has a side, * or one parent at every locus (SIDES=false: every
+  # side *). A member is at each side with chance zeta / 2, zeta ~
+  # Beta(MEMBER_SIDE_ALPHA, MEMBER_SIDE_BETA), its group's members drawn
+  # together given that no two share a side; a partial member alone in its
+  # block, or an outcross, with chance omega / 2, omega ~
+  # Beta(PARTIAL_SIDE_ALPHA, PARTIAL_SIDE_BETA). Defaults (2, 3) and (3, 2)
+  # make sides common and their priors not flat, so that a move that
+  # drops a side's density shows.
+  parent_sides = Sys.getenv("GROUP_PARENTS", "0") == "2" &&
+    Sys.getenv("SIDES", "true") == "true",
+  member_side_alpha = as.numeric(Sys.getenv("MEMBER_SIDE_ALPHA", "2")),
+  member_side_beta = as.numeric(Sys.getenv("MEMBER_SIDE_BETA", "3")),
+  partial_side_alpha = as.numeric(Sys.getenv("PARTIAL_SIDE_ALPHA", "3")),
+  partial_side_beta = as.numeric(Sys.getenv("PARTIAL_SIDE_BETA", "2"))
 )
 # RELATED=true runs the related-strains model (allow_relatedness = TRUE):
 # each sample's relatedness r ~ Beta(r_alpha, r_beta), and at each locus
@@ -246,6 +261,35 @@ draw_truth <- function() {
   likeness <- if (prior$group_parents == 2) {
     stats::rbeta(num_families, prior$parent_likeness_alpha, prior$parent_likeness_beta)
   }
+  # Each clone's side (0 for *, 1 or 2), with sides: each group's members
+  # together from their product given that no two share a side (a
+  # configuration by its weight, then its members uniformly), each partial
+  # member alone in its block and each outcross on its own.
+  sides <- integer(num_clones)
+  member_side_rate <- partial_side_rate <- 0
+  if (prior$parent_sides) {
+    member_side_rate <- stats::rbeta(1, prior$member_side_alpha, prior$member_side_beta)
+    partial_side_rate <- stats::rbeta(1, prior$partial_side_alpha, prior$partial_side_beta)
+    zeta <- member_side_rate
+    for (g in seq_len(num_families)) {
+      members <- which(family == g & descent == 0L)
+      n <- length(members)
+      if (n > 0) {
+        weight <- c(none = (1 - zeta)^n, one = 2 * n * zeta / 2 * (1 - zeta)^(n - 1),
+                    two = if (n >= 2) n * (n - 1) * (zeta / 2)^2 * (1 - zeta)^(n - 2) else 0)
+        config <- sample.int(3, 1, prob = weight)
+        picked <- members[sample.int(n, min(n, config - 1L))]
+        if (config == 2) sides[picked] <- sample.int(2, 1)
+        if (config == 3) sides[picked] <- 1:2
+      }
+      for (c in which(family == g & descent != 0L & outcross == 0L)) {
+        sides[c] <- if (stats::runif(1) < partial_side_rate) sample.int(2, 1) else 0L
+      }
+    }
+    for (s in setdiff(unique(outcross), 0L)) {
+      sides[outcross == s] <- if (stats::runif(1) < partial_side_rate) sample.int(2, 1) else 0L
+    }
+  }
   for (l in seq_len(num_loci)) {
     p <- freqs[[l]]
     founders[l, ] <- sample.int(num_alleles, num_clones, replace = TRUE, prob = p)
@@ -258,17 +302,23 @@ draw_truth <- function() {
           parents[2] <- parents[1]
         }
         fresh <- stats::runif(length(members)) > share[members]
+        # A clone at side m takes parent m's allele, at * a parent chosen
+        # afresh.
+        chosen <- ifelse(sides[members] == 0L,
+                         sample.int(prior$group_parents, length(members), replace = TRUE),
+                         sides[members])
         founders[l, members] <- ifelse(
           fresh, sample.int(num_alleles, length(members), replace = TRUE, prob = p),
-          parents[sample.int(prior$group_parents, length(members), replace = TRUE)]
+          parents[chosen]
         )
-        # An outcross's clones share one side u, a parent chosen
-        # uniformly, and the outsider's allele X from the table: each is
-        # u's or X's, chosen uniformly, or at the parents' mismatch rate a
-        # fresh draw.
+        # An outcross's clones share one side u, its side's parent or at *
+        # a parent chosen uniformly, and the outsider's allele X from the
+        # table: each is u's or X's, chosen uniformly, or at the parents'
+        # mismatch rate a fresh draw.
         for (s in setdiff(unique(outcross[members]), 0L)) {
           cross <- which(outcross == s)
-          u <- parents[sample.int(prior$group_parents, 1L)]
+          side <- sides[cross[1]]
+          u <- parents[if (side == 0L) sample.int(prior$group_parents, 1L) else side]
           x <- sample.int(num_alleles, 1L, prob = p)
           inherited <- ifelse(stats::runif(length(cross)) < 0.5, u, x)
           founders[l, cross] <- ifelse(
@@ -286,7 +336,8 @@ draw_truth <- function() {
   list(lambda = lambda, coi = coi, rho = rho, gamma = gamma, eta = eta,
        drift = drift, xi = xi, family = family,
        descent = as.integer(descent), partial_member_rate = partial_rate,
-       outcross = outcross, likeness = likeness,
+       outcross = outcross, likeness = likeness, side = sides,
+       member_side_rate = member_side_rate, partial_side_rate = partial_side_rate,
        carried = lapply(carried, as.integer), freqs = freqs,
        founders = founders,
        eps_pos = stats::rbeta(num_samples, prior$eps_pos_alpha, prior$eps_pos_beta),

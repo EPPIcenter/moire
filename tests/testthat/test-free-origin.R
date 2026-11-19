@@ -19,6 +19,9 @@ origin_probe_args <- function(data, ...) {
     # Every clone a member: descent shares, with their levels enumerated,
     # are test-descent-share.R's.
     descent_share = FALSE,
+    # Every side at * (the law before sides): test-clone-slot-conditional-sides.R
+    # enumerates them.
+    parent_sides = FALSE,
     site_freqs = list(list(c(0.7, 0.2, 0.1)), list(c(0.1, 0.2, 0.7))), ...
   )
 }

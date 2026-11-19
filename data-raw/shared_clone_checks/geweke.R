@@ -76,6 +76,19 @@
 # second moment, whose prior mean is 0, since under the prior h is a draw
 # of its Beta whatever the groups).
 #
+# With GROUP_PARENTS=2 each clone of a group has a side (parent law,
+# second version, (b); SIDES=false turns them off): the simulator draws the
+# two side rates from Beta(MEMBER_SIDE_ALPHA, MEMBER_SIDE_BETA) and
+# Beta(PARTIAL_SIDE_ALPHA, PARTIAL_SIDE_BETA) (defaults (2, 3) and (3, 2),
+# not flat and with sides common), each group's members' sides together
+# given that no two share one, and each partial member's alone in its
+# block and each outcross's on its own; a clone at side m takes parent m's
+# allele at every locus. Summaries add both rates and, over the groups of
+# two or more clones, the members at a side, the groups with a member at
+# each side and the partial units at a side, and the report three rows
+# that compare each count with its exact mean given the groups' members
+# and units and the rates (`*_given_groups`, mean 0 under the prior).
+#
 # OUTCROSS=true with GROUP_PARENTS=2 DESCENT_SHARE=true runs outcrosses
 # (ADR-0017, step 8; `outcross`): the simulator partitions each group's
 # partial members into blocks by a Chinese restaurant process at
@@ -236,6 +249,40 @@ truth_summaries <- function(truth) {
                         truth$founders[, pairs[2, ], drop = FALSE])
     near <- sum(same & differ <= 1)
   }
+  # Sides (GROUP_PARENTS=2): over the groups of two or more clones, the
+  # members at a side and the groups with a member at each, and the
+  # partial units at a side, each with its exact mean given the rates.
+  side_rows <- c(members_sided_2plus = 0, members_sided_expected = 0,
+                 members_both_sides_2plus = 0, members_both_sides_expected = 0,
+                 partial_sided_2plus = 0, partial_sided_expected = 0)
+  if (families && prior$parent_sides) {
+    zeta <- truth$member_side_rate
+    for (g in as.integer(names(sizes)[sizes >= 2])) {
+      in_g <- ids[family[ids] == g]
+      members <- in_g[truth$descent[in_g] == 0L]
+      n <- length(members)
+      if (n > 0) {
+        z_n <- (1 - zeta)^n + n * zeta * (1 - zeta)^(n - 1) +
+          n * (n - 1) * zeta^2 / 4 * (1 - zeta)^(n - 2)
+        two <- if (n >= 2) n * (n - 1) * zeta^2 / 4 * (1 - zeta)^(n - 2) / z_n else 0
+        side_rows["members_sided_2plus"] <- side_rows["members_sided_2plus"] +
+          sum(truth$side[members] != 0L)
+        side_rows["members_sided_expected"] <- side_rows["members_sided_expected"] +
+          n * zeta * (1 - zeta)^(n - 1) / z_n + 2 * two
+        side_rows["members_both_sides_2plus"] <- side_rows["members_both_sides_2plus"] +
+          all(1:2 %in% truth$side[members])
+        side_rows["members_both_sides_expected"] <-
+          side_rows["members_both_sides_expected"] + two
+      }
+      partial <- in_g[truth$descent[in_g] != 0L]
+      blocks <- truth$outcross[partial]
+      units <- partial[blocks == 0L | !duplicated(blocks)]
+      side_rows["partial_sided_2plus"] <- side_rows["partial_sided_2plus"] +
+        sum(truth$side[units] != 0L)
+      side_rows["partial_sided_expected"] <- side_rows["partial_sided_expected"] +
+        length(units) * truth$partial_side_rate
+    }
+  }
   c(clone_fill_rate = truth$rho, clone_concentration = truth$gamma,
     founder_mismatch_rate = truth$eta,
     group_drift = if (families) truth$drift else 0,
@@ -270,7 +317,10 @@ truth_summaries <- function(truth) {
     likeness_sum_2plus = if (is.null(truth$likeness)) 0 else
       sum(truth$likeness[as.integer(names(sizes)[sizes >= 2])]),
     likeness_square_sum_2plus = if (is.null(truth$likeness)) 0 else
-      sum(truth$likeness[as.integer(names(sizes)[sizes >= 2])]^2))
+      sum(truth$likeness[as.integer(names(sizes)[sizes >= 2])]^2),
+    member_side_rate = if (families && prior$parent_sides) truth$member_side_rate else 0,
+    partial_side_rate = if (families && prior$parent_sides) truth$partial_side_rate else 0,
+    side_rows)
 }
 
 # Each draw's outcrosses and their clones less their exact means at its
@@ -296,12 +346,19 @@ given_groups <- function(s) {
   cbind(likeness_given_groups = s[, "likeness_sum_2plus"] -
           likeness * a / (a + b) * s[, "families_2plus"],
         likeness_square_given_groups = s[, "likeness_square_sum_2plus"] -
-          likeness * a * (a + 1) / ((a + b) * (a + b + 1)) * s[, "families_2plus"])
+          likeness * a * (a + 1) / ((a + b) * (a + b + 1)) * s[, "families_2plus"],
+        members_sided_given_groups = s[, "members_sided_2plus"] -
+          s[, "members_sided_expected"],
+        members_both_sides_given_groups = s[, "members_both_sides_2plus"] -
+          s[, "members_both_sides_expected"],
+        partial_sided_given_groups = s[, "partial_sided_2plus"] -
+          s[, "partial_sided_expected"])
 }
 
+num_summaries <- length(truth_summaries(draw_truth()))
 set.seed(1)
 draws <- t(vapply(seq_len(prior_draws), function(i) truth_summaries(draw_truth()),
-                  numeric(30)))
+                  numeric(num_summaries)))
 draws <- cbind(draws, given_clones(draws), given_groups(draws))
 
 sampler_prior <- if (families) prior else {
@@ -336,6 +393,8 @@ start_state <- function(truth, data) {
        family = as.integer(ifelse(is.na(family), -1L, family - 1L)),
        descent = truth$descent, partial_member_rate = truth$partial_member_rate,
        outcross = truth$outcross, likeness = truth$likeness,
+       side = truth$side, member_side_rate = truth$member_side_rate,
+       partial_side_rate = truth$partial_side_rate,
        freqs = truth$freqs, coi_rate = truth$lambda, rho = truth$rho,
        gamma = truth$gamma, eta = truth$eta,
        group_drift = if (families) truth$drift else 0,
@@ -387,6 +446,8 @@ report[exact, c("prior", "prior_se")] <- 0
 report$z <- (report$geweke - report$prior) / sqrt(report$prior_se^2 + report$geweke_se^2)
 print(report, digits = 4)
 if (prior$outcross || prior$group_parents == 2) {
+  # (The exact rate means: member_side_rate MEMBER_SIDE_ALPHA / (alpha +
+  # beta), partial_side_rate likewise.)
   cat("The simulator against the exact means given the clone or group count (z of its mean against 0):\n")
   print(cbind(simulator_given, z = simulator_given$prior / simulator_given$prior_se), digits = 4)
 }

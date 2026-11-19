@@ -22,7 +22,10 @@
 test_that("the clone moves keep the clone posterior with a group's parent likeness", {
   args <- probe_args(slot_probe_data(),
     clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
-    group_parents = 2L, descent_share = FALSE
+    group_parents = 2L, descent_share = FALSE,
+    # Every side at * (the law before sides): test-clone-slot-conditional-sides.R
+    # enumerates them.
+    parent_sides = FALSE
   )
   moves <- c("slots", "founders", "families", "split_merge", "likeness", "all")
   res <- moire:::clone_slot_probe(args,

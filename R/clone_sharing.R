@@ -89,14 +89,19 @@
 #'      descent at a locus, the largest over their groups in common. With
 #'      `group_parents` that is the product of the two clones' descent
 #'      shares times the chance that the parents' alleles they take are
-#'      one: with two parents a half that they take the same parent's,
-#'      and otherwise the group's parent likeness, the chance that its two
-#'      parents are one genome at a locus, which the fit samples with the
-#'      group (`parent_likeness_alpha`). So two members of a sibship of
-#'      unrelated parents are at about a half, two of a selfed sibship or
-#'      a lineage inbred among itself nearer 1, and a
-#'      member with the offspring of a member and an outsider at half of
-#'      either. With `outcross`, two clones of one outcross (offspring of
+#'      one, the largest over their pairs of clones in the group: with two
+#'      parents 1 if both clones are at one parent's side
+#'      (`parent_sides`), the group's parent likeness if they are at
+#'      opposite sides, and if either is at `*` a half that they take the
+#'      same parent's plus a half times the parent likeness, the chance
+#'      that the group's two parents are one genome at a locus, which the
+#'      fit samples with the group (`parent_likeness_alpha`). So two
+#'      members of a sibship of unrelated parents are at about a half, two
+#'      of a selfed sibship or a lineage inbred among itself nearer 1, a
+#'      sampled parent with its offspring at a half, two half siblings
+#'      through one parent at a quarter and through opposite parents near
+#'      0, and a member with the offspring of a member and an outsider at
+#'      half of either. With `outcross`, two clones of one outcross (offspring of
 #'      one outsider and one side of the group's parents) are at a half.
 #'      With group tables it is the group drift. And `post_related`, the posterior
 #'      probability that they are related: that their shared descent is
@@ -355,13 +360,14 @@ kin_law <- function(mcmc_results) {
 # Each pair of samples' shared descent at step t, [sample x sample]: 1 if
 # they share a clone; otherwise, for their clones of one related group, the
 # chance that both carry one allele by descent at a locus, the largest
-# over their groups in common. Under the parent law that is the product of
-# the two clones' descent shares (a member's for every clone without
-# descent shares) times the chance that the parents' alleles they take are
-# one: 1 / M that they take one parent's, and otherwise, with two parents,
-# the group's parent likeness h, the chance that its parents are one
-# genome at a locus, which the chain records per clone
-# (`clone_parent_likeness`): (1 + h) / 2. Two clones of one outcross
+# over their pairs of clones in their groups in common. Under the parent
+# law that is the product of the two clones' descent shares (a member's
+# for every clone without descent shares; an outcross clone's is half a
+# member's, as the chain records it) times the chance that the parents'
+# alleles they take are one (model.tex, eq:shared-descent): with two
+# parents and sides (`clone_side`), 1 for one side, the group's parent
+# likeness h (`clone_parent_likeness`) for opposite sides, and (1 + h) / 2
+# if either is at *; with three parents 1 / 3. Two clones of one outcross
 # (ADR-0017, step 8) share the group's side or their outsider, each with a
 # half of a member's share: the member's share squared over two, whatever
 # the group's parents. Under group tables it is the group drift (1 if the
@@ -388,6 +394,7 @@ step_shared_descent <- function(chain, t, n, law) {
   }
   likeness <- if (law$parents == 2L) chain$clone_parent_likeness[[t]] else
     numeric(length(family))
+  side <- if (is.null(chain$clone_side)) integer(length(family)) else chain$clone_side[[t]]
   carried <- lapply(chain$carried_clones, `[[`, t)
   host <- rep(seq_len(n), lengths(carried))
   clone <- unlist(carried)
@@ -396,20 +403,27 @@ step_shared_descent <- function(chain, t, n, law) {
     if (length(unique(hosts)) < 2L) {
       next
     }
-    # They take one parent's allele, or two parents' that are one genome's.
-    one_allele <- (1 + (law$parents - 1) * likeness[clone[members[1]]]) / law$parents
-    # Each sample by its largest share in the group: two samples whose
-    # largest are one clone share it, and are at 1 already.
-    top <- tapply(share[clone[members]], hosts, max)
-    who <- as.integer(names(top))
-    out[who, who] <- pmax(out[who, who],
-                          outer(as.vector(top), as.vector(top)) * one_allele)
-    # The samples of one outcross, through its side and its outsider.
-    crossed <- outcross[clone[members]]
-    for (carriers in split(hosts[crossed > 0L], crossed[crossed > 0L])) {
-      who <- unique(carriers)
-      out[who, who] <- pmax(out[who, who], law$member_share^2 / 2)
-    }
+    cl <- clone[members]
+    h <- likeness[cl[1]]
+    # The chance that the parents' alleles two clones take are one: one
+    # side's parent, opposite sides' two parents, or at * a parent chosen
+    # afresh.
+    s <- side[cl]
+    at_side <- outer(s != 0L, s != 0L, "&")
+    one_allele <- matrix((1 + (law$parents - 1) * h) / law$parents, length(cl), length(cl))
+    one_allele[at_side & outer(s, s, "==")] <- 1
+    one_allele[at_side & outer(s, s, "!=")] <- h
+    phi <- outer(share[cl], share[cl]) * one_allele
+    # Two clones of one outcross, through its side and its outsider.
+    crossed <- outcross[cl]
+    same_block <- outer(crossed, crossed, "==") & outer(crossed > 0L, crossed > 0L, "&")
+    phi[same_block] <- pmax(phi[same_block], law$member_share^2 / 2)
+    # Each pair of samples at its largest over their clones' pairs: the
+    # pairs written in increasing order, so the largest is written last.
+    at <- cbind(hosts[row(phi)], hosts[col(phi)])
+    value <- pmax(out[at], as.vector(phi))
+    order_by <- order(value)
+    out[at[order_by, , drop = FALSE]] <- value[order_by]
   }
   out
 }

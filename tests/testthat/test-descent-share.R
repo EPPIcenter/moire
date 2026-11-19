@@ -31,7 +31,10 @@ descent_probe_args <- function(data, levels = 1L) {
     site_freqs = list(list(c(0.7, 0.2, 0.1)), list(c(0.1, 0.2, 0.7))),
     descent_share = TRUE, descent_share_levels = levels,
     descent_share_alpha = 1, descent_share_beta = 1,
-    outsider_local_alpha = 1, outsider_local_beta = 4
+    outsider_local_alpha = 1, outsider_local_beta = 4,
+    # Every side at * (the law before sides): test-clone-slot-conditional-sides.R
+    # enumerates them.
+    parent_sides = FALSE
   )
 }
 

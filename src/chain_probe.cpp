@@ -608,7 +608,7 @@ class ChainProbe
     void run_clone_moves(bool slots, bool families, bool split_merge,
                          bool founders, int iteration, bool kin = false,
                          bool outcross = false, bool outsiders = false,
-                         bool likeness = false)
+                         bool likeness = false, bool sides = false)
     {
         if (kin)
         {
@@ -638,6 +638,10 @@ class ChainProbe
         if (likeness)
         {
             c.update_parent_likeness(iteration);
+        }
+        if (sides)
+        {
+            c.update_clone_sides(iteration);
         }
         if (founders)
         {
@@ -937,7 +941,8 @@ class ChainProbe
                                 std::vector<int> const &outcross = {},
                                 std::vector<int> const &outsider = {},
                                 std::vector<int> const &likeness = {},
-                                std::vector<double> const &likeness_values = {})
+                                std::vector<double> const &likeness_values = {},
+                                std::vector<int> const &side = {})
     {
         const int num_clones = static_cast<int>(carriers.size());
         std::vector<int> id(num_clones);
@@ -1060,6 +1065,29 @@ class ChainProbe
                         c.draw_likeness(family_id[f]);
                     }
                     set[f] = 1;
+                }
+            }
+            // With sides each clone's side: as `side` gives it, else for a
+            // family of one from its prior (CloneStateEnumeration sums it
+            // out, the law not reading it) and otherwise *.
+            if (c.sides_active())
+            {
+                c.clone_side.assign(num_clones, 0);
+                std::vector<int> size(num_families, 0);
+                for (int b = 0; b < num_clones and !family.empty(); ++b)
+                {
+                    size[family[b]] += family[b] >= 0;
+                }
+                for (int b = 0; b < num_clones; ++b)
+                {
+                    if (!side.empty() and side[b] >= 0)
+                    {
+                        c.clone_side[id[b]] = side[b];
+                    }
+                    else if (!family.empty() and family[b] >= 0 and size[family[b]] == 1)
+                    {
+                        c.draw_lone_side(id[b]);
+                    }
                 }
             }
         }
@@ -1190,8 +1218,19 @@ class ChainProbe
             Rcpp::NumericVector given = start["likeness"];
             likeness.assign(given.begin(), given.end());
         }
+        // With sides, each clone's side and the two rates.
+        std::vector<int> side;
+        if (c.sides_active() and start.containsElementNamed("side"))
+        {
+            Rcpp::IntegerVector given = start["side"];
+            side.assign(given.begin(), given.end());
+            c.member_side_rate =
+                static_cast<float>(Rcpp::as<double>(start["member_side_rate"]));
+            c.partial_side_rate =
+                static_cast<float>(Rcpp::as<double>(start["partial_side_rate"]));
+        }
         put_clone_state(c, carriers, clone_founders, clone_family, true, {}, descent,
-                        outcross, {}, {}, likeness);
+                        outcross, {}, {}, likeness, side);
     }
 
     /// Label-free summaries of the state, as geweke_probe records them.
@@ -1207,7 +1246,11 @@ class ChainProbe
                 "partial_in_families_2plus", "outcrosses", "outcross_clones",
                 "mean_relatedness", "relatedness_carriers", "coi_carriers",
                 "outsider_local_rate", "outsider_local_clones",
-                "likeness_sum_2plus", "likeness_square_sum_2plus"};
+                "likeness_sum_2plus", "likeness_square_sum_2plus",
+                "member_side_rate", "partial_side_rate", "members_sided_2plus",
+                "members_sided_expected", "members_both_sides_2plus",
+                "members_both_sides_expected", "partial_sided_2plus",
+                "partial_sided_expected"};
     }
     std::vector<double> summaries() const
     {
@@ -1330,6 +1373,60 @@ class ChainProbe
             outsider_local_clones +=
                 c.clone_carriers[k] > 0 and c.clone_outsider[k] == c.clone_population[k];
         }
+        // With sides, in families of two or more clones, where the law reads
+        // them: the members at a side and the families with a member at
+        // each, and the partial units (a partial member alone in its block,
+        // an outcross) at a side, each beside its exact mean given the
+        // families' members and units and the rates. Under the prior the
+        // members' sides given their family are the restricted product, so
+        // the count less its mean has mean 0.
+        double members_sided = 0.0;
+        double members_sided_mean = 0.0;
+        double both_sides = 0.0;
+        double both_sides_mean = 0.0;
+        double partial_sided = 0.0;
+        double partial_sided_mean = 0.0;
+        if (c.sides_active() and c.families_active())
+        {
+            const double zeta = c.member_side_rate;
+            std::vector<std::array<int, 3>> held(c.family_clones.size(), {0, 0, 0});
+            for (const int u : c.side_units())
+            {
+                const int g = c.clone_family[u];
+                if (c.family_clones[g] < 2)
+                {
+                    continue;
+                }
+                if (c.side_member(u))
+                {
+                    ++held[g][c.clone_side[u]];
+                }
+                else
+                {
+                    partial_sided += c.clone_side[u] != 0;
+                    partial_sided_mean += c.partial_side_rate;
+                }
+            }
+            for (auto const &h : held)
+            {
+                const int n = h[0] + h[1] + h[2];
+                if (n == 0)
+                {
+                    continue;
+                }
+                members_sided += h[1] + h[2];
+                both_sides += h[1] > 0 and h[2] > 0;
+                const double log_z = Chain::member_side_log_norm(n, zeta);
+                const double one =
+                    n * zeta * std::pow(1.0 - zeta, n - 1.0) / std::exp(log_z);
+                const double two =
+                    n >= 2 ? n * (n - 1.0) * zeta * zeta / 4.0 * std::pow(1.0 - zeta, n - 2.0) /
+                                 std::exp(log_z)
+                           : 0.0;
+                members_sided_mean += one + 2.0 * two;
+                both_sides_mean += two;
+            }
+        }
         return {c.clone_fill_rate,
                 c.clone_concentration,
                 c.founder_mismatch_rate,
@@ -1359,7 +1456,15 @@ class ChainProbe
                 c.two_origins() ? c.outsider_local_rate : 0.0,
                 static_cast<double>(outsider_local_clones),
                 likeness_sum,
-                likeness_square_sum};
+                likeness_square_sum,
+                c.sides_active() ? c.member_side_rate : 0.0,
+                c.sides_active() ? c.partial_side_rate : 0.0,
+                members_sided,
+                members_sided_mean,
+                both_sides,
+                both_sides_mean,
+                partial_sided,
+                partial_sided_mean};
     }
 
     /// The group-label move's draws against the enumerated conditional of
@@ -1808,6 +1913,11 @@ class ChainProbe::CloneStateEnumeration
         // the chain's likeness points (Chain::likeness_points_), -1 where
         // it enters only its prior and is summed out; empty otherwise.
         std::vector<int> likeness;
+        // With sides, each clone's side where the law reads it (a family
+        // of two or more clones; one for the clones of an outcross), -1
+        // where it enters only its prior and is summed out; empty
+        // otherwise.
+        std::vector<int> side;
     };
 
     explicit CloneStateEnumeration(Chain &chain) : c(chain)
@@ -1985,6 +2095,11 @@ class ChainProbe::CloneStateEnumeration
                 }
                 s.likeness.push_back(index);
             }
+            if (c.sides_active() and c.families_active())
+            {
+                const int g = c.clone_family[k];
+                s.side.push_back(g >= 0 and c.family_clones[g] >= 2 ? c.clone_side[k] : -1);
+            }
         }
         return s;
     }
@@ -2001,6 +2116,14 @@ class ChainProbe::CloneStateEnumeration
             if (c.family_clones[g] == 1)
             {
                 res += c.likeness_log_prior(c.family_likeness[g]);
+            }
+        }
+        // The side of a family of one's clone.
+        for (int k = 0; c.sides_active() and k < static_cast<int>(c.clone_family.size()); ++k)
+        {
+            if (c.in_family(k) and c.family_clones[c.clone_family[k]] == 1)
+            {
+                res += c.lone_side_log_density(k);
             }
         }
         if (!c.two_origins())
@@ -2027,7 +2150,7 @@ class ChainProbe::CloneStateEnumeration
     void set_chain_state(State const &s, bool shuffle_ids = true)
     {
         put_clone_state(c, s.carriers, s.founders, s.family, shuffle_ids, s.origin,
-                        s.descent, s.outcross, s.outsider, s.likeness);
+                        s.descent, s.outcross, s.outsider, s.likeness, {}, s.side);
     }
 
     // With two parents (parent law, second version, (c)), every parent
@@ -2041,7 +2164,7 @@ class ChainProbe::CloneStateEnumeration
         s.likeness.clear();
         if (!c.likeness_active() or s.family.empty())
         {
-            emit();
+            each_side(s, emit);
             return;
         }
         const int n = static_cast<int>(s.carriers.size());
@@ -2083,9 +2206,119 @@ class ChainProbe::CloneStateEnumeration
                     }
                 }
             }
-            emit();
+            each_side(s, emit);
         }
         s.likeness.clear();
+    }
+
+    // With sides (parent law, second version, (b)), every side of each
+    // unit of a family of two or more clones (a member, a partial member
+    // alone in its block, an outcross), but none with two members of one
+    // family at one side, s.side set for each and -1 for the other clones:
+    // a family of one's founders do not read its clone's side, whose prior
+    // then sums to 1. One call otherwise.
+    template <class Emit>
+    void each_side(State &s, Emit &&emit)
+    {
+        s.side.clear();
+        if (!c.sides_active() or s.family.empty())
+        {
+            emit();
+            return;
+        }
+        const int n = static_cast<int>(s.carriers.size());
+        std::map<int, int> size;
+        for (int b = 0; b < n; ++b)
+        {
+            if (s.family[b] >= 0)
+            {
+                ++size[s.family[b]];
+            }
+        }
+        std::vector<std::vector<int>> units;
+        std::map<std::pair<int, int>, int> unit_of_block;
+        for (int b = 0; b < n; ++b)
+        {
+            if (s.family[b] < 0 or size[s.family[b]] < 2)
+            {
+                continue;
+            }
+            const int block = s.outcross.empty() ? 0 : s.outcross[b];
+            if (block > 0)
+            {
+                const auto at = unit_of_block.find({s.family[b], block});
+                if (at != unit_of_block.end())
+                {
+                    units[at->second].push_back(b);
+                    continue;
+                }
+                unit_of_block[{s.family[b], block}] = static_cast<int>(units.size());
+            }
+            units.push_back({b});
+        }
+        long combos = 1;
+        for (std::size_t u = 0; u < units.size(); ++u)
+        {
+            combos *= 3;
+        }
+        for (long t = 0; t < combos; ++t)
+        {
+            s.side.assign(n, -1);
+            long rem = t;
+            std::map<std::pair<int, int>, int> held;
+            bool allowed = true;
+            for (auto const &unit : units)
+            {
+                const int side = static_cast<int>(rem % 3);
+                rem /= 3;
+                for (const int b : unit)
+                {
+                    s.side[b] = side;
+                }
+                const int b = unit[0];
+                const bool member = s.descent.empty() or s.descent[b] == 0;
+                if (member and side != 0 and ++held[{s.family[b], side}] > 1)
+                {
+                    allowed = false;
+                }
+            }
+            if (allowed)
+            {
+                emit();
+            }
+        }
+        s.side.clear();
+    }
+
+    // The sides' prior of family g's clones in `s` (each_side): each
+    // unit's side, and the members' normaliser Z_n; 0 where the sides are
+    // summed out.
+    double side_log_weight(State const &s, int g) const
+    {
+        if (s.side.empty())
+        {
+            return 0.0;
+        }
+        double w = 0.0;
+        int members = 0;
+        std::set<int> blocks;
+        for (std::size_t b = 0; b < s.side.size(); ++b)
+        {
+            if (s.family[b] != g or s.side[b] < 0)
+            {
+                continue;
+            }
+            const bool member = s.descent.empty() or s.descent[b] == 0;
+            const int block = s.outcross.empty() ? 0 : s.outcross[b];
+            members += member;
+            if (block > 0 and !blocks.insert(block).second)
+            {
+                continue;
+            }
+            w += member ? c.member_side_log_prior(s.side[b])
+                        : c.partial_side_log_prior(s.side[b]);
+        }
+        return w - c.member_side_log_norm(members);
     }
 
     // Every assignment of descent levels to the clones in families (with
@@ -2335,6 +2568,10 @@ class ChainProbe::CloneStateEnumeration
         if (!s.likeness.empty() and s.likeness[b] >= 0)
         {
             res += "h" + std::to_string(s.likeness[b]);
+        }
+        if (!s.side.empty() and s.side[b] >= 0)
+        {
+            res += "s" + std::to_string(s.side[b]);
         }
         return res;
     }
@@ -2717,11 +2954,13 @@ class ChainProbe::CloneStateEnumeration
                     likeness = s.likeness.empty() ? -1 : s.likeness[b];
                 }
             }
-            // Its parent likeness's prior, where the law reads it.
+            // Its parent likeness's prior, where the law reads it, and its
+            // clones' sides'.
             if (likeness >= 0)
             {
                 w += c.likeness_point_log_prior_[likeness];
             }
+            w += side_log_weight(s, g);
             for (std::size_t l = 0; l < c.genotyping_data.num_loci; ++l)
             {
                 auto const &table = c.p[k][l];
@@ -2742,8 +2981,10 @@ class ChainProbe::CloneStateEnumeration
                     std::vector<double> shares;
                     std::vector<double> fresh;
                     std::vector<int> crosses;
+                    std::vector<int> sides;
                     bool crossed = false;
                     bool partial = false;
+                    bool sided = false;
                     double total = 0.0;
                     for (const float pa : table)
                     {
@@ -2757,6 +2998,11 @@ class ChainProbe::CloneStateEnumeration
                         }
                         const int a = s.founders[b][l];
                         founders.push_back(a);
+                        if (!s.side.empty())
+                        {
+                            sides.push_back(std::max(s.side[b], 0));
+                            sided = sided or s.side[b] > 0;
+                        }
                         if (!s.descent.empty())
                         {
                             const int level = s.descent[b];
@@ -2793,7 +3039,8 @@ class ChainProbe::CloneStateEnumeration
                     w += c.urn_law.collapsed_log_mass(table, founders, nullptr,
                                                       partial ? &shares : nullptr,
                                                       partial ? &fresh : nullptr,
-                                                      crossed ? &crosses : nullptr, h);
+                                                      crossed ? &crosses : nullptr, h,
+                                                      sided ? &sides : nullptr);
                     continue;
                 }
                 std::vector<int> counts(table.size(), 0);
@@ -2878,7 +3125,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                             double group_drift = 0.5,
                             Rcpp::NumericVector likeness = Rcpp::NumericVector::create(0.4),
                             Rcpp::NumericVector likeness_prior =
-                                Rcpp::NumericVector::create(1.0))
+                                Rcpp::NumericVector::create(1.0),
+                            double member_side = 0.3, double partial_side = 0.5)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -2894,7 +3142,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     // "sweep" run too when outcross is on.
     struct Kernel
     {
-        bool slots, founders, families, split_merge, kin, outcross, outsiders, likeness;
+        bool slots, founders, families, split_merge, kin, outcross, outsiders, likeness,
+            sides;
     };
     std::vector<Kernel> kernels;
     for (const auto &name : move)
@@ -2908,7 +3157,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                        m == "kin" or m == "sweep",
                        m == "outcross" or (every and params.outcross),
                        m == "outsiders" or every,
-                       m == "likeness" or every};
+                       m == "likeness" or every,
+                       m == "sides" or every};
         if (k.kin and !params.kin_table_moves)
         {
             Rcpp::stop("the kin moves need kin_table_moves = TRUE");
@@ -2918,12 +3168,12 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
             Rcpp::stop("the outcross exchange needs outcross = TRUE");
         }
         if (!k.slots and !k.founders and !k.families and !k.split_merge and !k.kin and
-            !k.outcross and !k.outsiders and !k.likeness)
+            !k.outcross and !k.outsiders and !k.likeness and !k.sides)
         {
             Rcpp::stop(
                 "move must be \"slots\", \"founders\", \"families\", "
                 "\"split_merge\", \"kin\", \"outcross\", \"outsiders\", "
-                "\"likeness\", \"both\", \"all\" or \"sweep\"");
+                "\"likeness\", \"sides\", \"both\", \"all\" or \"sweep\"");
         }
         if ((k.families or k.split_merge) and !params.clone_families)
         {
@@ -2940,6 +3190,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     ChainProbe probe(c);
     probe.set_clone_scenario(coi, z, latent, rho, gamma, eta, group_drift, xi);
     ChainProbe::set_likeness_points(c, likeness, likeness_prior);
+    c.member_side_rate = static_cast<float>(member_side);
+    c.partial_side_rate = static_cast<float>(partial_side);
     if (hold_families)
     {
         c.hold_families();
@@ -3051,7 +3303,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                 num_keys - 1);
             exact.set_chain_state(exact.states[q], shuffle_ids);
             probe.run_clone_moves(k.slots, k.families, k.split_merge, k.founders, d, k.kin,
-                                  k.outcross, k.outsiders, k.likeness);
+                                  k.outcross, k.outsiders, k.likeness, k.sides);
             if (d % 500 == 0)
             {
                 drift = std::max(drift, probe.drift_from_fresh());
