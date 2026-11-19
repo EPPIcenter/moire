@@ -699,6 +699,49 @@ independently across groups. A sibship of unrelated parents has $h_G$ near
 $0$; a selfed one, or a lineage inbred among itself, near $1$. With
 $M = 3$ there is no $h_G$ and the parents are always drawn apart.
 
+\subsection{Sides}\label{sec:sides}
+
+With $M = 2$ and \opt{parent\_sides} (on by default with
+\opt{group\_parents = 2}), each clone $c$ of a group has a side
+$\sigma_c \in \{\star, 1, 2\}$: at side $m$ its parents' alleles are parent
+$m$'s at every locus, at $\star$ one parent's chosen afresh at each locus.
+Every clone of one outcross $b$ has the block's side $\sigma_b$. The units
+of the sides' prior are the members ($v_c = 0$, every clone without
+\opt{descent\_share}), the partial members alone in their blocks and the
+outcrosses. With $w_\zeta(\star) = 1 - \zeta$ and $w_\zeta(1) = w_\zeta(2) =
+\zeta/2$, a group's $n_G$ members have
+\begin{equation}\label{eq:prior-side-member}
+\pi(\sigma_{\mathcal{M}_G}\mid\zeta) = \frac{\prod_{c\in\mathcal{M}_G}w_\zeta(\sigma_c)}{Z_{n_G}(\zeta)}\,
+ \one\bigl[\text{no two members at one side } m\bigr],
+\end{equation}
+\begin{equation}\label{eq:side-norm}
+Z_n(\zeta) = (1-\zeta)^n + n\zeta(1-\zeta)^{n-1} + \tfrac{n(n-1)}{4}\zeta^2(1-\zeta)^{n-2},
+\end{equation}
+the chance that $n$ members' sides drawn from $w_\zeta$ independently leave each
+parent to one member at most ($Z_0 = Z_1 = 1$): two members at one side would
+both be that parent, one clone. Each partial member alone in its block, and
+each outcross, has $\sigma \sim w_\omega$ independently, and a partial
+member or an outcross may share a side with a member or with one another
+(a parent and its offspring by an outsider; half siblings). Then
+\begin{equation}\label{eq:prior-side-rates}
+\zeta \sim \BetaD(1, 19),\qquad \omega\sim\BetaD(1, 1)
+\end{equation}
+(\opt{member\_side\_alpha}, \opt{member\_side\_beta},
+\opt{partial\_side\_alpha}, \opt{partial\_side\_beta}; the code calls
+$\zeta$ \texttt{member\_side\_rate} and $\omega$, the chance of a side and so
+$1 - \omega$ the chance of $\star$, \texttt{partial\_side\_rate}).
+\eqref{eq:prior-side-member} is normalised, so the sides are a proper
+conditional given the groups and levels, which keep their own priors, and
+$\zeta$'s marginal prior is its Beta; dropping $Z$ (the restricted product
+as an unnormalised density, as \eqref{eq:slots} does for the slots) would
+tilt the partition by $\prod_G Z_{n_G}(\zeta)$, against groups of many
+members as $\zeta$ grows. The prior mean $0.05$ makes a sampled parent rare:
+with the parents apart, one member at a side among members at $\star$ has
+the same law as every member at $\star$ (the members' parents are a
+uniform split of them between two exchangeable genomes either way), so
+for a group of members the prior decides. Without \opt{parent\_sides}, and
+with $M = 3$, every side is $\star$.
+
 \subsection{The parent law}\label{sec:parent-law}
 
 Fix a group $G$ and a locus $l$, and write $\bar p = \bar p_{o_G l}$ for its
@@ -713,18 +756,29 @@ P_{Gl1} = P_{Gl2} \sim \Cat(\bar p)\quad\text{if } \alpha_{Gl} = 1
 ($\alpha_{Gl} = 0$ always with $M = 3$), independently across loci and
 groups. Write $\#_x = |\{m : P_{Glm} = x\}|$.
 The founders of $G$'s clones are conditionally independent given the parents
-(and, for an outcross, its outsider and side), with:
+(and, for an outcross, its outsider and side), with, for a clone at side
+$\sigma$, the chance that the parent its allele comes from carries $x$
+\begin{equation}\label{eq:side-carry}
+c^{\sigma}_x(P) = \frac{\#_x}{M}\ \text{at } \sigma = \star,\qquad
+c^{m}_x(P) = \one[P_{Glm} = x]\ \text{at } \sigma = m,
+\end{equation}
+and:
 
 \paragraph{Member} ($v_c = 0$, or every clone without \opt{descent\_share}):
 \begin{equation}\label{eq:parent-member}
-\Pr(f_{cl} = x \mid P) = (1 - \eta_P)\,\frac{\#_x}{M} + \eta_P\,\bar p_x.
+\Pr(f_{cl} = x \mid P) = (1 - \eta_P)\,c^{\sigma_c}_x(P) + \eta_P\,\bar p_x.
 \end{equation}
+At $\sigma_c = \star$ an offspring of the two parents; at $\sigma_c = m$
+parent $m$ itself, sampled.
 
 \paragraph{Partial member alone in its block} ($v_c \ge 1$):
 \begin{equation}\label{eq:parent-partial}
-\Pr(f_{cl} = x \mid P) = \kappa_c\,\frac{\#_x}{M} + (1 - \kappa_c)\,\tilde q^{(c)}_x,
+\Pr(f_{cl} = x \mid P) = \kappa_c\,c^{\sigma_c}_x(P) + (1 - \kappa_c)\,\tilde q^{(c)}_x,
 \qquad \tilde q^{(c)} = \bar p_{o'_c l},
 \end{equation}
+at $\sigma_c = m$ an offspring of parent $m$ and an outsider (a half
+sibling of the members), at $\star$ an offspring of an unsampled full sibling
+of the members and an outsider (a nephew or niece),
 where $o'_c$ is the clone's \emph{outsider origin}, the site of the alleles
 it did not take from the parents. With \opt{free\_origin}, descent shares
 and $K \ge 2$ sites (``two origins''),
@@ -742,7 +796,8 @@ origins: model review F1.)
 
 \paragraph{Outcross} $b$ (a block of two or more): a side
 $u_b \sim \Unif\{P_{Gl1},\dots,P_{GlM}\}$ (one of the parents, chosen
-uniformly), an outsider's allele $X_b \sim \Cat(\tilde q)$ with $\tilde q =
+uniformly) at $\sigma_b = \star$, $u_b = P_{Glm}$ at every locus at
+$\sigma_b = m$; an outsider's allele $X_b \sim \Cat(\tilde q)$ with $\tilde q =
 \bar p_{o'_b l}$ for the block's one outsider origin $o'_b$, and for each
 $c \in b$
 \begin{equation}\label{eq:outcross-g}
@@ -753,7 +808,8 @@ a mismatched allele from the two origins' tables equally, so that one
 clone of an outcross, its partners summed out, weighs them a half each.
 Summing the outsider out, an outcross contributes, given the parents,
 \begin{equation}\label{eq:outcross-G}
-\frac{1}{M}\sum_{m=1}^{M} H_b(P_{Glm}),\qquad
+H^{\sigma_b}_b(P) = \frac{1}{M}\sum_{m=1}^{M} H_b(P_{Glm})\ \text{at } \sigma_b = \star,\quad
+H^{m}_b(P) = H_b(P_{Glm}),\qquad
 H_b(u) = \sum_{X}\tilde q_X\prod_{c \in b} g(f_{cl} \mid u, X).
 \end{equation}
 
@@ -763,9 +819,9 @@ $\mathcal{O}_G$ its outcrosses, the joint law of $G$'s founders at $l$ is,
 for $n_G \ge 2$,
 \begin{multline}\label{eq:group-locus}
 \Pr(f_{Gl}) = \sum_{P \in \{1..A_l\}^M}\ \prod_{m=1}^{M}\bar p_{P_m}
- \prod_{c\in\mathcal{M}_G}\Bigl[(1-\eta_P)\tfrac{\#_{f_{cl}}}{M} + \eta_P\bar p_{f_{cl}}\Bigr]\\
- \times\prod_{c\in\mathcal{P}_G}\Bigl[\kappa_c\tfrac{\#_{f_{cl}}}{M} + (1-\kappa_c)\tilde q^{(c)}_{f_{cl}}\Bigr]
- \prod_{b\in\mathcal{O}_G}\frac1M\sum_{m}H_b(P_m),
+ \prod_{c\in\mathcal{M}_G}\Bigl[(1-\eta_P)c^{\sigma_c}_{f_{cl}}(P) + \eta_P\bar p_{f_{cl}}\Bigr]\\
+ \times\prod_{c\in\mathcal{P}_G}\Bigl[\kappa_c c^{\sigma_c}_{f_{cl}}(P) + (1-\kappa_c)\tilde q^{(c)}_{f_{cl}}\Bigr]
+ \prod_{b\in\mathcal{O}_G}H^{\sigma_b}_b(P),
 \end{multline}
 which is $\mathrm{apart}_l$, the founders' mass with the parents drawn
 apart. Were they one genome $P$,
@@ -775,8 +831,9 @@ apart. Were they one genome $P$,
  \prod_{c\in\mathcal{P}_G}\bigl[\kappa_c\one[f_{cl}=P] + (1-\kappa_c)\tilde q^{(c)}_{f_{cl}}\bigr]
  \prod_{b\in\mathcal{O}_G}H_b(P),
 \end{equation}
-\eqref{eq:group-locus} with $\#_x/M$ replaced by $\one[x = P]$ and the
-outcross's side $P$. With $M = 2$ the group's law at $l$, $\alpha_{Gl}$
+\eqref{eq:group-locus} with $c^{\sigma}_x(P)$ replaced by $\one[x = P]$ and
+every outcross's side $P$, whatever the sides: where the parents are one
+genome the sides do not enter. With $M = 2$ the group's law at $l$, $\alpha_{Gl}$
 summed out, is
 \begin{equation}\label{eq:group-mixed}
 \Pr(f_{Gl} \mid h_G) = h_G\,\mathrm{alike}_l + (1 - h_G)\,\mathrm{apart}_l,
@@ -785,7 +842,12 @@ and the predictive of one more founder is each reading's predictive
 weighted by its posterior chance given $f_{Gl}$,
 $h_G\,\mathrm{alike}_l / \Pr(f_{Gl}\mid h_G)$ and its complement. With
 $M = 3$ it is $\mathrm{apart}_l$. For a group of one clone the two
-readings agree, so its law does not read $h_G$. For a group of one clone
+readings agree, so its law does not read $h_G$, nor its clone's side
+(summed over a parent at a side, $c^m_x$ is $\bar p_x$ as $c^\star_x$ is);
+nor does a group whose only unit is one outcross. The predictive of one
+more founder at side $\sigma$ is $(1-\eta_P)\Pr(\text{its parent carries }
+x\mid f_{Gl}) + \eta_P\bar p_x$ with its parent parent $\sigma$'s, or
+either at $\star$ (the mean of the two sides'). For a group of one clone
 it is the $n_G = 1$ case of \eqref{eq:group-locus},
 \begin{equation}\label{eq:group-single}
 \Pr(f_{cl}) = \kappa_c\,\bar p_{f_{cl}} + (1 - \kappa_c)\,\tilde q^{(c)}_{f_{cl}},
@@ -842,7 +904,8 @@ The posterior density the sampler targets is, up to a constant,
 \;\times\;\pi(p)
 \;\times\;\pi(\{\Clo_i\}\mid m,\rho,\gamma)\,\pi(\rho)\,\pi(\gamma)\,\pi(\eta)\\
 \times\;\pi(f\mid\Grp,o,v,B,h,p)\;\pi(\Grp\mid\xi)\,\pi(\xi)
-\prod_G\pi(o_G)\,\pi(h_G)\,\pi(B_G\mid v)\prod_{c}\pi(v_c\mid\varpi)\;\pi(\varpi),
+\prod_G\pi(o_G)\,\pi(h_G)\,\pi(B_G\mid v)\,\pi(\sigma_G\mid v, B,\zeta,\omega)
+\prod_{c}\pi(v_c\mid\varpi)\;\pi(\varpi)\,\pi(\zeta)\,\pi(\omega),
 \end{multline}
 with $\mathcal{T}_{il}$ the transmission term \eqref{eq:tx-full} and $Z_i$ its
 mass \eqref{eq:tx-mass};
@@ -850,7 +913,10 @@ $\pi(p)$ one of \eqref{eq:p-flat}, \eqref{eq:prior-anc}--\eqref{eq:prior-drift-h
 or \eqref{eq:site-table}--\eqref{eq:site-hyper} (the latter a density on
 $(u, F_0, \ell, \nu, \panc)$ from which $p$ is derived); $\pi(\{\Clo_i\})$ from
 \eqref{eq:slots} and \eqref{eq:prior-clone-hyper}; the founder prior
-\eqref{eq:founder-prior}; and \eqref{eq:family-partition}--\eqref{eq:outcross-crp}.
+\eqref{eq:founder-prior}; \eqref{eq:family-partition}--\eqref{eq:outcross-crp};
+and with sides \eqref{eq:prior-side-member}--\eqref{eq:prior-side-rates},
+$\pi(\sigma_G\mid\cdot)$ the members' \eqref{eq:prior-side-member} times
+$w_\omega$ of each partial member alone in its block and each outcross.
 $\mu_\kappa$ and $\sigma_\kappa$ are drawn from their conditionals and enter
 only through $\pi(\kappa_i\mid\mu_\kappa,\sigma_\kappa)$. Each factor in
 \eqref{eq:joint} is either a likelihood term or a prior term in the code's
@@ -909,8 +975,9 @@ collapses to one class, ``other'', of mass $1 - \bar p(W)$:
  \;\Lambda_G(w),\qquad \bar p_\star = 1 - \bar p(W),
 \end{equation}
 where $\Lambda_G(w)$ is the product of the clones' factors with $\#_x$
-counting the $w_m$ equal to $x$ and $\star$ equal to nothing. This has
-$(k+1)^M$ terms.
+counting the $w_m$ equal to $x$ and $\star$ equal to nothing, and a clone or
+an outcross at side $m$ reading $w_m$. The tuples are ordered, so the sides
+reduce as the rest do. This has $(k+1)^M$ terms.
 
 \subsection{Outsider and side of an outcross}
 
@@ -921,8 +988,9 @@ H_b(u) = \sum_{X\in W_b}\tilde q_X\prod_{c\in b}g(f_{cl}\mid u, X)
  + \Bigl(1 - \sum_{X\in W_b}\tilde q_X\Bigr)\prod_{c\in b}g(f_{cl}\mid u, \star),
 \end{equation}
 $g(x\mid u,\star) = (1-\eta_P)\one[u = x]/2 + \eta_P\tilde q_x$. Its side,
-uniform over the $M$ parents, gives the factor $\frac1M\sum_m H_b(P_m)$ of
-\eqref{eq:outcross-G}; with $P_m$ in the class $\star$ of
+uniform over the $M$ parents at $\sigma_b = \star$, gives the factor
+$\frac1M\sum_m H_b(P_m)$ of \eqref{eq:outcross-G}, and at $\sigma_b = m$
+$H_b(P_m)$; with $P_m$ in the class $\star$ of
 \eqref{eq:marg-parents}, $\one[u = x] = 0$ for every founder.
 
 \subsection{COI at fixed effective COI}\label{sec:marg-m}
@@ -948,10 +1016,11 @@ likewise, with $m$ summed at fixed $e$.
 \subsection{What is not summed}
 
 Group tables (the urn of \opt{group\_parents = 0}) are not part of this
-configuration. Descent levels, outcross blocks and origins are state: they
-are summed out \emph{within} the moves that draw a clone's group (each
-candidate group's weight is a sum over levels, blocks and origins) and then
-drawn, so they are sampled, not marginalised, in the target \eqref{eq:joint}.
+configuration. Descent levels, outcross blocks, origins and sides are
+state: they are summed out \emph{within} the moves that draw a clone's group
+(each candidate group's weight is a sum over levels, sides, blocks and
+origins) and then drawn, so they are sampled, not marginalised, in the
+target \eqref{eq:joint}.
 
 %======================================================================
 \section{Summed out and sampled}\label{sec:sampler}
@@ -973,6 +1042,7 @@ $p$; with the F-model $F_k$, $\mu_F$, $c_F$, $\panc$; with the site field
 an outcross's outsider $X_{bl}$ and side $u_{bl}$ \eqref{eq:marg-outcross} &
 carried clones $\Clo_i$; founders $f_{cl}$; $\rho$, $\gamma$, $\eta$ \\
  & groups $\Grp$; $\xi$; origins $o_G$; levels $v_c$; $\varpi$; blocks $B_G$ \\
+ & parent likenesses $h_G$; sides $\sigma_c$, $\sigma_b$; $\zeta$, $\omega$ \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1008,21 +1078,71 @@ two samples $i \ne j$ define
 \begin{equation}\label{eq:shared-descent}
 \phi_{ij}^{(t)} = \max\Bigl\{
 \one\bigl[\Clo_i^{(t)}\cap\Clo_j^{(t)}\ne\emptyset\bigr],\;
-\max_{G}\ \bar\kappa_{iG}\,\bar\kappa_{jG}\,\frac{1 + (M-1)h_G^{(t)}}{M},\;
+\max_{G}\ \max_{\substack{c\in\Clo_i^{(t)},\,d\in\Clo_j^{(t)}\\ G(c) = G(d) = G}}
+ \kappa_c\,\kappa_d\,s_G(\sigma_c, \sigma_d),\;
 \max_{G}\max_{b\in\mathcal{O}_G}\ \one[i,j \text{ carry } b]\,\frac{(1-\eta_P)^2}{2}
 \Bigr\},
 \end{equation}
 where the maxima over $G$ run over the groups in which both carry a clone,
-$\bar\kappa_{iG} = \max\{\kappa_c : c\in\Clo_i^{(t)}, G(c) = G\}$, and
-$h_G^{(t)}$ is the group's parent likeness \eqref{eq:prior-likeness} at
-step $t$, which the chain records for each clone ($0$ unless $M = 2$). The middle term is the chance that two clones of $G$ carry one
-allele by descent at a locus: each takes a parent's allele with its share,
-and the two parents' alleles they take are one with probability $1/M$
-(the same parent) plus $(M-1)/M$ times the chance that two different parents
-are one genome there. The last term is for two clones of one outcross: each
-takes the side's or the outsider's allele with probability $(1-\eta_P)/2$
-each, and they take the same one with probability one half, giving
-$2\cdot\bigl((1-\eta_P)/2\bigr)^2 = (1-\eta_P)^2/2$.
+$\kappa_c$ is clone $c$'s descent share ($(1-\eta_P)/2$ for a clone of an
+outcross, which takes the side's allele with that chance), $\sigma_c$ its
+side (its block's for an outcross clone; $\star$ without sides), and
+\begin{equation}\label{eq:side-share}
+s_G(\sigma, \sigma') = \begin{cases}
+1 & \sigma = \sigma' = m,\\
+h_G^{(t)} & \{\sigma, \sigma'\} = \{1, 2\},\\
+\bigl(1 + (M-1)h_G^{(t)}\bigr)/M & \sigma = \star \text{ or } \sigma' = \star,
+\end{cases}
+\end{equation}
+$h_G^{(t)}$ the group's parent likeness \eqref{eq:prior-likeness} at step
+$t$, which the chain records for each clone ($0$ unless $M = 2$). The
+middle term is the chance that two clones of $G$ carry one allele by
+descent at a locus: each takes a parent's allele with its share, from
+parent $m$ at side $m$ and from either at $\star$, and the two parents'
+alleles they take are one if they take one parent's and otherwise if two
+different parents are one genome there ($h_G$). The last term is for two
+clones of one outcross: each takes the side's or the outsider's allele
+with probability $(1-\eta_P)/2$ each, and they take the same one with
+probability one half, giving $2\cdot\bigl((1-\eta_P)/2\bigr)^2 =
+(1-\eta_P)^2/2$, whatever the block's side; two clones of different
+outcrosses are at $((1-\eta_P)/2)^2 s_G(\sigma_b, \sigma_{b'})$.
+
+\paragraph{Sides in the shared descent.} From \eqref{eq:side-share}, with
+$\bar\eta = 1 - \eta_P$, $\kappa$ a partial member's share and $h = h_G$
+(the pedigree's value at $h = 0$, $\eta_P = 0$ and $\kappa = 1/2$ in the
+last column):
+\begin{center}
+\begin{tabular}{@{}llll@{}}
+\toprule
+$c$ & $d$ & $\kappa_c\kappa_d s_G$ & pedigree \\
+\midrule
+member $\star$ & member $\star$ & $\bar\eta^2(1+h)/2$ & full siblings, $1/2$ \\
+member $m$ & member $\star$ & $\bar\eta^2(1+h)/2$ & parent and offspring, $1/2$ \\
+member $1$ & member $2$ & $\bar\eta^2 h$ & the two parents, $0$ \\
+member $m$ & partial $m$ & $\bar\eta\kappa$ & parent and its offspring by an outsider, $1/2$ \\
+member $m$ & partial $m'\ne m$ & $\bar\eta\kappa h$ & parent and its mate's offspring by an outsider, $0$ \\
+member $m$ & partial $\star$ & $\bar\eta\kappa(1+h)/2$ & parent and grandchild, $1/4$ \\
+member $\star$ & partial $m$ & $\bar\eta\kappa(1+h)/2$ & half siblings, $1/4$ \\
+member $\star$ & partial $\star$ & $\bar\eta\kappa(1+h)/2$ & uncle and nephew, $1/4$ \\
+partial $m$ & partial $m$ & $\kappa^2$ & half siblings through one parent, $1/4$ \\
+partial $1$ & partial $2$ & $\kappa^2 h$ & half siblings through opposite parents, $0$ \\
+partial $m$ & partial $\star$ & $\kappa^2(1+h)/2$ & half uncle and nephew, $1/8$ \\
+partial $\star$ & partial $\star$ & $\kappa^2(1+h)/2$ & first cousins, $1/8$ \\
+member $\sigma$ & outcross at $\sigma_b$ & $\bar\eta\,(\bar\eta/2)\,s_G(\sigma, \sigma_b)$ & as the partial rows at $\kappa = 1/2$ \\
+outcross $b$ & outcross $b$ & $\bar\eta^2/2$ & full siblings beside the group, $1/2$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+A member at side $m$ is parent $m$, so against another member, which takes
+parent $m$'s allele at a locus with chance a half whatever its side's
+reading, it shares as a sibling does: parent and offspring are at
+$\bar\eta^2/2$ at $h = 0$. Against a partial member at its side it shares
+the partial member's whole share, $\bar\eta\kappa$. Two offspring of one
+unsampled sibling of the members are half siblings through that sibling:
+the model holds them as partial members at one side, $\kappa^2 = 1/4$ at
+$\kappa = 1/2$, reading the sibling as a parent. Still not represented:
+more than one generation below a sampled clone, and pedigrees needing
+more than two founding parents.
 
 \paragraph{Related pairs.} A pair is related at step $t$ when
 \begin{equation}\label{eq:related}

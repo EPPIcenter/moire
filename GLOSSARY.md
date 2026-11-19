@@ -272,10 +272,12 @@ _Avoid_: second origin, admixture source
 **Shared descent**:
 Between two samples: the chance that strains of theirs carry one allele by
 descent at a locus. 1 if they share a clone; for clones of one related
-group, the product of their descent shares times the chance that the
-parents' alleles they take are one (with two parents a half, plus half the
-group's **Parent likeness**); a half of a member's pair for two clones of
-one **Outcross**; the group drift under group tables.
+group, the largest over their clones' pairs of the product of their
+descent shares times the chance that the parents' alleles they take are
+one (with two parents 1 at one **Side**, the group's **Parent likeness**
+at opposite sides, and a half plus half the parent likeness if either is
+at side *); a half of a member's pair for two clones of one **Outcross**;
+the group drift under group tables.
 `post_shared_descent` in `summarize_shared_clones()`, which counts a pair
 as related (`post_related`) at `min_shared_descent` (0.3) or more.
 _Avoid_: relatedness (within a sample), kinship, IBD (Dcifer's pairwise
@@ -291,6 +293,18 @@ version) with two parents, and read for the shared descent of its
 samples.
 _Avoid_: inbreeding coefficient (a property of one genome), selfing rate
 (a population's), group drift (the urn's)
+
+**Side** (\(\sigma\)):
+Which of a related group's two parents a clone takes its parents' alleles
+from: one parent at every locus (side 1 or 2), or a parent chosen afresh
+at each locus (side *). A member at a side is that parent, sampled; a
+partial member at a side an offspring of that parent and an outsider (a
+half sibling of the members); an **Outcross** at a side has that parent
+on the group's side. At * a member is an offspring of both parents and a
+partial member an offspring of an unsampled full sibling of the members.
+No two members of a group hold one side. Fitted with `parent_sides` (on
+with `group_parents = 2`; parent law, second version).
+_Avoid_: parent (a side names one, it is not a clone), lineage, haplotype
 
 **Clone family**:
 The option's and the code's name for a **Related group**
