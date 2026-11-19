@@ -722,26 +722,35 @@ The founders of $G$'s clones are conditionally independent given the parents
 
 \paragraph{Partial member alone in its block} ($v_c \ge 1$):
 \begin{equation}\label{eq:parent-partial}
-\Pr(f_{cl} = x \mid P) = \kappa_c\,\frac{\#_x}{M} + (1 - \kappa_c)\,\tilde q_x,
-\qquad
-\tilde q = \begin{cases}
-\frac1K\sum_{k=1}^K \bar p_{kl}, & \text{\opt{free\_origin}},\\
-\bar p, & \text{otherwise},
-\end{cases}
+\Pr(f_{cl} = x \mid P) = \kappa_c\,\frac{\#_x}{M} + (1 - \kappa_c)\,\tilde q^{(c)}_x,
+\qquad \tilde q^{(c)} = \bar p_{o'_c l},
 \end{equation}
-so a partial member's other alleles come from the mean of the sites' tables
-with free origins, and from its group's origin's table otherwise. A member's
-law \eqref{eq:parent-member} is \eqref{eq:parent-partial} at $\kappa_c = 1 -
-\eta_P$ with $\tilde q = \bar p$.
+where $o'_c$ is the clone's \emph{outsider origin}, the site of the alleles
+it did not take from the parents. With \opt{free\_origin}, descent shares
+and $K \ge 2$ sites (``two origins''),
+\begin{equation}\label{eq:outsider-prior}
+\Pr(o'_c = o_G) = \psi, \qquad \Pr(o'_c = k) = \frac{1 - \psi}{K - 1}\ (k \ne o_G),
+\qquad \psi \sim \BetaD(\opt{outsider\_local\_alpha}, \opt{outsider\_local\_beta}),
+\end{equation}
+one $\psi$ for the run, the prior counted once per clone outside an
+outcross and once per outcross; otherwise $o'_c = o_G$ and $\tilde q^{(c)} =
+\bar p$. A member's law \eqref{eq:parent-member} is \eqref{eq:parent-partial}
+at $\kappa_c = 1 - \eta_P$ with $\tilde q = \bar p$; a member's $o'_c$ does
+not enter the law and follows its prior. (Until 2026-11-18 a partial
+member's other alleles came from the mean of the sites' tables with free
+origins: model review F1.)
 
 \paragraph{Outcross} $b$ (a block of two or more): a side
 $u_b \sim \Unif\{P_{Gl1},\dots,P_{GlM}\}$ (one of the parents, chosen
-uniformly), an outsider's allele $X_b \sim \Cat(\tilde q)$, and for each
+uniformly), an outsider's allele $X_b \sim \Cat(\tilde q)$ with $\tilde q =
+\bar p_{o'_b l}$ for the block's one outsider origin $o'_b$, and for each
 $c \in b$
 \begin{equation}\label{eq:outcross-g}
 \Pr(f_{cl} = x \mid u_b, X_b) = g(x \mid u_b, X_b) =
-(1 - \eta_P)\,\frac{\one[u_b = x] + \one[X_b = x]}{2} + \eta_P\,\tilde q_x.
+(1 - \eta_P)\,\frac{\one[u_b = x] + \one[X_b = x]}{2} + \eta_P\,\frac{\bar p_x + \tilde q_x}{2},
 \end{equation}
+a mismatched allele from the two origins' tables equally, so that one
+clone of an outcross, its partners summed out, weighs them a half each.
 Summing the outsider out, an outcross contributes, given the parents,
 \begin{equation}\label{eq:outcross-G}
 \frac{1}{M}\sum_{m=1}^{M} H_b(P_{Glm}),\qquad
@@ -755,7 +764,7 @@ for $n_G \ge 2$,
 \begin{multline}\label{eq:group-locus}
 \Pr(f_{Gl}) = \sum_{P \in \{1..A_l\}^M}\ \prod_{m=1}^{M}\bar p_{P_m}
  \prod_{c\in\mathcal{M}_G}\Bigl[(1-\eta_P)\tfrac{\#_{f_{cl}}}{M} + \eta_P\bar p_{f_{cl}}\Bigr]\\
- \times\prod_{c\in\mathcal{P}_G}\Bigl[\kappa_c\tfrac{\#_{f_{cl}}}{M} + (1-\kappa_c)\tilde q_{f_{cl}}\Bigr]
+ \times\prod_{c\in\mathcal{P}_G}\Bigl[\kappa_c\tfrac{\#_{f_{cl}}}{M} + (1-\kappa_c)\tilde q^{(c)}_{f_{cl}}\Bigr]
  \prod_{b\in\mathcal{O}_G}\frac1M\sum_{m}H_b(P_m),
 \end{multline}
 which is $\mathrm{apart}_l$, the founders' mass with the parents drawn
@@ -763,7 +772,7 @@ apart. Were they one genome $P$,
 \begin{equation}\label{eq:alike}
 \mathrm{alike}_l = \sum_{P}\bar p_P
  \prod_{c\in\mathcal{M}_G}\bigl[(1-\eta_P)\one[f_{cl}=P] + \eta_P\bar p_{f_{cl}}\bigr]
- \prod_{c\in\mathcal{P}_G}\bigl[\kappa_c\one[f_{cl}=P] + (1-\kappa_c)\tilde q_{f_{cl}}\bigr]
+ \prod_{c\in\mathcal{P}_G}\bigl[\kappa_c\one[f_{cl}=P] + (1-\kappa_c)\tilde q^{(c)}_{f_{cl}}\bigr]
  \prod_{b\in\mathcal{O}_G}H_b(P),
 \end{equation}
 \eqref{eq:group-locus} with $\#_x/M$ replaced by $\one[x = P]$ and the
@@ -776,17 +785,17 @@ and the predictive of one more founder is each reading's predictive
 weighted by its posterior chance given $f_{Gl}$,
 $h_G\,\mathrm{alike}_l / \Pr(f_{Gl}\mid h_G)$ and its complement. With
 $M = 3$ it is $\mathrm{apart}_l$. For a group of one clone the two
-readings agree, so its law does not read $h_G$. For a group of one clone,
-at any level,
+readings agree, so its law does not read $h_G$. For a group of one clone
+it is the $n_G = 1$ case of \eqref{eq:group-locus},
 \begin{equation}\label{eq:group-single}
-\Pr(f_{cl}) = \bar p_{f_{cl}}.
+\Pr(f_{cl}) = \kappa_c\,\bar p_{f_{cl}} + (1 - \kappa_c)\,\tilde q^{(c)}_{f_{cl}},
 \end{equation}
-\eqref{eq:group-single} is a definition, not the $n_G = 1$ case of
-\eqref{eq:group-locus}: for a lone partial member with \opt{free\_origin} the
-latter would be $\kappa_c\bar p_{f_{cl}} + (1-\kappa_c)\tilde q_{f_{cl}}$
-(ADR-0017, step 6, ``A share matters only among two or more clones''). Without
-free origins the two agree, since $\tilde q = \bar p$ and the parents' mass
-sums to one.
+which is $\bar p_{f_{cl}}$ for a member. So summing a partner out of a group
+of two leaves a clone's law as it is alone, and joining a group gives a
+clone nothing its own law lacks (model review F1; Neon packet H). A lone
+clone's level and outsider origin are its admixture between two sites,
+identified only from many loci (about 63 at $F = 0.02$, 10 at $F = 0.1$),
+and only as an unordered pair of sites.
 
 Founders of different groups, and of different loci, are independent given
 the groups' parent likenesses:
