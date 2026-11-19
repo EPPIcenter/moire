@@ -30,6 +30,13 @@
 # the clone summaries of `clones` and `kin` runs can be compared: both keep
 # the same joint, so they should agree.
 #
+# Every clone mode runs two parents, so each group has a parent likeness h
+# (parent law, second version, (c)), here under a Beta(2, 3) prior, not
+# flat, so that a move that leaves h's prior density out of its ratio
+# shows. The report adds h summed, and squared, over the groups of two or
+# more clones less their exact means given those groups' count (h is a
+# draw of its prior whatever the groups), each mean 0.
+#
 # SEED_OFF in the environment shifts the chains' seeds (default 100), so
 # that runs saved to out.rds can be pooled.
 #
@@ -46,6 +53,7 @@ clone_sharing <- mode %in% c("clones", "kin", "descent", "outcross")
 descent <- mode %in% c("descent", "outcross")
 outcross_concentration <- as.numeric(Sys.getenv("OUTCROSS_CONCENTRATION", "1"))
 num_chains <- if (length(a) >= 4) as.integer(a[4]) else 4L
+likeness_prior <- c(2, 3)
 out_file <- if (length(a) >= 5) a[5] else NA
 suppressMessages(library(moire, lib.loc = lib))
 source("tests/testthat/helper-probe.R")
@@ -66,7 +74,8 @@ extra <- if (clone_sharing) {
        free_origin = TRUE, max_coi = 4,
        kin_table_moves = mode %in% c("kin", "descent", "outcross"),
        descent_share = descent, descent_share_beta = 1,
-       outcross = mode == "outcross", outcross_concentration = outcross_concentration)
+       outcross = mode == "outcross", outcross_concentration = outcross_concentration,
+       parent_likeness_alpha = likeness_prior[1], parent_likeness_beta = likeness_prior[2])
 } else {
   list(max_coi = 4)
 }
@@ -147,6 +156,19 @@ exact_report <- function(given) {
   means <- t(vapply(given, colMeans, numeric(ncol(given[[1]]))))
   se <- apply(means, 2, sd) / sqrt(nrow(means))
   print(data.frame(mean = colMeans(means), se = se, z = colMeans(means) / se), digits = 3)
+}
+if (clone_sharing) {
+  # Parent likeness: Beta(2, 3), mean 2 / 5 and second moment 1 / 5.
+  ab <- sum(likeness_prior)
+  cat("Parent likeness over the groups of two or more less its exact means:\n")
+  exact_report(lapply(summaries, function(s) {
+    cbind(likeness_given_groups = s$likeness_sum_2plus -
+            likeness_prior[1] / ab * s$families_2plus,
+          likeness_square_given_groups = s$likeness_square_sum_2plus -
+            likeness_prior[1] * (likeness_prior[1] + 1) / (ab * (ab + 1)) * s$families_2plus)
+  }))
+  cat(sprintf("Groups of two or more: %.3g a step\n",
+              mean(unlist(lapply(summaries, `[[`, "families_2plus")))))
 }
 if (descent) {
   # The outsider origins (two origins): psi ~ Beta(1, 1), and each clone's

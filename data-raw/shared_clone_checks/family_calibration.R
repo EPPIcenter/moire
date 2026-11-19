@@ -122,7 +122,14 @@ prior <- list(
   # group's partial members into blocks by a Chinese restaurant process
   # at OUTCROSS_CONCENTRATION; a block of two or more is an outcross.
   outcross = Sys.getenv("OUTCROSS", "false") == "true",
-  outcross_concentration = as.numeric(Sys.getenv("OUTCROSS_CONCENTRATION", "9"))
+  outcross_concentration = as.numeric(Sys.getenv("OUTCROSS_CONCENTRATION", "9")),
+  # Parent law, second version, (c): with GROUP_PARENTS=2 each group's
+  # parent likeness h ~ Beta(LIKENESS_ALPHA, LIKENESS_BETA), and at each
+  # locus its two parents are one genome with chance h. Not flat by
+  # default, so that a move that leaves h's prior density out of its ratio
+  # shows.
+  parent_likeness_alpha = as.numeric(Sys.getenv("LIKENESS_ALPHA", "2")),
+  parent_likeness_beta = as.numeric(Sys.getenv("LIKENESS_BETA", "3"))
 )
 # RELATED=true runs the related-strains model (allow_relatedness = TRUE):
 # each sample's relatedness r ~ Beta(r_alpha, r_beta), and at each locus
@@ -234,6 +241,11 @@ draw_truth <- function() {
       }
     }
   }
+  # Each group's parent likeness, with two parents (a group of one's too,
+  # which its founders do not read).
+  likeness <- if (prior$group_parents == 2) {
+    stats::rbeta(num_families, prior$parent_likeness_alpha, prior$parent_likeness_beta)
+  }
   for (l in seq_len(num_loci)) {
     p <- freqs[[l]]
     founders[l, ] <- sample.int(num_alleles, num_clones, replace = TRUE, prob = p)
@@ -241,6 +253,10 @@ draw_truth <- function() {
       members <- which(family == g)
       if (prior$group_parents > 0) {
         parents <- sample.int(num_alleles, prior$group_parents, replace = TRUE, prob = p)
+        # One genome, with chance h.
+        if (prior$group_parents == 2 && stats::runif(1) < likeness[g]) {
+          parents[2] <- parents[1]
+        }
         fresh <- stats::runif(length(members)) > share[members]
         founders[l, members] <- ifelse(
           fresh, sample.int(num_alleles, length(members), replace = TRUE, prob = p),
@@ -270,7 +286,7 @@ draw_truth <- function() {
   list(lambda = lambda, coi = coi, rho = rho, gamma = gamma, eta = eta,
        drift = drift, xi = xi, family = family,
        descent = as.integer(descent), partial_member_rate = partial_rate,
-       outcross = outcross,
+       outcross = outcross, likeness = likeness,
        carried = lapply(carried, as.integer), freqs = freqs,
        founders = founders,
        eps_pos = stats::rbeta(num_samples, prior$eps_pos_alpha, prior$eps_pos_beta),

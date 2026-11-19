@@ -65,6 +65,17 @@
 # members' rate, their number, their shares' sum and those in groups of
 # two or more.
 #
+# With GROUP_PARENTS=2 each group has a parent likeness h (parent law,
+# second version, (c)): the simulator draws it from Beta(LIKENESS_ALPHA,
+# LIKENESS_BETA) (default 2 and 3, not flat, so that a move that leaves
+# h's prior density out of its ratio shows) and makes the group's two
+# parents one genome at each locus with chance h. Summaries add h summed,
+# and squared, over the groups of two or more clones, and the report two
+# rows that compare each with its exact mean given those groups' count
+# (`*_given_groups`: the sum less the count times h's prior mean or
+# second moment, whose prior mean is 0, since under the prior h is a draw
+# of its Beta whatever the groups).
+#
 # OUTCROSS=true with GROUP_PARENTS=2 DESCENT_SHARE=true runs outcrosses
 # (ADR-0017, step 8; `outcross`): the simulator partitions each group's
 # partial members into blocks by a Chinese restaurant process at
@@ -251,7 +262,15 @@ truth_summaries <- function(truth) {
     # samples carrying a clone, which the founders' divisor reads.
     mean_relatedness = if (related) mean(truth$r) else 0,
     relatedness_carriers = if (related) sum(truth$r[lengths(truth$carried) > 0]) else 0,
-    coi_carriers = sum(truth$coi[lengths(truth$carried) > 0]))
+    coi_carriers = sum(truth$coi[lengths(truth$carried) > 0]),
+    # The probe's two-origins rows, not drawn here (K = 1).
+    outsider_local_rate = 0, outsider_local_clones = 0,
+    # Parent likeness (GROUP_PARENTS=2), summed and squared over the groups
+    # of two or more clones.
+    likeness_sum_2plus = if (is.null(truth$likeness)) 0 else
+      sum(truth$likeness[as.integer(names(sizes)[sizes >= 2])]),
+    likeness_square_sum_2plus = if (is.null(truth$likeness)) 0 else
+      sum(truth$likeness[as.integer(names(sizes)[sizes >= 2])]^2))
 }
 
 # Each draw's outcrosses and their clones less their exact means at its
@@ -267,10 +286,23 @@ given_clones <- function(s) {
                         prior$family_join_beta)
 }
 
+# Each draw's parent likeness summed and squared over its groups of two or
+# more clones less their exact means given those groups' count: mean 0
+# under the prior.
+given_groups <- function(s) {
+  a <- prior$parent_likeness_alpha
+  b <- prior$parent_likeness_beta
+  likeness <- prior$group_parents == 2
+  cbind(likeness_given_groups = s[, "likeness_sum_2plus"] -
+          likeness * a / (a + b) * s[, "families_2plus"],
+        likeness_square_given_groups = s[, "likeness_square_sum_2plus"] -
+          likeness * a * (a + 1) / ((a + b) * (a + b + 1)) * s[, "families_2plus"])
+}
+
 set.seed(1)
 draws <- t(vapply(seq_len(prior_draws), function(i) truth_summaries(draw_truth()),
-                  numeric(26)))
-draws <- cbind(draws, given_clones(draws))
+                  numeric(30)))
+draws <- cbind(draws, given_clones(draws), given_groups(draws))
 
 sampler_prior <- if (families) prior else {
   prior[!grepl("^(family|group|descent|outcross)_?", names(prior))]
@@ -303,7 +335,7 @@ start_state <- function(truth, data) {
        founders = matrix(as.integer(truth$founders - 1L), num_loci, num_clones),
        family = as.integer(ifelse(is.na(family), -1L, family - 1L)),
        descent = truth$descent, partial_member_rate = truth$partial_member_rate,
-       outcross = truth$outcross,
+       outcross = truth$outcross, likeness = truth$likeness,
        freqs = truth$freqs, coi_rate = truth$lambda, rho = truth$rho,
        gamma = truth$gamma, eta = truth$eta,
        group_drift = if (families) truth$drift else 0,
@@ -338,7 +370,7 @@ cat(sprintf("%d chains x %d sweeps (K = %d, families %s, %s start, skipping %s),
             if (length(skip)) paste(skip, collapse = ", ") else "nothing",
             as.numeric(difftime(Sys.time(), started, units = "mins"))))
 
-runs <- lapply(runs, function(r) cbind(r, given_clones(r)))
+runs <- lapply(runs, function(r) cbind(r, given_clones(r), given_groups(r)))
 chain_means <- t(vapply(runs, colMeans, numeric(ncol(runs[[1]]))))
 quantities <- colnames(draws)
 report <- data.frame(
@@ -349,13 +381,13 @@ report <- data.frame(
 )
 # The rows given the clone count against their exact mean, 0; the
 # simulator's own mean, printed below, checks it.
-exact <- grepl("_given_clones$", quantities)
+exact <- grepl("_given_(clones|groups)$", quantities)
 simulator_given <- report[exact, c("prior", "prior_se")]
 report[exact, c("prior", "prior_se")] <- 0
 report$z <- (report$geweke - report$prior) / sqrt(report$prior_se^2 + report$geweke_se^2)
 print(report, digits = 4)
-if (prior$outcross) {
-  cat("The simulator against the exact means given the clone count (z of its mean against 0):\n")
+if (prior$outcross || prior$group_parents == 2) {
+  cat("The simulator against the exact means given the clone or group count (z of its mean against 0):\n")
   print(cbind(simulator_given, z = simulator_given$prior / simulator_given$prior_se), digits = 4)
 }
 if (!is.na(out)) saveRDS(list(draws = draws, runs = runs, report = report), out)
