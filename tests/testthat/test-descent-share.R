@@ -13,9 +13,12 @@ descent_probe_data <- function() {
   )
 }
 
-# Two sites with distinct tables and free origins, so that the mean of the
-# sites' tables, which a partial member's other alleles are drawn from, is
-# neither site's; one partial level (share 1/2), as likely as a member's.
+# Two sites with distinct tables and free origins, so that a partial
+# member's other alleles, drawn from its outsider origin's table, need not
+# be its group's origin's; one partial level (share 1/2), as likely as a
+# member's. The outsider local rate held at 0.2 (its prior mean): at a
+# half with two sites every outsider origin's prior is a half, and a move
+# that leaves that prior out of its weights or its ratio goes unseen.
 descent_probe_args <- function(data, levels = 1L) {
   probe_args(data,
     clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
@@ -23,7 +26,8 @@ descent_probe_args <- function(data, levels = 1L) {
     group_parents = 2L, free_origin = TRUE,
     site_freqs = list(list(c(0.7, 0.2, 0.1)), list(c(0.1, 0.2, 0.7))),
     descent_share = TRUE, descent_share_levels = levels,
-    descent_share_alpha = 1, descent_share_beta = 1
+    descent_share_alpha = 1, descent_share_beta = 1,
+    outsider_local_alpha = 1, outsider_local_beta = 4
   )
 }
 
@@ -36,33 +40,48 @@ descent_chisq_p <- function(prob, count) {
 }
 
 # The clone moves against the exact posterior over the clone state with
-# every clone's level and every group's origin enumerated
+# every clone's level, outsider origin and every group's origin enumerated
 # (clone_slot_probe). The enumeration scores each state from the model's
 # definition: a member's other alleles from its group's origin's table, a
-# partial member's from the mean of the sites' tables, and a clone alone
-# in its group from its origin's table at any level. So it checks the
-# chain's joint (joint_spread) and every way a move weighs groups against
-# each other: the level summed out in the family step and for the slot
-# move's new clone, the ratio for joining a group of one partial member,
-# the founders' step at a share, and the split-merge taking members only.
+# partial member's from its outsider origin's, alone in its group too, and
+# each outsider origin's prior given its group's origin (parent law,
+# second version). So it checks the chain's joint (joint_spread) and every
+# way a move weighs groups against each other: the level and outsider
+# origin summed out in the family step and for the slot move's new clone,
+# a group of one's level from its founders, the founders' step at a share,
+# the outsider origins' step, and the split-merge taking members only.
 test_that("the clone moves keep the posterior with descent shares", {
   data <- descent_probe_data()
-  for (move in c("slots", "founders", "families", "split_merge", "all")) {
-    res <- moire:::clone_slot_probe(descent_probe_args(data),
-      coi = c(2L, 1L, 1L), z = c(0L, 0L, 1L),
-      latent = list(list(c(0L, 1L)), list(0L), list(1L)),
-      rho = 0.9, gamma = 3, eta = 0.2, draws = 30000L, move = move, xi = 0.6
-    )
-    expect_lt(res$joint_spread, 1e-3, label = move)
-    expect_lt(res$drift, 1e-3, label = move)
-    expect_identical(res$outside, 0L, label = move)
-    expect_gt(res$moved, 1000L, label = move)
-    expect_gt(descent_chisq_p(res$prob, res$count), 1e-4, label = move)
-    # The states pooled by how many clones are partial members.
-    partial <- lengths(regmatches(res$key, gregexpr("~[1-9]", res$key)))
+  moves <- c("slots", "founders", "families", "split_merge", "outsiders", "all")
+  res <- moire:::clone_slot_probe(descent_probe_args(data),
+    coi = c(2L, 1L, 1L), z = c(0L, 0L, 1L),
+    latent = list(list(c(0L, 1L)), list(0L), list(1L)),
+    rho = 0.9, gamma = 3, eta = 0.2, draws = 30000L, move = moves, xi = 0.6
+  )
+  expect_lt(res$joint_spread, 1e-3)
+  # The states pooled by how many clones are partial members, and by how
+  # many of those have their group's origin as outsider origin (the key
+  # holds "@origin~level^outsider" for each partial member).
+  partial <- lengths(regmatches(res$key, gregexpr("~[1-9]", res$key)))
+  local <- vapply(regmatches(res$key, gregexpr("@[0-9]+~[1-9]\\^[0-9]+", res$key)),
+                  function(parts) {
+                    sum(vapply(strsplit(sub("^@", "", parts), "~[1-9]\\^"),
+                               function(x) x[1] == x[2], logical(1)))
+                  }, numeric(1))
+  expect_gt(sum(res$prob[partial > 0]), 0.5)
+  expect_gt(sum(res$prob[partial > local]), 0.1)
+  for (move in moves) {
+    count <- res$count[[move]]
+    expect_lt(res$drift[[move]], 1e-3, label = move)
+    expect_identical(res$outside[[move]], 0L, label = move)
+    expect_gt(res$moved[[move]], 1000L, label = move)
+    expect_gt(descent_chisq_p(res$prob, count), 1e-4, label = move)
     expect_gt(descent_chisq_p(as.vector(tapply(res$prob, partial, sum)),
-                              as.vector(tapply(res$count, partial, sum))),
+                              as.vector(tapply(count, partial, sum))),
               1e-4, label = move)
-    expect_gt(sum(res$prob[partial > 0]), 0.5, label = move)
+    by_outsider <- paste(partial, local)
+    expect_gt(descent_chisq_p(as.vector(tapply(res$prob, by_outsider, sum)),
+                              as.vector(tapply(count, by_outsider, sum))),
+              1e-4, label = move)
   }
 })

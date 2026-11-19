@@ -7,10 +7,12 @@
 # slots: up to four clones, so that one related group can hold a member or
 # a partial member beside an outcross of two, or an outcross of three. Two
 # sites with distinct tables and free origins, so that an outcross's
-# outsider and mismatches, drawn from the mean of the sites' tables, are
-# not its group's table's draws. One partial level (share 1/2) at prior
+# outsider, drawn from its outsider origin's table, and its mismatches,
+# from that table and its group's origin's equally, need not be its
+# group's table's draws. One partial level (share 1/2) at prior
 # chance 2/3 and outcross_concentration 1/4, so that about 30% of the
-# posterior is in states with an outcross.
+# posterior is in states with an outcross; the outsider local rate at 0.2,
+# as in test-descent-share.R.
 outcross_exact_args <- function() {
   set.seed(1)
   data <- moire::simulate_data(
@@ -24,7 +26,8 @@ outcross_exact_args <- function() {
     site_freqs = list(list(c(0.7, 0.2, 0.1)), list(c(0.1, 0.2, 0.7))),
     descent_share = TRUE, descent_share_levels = 1L,
     descent_share_alpha = 2, descent_share_beta = 1,
-    outcross = TRUE, outcross_concentration = 0.25
+    outcross = TRUE, outcross_concentration = 0.25,
+    outsider_local_alpha = 1, outsider_local_beta = 4
   )
 }
 

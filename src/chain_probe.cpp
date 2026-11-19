@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -445,6 +446,7 @@ class ChainProbe
             {
                 e.add_fresh("clone_outcross", mismatch(families_ok and outcross_ok()));
             }
+            e.add_fresh("clone_outsider", mismatch(outsiders_ok()));
         }
         // The moves keep each population's members in no particular order.
         auto members = c.samples_by_population_;
@@ -603,7 +605,7 @@ class ChainProbe
 
     void run_clone_moves(bool slots, bool families, bool split_merge,
                          bool founders, int iteration, bool kin = false,
-                         bool outcross = false)
+                         bool outcross = false, bool outsiders = false)
     {
         if (kin)
         {
@@ -626,6 +628,10 @@ class ChainProbe
         {
             c.update_clone_split_merge(iteration);
         }
+        if (outsiders)
+        {
+            c.update_clone_outsiders(iteration);
+        }
         if (founders)
         {
             c.update_founders(iteration);
@@ -633,6 +639,43 @@ class ChainProbe
     }
 
     float sample_unif() { return c.sampler.sample_unif(); }
+
+    /// Whether the outsider origins hold their invariants
+    /// (Chain::clone_outsider): with two origins one per clone id, a site,
+    /// shared by the clones of each outcross; none otherwise.
+    bool outsiders_ok() const
+    {
+        if (!c.two_origins())
+        {
+            return c.clone_outsider.empty();
+        }
+        const int num_clones = static_cast<int>(c.clone_carriers.size());
+        if (static_cast<int>(c.clone_outsider.size()) != num_clones)
+        {
+            return false;
+        }
+        const int sites = static_cast<int>(c.p.size());
+        for (int k = 0; k < num_clones; ++k)
+        {
+            if (c.clone_carriers[k] == 0)
+            {
+                continue;
+            }
+            if (c.clone_outsider[k] < 0 or c.clone_outsider[k] >= sites)
+            {
+                return false;
+            }
+            const int s = c.outcross_active() ? c.clone_outcross[k] : 0;
+            for (int d = 0; s > 0 and d < num_clones; ++d)
+            {
+                if (c.clone_outcross[d] == s and c.clone_outsider[d] != c.clone_outsider[k])
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 
     /// Whether the outcrosses hold their invariants (Chain::clone_outcross):
     /// a positive id held by two or more clones, all partial members of
@@ -789,7 +832,8 @@ class ChainProbe
                                 std::vector<int> const &family, bool shuffle_ids,
                                 std::vector<int> const &origin = {},
                                 std::vector<int> const &descent = {},
-                                std::vector<int> const &outcross = {})
+                                std::vector<int> const &outcross = {},
+                                std::vector<int> const &outsider = {})
     {
         const int num_clones = static_cast<int>(carriers.size());
         std::vector<int> id(num_clones);
@@ -808,6 +852,7 @@ class ChainProbe
         // arbitrary as clone ids).
         c.clone_descent.assign(c.descent_active() ? num_clones : 0, 0);
         c.clone_outcross.assign(c.outcross_active() ? num_clones : 0, 0);
+        c.clone_outsider.assign(c.two_origins() ? num_clones : 0, 0);
         // With shuffled ids, each outcross under a random id of 1 to twice
         // their number, so that ids leave gaps.
         std::map<int, int> outcross_id;
@@ -843,6 +888,19 @@ class ChainProbe
             if (!origin.empty())
             {
                 c.clone_population[id[b]] = origin[b];
+            }
+            // With two origins each clone's outsider origin: at its origin
+            // unless `outsider` gives it, and from its prior where
+            // `outsider` gives -1 (CloneStateEnumeration, which sums out
+            // the outsider origins the law does not read).
+            if (c.two_origins())
+            {
+                c.clone_outsider[id[b]] =
+                    outsider.empty() ? c.clone_population[id[b]] : outsider[b];
+                if (c.clone_outsider[id[b]] < 0)
+                {
+                    c.draw_outsider(id[b]);
+                }
             }
             for (const int i : carriers[b])
             {
@@ -1006,7 +1064,8 @@ class ChainProbe
                 "near_duplicates", "occupied_populations", "largest_population",
                 "partial_member_rate", "partial_members", "partial_share_sum",
                 "partial_in_families_2plus", "outcrosses", "outcross_clones",
-                "mean_relatedness", "relatedness_carriers", "coi_carriers"};
+                "mean_relatedness", "relatedness_carriers", "coi_carriers",
+                "outsider_local_rate", "outsider_local_clones"};
     }
     std::vector<double> summaries() const
     {
@@ -1109,6 +1168,14 @@ class ChainProbe
                 partial_2plus += c.family_clones[c.clone_family[k]] >= 2;
             }
         }
+        // With two origins, the clones whose outsider origin is their
+        // group's origin.
+        int outsider_local_clones = 0;
+        for (std::size_t k = 0; c.two_origins() and k < c.clone_carriers.size(); ++k)
+        {
+            outsider_local_clones +=
+                c.clone_carriers[k] > 0 and c.clone_outsider[k] == c.clone_population[k];
+        }
         return {c.clone_fill_rate,
                 c.clone_concentration,
                 c.founder_mismatch_rate,
@@ -1134,7 +1201,9 @@ class ChainProbe
                 static_cast<double>(outcross_clones()),
                 related ? relatedness / static_cast<double>(c.m.size()) : 0.0,
                 related ? carrier_relatedness : 0.0,
-                carrier_coi};
+                carrier_coi,
+                c.two_origins() ? c.outsider_local_rate : 0.0,
+                static_cast<double>(outsider_local_clones)};
     }
 
     /// The group-label move's draws against the enumerated conditional of
@@ -1571,6 +1640,11 @@ class ChainProbe::CloneStateEnumeration
         // family), else an id its block of two or more shares (any
         // numbering); empty otherwise.
         std::vector<int> outcross;
+        // With two origins, each clone's outsider origin where the law
+        // reads it (a partial member in a family, one for the clones of an
+        // outcross), -1 where it enters only its prior and is summed out;
+        // empty otherwise.
+        std::vector<int> outsider;
     };
 
     explicit CloneStateEnumeration(Chain &chain) : c(chain)
@@ -1729,8 +1803,33 @@ class ChainProbe::CloneStateEnumeration
             {
                 s.outcross.push_back(c.clone_outcross[k]);
             }
+            if (c.two_origins())
+            {
+                const bool read = c.families_active() and
+                                  c.in_family(static_cast<int>(k)) and c.clone_descent[k] != 0;
+                s.outsider.push_back(read ? c.clone_outsider[k] : -1);
+            }
         }
         return s;
+    }
+
+    /// The chain's outsider origins' prior over the units whose outsider
+    /// origin the law does not read, which the enumeration sums out.
+    static double unread_outsider_log_prior(Chain const &c)
+    {
+        double res = 0.0;
+        if (!c.two_origins())
+        {
+            return res;
+        }
+        for (const int u : c.outsider_units())
+        {
+            if (!(c.families_active() and c.in_family(u) and c.clone_descent[u] != 0))
+            {
+                res += c.outsider_log_prior(c.clone_outsider[u], c.clone_population[u]);
+            }
+        }
+        return res;
     }
 
     /// Put a state in the chain under clone ids 0, 1, ... and rescore every
@@ -1743,7 +1842,7 @@ class ChainProbe::CloneStateEnumeration
     void set_chain_state(State const &s, bool shuffle_ids = true)
     {
         put_clone_state(c, s.carriers, s.founders, s.family, shuffle_ids, s.origin,
-                        s.descent, s.outcross);
+                        s.descent, s.outcross, s.outsider);
     }
 
     // Every assignment of descent levels to the clones in families (with
@@ -1796,7 +1895,7 @@ class ChainProbe::CloneStateEnumeration
         s.outcross.clear();
         if (!c.outcross_active())
         {
-            emit();
+            each_outsider(s, emit);
             return;
         }
         const int n = static_cast<int>(s.carriers.size());
@@ -1834,7 +1933,7 @@ class ChainProbe::CloneStateEnumeration
                 }
                 next_id += blocks;
             }
-            emit();
+            each_outsider(s, emit);
             std::size_t f = 0;
             while (f < pick.size() and ++pick[f] == partitions[f].size())
             {
@@ -1846,6 +1945,84 @@ class ChainProbe::CloneStateEnumeration
             }
         }
         s.outcross.clear();
+    }
+
+    // With two origins (parent law, second version, (a)), every outsider
+    // origin of each unit whose founders read it, a partial member in a
+    // family outside an outcross or an outcross, s.outsider set for each
+    // and -1 for the other clones: a member's or a clone's in no family
+    // enters only its prior, which sums to 1. One call otherwise.
+    template <class Emit>
+    void each_outsider(State &s, Emit &&emit)
+    {
+        s.outsider.clear();
+        if (!c.two_origins())
+        {
+            emit();
+            return;
+        }
+        const int n = static_cast<int>(s.carriers.size());
+        const int sites = static_cast<int>(c.p.size());
+        std::vector<std::vector<int>> units;
+        std::map<int, int> unit_of_block;
+        for (int b = 0; b < n; ++b)
+        {
+            if (s.family.empty() or s.family[b] < 0 or s.descent[b] == 0)
+            {
+                continue;
+            }
+            const int block = s.outcross.empty() ? 0 : s.outcross[b];
+            if (block > 0)
+            {
+                const auto at = unit_of_block.find(block);
+                if (at != unit_of_block.end())
+                {
+                    units[at->second].push_back(b);
+                    continue;
+                }
+                unit_of_block[block] = static_cast<int>(units.size());
+            }
+            units.push_back({b});
+        }
+        long combos = 1;
+        for (std::size_t u = 0; u < units.size(); ++u)
+        {
+            combos *= sites;
+        }
+        for (long t = 0; t < combos; ++t)
+        {
+            s.outsider.assign(n, -1);
+            long rem = t;
+            for (auto const &unit : units)
+            {
+                const int e = static_cast<int>(rem % sites);
+                rem /= sites;
+                for (const int b : unit)
+                {
+                    s.outsider[b] = e;
+                }
+            }
+            emit();
+        }
+        s.outsider.clear();
+    }
+
+    // The outsider origins' prior, once for each unit (each_outsider)
+    // given its origin; 0 without two origins.
+    double outsider_log_weight(State const &s) const
+    {
+        double w = 0.0;
+        std::set<int> blocks;
+        for (std::size_t b = 0; b < s.outsider.size(); ++b)
+        {
+            const int block = s.outcross.empty() ? 0 : s.outcross[b];
+            if (s.outsider[b] < 0 or (block > 0 and !blocks.insert(block).second))
+            {
+                continue;
+            }
+            w += c.outsider_log_prior(s.outsider[b], s.origin[b]);
+        }
+        return w;
     }
 
     /// log of the number of permutations of identical clones (same
@@ -1907,6 +2084,10 @@ class ChainProbe::CloneStateEnumeration
         if (!s.descent.empty())
         {
             res += "~" + std::to_string(s.descent[b]);
+        }
+        if (!s.outsider.empty() and s.outsider[b] >= 0)
+        {
+            res += "^" + std::to_string(s.outsider[b]);
         }
         return res;
     }
@@ -2161,7 +2342,8 @@ class ChainProbe::CloneStateEnumeration
                 }
             }
             each_descent(s, families, [&] {
-                const double with_families = families ? wf + family_log_weight(s) : wf;
+                const double with_families =
+                    (families ? wf + family_log_weight(s) : wf) + outsider_log_weight(s);
                 const std::string key = key_of(s);
                 log_weight[key].push_back(with_families);
                 rep.emplace(key, s);
@@ -2294,9 +2476,10 @@ class ChainProbe::CloneStateEnumeration
                 if (c.urn_law.parents > 0)
                 {
                     // With descent shares (ADR-0017, step 6) each clone's
-                    // share; its other alleles are drawn from the family's
-                    // origin's table (parent law, second version, (a)).
-                    // One clone alone is its table's draw. With
+                    // share; a member's other alleles are drawn from the
+                    // family's origin's table, a partial member's from its
+                    // outsider origin's with two origins (parent law,
+                    // second version, (a)), for one clone alone too. With
                     // outcrosses each clone's block: an outcross's clones
                     // pass their block's id and a share of NaN, as the law
                     // must not read their levels; their other alleles' mass
@@ -2325,7 +2508,20 @@ class ChainProbe::CloneStateEnumeration
                             const int level = s.descent[b];
                             shares.push_back(level == 0 ? 1.0 - c.urn_law.mismatch
                                                         : c.descent_grid_share(level));
-                            fresh.push_back(table[a] / total);
+                            if (level != 0 and !s.outsider.empty() and s.outsider[b] >= 0)
+                            {
+                                auto const &outside = c.p[s.outsider[b]][l];
+                                double outside_total = 0.0;
+                                for (const float pa : outside)
+                                {
+                                    outside_total += pa;
+                                }
+                                fresh.push_back(outside[a] / outside_total);
+                            }
+                            else
+                            {
+                                fresh.push_back(table[a] / total);
+                            }
                             partial = partial or level != 0;
                         }
                         if (!s.outcross.empty())
@@ -2439,7 +2635,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     // "sweep" run too when outcross is on.
     struct Kernel
     {
-        bool slots, founders, families, split_merge, kin, outcross;
+        bool slots, founders, families, split_merge, kin, outcross, outsiders;
     };
     std::vector<Kernel> kernels;
     for (const auto &name : move)
@@ -2451,7 +2647,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                        m == "families" or every,
                        m == "split_merge" or every,
                        m == "kin" or m == "sweep",
-                       m == "outcross" or (every and params.outcross)};
+                       m == "outcross" or (every and params.outcross),
+                       m == "outsiders" or every};
         if (k.kin and !params.kin_table_moves)
         {
             Rcpp::stop("the kin moves need kin_table_moves = TRUE");
@@ -2461,12 +2658,12 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
             Rcpp::stop("the outcross exchange needs outcross = TRUE");
         }
         if (!k.slots and !k.founders and !k.families and !k.split_merge and !k.kin and
-            !k.outcross)
+            !k.outcross and !k.outsiders)
         {
             Rcpp::stop(
                 "move must be \"slots\", \"founders\", \"families\", "
-                "\"split_merge\", \"kin\", \"outcross\", \"both\", \"all\" or "
-                "\"sweep\"");
+                "\"split_merge\", \"kin\", \"outcross\", \"outsiders\", \"both\", "
+                "\"all\" or \"sweep\"");
         }
         if ((k.families or k.split_merge) and !params.clone_families)
         {
@@ -2499,7 +2696,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     for (int q = 0; q < num_keys; ++q)
     {
         exact.set_chain_state(exact.states[q]);
-        const double d = ChainProbe::fresh(c) -
+        const double d = ChainProbe::fresh(c) - Enumeration::unread_outsider_log_prior(c) -
                          Enumeration::log_automorphisms(exact.states[q]) -
                          exact.log_marginal[q];
         lo = std::min(lo, d);
@@ -2593,7 +2790,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                 num_keys - 1);
             exact.set_chain_state(exact.states[q], shuffle_ids);
             probe.run_clone_moves(k.slots, k.families, k.split_merge, k.founders, d, k.kin,
-                                  k.outcross);
+                                  k.outcross, k.outsiders);
             if (d % 500 == 0)
             {
                 drift = std::max(drift, probe.drift_from_fresh());
