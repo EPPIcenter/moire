@@ -68,6 +68,12 @@ likeness_prior <- c(2, 3)
 member_side_prior <- c(2, 3)
 partial_side_prior <- c(3, 2)
 out_file <- if (length(a) >= 5) a[5] else NA
+# SKIP, a comma-separated list of the move names sweep passes its hook (as
+# in shared_clone_checks/geweke.R), leaves those moves out. A summary whose
+# prior is independent of the moves' variables (h, the sides) keeps its
+# prior whichever moves run, so leaving moves out finds the one that
+# biases it.
+skip <- strsplit(Sys.getenv("SKIP", ""), ",")[[1]]
 suppressMessages(library(moire, lib.loc = lib))
 source("tests/testthat/helper-probe.R")
 
@@ -102,7 +108,7 @@ chains <- parallel::mclapply(seq_len(num_chains), function(i) {
     population_labels = labels, site_field = TRUE, site_coordinates = coords,
     site_field_length_range = range, burnin = 2000,
     seed = as.integer(Sys.getenv("SEED_OFF", "100")) + i), extra))
-  res <- moire:::geweke_probe(args, burn = 2000L, sweeps = steps, thin = 5L)
+  res <- moire:::geweke_probe(args, burn = 2000L, sweeps = steps, thin = 5L, skip = skip)
   list(field = as.data.frame(res$site_field), summaries = as.data.frame(res$summaries))
 }, mc.cores = num_chains)
 if (!is.na(out_file)) saveRDS(chains, out_file)
@@ -164,8 +170,9 @@ report <- do.call(rbind, lapply(names(prior), function(nm) {
              chain_q25 = unname(quantile(x, 0.25)), prior_q25 = unname(quantile(y, 0.25)),
              chain_q75 = unname(quantile(x, 0.75)), prior_q75 = unname(quantile(y, 0.75)))
 }))
-cat(sprintf("%d chains of %d recorded steps, mode %s\n",
-            num_chains, nrow(chains[[1]]), mode))
+cat(sprintf("%d chains of %d recorded steps, mode %s, skipping %s\n",
+            num_chains, nrow(chains[[1]]), mode,
+            if (length(skip)) paste(skip, collapse = ", ") else "nothing"))
 print(report, digits = 3, row.names = FALSE)
 
 # Each chain's summaries less their exact prior means, mean 0, with a z
