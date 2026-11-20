@@ -185,6 +185,8 @@ Rcpp::List run_mcmc(Rcpp::List args)
             rates.add("clone_split_attempt", chain.clone_split_attempt);
             rates.add("clone_merge_accept", chain.clone_merge_accept);
             rates.add("clone_merge_attempt", chain.clone_merge_attempt);
+            rates.add("group_status_accept", chain.group_status_accept);
+            rates.add("group_status_attempt", chain.group_status_attempt);
             if (params.group_exchange)
             {
                 rates.add("absorb_accept", chain.absorb_accept);

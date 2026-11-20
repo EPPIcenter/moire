@@ -608,7 +608,8 @@ class ChainProbe
     void run_clone_moves(bool slots, bool families, bool split_merge,
                          bool founders, int iteration, bool kin = false,
                          bool outcross = false, bool outsiders = false,
-                         bool likeness = false, bool sides = false)
+                         bool likeness = false, bool sides = false,
+                         bool status = false)
     {
         if (kin)
         {
@@ -642,6 +643,10 @@ class ChainProbe
         if (sides)
         {
             c.update_clone_sides(iteration);
+        }
+        if (status)
+        {
+            c.update_group_status(iteration);
         }
         if (founders)
         {
@@ -3143,7 +3148,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
     struct Kernel
     {
         bool slots, founders, families, split_merge, kin, outcross, outsiders, likeness,
-            sides;
+            sides, status;
     };
     std::vector<Kernel> kernels;
     for (const auto &name : move)
@@ -3158,7 +3163,8 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                        m == "outcross" or (every and params.outcross),
                        m == "outsiders" or every,
                        m == "likeness" or every,
-                       m == "sides" or every};
+                       m == "sides" or every,
+                       m == "status" or (every and !params.outcross)};
         if (k.kin and !params.kin_table_moves)
         {
             Rcpp::stop("the kin moves need kin_table_moves = TRUE");
@@ -3168,12 +3174,13 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
             Rcpp::stop("the outcross exchange needs outcross = TRUE");
         }
         if (!k.slots and !k.founders and !k.families and !k.split_merge and !k.kin and
-            !k.outcross and !k.outsiders and !k.likeness and !k.sides)
+            !k.outcross and !k.outsiders and !k.likeness and !k.sides and !k.status)
         {
             Rcpp::stop(
                 "move must be \"slots\", \"founders\", \"families\", "
                 "\"split_merge\", \"kin\", \"outcross\", \"outsiders\", "
-                "\"likeness\", \"sides\", \"both\", \"all\" or \"sweep\"");
+                "\"likeness\", \"sides\", \"status\", \"both\", \"all\" or "
+                "\"sweep\"");
         }
         if ((k.families or k.split_merge) and !params.clone_families)
         {
@@ -3303,7 +3310,7 @@ Rcpp::List clone_slot_probe(Rcpp::List args, Rcpp::IntegerVector coi,
                 num_keys - 1);
             exact.set_chain_state(exact.states[q], shuffle_ids);
             probe.run_clone_moves(k.slots, k.families, k.split_merge, k.founders, d, k.kin,
-                                  k.outcross, k.outsiders, k.likeness, k.sides);
+                                  k.outcross, k.outsiders, k.likeness, k.sides, k.status);
             if (d % 500 == 0)
             {
                 drift = std::max(drift, probe.drift_from_fresh());

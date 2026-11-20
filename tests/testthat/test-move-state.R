@@ -36,6 +36,11 @@ expect_clean_state <- function(args) {
     expect_identical("parent_likeness" %in% res$move, identical(args$group_parents, 2L))
     expect_identical(all(c("clone_sides", "side_rates") %in% res$move),
                      isTRUE(args$parent_sides))
+    # With sides or descent shares, and no outcrosses, the group-status
+    # move.
+    expect_identical("group_status" %in% res$move,
+                     (isTRUE(args$parent_sides) || isTRUE(args$descent_share)) &&
+                       !isTRUE(args$outcross))
   }
   # Outcrosses formed, so the moves met them, and the outcross exchange
   # changed the state.

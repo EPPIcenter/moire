@@ -1707,6 +1707,11 @@ class Chain
     /// founders at every locus times the prior; a family of one's from
     /// the prior.
     void update_clone_sides(int iteration);
+    /// The log normaliser of a clone's level and side given its family as
+    /// family_members_ holds it, the clone not in it (the family step's
+    /// conditional, no outcross); and a draw from it.
+    double status_log_sum(int clone, int family);
+    void draw_status(int clone, int family);
     /// zeta given the members' sides (slice sampling, the normalisers
     /// reading it) and omega from its Beta conditional.
     void update_side_rates(int iteration);
@@ -2036,6 +2041,15 @@ class Chain
     /// of members into one outcross of another group (absorb) or an
     /// outcross into a group of its own (release), founders unchanged.
     void update_outcross_exchange(int iteration);
+    /// Group-status move, in group_status.cpp: with descent shares or
+    /// sides and no outcrosses, up to status_move_max clones of a related
+    /// group take new levels and sides together, by sequential reallocation
+    /// from the family step's conditionals (Metropolis-Hastings), founders
+    /// and groups unchanged; one attempt per group of two or more clones.
+    void update_group_status(int iteration);
+    static constexpr int status_move_max = 4;
+    int group_status_attempt{0};
+    int group_status_accept{0};
     int outcross_absorb_attempt{0};
     int outcross_absorb_accept{0};
     int outcross_release_attempt{0};

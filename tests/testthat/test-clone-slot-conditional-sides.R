@@ -17,7 +17,7 @@ test_that("the clone moves keep the clone posterior with sides", {
     clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
     group_parents = 2L, descent_share = FALSE
   )
-  moves <- c("slots", "founders", "families", "split_merge", "sides", "all")
+  moves <- c("slots", "founders", "families", "split_merge", "sides", "status", "all")
   res <- moire:::clone_slot_probe(args,
     coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
     latent = list(list(0L, c(0L, 1L)), list(0L, 1L), list(1L, 2L)),

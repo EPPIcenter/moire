@@ -59,7 +59,7 @@ descent_chisq_p <- function(prob, count) {
 # the outsider origins' step, and the split-merge taking members only.
 test_that("the clone moves keep the posterior with descent shares", {
   data <- descent_probe_data()
-  moves <- c("slots", "founders", "families", "split_merge", "outsiders", "all")
+  moves <- c("slots", "founders", "families", "split_merge", "outsiders", "status", "all")
   res <- moire:::clone_slot_probe(descent_probe_args(data),
     coi = c(2L, 1L, 1L), z = c(0L, 0L, 1L),
     latent = list(list(c(0L, 1L)), list(0L), list(1L)),

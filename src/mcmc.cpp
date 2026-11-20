@@ -369,6 +369,11 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
             {
                 run("parent_likeness", [&] { chain.update_parent_likeness(step); });
             }
+            // Several clones' levels and sides together (no outcross).
+            if ((params.descent_share or params.parent_sides) and !params.outcross)
+            {
+                run("group_status", [&] { chain.update_group_status(step); });
+            }
             // Each clone's side and the two side rates.
             if (params.parent_sides)
             {
