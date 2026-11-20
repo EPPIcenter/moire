@@ -84,22 +84,44 @@ double CountObservationModel::clear_probability(double a, double b,
     return std::max(p, std::numeric_limits<double>::min());
 }
 
-float CountObservationModel::dropout_probability(float kappa, int size,
-                                                 float depth,
-                                                 float q_neg) const
+double CountObservationModel::floor_probability(float kappa, int size,
+                                                float depth) const
 {
     if (size <= 1)
     {
         // The only allele present takes every read, so only the assay can
         // lose it. Expected reads are the depth, well above T.
-        return std::min(1.0f - 1e-7f, std::max(1e-7f, q_neg));
+        return 0.0;
     }
     const float tau = reporting_floor(depth);
-    const double p = boost::math::ibeta(
-        static_cast<double>(kappa), static_cast<double>(kappa) * (size - 1),
-        static_cast<double>(tau));
-    const double both = p + (1.0 - p) * q_neg;
+    return boost::math::ibeta(static_cast<double>(kappa),
+                              static_cast<double>(kappa) * (size - 1),
+                              static_cast<double>(tau));
+}
+
+float CountObservationModel::combine_dropout(double floor, int size,
+                                             float q_neg)
+{
+    if (size <= 1)
+    {
+        return std::min(1.0f - 1e-7f, std::max(1e-7f, q_neg));
+    }
+    const double both = floor + (1.0 - floor) * q_neg;
     return static_cast<float>(std::min(1.0 - 1e-7, std::max(1e-7, both)));
+}
+
+float CountObservationModel::assay_rate(const SampleErrorState &state,
+                                        int num_alleles) const
+{
+    return std::min(0.5f, state.eps_neg * max_eps_neg /
+                              static_cast<float>(std::max(1, num_alleles)));
+}
+
+float CountObservationModel::dropout_probability(float kappa, int size,
+                                                 float depth,
+                                                 float q_neg) const
+{
+    return combine_dropout(floor_probability(kappa, size, depth), size, q_neg);
 }
 
 void CountObservationModel::compute_sample_cache(
@@ -109,25 +131,39 @@ void CountObservationModel::compute_sample_cache(
 {
     const int num_buckets = static_cast<int>(bucket_depths.size());
     const int max_size = std::max(1, state.max_latent);
-    const int dropout_len = num_buckets * max_size * 2;
-    // The assay's own dropout rate, scaled per allele exactly as the
-    // presence/absence model scales it. Loci differ in their allele count,
-    // but the table is per sample, so it takes the commonest case; the
-    // difference is second order beside the floor.
-    int alleles = 2;
+    const int block_len = num_buckets * max_size * 2;
+    // The assay's own dropout rate is scaled per allele by the locus's
+    // allele count, exactly as the presence/absence model scales it, so the
+    // table holds one block per allele count the sample's observed loci
+    // have (model review, A5: one count for every locus made a locus's rate
+    // depend on which locus the sample happened to observe first). The
+    // floor's tail does not depend on the count and is computed once.
+    int max_alleles = 2;
     for (const Observation &obs : observations)
     {
         if (obs.calls != nullptr)
         {
-            alleles = obs.num_alleles();
-            break;
+            max_alleles = std::max(max_alleles, obs.num_alleles());
         }
     }
-    const float q_neg = std::min(
-        0.5f, state.eps_neg * max_eps_neg / static_cast<float>(alleles));
+    cache.dropout_offsets.assign(max_alleles + 1, -1);
+    int total = 0;
+    for (const Observation &obs : observations)
+    {
+        if (obs.calls != nullptr and cache.dropout_offsets[obs.num_alleles()] < 0)
+        {
+            cache.dropout_offsets[obs.num_alleles()] = total;
+            total += block_len;
+        }
+    }
+    if (total == 0)
+    {
+        // No observed locus: one block, which nothing reads.
+        cache.dropout_offsets[2] = 0;
+        total = block_len;
+    }
 
     cache.offsets.assign(observations.size(), -1);
-    int total = dropout_len;
     for (std::size_t l = 0; l < observations.size(); ++l)
     {
         const Observation &obs = observations[l];
@@ -151,19 +187,36 @@ void CountObservationModel::compute_sample_cache(
     }
     cache.values.assign(total, 0.0f);
 
-    // Dropout, per (depth bucket, latent genotype size).
+    // Dropout, per (allele count, depth bucket, latent genotype size).
+    std::vector<double> floor_tail(static_cast<std::size_t>(num_buckets) * max_size, 0.0);
     for (int b = 0; b < num_buckets; ++b)
     {
         for (int s = 1; s <= max_size; ++s)
         {
-            const float delta = dropout_probability(
-                state.kappa, s, bucket_depths[b], q_neg);
-            const int at = (b * max_size + (s - 1)) * 2;
-            cache.values[at] = std::log1p(-delta);
-            cache.values[at + 1] = std::log(delta);
+            floor_tail[b * max_size + (s - 1)] =
+                floor_probability(state.kappa, s, bucket_depths[b]);
         }
     }
-
+    for (int n = 0; n < static_cast<int>(cache.dropout_offsets.size()); ++n)
+    {
+        const int start = cache.dropout_offsets[n];
+        if (start < 0)
+        {
+            continue;
+        }
+        const float q_neg = assay_rate(state, n);
+        for (int b = 0; b < num_buckets; ++b)
+        {
+            for (int s = 1; s <= max_size; ++s)
+            {
+                const float delta =
+                    combine_dropout(floor_tail[b * max_size + (s - 1)], s, q_neg);
+                const int at = start + (b * max_size + (s - 1)) * 2;
+                cache.values[at] = std::log1p(-delta);
+                cache.values[at + 1] = std::log(delta);
+            }
+        }
+    }
     // Read counts, per locus that reported more than one allele.
     const float kappa = state.kappa;
     for (std::size_t l = 0; l < observations.size(); ++l)
@@ -269,14 +322,19 @@ ObservationErrorTerms CountObservationModel::error_terms(
     terms.log_false_positive = std::log(q_pos);
 
     const int max_size = std::max(1, state.max_latent);
-    const int at = (obs.depth_bucket * max_size) * 2;
+    // The block for this locus's allele count; a locus the sample misses
+    // may have a count no observed locus has, and nothing reads its terms.
+    const int block = n < static_cast<int>(cache.dropout_offsets.size()) and
+                              cache.dropout_offsets[n] >= 0
+                          ? cache.dropout_offsets[n]
+                          : 0;
+    const int at = block + (obs.depth_bucket * max_size) * 2;
     terms.by_size = at;
     terms.max_size = max_size;
     // The scalar is the assay's half of the reporting probability alone.
     // Where the counts are informative only that half survives into the
     // likelihood; see log_likelihood.
-    const float q_neg = std::min(
-        0.5f, state.eps_neg * max_eps_neg / static_cast<float>(n));
+    const float q_neg = assay_rate(state, n);
     terms.log_true_positive = std::log1p(-q_neg);
     terms.log_false_negative = cache.values[at + 1];
 
@@ -390,9 +448,7 @@ float CountObservationModel::proposal_probability(
 float CountObservationModel::hidden_probability(
     const Observation &obs, const SampleErrorState &state) const
 {
-    const float q_neg = std::min(
-        0.5f,
-        state.eps_neg * max_eps_neg / static_cast<float>(obs.num_alleles()));
+    const float q_neg = assay_rate(state, obs.num_alleles());
     return clamp_p(0.5f * dropout_probability(
         state.kappa, std::max(2, state.max_latent), obs.depth, q_neg));
 }

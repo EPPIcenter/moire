@@ -86,6 +86,12 @@ class CountObservationModel : public ObservationModel
     // expected-read threshold, and `q_neg`.
     float dropout_probability(float kappa, int size, float depth,
                               float q_neg) const;
+    // Its two parts: the chance the floor hides one of `size` alleles
+    // (0 for one allele), and that combined with the assay's rate.
+    double floor_probability(float kappa, int size, float depth) const;
+    static float combine_dropout(double floor, int size, float q_neg);
+    // The assay's per-allele dropout rate at a locus of `num_alleles`.
+    float assay_rate(const SampleErrorState &state, int num_alleles) const;
 
     // tau at this depth: the read fraction below which an allele goes
     // unreported. summarize_recovered_mass() reads it through

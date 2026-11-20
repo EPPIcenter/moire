@@ -182,6 +182,24 @@ test_that("the count term is the reporting factor times the reads conditioned on
   }
 })
 
+test_that("a locus's assay rate is its own, whatever locus the sample observed first", {
+  # The dropout table is per sample; before the review's A5 it scaled the
+  # assay rate by the first observed locus's allele count at every locus.
+  obs <- list(calls = c(1L, 1L, 0L, 0L), reads = c(700, 300, 0, 0))
+  for (first in c(0L, 2L, 12L)) {
+    res <- moire:::observation_model_probe(
+      TRUE, obs$calls, obs$reads, max_lineages = 4L,
+      eps_neg = 0.1, eps_pos = 0.05, kappa = 0.6, max_latent = 5,
+      draws = 1L, seed = 1L, first_locus_alleles = first
+    )
+    expected <- vapply(res$genotypes, count_term, numeric(1),
+                       calls = obs$calls, reads = obs$reads, kappa = 0.6,
+                       eps_neg = 0.1, eps_pos = 0.05, max_latent = 5)
+    expect_equal(res$log_likelihood, expected, tolerance = 1e-4,
+                 label = sprintf("first locus of %d alleles", first))
+  }
+})
+
 test_that("a spurious call pays the false-positive rate once", {
   # Two major alleles and a 3% call. Read as spurious, the call costs about
   # e+ against a latent allele's 1 - delta and its share's density; before

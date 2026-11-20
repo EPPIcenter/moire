@@ -60,6 +60,10 @@ struct ObservationSampleCache
     // Start of each locus's block within `values`, or -1 where the model
     // keeps nothing for that locus.
     std::vector<int> offsets;
+    // A count model's dropout table, one block per allele count among the
+    // sample's observed loci: the start of the block for loci of n alleles
+    // at [n], or -1 where no observed locus has n.
+    std::vector<int> dropout_offsets;
 };
 
 // The per-outcome log terms of an observation model at one sample's error

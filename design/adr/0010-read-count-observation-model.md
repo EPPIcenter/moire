@@ -155,3 +155,9 @@ cache). With no hidden allele and no spurious call it is the old term.
 `tests/testthat/test-observation-model.R` recomputes it in R;
 `data-raw/count_vs_binary/spurious_calls.R` compares effective COI under
 the two terms on data with spurious calls that clear the floor.
+
+Amended 2026-11-20 (model review, A5): the assay's per-allele dropout rate
+in the dropout table is scaled by each locus's own allele count, as the
+presence/absence model scales it. The sample's table holds one block per
+allele count among its observed loci; it had used the count of the first
+locus the sample observed at every locus.

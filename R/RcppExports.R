@@ -89,8 +89,8 @@ count_reporting_floor <- function(depth, floor_fraction, floor_reads, detection_
     .Call(`_moire_count_reporting_floor`, depth, floor_fraction, floor_reads, detection_reads)
 }
 
-observation_model_probe <- function(counts, calls, reads, max_lineages, eps_neg, eps_pos, kappa, max_latent, draws, seed, max_eps_neg = 2.0, max_eps_pos = 2.0, floor_fraction = 0.01, floor_reads = 0.0, detection_reads = 20.0, founders = as.integer( c()), mismatch_rate = 0.0) {
-    .Call(`_moire_observation_model_probe`, counts, calls, reads, max_lineages, eps_neg, eps_pos, kappa, max_latent, draws, seed, max_eps_neg, max_eps_pos, floor_fraction, floor_reads, detection_reads, founders, mismatch_rate)
+observation_model_probe <- function(counts, calls, reads, max_lineages, eps_neg, eps_pos, kappa, max_latent, draws, seed, max_eps_neg = 2.0, max_eps_pos = 2.0, floor_fraction = 0.01, floor_reads = 0.0, detection_reads = 20.0, founders = as.integer( c()), mismatch_rate = 0.0, first_locus_alleles = 0L) {
+    .Call(`_moire_observation_model_probe`, counts, calls, reads, max_lineages, eps_neg, eps_pos, kappa, max_latent, draws, seed, max_eps_neg, max_eps_pos, floor_fraction, floor_reads, detection_reads, founders, mismatch_rate, first_locus_alleles)
 }
 
 count_dropout_probability <- function(kappa, size, depth, q_neg, floor_fraction, floor_reads, detection_reads) {

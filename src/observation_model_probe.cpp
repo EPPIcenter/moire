@@ -52,7 +52,8 @@ Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
                                    double detection_reads = 20.0,
                                    Rcpp::IntegerVector founders =
                                        Rcpp::IntegerVector::create(),
-                                   double mismatch_rate = 0.0)
+                                   double mismatch_rate = 0.0,
+                                   int first_locus_alleles = 0)
 {
     std::unique_ptr<ObservationModel> model;
     if (counts)
@@ -90,6 +91,40 @@ Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
         founder_alleles[i] = founders[i] - 1;
     }
 
+    // With first_locus_alleles above 0, the observation is the sample's
+    // second locus, after one of that many alleles reporting its first
+    // allele at the same depth: a sample-level table must give this locus
+    // the same terms whatever comes first (model review, A5).
+    std::vector<int> first_calls(std::max(first_locus_alleles, 0), 0);
+    std::vector<float> first_reads(first_calls.size(), 0.0f);
+    if (!first_calls.empty())
+    {
+        first_calls[0] = 1;
+        first_reads[0] = obs.depth;
+    }
+    ObservationSampleCache sample_cache;
+    Observation first;
+    Observation second = obs;
+    if (counts and first_locus_alleles > 0)
+    {
+        first.calls = &first_calls;
+        first.reads = &first_reads;
+        first.depth = obs.depth;
+        first.locus = 0;
+        second.locus = 1;
+        model->compute_sample_cache(state, {obs.depth}, {first, second},
+                                    sample_cache);
+    }
+    auto term = [&](std::vector<int> const &latent) -> float {
+        if (counts and first_locus_alleles > 0)
+        {
+            return model->log_likelihood(
+                latent, second, model->error_terms(state, second, sample_cache),
+                sample_cache);
+        }
+        return model->log_likelihood(latent, obs, state);
+    };
+
     const int n = static_cast<int>(call_vec.size());
     if (n > 16)
     {
@@ -118,7 +153,7 @@ Rcpp::List observation_model_probe(bool counts, Rcpp::IntegerVector calls,
         index_of[mask] = static_cast<int>(genotypes.size());
         Rcpp::IntegerVector one_based(latent.begin(), latent.end());
         genotype_list.push_back(one_based + 1);
-        log_lik.push_back(model->log_likelihood(latent, obs, state));
+        log_lik.push_back(term(latent));
         log_density.push_back(founder_latent_genotype_log_density(
             *model, obs, max_lineages, state, founder_alleles, mismatch_rate,
             latent));
