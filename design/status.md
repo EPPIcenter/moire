@@ -162,7 +162,14 @@ feature changes state.
   probe, the exact probes with sides enumerated and the Geweke checks pass
   and catch planted errors; on pedigree simulations see ADR-0017's
   amendment for sides. A sweep costs about 65% more (the family step and
-  the slot move sum three sides).
+  the slot move sum three sides). The slot move's new clone weighs only
+  the 20 related groups sharing founders with the sample at the most loci
+  (`slot_group_limit`, default 20 from 2026-11-20; 0 weighs every group);
+  other moves join any group, so the target is unchanged. The exact
+  probes, planted errors and Geweke checks pass with the limit binding;
+  on the Namibia data a sweep fell from about 59 to 10 seconds, and on
+  Zambezi the clone-sharing and group summaries mixed 1.5 to 3 times
+  better per CPU second (one set of 4 chains per limit).
   `summarize_shared_clones()` and `summarize_kin_rates()` read the shares:
   a pair's shared descent, with its group's parent likeness, and
   `post_related` at 0.3 or more. On planted kin that calls no more false

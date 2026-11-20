@@ -119,7 +119,7 @@ run_mcmc(
   kin_table_moves = TRUE,
   kin_table_shift = 0,
   kin_neighbours = 0L,
-  slot_group_limit = 0L
+  slot_group_limit = 20L
 )
 }
 \arguments{
@@ -771,8 +771,12 @@ number of related groups a sample's new clone may join in the clone
 slot move: the groups whose clones' founders are in the sample's
 latent genotypes at the most loci. The move's cost grows with the
 number of groups it weighs, and a new clone almost never joins a group
-that shares little with the sample. Other moves join any group. 0
-weighs every group.}
+that shares little with the sample. Other moves join any group, so the
+limit changes the sampler's speed, not its target. 0 weighs every
+group. The default, 20, cut the Namibia sweep about sixfold (59 to 10
+seconds, paper configuration) and gave 1.5 to 3 times the effective
+draws per CPU second of 0 on Zambezi for the clone-sharing and group
+summaries (\code{data-raw/profiling/paper_config_ess.R}).}
 }
 \value{
 List with elements:
