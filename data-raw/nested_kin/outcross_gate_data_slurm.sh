@@ -28,7 +28,9 @@ export R_LIBS_USER="$lib:$MOIRE_DIR/Rlib"
 off="$MOIRE_DIR/$MOIRE_OFF"
 on="$MOIRE_DIR/$MOIRE_ON"
 mkdir -p "$off" "$on"
-cd "$MOIRE_DIR/src"
+# MOIRE_SRC (default src): the source directory under MOIRE_DIR, so that
+# a job runs the scripts of the build it loads.
+cd "$MOIRE_DIR/${MOIRE_SRC:-src}"
 for rep in $MOIRE_REPS; do
   if [ -n "${MOIRE_FROM:-}" ] && [ -f "$MOIRE_DIR/$MOIRE_FROM/landscape_r$rep.rds" ]; then
     cp -n "$MOIRE_DIR/$MOIRE_FROM"/landscape_r$rep.rds "$MOIRE_DIR/$MOIRE_FROM"/kin_r${rep}_*.rds "$off/"

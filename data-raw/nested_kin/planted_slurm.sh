@@ -22,5 +22,7 @@ lib="$MOIRE_DIR/${MOIRE_LIB:-Rlib}"
 export R_LIBS_USER="$lib:$MOIRE_DIR/Rlib"
 MOIRE_DATA_DIR=$MOIRE_DIR/$MOIRE_DATA
 read -r MOIRE_REP MOIRE_ARM < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$MOIRE_DATA_DIR/$MOIRE_JOBS")
-cd "$MOIRE_DIR/src"
+# MOIRE_SRC (default src): the source directory under MOIRE_DIR, so that
+# a job runs the scripts of the build it loads.
+cd "$MOIRE_DIR/${MOIRE_SRC:-src}"
 Rscript data-raw/nested_kin/planted.R "$lib" "$MOIRE_DATA_DIR" fit "$MOIRE_REP" "$MOIRE_ARM"

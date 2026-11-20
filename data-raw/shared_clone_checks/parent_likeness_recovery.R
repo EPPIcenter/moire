@@ -37,6 +37,15 @@
 #              pairs of hosts of two crosses or unrelated hosts (0)
 #   related    post_related of those pairs
 #
+# CROSSES in the environment sets the crosses, as type=count pairs
+# (default "selfed=3,outbred=3"). Besides selfed (h = 1) and outbred
+# (h = 0): fullsib, whose two parents are full siblings, offspring of two
+# unrelated strains (h = 1/2), and halfsib, whose parents share one of
+# their parents (h = 1/4). A cross's offspring share 1 + h over 2 by
+# pedigree. Varying the selfed count against the rest gives a population
+# at a selfing rate: the report adds, over all crosses, the share read as
+# selfed (posterior mean h above 1/2) beside the true share.
+#
 # then, for reference, each cross's exact posterior mean of h under the
 # fit's prior were its four offspring one group's members with their true
 # founders (UrnFounderLaw::readings through founder_law_probe): what the
@@ -56,7 +65,13 @@ dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 num_alleles <- 8L
 background_hosts <- 60L
-crosses <- c(selfed = 3L, outbred = 3L)
+crosses <- local({
+  spec <- strsplit(strsplit(Sys.getenv("CROSSES", "selfed=3,outbred=3"), ",")[[1]], "=")
+  x <- stats::setNames(as.integer(vapply(spec, `[`, "", 2)), vapply(spec, `[`, "", 1))
+  stopifnot(all(names(x) %in% c("selfed", "outbred", "fullsib", "halfsib")), all(x >= 0))
+  x[x > 0]
+})
+truth_h <- c(selfed = 1, outbred = 0, fullsib = 0.5, halfsib = 0.25)
 offspring <- 4L
 mutation <- 0.02
 
@@ -77,9 +92,16 @@ simulate <- function(num_loci, seed) {
     }
   }
   type <- rep(names(crosses), crosses)
+  # An offspring of x and y: each locus from either, evenly.
+  child <- function(x, y) ifelse(stats::runif(num_loci) < 0.5, y, x)
   sib_strains <- lapply(type, function(t) {
-    first <- strain()
-    second <- if (t == "selfed") first else strain()
+    parents <- switch(t,
+      selfed = { g <- strain(); list(g, g) },
+      outbred = list(strain(), strain()),
+      fullsib = { g1 <- strain(); g2 <- strain(); list(child(g1, g2), child(g1, g2)) },
+      halfsib = { g <- strain(); list(child(g, strain()), child(g, strain())) })
+    first <- parents[[1]]
+    second <- parents[[2]]
     vapply(seq_len(offspring), function(k) {
       from_second <- stats::runif(num_loci) < 0.5
       x <- ifelse(from_second, second, first)
@@ -174,8 +196,8 @@ say <- function(...) {
   cat(line, "\n", sep = "")
   report <<- c(report, line)
 }
-say("parent likeness recovery: %d background hosts, %d selfed and %d outbred crosses of %d",
-    background_hosts, crosses[["selfed"]], crosses[["outbred"]], offspring)
+say("parent likeness recovery: %d background hosts, crosses %s, %d offspring each",
+    background_hosts, paste(names(crosses), crosses, sep = "=", collapse = ","), offspring)
 say("%d chains x (%d burn-in + %d samples) a fit", chains, burnin, samples)
 for (res in results) {
   if (inherits(res, "try-error")) {
@@ -193,21 +215,24 @@ for (res in results) {
   same <- !is.na(ci) & !is.na(cj) & ci == cj
   say("%d loci, seed %d (%.1f minutes)", res$job$loci, res$job$seed, res$minutes)
   readings <- lapply(res$fit$chains, cross_readings, sim$cross_of, num_crosses)
-  for (type in c("selfed", "outbred")) {
+  for (type in names(crosses)) {
     ks <- which(sim$cross_type == type)
     h_chain <- vapply(readings, function(r) mean(r$h[, ks], na.rm = TRUE), numeric(1))
     one <- vapply(readings, function(r) mean(r$one_clone[, ks]), numeric(1))
     h_cross <- colMeans(do.call(rbind, lapply(readings, function(r) r$h[, ks, drop = FALSE])),
                         na.rm = TRUE)
     within <- same & ci %in% ks
-    say(paste("  %-8s h %.3f (truth %d; by chain %s; by cross %s)  one clone %.2f",
-              " descent %.3f (pedigree %.1f)  related %.3f"),
-        type, mean(h_chain), as.integer(type == "selfed"),
+    say(paste("  %-8s h %.3f (truth %.2f; by chain %s; by cross %s)  one clone %.2f",
+              " descent %.3f (pedigree %.3f)  related %.3f"),
+        type, mean(h_chain), truth_h[[type]],
         paste(sprintf("%.2f", h_chain), collapse = " "),
         paste(sprintf("%.2f", h_cross), collapse = " "), mean(one),
-        mean(pairs$post_shared_descent[within]), if (type == "selfed") 1 else 0.5,
+        mean(pairs$post_shared_descent[within]), (1 + truth_h[[type]]) / 2,
         mean(pairs$post_related[within]))
   }
+  h_all <- colMeans(do.call(rbind, lapply(readings, `[[`, "h")), na.rm = TRUE)
+  say("  read as selfed (mean h > 1/2): %.2f of crosses (truth %.2f)",
+      mean(h_all > 0.5), mean(sim$cross_type == "selfed"))
   say("  exact h given the true group: %s",
       paste(sprintf("%s %.3f", sim$cross_type,
                     vapply(sim$sib_strains, exact_likeness, numeric(1), sim$allele_freqs)),

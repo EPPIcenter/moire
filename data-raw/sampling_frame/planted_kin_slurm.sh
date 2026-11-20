@@ -25,7 +25,9 @@ lib="$MOIRE_DIR/${MOIRE_LIB:-Rlib}"
 export R_LIBS_USER="$lib:$MOIRE_DIR/Rlib"
 MOIRE_DATA_DIR=$MOIRE_DIR/${MOIRE_DATA:-data}
 read -r MOIRE_REP MOIRE_FRAME MOIRE_KIN MOIRE_FLOOR < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$MOIRE_DATA_DIR/$MOIRE_JOBS")
-cd "$MOIRE_DIR/src"
+# MOIRE_SRC (default src): the source directory under MOIRE_DIR, so that
+# a job runs the scripts of the build it loads.
+cd "$MOIRE_DIR/${MOIRE_SRC:-src}"
 # A row of just <rep> simulates that replicate (its landscape must be in
 # the data directory already: landscapes don't regenerate across machines).
 if [ -z "${MOIRE_FRAME:-}" ]; then

@@ -42,6 +42,9 @@
 # whether a reading is the posterior's or the start's (give each its own
 # <out>). OUTCROSS=true fits with `outcross` (ADR-0017, step 8), so that
 # B's clones can be an outcross of A's group (give it its own <out>).
+# PARENT_SIDES=false turns the sides off (`parent_sides`) and
+# SLOT_GROUP_LIMIT=<k> sets `slot_group_limit`; unset, the build's
+# defaults (give each its own <out>).
 # summarize prints, per arm, lineage pair and chain:
 #
 #   held      the model clones carried by each planted clone's samples,
@@ -177,11 +180,17 @@ fit_one <- function(rep, arm) {
   chains <- as.integer(Sys.getenv("CHAINS", "4"))
   start <- Sys.getenv("START")
   extra <- list()
+  if (nzchar(Sys.getenv("PARENT_SIDES"))) {
+    extra$parent_sides <- Sys.getenv("PARENT_SIDES") == "true"
+  }
+  if (nzchar(Sys.getenv("SLOT_GROUP_LIMIT"))) {
+    extra$slot_group_limit <- as.integer(Sys.getenv("SLOT_GROUP_LIMIT"))
+  }
   if (nzchar(start)) {
     planted <- !is.na(sim$pair)
     group <- if (match.arg(start, c("own", "joined")) == "own") paste(sim$pair, sim$role) else sim$pair
-    extra <- list(initial_clones = ifelse(planted, paste(sim$pair, sim$role, sim$planted_clone), NA),
-                  initial_families = ifelse(planted, group, NA))
+    extra$initial_clones <- ifelse(planted, paste(sim$pair, sim$role, sim$planted_clone), NA)
+    extra$initial_families <- ifelse(planted, group, NA)
   }
   t0 <- Sys.time()
   # The partner lists are off, as they are by default from 4e35378.

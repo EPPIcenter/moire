@@ -40,7 +40,10 @@
 # KIN_NEIGHBOURS in the environment sets `kin_neighbours` (2026-11-15), and
 # DESCENT_SHARE=true `descent_share` (2026-11-16), with which OUTCROSS=true
 # sets `outcross` (2026-11-17); descent_gate.R reads
-# those fits.
+# those fits. PARENT_SIDES=false turns the sides off (`parent_sides`, on
+# by default with two parents) and SLOT_GROUP_LIMIT=<k> sets
+# `slot_group_limit` (default 20); unset, the build's defaults. Give each
+# its own <out>.
 # NUM_LOCI in the environment (default 26) sets the landscape's loci; the
 # first 26 are the default landscape's. NUM_ALLELES (default 10) sets the
 # alleles a locus, and COI_RATE (default 1.5) the rate of the samples'
@@ -265,6 +268,12 @@ fit_one <- function(rep, frame, kin, floor) {
   # (`outcross`, ADR-0017 step 8); it needs DESCENT_SHARE=true.
   if (Sys.getenv("OUTCROSS") == "true") {
     start$outcross <- TRUE
+  }
+  if (nzchar(Sys.getenv("PARENT_SIDES"))) {
+    start$parent_sides <- Sys.getenv("PARENT_SIDES") == "true"
+  }
+  if (nzchar(Sys.getenv("SLOT_GROUP_LIMIT"))) {
+    start$slot_group_limit <- as.integer(Sys.getenv("SLOT_GROUP_LIMIT"))
   }
   t0 <- Sys.time()
   populations <- if (is.null(sites)) list(num_populations = 1L) else

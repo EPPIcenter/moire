@@ -31,7 +31,9 @@ off="$MOIRE_DIR/$MOIRE_OFF"
 on="$MOIRE_DIR/$MOIRE_ON"
 out="$MOIRE_DIR/out"
 mkdir -p "$out"
-cd "$MOIRE_DIR/src"
+# MOIRE_SRC (default src): the source directory under MOIRE_DIR, so that
+# a job runs the scripts of the build it loads.
+cd "$MOIRE_DIR/${MOIRE_SRC:-src}"
 # Each summary on its own, so that one failing leaves the others' text.
 for arm in off on; do
   dir="$MOIRE_DIR/$([ $arm = off ] && echo "$MOIRE_OFF" || echo "$MOIRE_ON")"

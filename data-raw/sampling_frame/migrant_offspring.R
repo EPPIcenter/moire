@@ -18,7 +18,8 @@
 # BURNIN (3000) and SAMPLES (1500). Reports per F the share of steps B's
 # clone is in A's group ("linked"), its descent share when linked, and,
 # where the fit records outsider origins, how often its outsider origin is
-# B when linked.
+# B when linked, and the posterior mean of the outsider local rate psi
+# (the chance that a clone's outsider origin is its group's origin).
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -117,8 +118,9 @@ fit_one <- function(job) {
   x <- do.call(rbind, rows)
   linked <- x[, 1] == 1
   b_site <- 2L  # sites are numbered in label order, A then B
+  psi <- if (!is.null(chain$outsider_local_rate)) mean(unlist(chain$outsider_local_rate)) else NA
   data.frame(
-    lib = label, f = job$f, rep = job$rep,
+    lib = label, f = job$f, share = share, loci = num_loci, rep = job$rep, psi = psi,
     linked = mean(linked, na.rm = TRUE),
     share_linked = if (any(linked, na.rm = TRUE)) mean(x[linked, 2], na.rm = TRUE) else NA,
     outsider_b = if (any(linked, na.rm = TRUE)) mean(x[linked, 3] == b_site, na.rm = TRUE) else NA
@@ -137,6 +139,6 @@ res <- do.call(rbind, parallel::mclapply(jobs, fit_one, mc.cores = cores,
 cat(sprintf("%s: %d fits, %.1f minutes\n", label, length(jobs),
             as.numeric(difftime(Sys.time(), started, units = "mins"))))
 print(res, digits = 3)
-print(stats::aggregate(cbind(linked, share_linked, outsider_b) ~ f, res, mean,
+print(stats::aggregate(cbind(linked, share_linked, outsider_b, psi) ~ f, res, mean,
                        na.action = stats::na.pass), digits = 3)
 saveRDS(res, out)
