@@ -67,8 +67,9 @@ samples <- 5000
 thin <- 25
 
 rztpois <- function(n, lambda) {
-  # Inverse CDF on (P(0), 1], truncated at max_coi as the sampler is.
-  u <- stats::runif(n, stats::dpois(0, lambda), 1)
+  # Inverse CDF on (P(0), P(max_coi)]: Poisson on 1..max_coi, the
+  # sampler's COI prior (model review, G2).
+  u <- stats::runif(n, stats::dpois(0, lambda), stats::ppois(max_coi, lambda))
   pmin(stats::qpois(u, lambda), max_coi)
 }
 

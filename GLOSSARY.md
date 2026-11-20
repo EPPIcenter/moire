@@ -35,12 +35,13 @@ The number of genetically distinct parasite strains in a sample, at least 1.
 _Avoid_: MOI, multiplicity, strain count
 
 **COI rate** (\(\lambda\)):
-The rate of the zero-truncated Poisson prior on COI. One value for every
+The rate of the Poisson prior on COI, taken on 1 to `max_coi`. One value for every
 sample, or one per population.
 _Avoid_: mean COI (that is the prior's mean), lambda in prose
 
 **Mean COI**:
-The mean of the COI prior, \(\lambda/(1-e^{-\lambda})\).
+The mean of the COI prior, about \(\lambda/(1-e^{-\lambda})\) when
+`max_coi` cuts little of it.
 _Avoid_: average COI (the average of sampled COIs is a different number)
 
 **Relatedness** (\(r\)):

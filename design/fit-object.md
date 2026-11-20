@@ -112,7 +112,7 @@ Where the two differ:
 | `data_llik` | list over samples of numeric over steps | | Per-sample genotyping log-likelihood summed over loci (`Chain::get_llik(i)`). Never read in R. |
 | `coi` | list over samples of integer over steps | **COI** (m) | Under co-transmission holds **inoculations** J, not the strain count. |
 | `lam_coi` | numeric over steps; list over populations of numeric over steps with `population_coi` | **Mean COI** (λ) | The ZTP rate. Spatial: see Spatial. |
-| `mean_coi` | same shape as `lam_coi` | **Mean COI** | Added in R: `λ / (1 − e^−λ)`, the ZTP mean. Not the average sampled COI (`summarize_population_coi()`). |
+| `mean_coi` | same shape as `lam_coi` | **Mean COI** | Added in R: the mean of the COI prior, Poisson(λ) on 1 to `max_coi` (`λ / (1 − e^−λ)` when the cut holds little mass). Not the average sampled COI (`summarize_population_coi()`). |
 | `allele_freqs` | list over populations of list over loci of list over steps of numeric over alleles | **Allele frequencies** | Always population-first, K = 1 included. Spatial: see Spatial. |
 | `eps_neg` | list over samples of numeric over steps | **False-negative rate** | Under the count model, the assay's half of dropout only. |
 | `eps_pos` | list over samples of numeric over steps | **False-positive rate** | |

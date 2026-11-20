@@ -369,13 +369,14 @@ r_i &\sim \BetaD(1, 1), \label{eq:prior-r}
 \end{align}
 independently across samples given $\lambda$, with $M_{\max} =
 \opt{max\_coi} = 20$ (options \opt{mean\_coi\_shape}, \opt{mean\_coi\_scale},
-\opt{r\_alpha}, \opt{r\_beta}). The code's density for $m_i$ is the
-zero-truncated Poisson's restricted to $\{1,\dots,M_{\max}\}$ without
-renormalisation, so the joint density of $(\lambda, m_1,\dots,m_N)$ is
-$\GammaD(\lambda)\prod_i \ZTPois(m_i\mid\lambda)\one[m_i\le M_{\max}]$ and the
-implied marginal prior of $\lambda$ is the Gamma density times
-$\prod_i \Pr(m_i \le M_{\max} \mid \lambda)$. $\lambda$ is restricted to
-$(10^{-5}, M_{\max})$. The mean COI reported is $\lambda/(1 - e^{-\lambda})$.
+\opt{r\_alpha}, \opt{r\_beta}). The density of $m_i$ is the Poisson's
+renormalised over $\{1,\dots,M_{\max}\}$, $\lambda^{m}/m! \,/\,
+\sum_{k=1}^{M_{\max}} \lambda^k/k!$, so the Gamma density is $\lambda$'s
+marginal prior (until 2026-11-20 the code left the cut unnormalised, which
+put $\prod_i \Pr(m_i \le M_{\max} \mid \lambda)$ on $\lambda$; model review,
+G2). $\lambda$ is restricted to $(10^{-5}, M_{\max})$. The mean COI reported
+is this prior's mean, $\sum_{m=1}^{M_{\max}} m\,\lambda^m/m! \,/\,
+\sum_{k=1}^{M_{\max}} \lambda^k/k!$.
 
 \subsection{The lineage-count law}
 

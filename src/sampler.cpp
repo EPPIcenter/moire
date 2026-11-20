@@ -90,10 +90,41 @@ float Sampler::dpois(int x, float mean, bool return_log)
     return R::dpois(x, mean, return_log);
 }
 
+float Sampler::ztpois_log_norm(float lambda) const
+{
+    if (lambda == norm_lambda_)
+    {
+        return norm_value_;
+    }
+    double value;
+    if (coi_cap_ <= 0)
+    {
+        value = std::log(std::expm1(static_cast<double>(lambda)));
+    }
+    else
+    {
+        // log-sum-exp over k = 1..cap of k log(lambda) - log k!.
+        const double log_lambda = std::log(static_cast<double>(lambda));
+        double top = -std::numeric_limits<double>::infinity();
+        for (int k = 1; k <= coi_cap_; ++k)
+        {
+            top = std::max(top, k * log_lambda - lgamma_lut[k]);
+        }
+        double sum = 0.0;
+        for (int k = 1; k <= coi_cap_; ++k)
+        {
+            sum += std::exp(k * log_lambda - lgamma_lut[k] - top);
+        }
+        value = top + std::log(sum);
+    }
+    norm_lambda_ = lambda;
+    norm_value_ = static_cast<float>(value);
+    return norm_value_;
+}
+
 float Sampler::dztpois(int x, float lambda)
 {
-    return x * std::log(lambda) - std::log(std::exp(lambda) - 1) -
-           lgamma_lut[x];
+    return x * std::log(lambda) - ztpois_log_norm(lambda) - lgamma_lut[x];
 }
 
 float Sampler::dbinom(int x, int size, float prob)

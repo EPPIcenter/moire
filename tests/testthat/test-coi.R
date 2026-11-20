@@ -63,6 +63,36 @@ test_that("with no data the COI moves reproduce their prior", {
   expect_lt(max(abs(by_m[c("1", "2", "3", "4")] - 0.4)), 0.03)
 })
 
+test_that("the COI prior is renormalised at max_coi, so lambda keeps its hyperprior", {
+  # At max_coi = 4 a COI of 5 or more holds a fifth of the Poisson's mass at
+  # lambda = 2. Left unnormalised (before the model review's G2), the cut
+  # put prod_i P(m_i <= 4 | lambda) on lambda and pulled it down; with no
+  # data lambda's posterior is its Gamma(4, scale 0.5) on (0, max_coi).
+  data <- coi_data(40, 6)
+  miss <- data$is_missing
+  miss[] <- TRUE
+  res <- run_coi(data, is_missing = miss, burnin = 1000, samples_per_chain = 10000,
+                 thin = 4, max_coi = 4, mean_coi_shape = 4, mean_coi_scale = 0.5,
+                 seed = 1)
+  chain <- res$chains[[1]]
+  lam <- chain$lam_coi
+  cut <- pgamma(4, 4, scale = 0.5)
+  expected <- integrate(function(x) x * dgamma(x, 4, scale = 0.5), 0, 4)$value / cut
+  # 1.88; lambda's effective draws here are about 150 (sd 0.85), and the
+  # unnormalised cut gave 1.04.
+  expect_lt(abs(mean(lam) - expected), 0.25)
+  # m against Poisson(lambda) on 1..4, averaged over the sampled lambda.
+  d <- draws(chain)
+  expected_m <- sapply(1:4, function(m) mean(dpois(m, lam) /
+    vapply(lam, function(l) sum(dpois(1:4, l)), numeric(1))))
+  observed <- tabulate(as.vector(d$coi), 4) / length(d$coi)
+  expect_lt(max(abs(observed - expected_m)), 0.02)
+  expect_equal(chain$mean_coi, vapply(lam, function(l) {
+    w <- dpois(1:4, l)
+    sum(1:4 * w) / sum(w)
+  }, numeric(1)))
+})
+
 test_that("a monoclonal sample spends most of its time at COI 1", {
   # Truly monoclonal samples among polyclonal ones. The (m, r) posterior at
   # e = 1 splits between the atom m = 1 and m >= 2 with r near one; with the
@@ -145,7 +175,11 @@ test_that("with no data the per-population COI means reproduce their prior", {
     lam <- chain$lam_coi[[k]]
     expect_lt(abs(mean(lam) - 2), 0.15)
     expect_lt(abs(sd(lam) - 1), 0.15)
-    expect_equal(chain$mean_coi[[k]], lam / (1 - exp(-lam)))
+    prior_mean <- vapply(lam, function(l) {
+      w <- dpois(1:25, l)
+      sum(1:25 * w) / sum(w)
+    }, numeric(1))
+    expect_equal(chain$mean_coi[[k]], prior_mean)
   }
   m <- unlist(chain$coi)
   expect_lt(abs(mean(m == 1) - 0.363), 0.03)

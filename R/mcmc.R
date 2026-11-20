@@ -995,9 +995,15 @@ run_mcmc <-
           loci = mcmc_args$loci
         )
       }
-      # Mean of the zero-truncated Poisson; per population with
-      # population_coi.
-      ztp_mean <- function(lam) lam / (1 - exp(-lam))
+      # Mean of the COI prior, Poisson(lambda) on 1..max_coi (model
+      # review, G2); per population with population_coi.
+      support <- seq_len(mcmc_args$max_coi)
+      ztp_mean <- function(lam) {
+        vapply(lam, function(l) {
+          w <- stats::dpois(support, l)
+          sum(support * w) / sum(w)
+        }, numeric(1))
+      }
       chain$mean_coi <- if (mcmc_args$population_coi) {
         lapply(chain$lam_coi, ztp_mean)
       } else {

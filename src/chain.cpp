@@ -5008,6 +5008,7 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
       transmission_(params.max_coi,
                     params.co_transmission or !params.allow_relatedness)
 {
+    sampler.set_coi_cap(params.max_coi);
     lineage_weights_.resize(params.max_coi);
     log_int_.resize(params.max_coi + 1);
     for (int n = 1; n <= params.max_coi; ++n)

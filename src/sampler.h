@@ -18,6 +18,12 @@ class Sampler
     std::bernoulli_distribution ber_distr;
     std::geometric_distribution<int> geom_distr;
     std::array<float, 128> lgamma_lut{};
+    // The COI prior's support is 1..coi_cap_ (max_coi); 0 for no cap.
+    int coi_cap_{0};
+    // ztpois_log_norm's last argument and value: callers loop over the COI
+    // at one lambda, so one entry saves nearly every sum.
+    mutable float norm_lambda_{-1.0f};
+    mutable float norm_value_{0.0f};
 
     std::vector<float> rdirichlet(std::vector<float> const &shape_vec);
     void init_distributions();
@@ -129,8 +135,15 @@ class Sampler
     /// dbinom with log(prob) and log(1 - prob) supplied, for loops over x.
     float dbinom_from_logs(int x, int size, float log_prob,
                            float log_not_prob);
+    /// The COI prior: Poisson(lambda) on 1..max_coi, renormalised over
+    /// that support (model review, G2; zero-truncated Poisson without a
+    /// cap). The chain sets the cap from max_coi.
     float dztpois(int x, float mean);
-    /// dztpois's terms in lambda, log(lambda) and log(e^lambda - 1), for a
+    void set_coi_cap(int cap) { coi_cap_ = cap; norm_lambda_ = -1.0f; }
+    /// log sum_{k=1}^{cap} lambda^k / k!, or log(e^lambda - 1) without a
+    /// cap.
+    float ztpois_log_norm(float lambda) const;
+    /// dztpois's terms in lambda, log(lambda) and the normaliser, for a
     /// loop over x at one lambda; dztpois(x, logs) is dztpois(x, lambda).
     struct ZtpoisLogs
     {
@@ -139,7 +152,7 @@ class Sampler
     };
     ZtpoisLogs ztpois_logs(float lambda) const
     {
-        return {std::log(lambda), std::log(std::exp(lambda) - 1)};
+        return {std::log(lambda), ztpois_log_norm(lambda)};
     }
     float dztpois(int x, ZtpoisLogs const &logs) const
     {
