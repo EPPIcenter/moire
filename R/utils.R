@@ -16,7 +16,9 @@
 #'  `min_depth` marks a sample and locus missing when its total falls below
 #'  the threshold, rather than letting a two-read call stand beside a
 #'  two-thousand-read one. Reads at an allele already excluded from the
-#'  locus's allele set do not contribute to depth.
+#'  locus's allele set do not contribute to depth. A row with zero reads is
+#'  dropped (with a message): an allele without reads is not called, so
+#'  that `read_counts > 0` is exactly `data`.
 #'
 #'  Read-count data have usually been through an upstream filter that
 #'  dropped alleles below some read count or within-locus fraction, and a
@@ -72,6 +74,7 @@
 load_long_form_data <- function(df, warn_uninformative = TRUE,
                                 reads_col = NULL, min_depth = 0) {
   reads_col <- resolve_reads_col(df, reads_col)
+  all_sample_ids <- sort(unique(as.vector(df$sample_id)))
   if (!is.null(reads_col)) {
     if (!is.numeric(df[[reads_col]])) {
       stop("Read counts in column '", reads_col, "' must be numeric.")
@@ -83,6 +86,17 @@ load_long_form_data <- function(df, warn_uninformative = TRUE,
       stop("min_depth must be a single non-negative number.")
     }
     df$.reads <- as.numeric(df[[reads_col]])
+    # A row with no reads is an allele the assay did not see: it is not a
+    # call, and it does not enter the locus's allele set. A sample whose
+    # rows all lack reads stays, with every locus missing.
+    empty <- df$.reads <= 0
+    if (any(empty)) {
+      message(sprintf(
+        "Dropping %d row(s) with zero reads: an allele without reads is not called.",
+        sum(empty)
+      ))
+      df <- df[!empty, , drop = FALSE]
+    }
   } else if (!identical(min_depth, 0)) {
     stop("min_depth requires read counts; none were found in `df`.")
   }
@@ -124,7 +138,7 @@ load_long_form_data <- function(df, warn_uninformative = TRUE,
       dplyr::mutate(missing = FALSE)
   }
   sample_locus_barcodes <- grouped |>
-    tidyr::complete(.data$sample_id, .data$locus,
+    tidyr::complete(sample_id = all_sample_ids, .data$locus,
       fill = list(
         alleles_grp = list(c(NULL)), reads_grp = list(c(NULL)), missing = TRUE
       )
@@ -188,11 +202,7 @@ load_long_form_data <- function(df, warn_uninformative = TRUE,
     )
 
 
-  sample_ids <- df |>
-    dplyr::select("sample_id") |>
-    dplyr::arrange(.data$sample_id) |>
-    dplyr::distinct() |>
-    dplyr::pull(.data$sample_id)
+  sample_ids <- all_sample_ids
 
   is_missing <- matrix(missing_vec, nrow = num_loci)
 

@@ -56,7 +56,9 @@ Depth is what makes an observation informative, so with counts present
 \code{min_depth} marks a sample and locus missing when its total falls below
 the threshold, rather than letting a two-read call stand beside a
 two-thousand-read one. Reads at an allele already excluded from the
-locus's allele set do not contribute to depth.
+locus's allele set do not contribute to depth. A row with zero reads is
+dropped (with a message): an allele without reads is not called, so
+that \code{read_counts > 0} is exactly \code{data}.
 
 Read-count data have usually been through an upstream filter that
 dropped alleles below some read count or within-locus fraction, and a

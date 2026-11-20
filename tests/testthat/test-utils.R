@@ -53,6 +53,36 @@ test_that("read counts are carried alongside presence/absence", {
   expect_null(moire::load_long_form_data(data, reads_col = NA)$read_counts)
 })
 
+test_that("rows with zero reads are not calls", {
+  data <- data.frame(
+    sample_id = c("S1", "S1", "S1", "S2", "S2", "S3", "S3", "S4"),
+    locus = c("A", "A", "B", "A", "B", "B", "A", "A"),
+    allele = c("1", "2", "1", "1", "3", "2", "2", "2"),
+    reads = c(900, 0, 1000, 50, 0, 300, 100, 0)
+  )
+  expect_message(
+    res <- moire::load_long_form_data(data, warn_uninformative = FALSE),
+    "3 row"
+  )
+  # S1's allele 2 at A has no reads: not called. Allele 3 at B is seen only
+  # with zero reads, so B's allele set does not hold it.
+  expect_equal(res$data[[1]][[1]], c(1, 0), ignore_attr = TRUE)
+  expect_length(res$data[[2]][[1]], 2)
+  # S2's only row at B has no reads: missing there
+  expect_true(res$is_missing[2, 2])
+  # S4's only row has no reads: it stays, missing everywhere
+  expect_equal(res$sample_ids, c("S1", "S2", "S3", "S4"))
+  expect_true(all(res$is_missing[, 4]))
+  for (l in seq_along(res$data)) {
+    for (i in seq_along(res$data[[l]])) {
+      expect_equal(
+        as.integer(res$read_counts[[l]][[i]] > 0),
+        as.integer(res$data[[l]][[i]]), ignore_attr = TRUE
+      )
+    }
+  }
+})
+
 test_that("min_depth marks shallow observations missing", {
   data <- data.frame(
     sample_id = c("S1", "S1", "S1", "S2", "S3", "S3"),
