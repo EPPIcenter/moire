@@ -40,14 +40,24 @@
 # chains, 3000 burn-in, 1000 samples. One library per process, so run it
 # once per build (on this branch and on its base, 1b8cb2a) to compare.
 # Each fit is saved to <out dir>/fit_l<loci>_s<seed>.rds with its truth,
-# and the report printed and saved to <out dir>/report.txt (REUSE=true in
+# and the report printed and saved to <out dir>/report.txt (report_truth.txt
+# with START=truth; REUSE=true in
 # the environment reports from the saved fits that exist): per group and
 # pair type its pedigree shared descent, the posterior mean
 # (post_shared_descent) and post_related, averaged over the pairs of the
 # type; with sides, per relative, the posterior chance that it is a member
 # and that it is at a side, and for pairs of relatives the chance that
 # they are at one side or at opposite sides, read from the group holding
-# most of the group's relatives at each step.
+# most of the group's relatives at each step. The member reading is also
+# given by chain, to tell chains that disagree from a posterior that does.
+#
+# START=truth in the environment starts each fit at the pedigree groups:
+# every relative's strain a clone of its own, the clones of one pedigree
+# group in one related group (run_mcmc()'s initial_families; each starts
+# a member, at no side), the rest as run_mcmc() starts them. Its fits are
+# saved as fit_l<loci>_s<seed>_truth.rds. Whether relatives read as
+# non-members from there leave the start (the posterior prefers it) or
+# keep it (a chain from elsewhere could not reach it) tells the two apart.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -58,6 +68,9 @@ chains <- if (length(a) >= 5) as.integer(a[5]) else 4L
 burnin <- if (length(a) >= 6) as.integer(a[6]) else 3000L
 samples <- if (length(a) >= 7) as.integer(a[7]) else 1000L
 cores <- if (length(a) >= 8) as.integer(a[8]) else 4L
+start <- Sys.getenv("START")
+if (!start %in% c("", "truth")) stop("START is empty or truth")
+suffix <- if (start == "truth") "_truth" else ""
 suppressMessages(library(moire, lib.loc = lib))
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
@@ -189,20 +202,21 @@ simulate <- function(num_loci, seed) {
 }
 
 fit_one <- function(job) {
-  saved <- file.path(out_dir, sprintf("fit_l%d_s%d.rds", job$loci, job$seed))
+  saved <- file.path(out_dir, sprintf("fit_l%d_s%d%s.rds", job$loci, job$seed, suffix))
   if (Sys.getenv("REUSE") == "true" && file.exists(saved)) {
     return(readRDS(saved))
   }
   sim <- simulate(job$loci, job$seed)
   started <- Sys.time()
-  fit <- moire::run_mcmc(sim, sim$is_missing,
+  given <- if (start == "truth") list(initial_families = sim$group_of) else list()
+  fit <- do.call(moire::run_mcmc, c(list(sim, sim$is_missing,
     clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
     num_chains = chains, num_cores = 1, burnin = burnin, samples_per_chain = samples,
     verbose = FALSE, seed = 100L * job$seed + job$loci
-  )
+  ), given))
   res <- list(job = job, sim = sim, fit = fit,
               minutes = as.numeric(difftime(Sys.time(), started, units = "mins")))
-  saveRDS(res, file.path(out_dir, sprintf("fit_l%d_s%d.rds", job$loci, job$seed)))
+  saveRDS(res, saved)
   res
 }
 
@@ -242,7 +256,8 @@ say <- function(...) {
 }
 say("pedigree sides: %d background hosts, groups %s; library %s",
     background_hosts, paste(names(pedigrees), collapse = ", "), lib)
-say("%d chains x (%d burn-in + %d samples) a fit", chains, burnin, samples)
+say("%d chains x (%d burn-in + %d samples) a fit%s", chains, burnin, samples,
+    if (start == "truth") ", started at the pedigree groups" else "")
 truths <- lapply(pedigrees, pedigree_descent)
 for (res in results) {
   if (inherits(res, "try-error")) {
@@ -272,11 +287,15 @@ for (res in results) {
     readings <- lapply(res$fit$chains, relative_readings, hosts)
     side <- do.call(rbind, lapply(readings, `[[`, "side"))
     member <- do.call(rbind, lapply(readings, `[[`, "member"))
+    by_chain <- function(k) {
+      paste(vapply(readings, function(r) sprintf("%.2f", mean(r$member[, k], na.rm = TRUE)),
+                   character(1)), collapse = " ")
+    }
     for (k in seq_along(who)) {
       grouped <- !is.na(side[, k])
       st <- side_truth[[g]]$single[who[k]]
-      say("    %-7s in the group %.2f  member %.2f  at a side %s%s", who[k], mean(grouped),
-          mean(member[grouped, k]),
+      say("    %-7s in the group %.2f  member %.2f (by chain %s)  at a side %s%s", who[k],
+          mean(grouped), mean(member[grouped, k]), by_chain(k),
           if (sides) sprintf("%.2f", mean(side[grouped, k] != 0L)) else "-",
           if (is.na(st)) "" else sprintf(" (truth %s)", st))
     }
@@ -297,4 +316,4 @@ for (res in results) {
       mean(pairs$post_shared_descent[unrelated]), mean(pairs$post_related[unrelated]),
       sum(unrelated))
 }
-writeLines(report, file.path(out_dir, "report.txt"))
+writeLines(report, file.path(out_dir, sprintf("report%s.txt", suffix)))
