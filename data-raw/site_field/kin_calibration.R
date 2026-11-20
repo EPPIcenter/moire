@@ -3,11 +3,12 @@
 # the share that are planted kin (same kin set). Compares fit floors, e.g. the
 # formation hold (os1f) against none (os1fn) (ADR-0015 check 4 failed in the
 # middle bins at K = 1 without the hold).
-# Usage: Rscript kin_calibration.R <lib> <dir> <floor> [<floor> ...]
+# Usage: Rscript kin_calibration.R <lib> <dir> <floor> [<floor> ...], each
+# floor as in the fit files (fp2b100000os1f) or without the f.
 a <- commandArgs(TRUE)
 suppressMessages(library(moire, lib.loc = a[1]))
 d <- a[2]
-floors <- a[-(1:2)]
+floors <- sub("^f?", "f", a[-(1:2)])  # the fit files name the floor with an f
 breaks <- c(0, 0.05, 0.2, 0.4, 0.6, 0.8, 0.95, 1)
 for (fl in floors) {
   rows <- list()

@@ -6,8 +6,10 @@
 #   Rscript $MOIRE_SCRIPT $MOIRE_ARGS
 #
 # with {lib} in MOIRE_ARGS replaced by the library's path and {out} by
-# $MOIRE_DIR/out. Its other environment (RELATED=true and the like) passes
-# through. Submit from the package root, setting -c to the script's cores:
+# $MOIRE_DIR/out. As an array with MOIRE_TASKS, a file under MOIRE_DIR,
+# {row} is replaced by the task's line of it. Its other environment
+# (RELATED=true and the like) passes through. Submit from the package
+# root, setting -c to the script's cores:
 #
 #   chpc submit data-raw/rscript_slurm.sh --env MOIRE_DIR=<dir> \
 #     --env MOIRE_SRC=<src> --env MOIRE_LIB=<lib> \
@@ -31,6 +33,10 @@ cd "$MOIRE_DIR/${MOIRE_SRC:-src}"
 args=${MOIRE_ARGS:-}
 args=${args//\{lib\}/$lib}
 args=${args//\{out\}/$MOIRE_DIR/out}
+if [ -n "${MOIRE_TASKS:-}" ]; then
+  row=$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$MOIRE_DIR/$MOIRE_TASKS")
+  args=${args//\{row\}/$row}
+fi
 # Word splitting of $args is intended: one argument per word.
 # shellcheck disable=SC2086
 exec Rscript "$MOIRE_SCRIPT" $args
