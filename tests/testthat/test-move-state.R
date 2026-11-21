@@ -25,8 +25,8 @@ state_sim <- function(within_host_evenness = NULL, clone_sharing_fraction = 0,
 expect_clean_state <- function(args) {
   res <- moire:::sweep_state_probe(args, sweeps = 30)
   if (isTRUE(args$clone_sharing)) {
-    expect_true(all(c("clone_slots", "founders", "clone_fill", "clone_concentration",
-                      "founder_mismatch") %in% res$move))
+    expect_true(all(c("clone_slots", "founders", "founder_phase", "clone_fill",
+                      "clone_concentration", "founder_mismatch") %in% res$move))
     if (isTRUE(args$num_populations > 1)) expect_true("clone_groups" %in% res$move)
     expect_identical("kin_tables" %in% res$move, isTRUE(args$kin_table_moves))
   }

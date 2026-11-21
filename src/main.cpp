@@ -173,6 +173,11 @@ Rcpp::List run_mcmc(Rcpp::List args)
             rates.add("kin_sib_accept", chain.kin_accept[3]);
             rates.add("kin_sib_attempt", chain.kin_attempt[3]);
         }
+        if (params.clone_sharing)
+        {
+            rates.add("founder_phase_accept", chain.founder_phase_accept);
+            rates.add("founder_phase_attempt", chain.founder_phase_attempt);
+        }
         if (params.clone_sharing and params.num_populations > 1)
         {
             rates.add("clone_group_attempt", chain.clone_group_attempts);

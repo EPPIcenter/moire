@@ -352,6 +352,9 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
             run("outsider_local_rate", [&] { chain.update_outsider_local_rate(step); });
         }
         run("founders", [&] { chain.update_founders(step); });
+        // Two of a sample's clones exchange their founders at a locus,
+        // which the founder move's one clone at a time cannot do.
+        run("founder_phase", [&] { chain.update_founder_phase(step); });
         run("clone_fill", [&] { chain.update_clone_fill(step); });
         run("clone_concentration", [&] { chain.update_clone_concentration(step); });
         run("founder_mismatch", [&] { chain.update_founder_mismatch(step); });

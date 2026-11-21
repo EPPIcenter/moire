@@ -395,6 +395,8 @@ burn-in included, not rates. None of them is read by R code.
 | `label_accept`, `label_attempt` | integer (**Metropolized label move**) |
 | `clone_group_attempt`, `clone_group_capped` | integer; clone sharing with K > 1 only |
 | `group_drift_accept`, `clone_split_accept`, `clone_split_attempt`, `clone_merge_accept`, `clone_merge_attempt` | integer; clone families only (**Clone split-merge**) |
+| `group_status_accept`, `group_status_attempt` | integer; clone families only (the group-status move, `src/group_status.cpp`). One attempt per related group of two or more clones a sweep; an accept is an accepted proposal that changed a level or side |
+| `founder_phase_accept`, `founder_phase_attempt` | integer; clone sharing only (the founder-phase move, `src/founder_phase.cpp`). An attempt is a pair of one sample's clones at a locus where their founders differ; an accept is an exchange |
 | `absorb_accept`, `absorb_attempt`, `release_accept`, `release_attempt` | integer; with `model$group_exchange` only (**Group exchange move**). An attempt counts once its populations or group are chosen, so an absorb whose smaller population has a full slot, or a release that is no absorb's reverse, counts as attempted and not accepted |
 | `spatial_accept` | integer, `c(w_accept, w_attempt, ell_accept, ell_attempt)`; spatial only |
 | `coi_spatial_accept` | integer, accept/attempt pairs for weights, length, scale, intercept; spatial only |

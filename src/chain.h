@@ -2041,6 +2041,18 @@ class Chain
     /// of members into one outcross of another group (absorb) or an
     /// outcross into a group of its own (release), founders unchanged.
     void update_outcross_exchange(int iteration);
+    /// Founder-phase move, in founder_phase.cpp: two clones carried by one
+    /// sample exchange their founders at a locus, a Gibbs step over the
+    /// two states, for every pair of every sample's clones at every locus.
+    void update_founder_phase(int iteration);
+    /// The log weight of the founders of `first` and `second` at `locus`
+    /// as they stand: their groups' founder prior there (or their tables',
+    /// in no group) and the terms of `carriers`.
+    double phase_log_weight(int first, int second, int locus,
+                            std::vector<int> const &carriers);
+    int founder_phase_attempt{0};
+    int founder_phase_accept{0};
+    std::vector<int> phase_pairs_{};
     /// Group-status move, in group_status.cpp: with descent shares or
     /// sides and no outcrosses, up to status_move_max clones of a related
     /// group take new levels and sides together, by sequential reallocation
