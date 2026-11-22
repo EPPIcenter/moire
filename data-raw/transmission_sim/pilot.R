@@ -26,15 +26,18 @@ source("data-raw/sampling_frame/stepping_stone.R")
 for (f in c("meiosis.R", "transmission.R", "field.R", "sampling.R")) source(file.path("data-raw/transmission_sim", f))
 set.seed(seed)
 panel <- read_panel("data-raw/transmission_sim/panels/mad4hatter_d1.csv")
-panel <- panel[sort(sample.int(nrow(panel), num_loci)), ]
+# The field is simulated at every locus of the panel, so that a seed's
+# field is the same whatever `loci`; the loci observed are drawn apart.
 r <- recombination_fractions(panel)
+field_loci <- nrow(panel)
 side <- 6L; spacing <- 10
-landscape <- simulate_landscape(side = side, size = 100L, num_loci = num_loci,
-                                num_alleles = sample(4:12, num_loci, replace = TRUE), generations = 600L)
+landscape <- simulate_landscape(side = side, size = 100L, num_loci = field_loci,
+                                num_alleles = sample(4:12, field_loci, replace = TRUE), generations = 600L)
 hosts <- make_hosts(1500L, side, spacing, villages = 16L)
 field <- simulate_field(hosts, landscape, r, dispersal = 2, bite_rate = 0.6, cotransmission = 0.5)
 sampled <- if (scheme == "reactive") sample_field(field, "reactive", n = n, index = 20L, radius = 2) else sample_field(field, scheme, n = n)
-sim <- observe_sample(field, sampled, landscape, epsilon_pos = 0.01, epsilon_neg = 0.05)
+observed_loci <- sort(sample.int(field_loci, num_loci))
+sim <- observe_sample(field, sampled, landscape, loci = observed_loci, epsilon_pos = 0.01, epsilon_neg = 0.05)
 truth <- pair_table(field, sampled)
 started <- Sys.time()
 if (model == "none") {
