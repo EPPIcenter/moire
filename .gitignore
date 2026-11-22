@@ -38,3 +38,4 @@ cpp/
 tests/testthat/_problems/
 
 .scratch/
+data-raw/transmission_sim/pilot_out/

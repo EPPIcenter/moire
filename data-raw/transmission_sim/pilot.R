@@ -4,18 +4,23 @@
 # Stage 5 (design/specs/simulator.md): to see what a fit of minutes gives
 # before any cluster run, not a gate.
 #
-#   Rscript data-raw/transmission_sim/pilot.R <lib> <out.rds> [seed] [hosts sampled] [loci] [scheme] [chains] [burnin] [samples]
+#   Rscript data-raw/transmission_sim/pilot.R <lib> <out.rds> [seed] [hosts sampled] [loci] [scheme] [chains] [burnin] [samples] [model]
 #
 # Defaults: seed 1, 100 hosts, 26 loci (drawn from the panel, in map
 # order), the reactive scheme (20 index hosts, 2 km), 2 chains, 500
-# burn-in, 300 samples. The field: 1,500 hosts on a 6 x 6 lattice, 20
-# steps, dispersal 2 km. Fitted with clone_sharing, clone_families and
-# group_parents = 2, one population.
+# burn-in, 300 samples, model `none`. The field: 1,500 hosts on a 6 x 6
+# lattice, 20 steps, dispersal 2 km. `model` is `none` (clone_sharing,
+# clone_families and group_parents = 2, one population) or `paper`
+# (known sites by sampled village with the site field at mean reported
+# coordinates, free_origin, founder_mismatch_beta = 1e5, kin_table_moves
+# with kin_table_shift = 0, clone_formation_fraction = 0, descent_share).
 a <- commandArgs(trailingOnly = TRUE)
 arg <- function(k, d) if (length(a) >= k) a[k] else d
 lib <- a[1]; out <- a[2]
 seed <- as.integer(arg(3, 1)); n <- as.integer(arg(4, 100)); num_loci <- as.integer(arg(5, 26))
 scheme <- arg(6, "reactive"); chains <- as.integer(arg(7, 2)); burnin <- as.integer(arg(8, 500)); samples <- as.integer(arg(9, 300))
+model <- arg(10, "none")
+if (!model %in% c("none", "paper")) stop("model must be none or paper")
 suppressMessages(library(moire, lib.loc = lib))
 source("data-raw/sampling_frame/stepping_stone.R")
 for (f in c("meiosis.R", "transmission.R", "field.R", "sampling.R")) source(file.path("data-raw/transmission_sim", f))
@@ -32,9 +37,28 @@ sampled <- if (scheme == "reactive") sample_field(field, "reactive", n = n, inde
 sim <- observe_sample(field, sampled, landscape, epsilon_pos = 0.01, epsilon_neg = 0.05)
 truth <- pair_table(field, sampled)
 started <- Sys.time()
-fit <- moire::run_mcmc(sim, sim$is_missing, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
-                       num_chains = chains, num_cores = chains, burnin = burnin, samples_per_chain = samples,
-                       verbose = FALSE, seed = 1000L + seed)
+if (model == "none") {
+  fit <- moire::run_mcmc(sim, sim$is_missing, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
+                         num_chains = chains, num_cores = chains, burnin = burnin, samples_per_chain = samples,
+                         verbose = FALSE, seed = 1000L + seed)
+} else {
+  sites <- match(sampled$village, sort(unique(sampled$village)))
+  names(sites) <- sim$sample_ids
+  site_levels <- factor(sites, levels = seq_len(max(sites)))
+  site_coordinates <- cbind(
+    x = as.numeric(tapply(sampled$reported_x, site_levels, mean)),
+    y = as.numeric(tapply(sampled$reported_y, site_levels, mean))
+  )
+  rownames(site_coordinates) <- as.character(seq_len(nrow(site_coordinates)))
+  fit <- moire::run_mcmc(sim, sim$is_missing, clone_sharing = TRUE, clone_families = TRUE,
+                         group_parents = 2L, founder_mismatch_beta = 1e5,
+                         free_origin = TRUE, population_labels = sites,
+                         site_field = TRUE, site_coordinates = site_coordinates,
+                         kin_table_moves = TRUE, kin_table_shift = 0,
+                         clone_formation_fraction = 0, descent_share = TRUE,
+                         num_chains = chains, num_cores = chains, burnin = burnin, samples_per_chain = samples,
+                         verbose = FALSE, seed = 1000L + seed)
+}
 minutes <- as.numeric(difftime(Sys.time(), started, units = "mins"))
 pairs <- moire::summarize_shared_clones(fit)$pairs
 key <- function(x, y) paste(pmin(x, y), pmax(x, y))
