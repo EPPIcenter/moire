@@ -80,12 +80,16 @@ source("tests/testthat/helper-probe.R")
 set.seed(1)
 # NUM_SITES (2 to 4, default 4), FREE_ORIGIN=false and PARENT_SIDES=false
 # in the environment shrink the clone modes' setting, to find the
-# smallest that shows a summary off its prior (model review, H6).
+# smallest that shows a summary off its prior (model review, H6);
+# NUM_LOCI (default 3) sets the loci. Leave out only moves on variables
+# the summary's prior does not depend on and that sit above it in the
+# model (tables, rates): with the latent genotypes or COI held the chain
+# conditions on them and h is no longer at its prior.
 num_sites <- as.integer(Sys.getenv("NUM_SITES", "4"))
 alleles <- 3L
 data <- moire::simulate_data(
   coi_rate = 1, num_samples = 12,
-  locus_freq_alphas = replicate(3, rep(1, alleles), simplify = FALSE),
+  locus_freq_alphas = replicate(as.integer(Sys.getenv("NUM_LOCI", "3")), rep(1, alleles), simplify = FALSE),
   epsilon_pos = 0.01, epsilon_neg = 0.1
 )
 labels <- setNames(rep(seq_len(num_sites), length.out = 12), data$sample_ids)
