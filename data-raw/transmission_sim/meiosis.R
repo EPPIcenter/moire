@@ -89,6 +89,20 @@ append_genomes <- function(g, first, second, origin, step) {
   g
 }
 
+# Append genomes with no parents here (imports), each with labels of its
+# own at every depth: related to nothing. `alleles` is new genomes x loci.
+import_genomes <- function(g, alleles, step) {
+  n <- nrow(alleles)
+  ids <- nrow(g$alleles) + seq_len(n)
+  g$alleles <- rbind(g$alleles, alleles)
+  for (d in seq_along(g$labels)) g$labels[[d]] <- rbind(g$labels[[d]], matrix(0L, n, ncol(alleles)))
+  g$born <- c(g$born, rep(as.integer(step), n))
+  g$parents <- rbind(g$parents, matrix(NA_integer_, n, 2))
+  g$origin <- rbind(g$origin, matrix(NA, n, ncol(alleles)))
+  for (d in seq_along(g$labels)) g <- relabel(g, d, ids)
+  g
+}
+
 # `n` meiotic products of the cross of genomes `a` and `b`.
 cross_genomes <- function(g, a, b, n, r, step) {
   append_genomes(g, rep(a, n), rep(b, n), meiotic_origins(n, r), step)
