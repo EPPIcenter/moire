@@ -78,7 +78,10 @@ suppressMessages(library(moire, lib.loc = lib))
 source("tests/testthat/helper-probe.R")
 
 set.seed(1)
-num_sites <- 4L
+# NUM_SITES (2 to 4, default 4), FREE_ORIGIN=false and PARENT_SIDES=false
+# in the environment shrink the clone modes' setting, to find the
+# smallest that shows a summary off its prior (model review, H6).
+num_sites <- as.integer(Sys.getenv("NUM_SITES", "4"))
 alleles <- 3L
 data <- moire::simulate_data(
   coi_rate = 1, num_samples = 12,
@@ -86,7 +89,7 @@ data <- moire::simulate_data(
   epsilon_pos = 0.01, epsilon_neg = 0.1
 )
 labels <- setNames(rep(seq_len(num_sites), length.out = 12), data$sample_ids)
-coords <- cbind(c(0, 10, 0, 25), c(0, 0, 10, 25))
+coords <- cbind(c(0, 10, 0, 25), c(0, 0, 10, 25))[seq_len(num_sites), , drop = FALSE]
 range <- c(5, 60)
 extra <- if (clone_sharing) {
   list(clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
@@ -100,6 +103,8 @@ extra <- if (clone_sharing) {
 } else {
   list(max_coi = 4)
 }
+if (clone_sharing && Sys.getenv("FREE_ORIGIN") == "false") extra$free_origin <- FALSE
+if (clone_sharing && Sys.getenv("PARENT_SIDES") == "false") extra$parent_sides <- FALSE
 if (clone_sharing && nzchar(Sys.getenv("SLOT_GROUP_LIMIT"))) {
   extra$slot_group_limit <- as.integer(Sys.getenv("SLOT_GROUP_LIMIT"))
 }
