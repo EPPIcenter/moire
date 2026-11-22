@@ -47,7 +47,10 @@ simulate_landscape <- function(side = 10L, size = 100L, migration = 0.05,
                                num_alleles = 10L, generations = 4000L) {
   mig <- migration_matrix(side, migration)
   n <- side * side
+  # `num_alleles` may be one count a locus.
+  counts <- rep_len(num_alleles, num_loci)
   lapply(seq_len(num_loci), function(l) {
+    num_alleles <- counts[l]
     start <- stats::rgamma(num_alleles, 1); start <- start / sum(start)
     p <- matrix(start, n, num_alleles, byrow = TRUE)
     for (g in seq_len(generations)) {
