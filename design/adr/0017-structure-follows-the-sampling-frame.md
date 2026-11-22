@@ -1850,3 +1850,96 @@ its parent's side (one side at 0.06, 0.03): the group does not re-centre
 on the member. At 26 loci neither build groups the relatives at a quarter
 (their shared descent 0.04 or less with and without sides) and the rest
 read as before to within the chains' spread.
+
+## Amendment, 2026-11-22: a group's levels and sides together, and a sample's phase
+
+On the pedigree simulations (`data-raw/shared_clone_checks/pedigree_sides.R`,
+40 background hosts and seven groups, 10 data sets a locus count, 3 to 10
+alleles a locus) first-degree relatives were read worse past 50 loci: full
+siblings' `post_related` 0.59, 0.97, 0.72 and 0.70 at 26, 50, 100 and 150
+loci in the group of four, their relatives read as partial members, and
+chains disagreeing about it (a start at the pedigree groups read them at
+0.90).
+
+Two moves were built. The second is the fix.
+
+**Group-status move** (`src/group_status.cpp`, build 7da97d6). Up to four
+clones of a related group take new levels and sides together by
+sequential reallocation from the family step's conditionals, accepted on
+the product of the new path's normalisers over the old path's; off with
+outcrosses. Exact probes on four samples (groups of three and four) fail
+an inverted ratio; dropping the old path's normalisers is not an error
+(every normaliser is at most one, so the move is then a rejection
+sampler). Geweke: every |z| under 1.9 at 96 chains in the descent and
+related modes. It is accepted at 33 to 73% of attempts and the pedigree
+readings did not move (full siblings 0.60, 0.97, 0.74, 0.70): levels and
+sides given the rest already mixed.
+
+**Founder-phase move** (`src/founder_phase.cpp`, build 6840a5a). The
+readings split by the relatives' hosts: pairs in hosts of one strain were
+read at 0.99 to 1.00 from 50 loci on, and the whole decline was in hosts
+carrying other strains. There the relative's clone held a mix of its own
+alleles and the other strains': its own at 54% (chains reading it a
+partial member) to 66% (a member) of the loci where the host's strains
+differ, whatever the locus count. The founder move draws one clone's
+founder at a locus; where every strain of a sample is a clone, a clone
+that takes another's allele leaves its own with no strain, so two clones
+trade alleles only through a founder mismatch. The move is a Gibbs step
+over two states, the founders of two of a sample's clones at a locus as
+they are or exchanged: the sample's own term reads its clones' founders
+as a set, so the states differ in the founder prior of the two clones'
+groups (or tables) and in the terms of their other carriers. Every pair
+of every sample's clones at every locus, with clone sharing.
+
+Gates. The state probe runs it. Exact probes (`test-founder-phase.R`)
+without groups, with sides and with descent shares fail four planted
+errors: the probability inverted and the other carriers' terms dropped
+(p 0 in every scenario), the groups' founder prior dropped (p 0 and
+1e-149), a group holding both clones counted twice (p 1e-106 with
+descent shares). The move's weights match the chain's founder prior and
+carriers' terms recomputed in full to 1e-5. Geweke on 6840a5a: largest
+|z| 1.38 (descent shares, 48 chains), 1.71 (sides alone), 2.03 (related
+strains), and in the site field's descent mode h squared at 2.83, the
+open H6 of `specs/model-review.md` (3.02 before the move), everything
+else under 1.3. One probe result is unexplained: at 8,000,000 draws on
+one seed the likeliest state was 0.9% short (z -5.3) with sides, and the
+scenario without groups read p 0.005; with draws discarded between probe
+steps both read clean (p 0.56, 0.92), and eight other seeds at 3,000,000
+draws read clean with and without discarding. A bias in the move would
+grow with the draws and show on every seed, so it is one stream's quirk
+or chance; the sampler's generator (`std::ranlux24_base`, no discarding)
+is recorded as H8.
+
+Pedigrees on 6840a5a against 67b6630, full siblings' `post_related`, by
+how many of the pair's two hosts carry other strains:
+
+| hosts with other strains | build | 26 | 50 | 100 | 150 loci |
+|---|---|---|---|---|---|
+| neither | both | 0.69 | 0.99 | 0.99 | 1.00 |
+| one | 67b6630 | 0.59 | 0.79 | 0.72 | 0.65 |
+| one | 6840a5a | 0.61 | 0.81 | 0.95 | 0.99 |
+| both | 67b6630 | 0.38 | 0.63 | 0.60 | 0.51 |
+| both | 6840a5a | 0.42 | 0.70 | 0.84 | 0.96 |
+
+Their shared descent with a host of several strains is 0.48 to 0.50 at
+150 loci (0.31 to 0.37 before); a parent and its offspring with one such
+host 1.00 (0.45); true members whose chains disagree on their level in
+such hosts 4% (35%). Fits take no longer.
+
+What is left is the data's. A relative's clone in a host of several
+strains now holds its own allele at 70% of the loci where the strains
+differ (76 to 78% in the group of four and the parent's at 50 loci); with
+the parents known it could reach about 86%, since where another strain
+carries a parent's allele the two cannot be told apart, and unrelated
+strains' phase is not identified at all. Two full siblings each beside
+two unrelated strains at 100 loci are grouped at 0 to 0.4 of steps with
+the chains agreeing, and a start at the true group leaves it
+(`data-raw/shared_clone_checks/mixed_host_siblings.R`): two hosts of
+three strains share an allele by chance at most loci of 3 to 10 alleles.
+At 12 to 20 alleles a locus every chain groups them, and the pedigrees
+read first-degree pairs at 0.96, 0.93 and 0.83 at 26 loci in hosts of 1,
+2 and 3 or more strains, 0.99 or more at 100 loci, with half siblings'
+shared descent at 0.25 (`ALLELES=12:20`). So relatives in hosts of
+several strains are read from the loci's diversity as much as from their
+number, and a move drawing a clone's group with its phase was not built.
+

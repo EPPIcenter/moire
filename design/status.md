@@ -170,6 +170,16 @@ feature changes state.
   on the Namibia data a sweep fell from about 59 to 10 seconds, and on
   Zambezi the clone-sharing and group summaries mixed 1.5 to 3 times
   better per CPU second (one set of 4 chains per limit).
+  Two moves from 2026-11-21: a group's levels and sides together (the
+  group-status move, with descent shares or sides and no outcrosses), and
+  two of a sample's clones exchanging their founders at a locus (the
+  founder-phase move, with clone sharing). The second ended first-degree
+  relatives being read worse past 50 loci where their hosts carry other
+  strains: full siblings with both hosts so read at 0.96 at 150 loci
+  (0.51 before) and at 0.48 to 0.50 shared descent. Both pass their exact
+  probes with planted errors and the Geweke checks (ADR-0017, amendment
+  of 2026-11-22). Relatives in hosts of three or more strains stay hard
+  to read at loci of few alleles, which is the data's limit.
   `summarize_shared_clones()` and `summarize_kin_rates()` read the shares:
   a pair's shared descent, with its group's parent likeness, and
   `post_related` at 0.3 or more. On planted kin that calls no more false

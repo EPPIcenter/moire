@@ -122,6 +122,43 @@ learns something the next one would otherwise relearn.
   tables'. Copy a simulation's ground truth with its data; check a
   true-table fit's clone count against the truth before reading it.
 
+- A planted error has to be an error. Dropping the old path's
+  normalisers from the group-status move's ratio left the probe green
+  because every normaliser is at most one: the move was then a rejection
+  sampler, which keeps the posterior. Check what a planted change does to
+  the kernel before reading an undetected one as a weak test. ADR-0017,
+  amendment of 2026-11-22.
+- An exact probe over thousands of states has little power in its overall
+  chi-square for a bias in a few of them: read the largest standardised
+  residual too. A deviation that does not grow with the draws, or that
+  one seed shows and eight do not, is not the kernel's: rerun on another
+  stream (other moves first, or draws discarded) before hunting it.
+- Check a move's weights against the chain's own terms recomputed in
+  full (the founder prior and the carriers' terms, both states) when a
+  probe leans: it separates a wrong conditional from a noisy probe in one
+  short run.
+- Chains' mean log likelihoods hundreds of nats apart are not a mixing
+  signal by themselves. At 150 loci each chain's own log likelihood
+  swung with a standard deviation of 250 to 635; R-hat on it was 1.03 to
+  1.05. Compute R-hat, or the log posterior's, before reading the gap.
+- Split a simulation's readings by what the model has to work with
+  before designing a move. The pedigrees' fall past 50 loci was entirely
+  in hosts carrying other strains, which named the cause (phase) that a
+  status move had missed.
+- A start at the truth tells a trap from a posterior only with the
+  chains' behaviour: a start the chains leave, and that the others reach
+  at the same rate, is the posterior. `initial_families` gives the groups
+  and not the founders, and skips clone formation for the whole fit, so
+  its log posterior does not compare with a default start's.
+- Keep a testbed that reproduces a failure in seconds
+  (`data-raw/shared_clone_checks/mixed_host_siblings.R`, 10 to 30 seconds
+  a run): it showed in an afternoon that what remained after the
+  founder-phase move was the loci's diversity, where the full pedigrees
+  take hours a build.
+- Rscript reads its script as it runs. Copying an edited script over one
+  a cluster job was started from ended the job with a parse error at its
+  next top-level statement, after its fits and before its report.
+
 ## Numerics
 
 - All MH decisions go through `mh_reject`. `sample_constrained` overflowed
