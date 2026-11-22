@@ -64,6 +64,12 @@
 # saved as fit_l<loci>_s<seed>_truth.rds. Whether relatives read as
 # non-members from there leave the start (the posterior prefers it) or
 # keep it (a chain from elsewhere could not reach it) tells the two apart.
+#
+# ALLELES in the environment, an R expression such as 12:20, gives the
+# allele counts a locus in place of 3 to 10; give such fits an <out dir> of
+# their own. Two hosts of several strains share an allele by chance at most
+# loci of few alleles, so relatives in such hosts are read from the loci's
+# diversity as much as from their number.
 
 a <- commandArgs(trailingOnly = TRUE)
 lib <- a[1]
@@ -81,6 +87,8 @@ suppressMessages(library(moire, lib.loc = lib))
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 background_hosts <- 40L
+# Allele counts a locus are drawn from these (ALLELES, an R expression).
+allele_counts <- eval(parse(text = Sys.getenv("ALLELES", "3:10")))
 mutation <- 0.02
 
 # A pedigree: genomes by name, each a founder (NULL) or the cross of two
@@ -157,7 +165,7 @@ pedigree_descent <- function(pedigree, loci = 20000L) {
 
 simulate <- function(num_loci, seed) {
   set.seed(seed)
-  alleles <- sample(3:10, num_loci, replace = TRUE)
+  alleles <- sample(allele_counts, num_loci, replace = TRUE)
   freqs <- lapply(seq_len(num_loci), function(l) {
     x <- stats::rgamma(alleles[l], 1)
     stats::setNames(x / sum(x), paste0("L", l, "_", seq_len(alleles[l])))
@@ -262,6 +270,7 @@ say <- function(...) {
 }
 say("pedigree sides: %d background hosts, groups %s; library %s",
     background_hosts, paste(names(pedigrees), collapse = ", "), lib)
+say("%d to %d alleles a locus", min(allele_counts), max(allele_counts))
 say("%d chains x (%d burn-in + %d samples) a fit%s", chains, burnin, samples,
     if (start == "truth") ", started at the pedigree groups" else "")
 truths <- lapply(pedigrees, pedigree_descent)
