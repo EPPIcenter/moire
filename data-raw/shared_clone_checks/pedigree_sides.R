@@ -50,6 +50,12 @@
 # they are at one side or at opposite sides, read from the group holding
 # most of the group's relatives at each step. The member reading is also
 # given by chain, to tell chains that disagree from a posterior that does.
+# The report closes with the fits together by the strains in the relatives'
+# hosts (a pair by its host of more strains: 1, 2, or 3 and more): pairs'
+# post_related and shared descent by degree of kinship and loci, the
+# relatives' share of steps in their group, and unrelated pairs'
+# post_related. A relative beside unrelated strains is read from fewer
+# loci, those where its allele can be told from theirs.
 #
 # START=truth in the environment starts each fit at the pedigree groups:
 # every relative's strain a clone of its own, the clones of one pedigree
@@ -259,6 +265,9 @@ say("pedigree sides: %d background hosts, groups %s; library %s",
 say("%d chains x (%d burn-in + %d samples) a fit%s", chains, burnin, samples,
     if (start == "truth") ", started at the pedigree groups" else "")
 truths <- lapply(pedigrees, pedigree_descent)
+pair_rows <- list()
+relative_rows <- list()
+strains_class <- function(coi) c("1", "2", "3+")[pmin(coi, 3L)]
 for (res in results) {
   if (inherits(res, "try-error")) {
     say("a fit failed: %s", as.character(res))
@@ -283,6 +292,11 @@ for (res in results) {
       row <- which((i == h[1] & j == h[2]) | (i == h[2] & j == h[1]))
       say("    %-7s pedigree %.3f  shared descent %.3f  related %.3f", pair, truth[[pair]],
           pairs$post_shared_descent[row], pairs$post_related[row])
+      pair_rows[[length(pair_rows) + 1L]] <- data.frame(
+        loci = res$job$loci, selfed = g == "selfed", pedigree = truth[[pair]],
+        strains = strains_class(max(sim$sample_cois[h])),
+        related = pairs$post_related[row], descent = pairs$post_shared_descent[row]
+      )
     }
     readings <- lapply(res$fit$chains, relative_readings, hosts)
     side <- do.call(rbind, lapply(readings, `[[`, "side"))
@@ -298,6 +312,10 @@ for (res in results) {
           mean(grouped), mean(member[grouped, k]), by_chain(k),
           if (sides) sprintf("%.2f", mean(side[grouped, k] != 0L)) else "-",
           if (is.na(st)) "" else sprintf(" (truth %s)", st))
+      relative_rows[[length(relative_rows) + 1L]] <- data.frame(
+        loci = res$job$loci, strains = strains_class(sim$sample_cois[hosts[k]]),
+        grouped = mean(grouped)
+      )
     }
     for (p in side_truth[[g]]$pairs) {
       a1 <- match(p[1], who)
@@ -315,5 +333,44 @@ for (res in results) {
   say("  unrelated pairs: shared descent %.4f  related %.4f  over %d pairs",
       mean(pairs$post_shared_descent[unrelated]), mean(pairs$post_related[unrelated]),
       sum(unrelated))
+  pair_rows[[length(pair_rows) + 1L]] <- data.frame(
+    loci = res$job$loci, selfed = FALSE, pedigree = 0,
+    strains = strains_class(pmax(sim$sample_cois[i], sim$sample_cois[j]))[unrelated],
+    related = pairs$post_related[unrelated], descent = pairs$post_shared_descent[unrelated]
+  )
+}
+
+# The fits together, by the strains in the relatives' hosts.
+by_strains <- function(rows, value, title) {
+  if (!nrow(rows)) {
+    return(invisible())
+  }
+  say("  %s", title)
+  for (l in sort(unique(rows$loci))) {
+    cells <- vapply(c("1", "2", "3+"), function(k) {
+      x <- rows[[value]][rows$loci == l & rows$strains == k]
+      if (length(x)) sprintf("%s: %.3f (%d)", k, mean(x), length(x)) else sprintf("%s: -", k)
+    }, character(1))
+    say("    %3d loci  %s", l, paste(cells, collapse = "   "))
+  }
+}
+all_pairs <- do.call(rbind, pair_rows)
+all_relatives <- do.call(rbind, relative_rows)
+if (!is.null(all_pairs)) {
+  say("by the strains in the pair's host of more strains (mean, and the number of pairs or relatives)")
+  degrees <- list(
+    "first degree (pedigree shared descent 0.45 to 0.55)" =
+      !all_pairs$selfed & abs(all_pairs$pedigree - 0.5) < 0.05,
+    "second degree (0.2 to 0.3)" = !all_pairs$selfed & abs(all_pairs$pedigree - 0.25) < 0.05,
+    "selfed siblings" = all_pairs$selfed,
+    "unrelated (other groups and background)" = !all_pairs$selfed & all_pairs$pedigree == 0
+  )
+  for (d in names(degrees)) {
+    by_strains(all_pairs[degrees[[d]], ], "related", sprintf("%s, related", d))
+    if (d != names(degrees)[4]) {
+      by_strains(all_pairs[degrees[[d]], ], "descent", sprintf("%s, shared descent", d))
+    }
+  }
+  by_strains(all_relatives, "grouped", "relatives, share of steps in their group")
 }
 writeLines(report, file.path(out_dir, sprintf("report%s.txt", suffix)))
