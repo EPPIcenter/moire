@@ -225,13 +225,25 @@ files.
 
 ## Decisions
 
-1. One paper holding the model, the simulation study and Namibia, or a
-   methods paper and a separate sampling-design paper. I recommend one.
-2. The paper configuration above, and whether outcross is in it. I
-   recommend deciding outcross after its gate and profile.
-3. Custom simulator or an existing one. I recommend custom, after the
-   survey.
-4. Where the manuscript lives and in what format. I recommend LaTeX in
-   `manuscript/` here, which `.Rbuildignore` already excludes.
-5. Target journal, which sets length and how much goes to the supplement.
-6. Whether a 150-locus real data set can be used.
+Answered 2026-11-22.
+
+1. Two papers. The first is the method: the model, its inference, its
+   validation and Namibia, aimed at Genetics. The second is sampling
+   design: one simulated field sampled many ways and analysed by many
+   procedures, and how far the reported summaries move; it carries the
+   scheme by procedure cross, the frame-dependence measure and the
+   guidance by study design. The first paper still needs kin that arise
+   from transmission, at one core sampling scheme, and a contained
+   comparison with Dcifer on its own estimates (pair detection at matched
+   false discovery).
+2. The paper configuration as proposed, with outcross out: its gate
+   (2026-11-20) showed no gain at 10 alleles and planted clones split in
+   nested kin with it on.
+3. A custom simulator (`design/specs/simulator.md`).
+4. LaTeX in `manuscript/`, which `.gitignore` and `.Rbuildignore` both
+   exclude, so the draft is not in this repository's history.
+5. Genetics for the first paper (Dcifer's journal; long methods papers
+   with a supplement). Bioinformatics published the first MOIRE paper but
+   its original-paper format is short.
+6. A 150-locus real data set can be used; which one, and its loci's
+   positions, to come.
