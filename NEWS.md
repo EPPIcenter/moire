@@ -1,5 +1,7 @@
 # moire (development version)
 
+- The sampler's random number engine is now `std::ranlux24`. The engine used before (`std::ranlux24_base`) left a small bias in one Gibbs step. Fits for a given `seed` differ from those of earlier versions.
+
 ## Breaking Changes
 
 * This is a new major release. Fits saved by earlier versions of moire,

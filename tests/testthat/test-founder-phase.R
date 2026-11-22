@@ -47,6 +47,24 @@ test_that("the founder-phase move keeps the clone posterior with sides", {
   expect_gt(sum(res$prob[sided > 0]), 0.2)
 })
 
+# A carrier missing a locus has no term there: slot_probe_data()'s third
+# sample misses the second locus, where the first sample's strains
+# differ. Scoring that locus for it failed this at p 4e-8 and 2e-6 over
+# 40,000 draws on two seeds.
+test_that("the founder-phase move skips a carrier's missing locus", {
+  args <- probe_args(slot_probe_data(), clone_sharing = TRUE, max_shared_clones = 2L)
+  res <- moire:::clone_slot_probe(args,
+    coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
+    latent = list(list(0L, c(0L, 1L)), list(0L, 1L), list(1L, 2L)),
+    rho = 0.9, gamma = 3, eta = 0.1, draws = 100000L, move = "phase"
+  )
+  expect_lt(res$joint_spread, 1e-3)
+  expect_lt(res$drift, 1e-3)
+  expect_identical(res$outside, 0L)
+  expect_gt(res$moved, 2000L)
+  expect_gt(slot_probe_p_value(res), 1e-4)
+})
+
 # A high joining rate, so that sample 1's two clones are often in one
 # group, at different levels.
 test_that("the founder-phase move keeps the clone posterior with descent shares", {

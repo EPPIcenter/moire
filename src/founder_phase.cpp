@@ -50,6 +50,11 @@ double Chain::phase_log_weight(int first, int second, int locus,
     }
     for (const int h : carriers)
     {
+        // A carrier missing the locus has no term there.
+        if (genotyping_data.is_missing(locus, h))
+        {
+            continue;
+        }
         res += sample_temp(h) * founder_transmission(h, locus, founders_at(h, locus));
     }
     return res;

@@ -29,7 +29,7 @@ class Sampler
     void init_distributions();
 
    public:
-    std::ranlux24_base eng;
+    std::ranlux24 eng;
 
     float get_epsilon_log_prior(float x, float alpha, float beta);
     float get_relatedness_log_prior(float x, float alpha, float beta);
