@@ -6,6 +6,7 @@
 #include "genotyping_data.h"
 #include "mcmc.h"
 #include "parameters.h"
+#include "window_buffer.h"
 
 #include <Rcpp.h>
 
@@ -22,6 +23,7 @@ class MCMCDriver
     enum class SinkMode
     {
         Accumulate,
+        Window,
     };
 
     struct StepReport
@@ -75,6 +77,7 @@ class MCMCDriver
     int window_size_ = 0;
     SinkMode sink_ = SinkMode::Accumulate;
     std::unique_ptr<MCMC> mcmc_{};
+    std::unique_ptr<WindowBuffer> window_buffer_{};
 
     int burnin_done_ = 0;
     int samples_done_ = 0;

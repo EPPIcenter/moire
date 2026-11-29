@@ -213,8 +213,8 @@ Written once at Run start. Not part of any Window.
 |---|---|---|
 | `samples.parquet` | `sample_idx` int32 (1-based), `sample_id` string, `site_idx` int32 (nullable), `site` string (nullable), `observed_coi` int32 | Sample ordering, fixed site assignment (when `population_labels` given), and naive COI |
 | `loci.parquet` | `locus_idx` int32 (1-based), `locus` string, `allele_idx` int32 (1-based), `allele` string | Locus and allele ordering matching `data$loci` and `data$data` |
-| `observations.parquet` | `sample_idx` int32, `locus_idx` int32, `allele_idx` int32, `present` int8 (`0`/`1`, kept as given in `data$data`), `missing` bool (from `sampler_args$is_missing`), `reads` double (present only when `model$observation == "counts"`) | Canonical genotyping observations needed by `summarize_*()` and `resume_mcmc()` |
-| `depth.parquet` | `sample_idx` int32, `locus_idx` int32, `depth` double | Per-sample, per-locus read depth (present only when `model$observation == "counts"`; needed by `summarize_recovered_mass()`) |
+| `observations.parquet` | `sample_idx` int32, `locus_idx` int32, `allele_idx` int32, `present` int8 (`0`/`1`/null if missing), `reads` int32 (nullable; present when count data given) | Canonical genotyping observations needed by `summarize_*()` and `resume_mcmc()` |
+| `depth.parquet` | `sample_idx` int32, `locus_idx` int32, `depth` int32 | Per-sample, per-locus read depth (present when count/depth data given; needed by `summarize_recovered_mass()`) |
 | `sites.parquet` | `site_idx` int32 (1-based), `site` string, `x` double (nullable), `y` double (nullable) | Site names and coordinates (present when `fixed_labels` or `site_field`) |
 | `samplers.parquet` | `sampler` string, `type` string, `target` string | Sampler identifiers used by `acceptance/` |
 
@@ -356,14 +356,14 @@ Matches `plasmotrack/doc/store-layout.md`:
 ### `acceptance` & `swaps` (Blocks, per Window)
 
 - **`acceptance`**: `window` (int64), `phase` (string), `tempered_chain`
-  (int64, 0-based construction order), `sampler` (string, matching
-  `structure/samplers.parquet`), `accepted` (int64), `proposed` (int64,
-  nullable for moves that track acceptances without separate proposal counts).
-  Each row holds the change in that tempered chain's cumulative counters over
-  the Window, aggregated across samples/loci/alleles (per-sample acceptance
-  detail is not stored per Window). For `export_parquet(fit)` stores,
-  `acceptance` holds one cumulative summary row per sampler and tempered chain
-  across the exported phase.
+  (int64, 0-based construction order `0 .. pt_chains - 1`), `sampler` (string,
+  matching `structure/samplers.parquet`), `accepted` (int64), `proposed`
+  (int64, nullable for moves that track acceptances without separate proposal
+  counts). Each row holds the change in that tempered chain's cumulative
+  counters over the Window, aggregated across samples/loci/alleles (per-sample
+  acceptance detail is not stored per Window). For `export_parquet(fit)`
+  stores, `acceptance` holds one cumulative summary row per sampler and
+  tempered chain across the exported phase.
 - **`swaps`** (`pt_chains > 1`): `window` (int64), `phase` (string),
   `temperature_pair` (int64, `k` = slots `k` and `k + 1`), `accepted` (int64),
   `attempted` (int64), `barrier` (double, mean rejection probability in the
