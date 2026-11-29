@@ -637,3 +637,702 @@ view_clones <- function(store, fields, chain_views, model, sampler_args) {
 
   list(chains = chain_views, handled = handled)
 }
+
+# ------------------------------------------------------------------------------
+# Single-Window block reader backing draw_blocks() for `moire_store`
+# ------------------------------------------------------------------------------
+
+marker_table_rows <- function(marker, table) {
+  rc <- marker$tables[[table]]
+  if (is.null(rc)) 0L else as.integer(rc)
+}
+
+# Read one table from a single closed Window, enforcing the stale-file guard
+# without opening any file when the commit marker records 0 rows.
+read_window_table <- function(run_dir, marker, table, columns = NULL) {
+  rc <- marker_table_rows(marker, table)
+  if (rc <= 0L) {
+    return(data.frame())
+  }
+  pq <- file.path(run_dir, table, store_window_parquet_name(marker$window))
+  if (!file.exists(pq)) {
+    stop(
+      sprintf(
+        "Closed window %d lists %d row(s) for table '%s', but file is missing: %s",
+        as.integer(marker$window), rc, table, pq
+      ),
+      call. = FALSE
+    )
+  }
+  df <- as.data.frame(
+    nanoparquet::read_parquet(pq, col_select = columns),
+    stringsAsFactors = FALSE
+  )
+  rownames(df) <- NULL
+  df
+}
+
+# Resolve persisted or in-memory relabelling permutations once before streaming
+# Windows, matching apply_store_relabel()'s staleness and fallback rules.
+resolve_store_relabel_perms <- function(store, model) {
+  k_pop <- as.integer(model$num_populations)
+  if (k_pop < 2L || isTRUE(model$fixed_labels)) {
+    return(NULL)
+  }
+  current_tw <- store_sampling_through_window(store$run_dirs)
+  perms_df <- NULL
+
+  if (!is.null(store$relabel)) {
+    if (!relabel_through_window_matches(store$relabel$through_window, current_tw)) {
+      warn_stale_relabel()
+      store <- relabel_store(
+        store,
+        pivot = if (isTRUE(store$relabel$custom)) store$relabel$pivot else NULL,
+        force = TRUE
+      )
+    }
+    perms_df <- if (!is.null(store$relabel$permutations)) {
+      store$relabel$permutations
+    } else if (isTRUE(store$relabel$persisted) && relabel_files_exist(store$path)) {
+      read_persisted_relabel_perms(store$path)
+    } else {
+      NULL
+    }
+  } else if (identical(store$kind, "analysis") && relabel_files_exist(store$path)) {
+    meta <- read_persisted_relabel_meta(store$path)
+    if (!relabel_through_window_matches(meta$through_window, current_tw)) {
+      warn_stale_relabel()
+      store <- relabel_store(store, pivot = NULL, force = TRUE)
+      perms_df <- store$relabel$permutations
+    } else {
+      perms_df <- read_persisted_relabel_perms(store$path)
+    }
+  }
+
+  if (is.null(perms_df) || !nrow(perms_df)) {
+    return(NULL)
+  }
+  perms_df
+}
+
+apply_window_relabel <- function(ch, iters, perms_chain, active_fields, model) {
+  if (is.null(perms_chain) || !nrow(perms_chain) || !length(iters)) {
+    return(ch)
+  }
+  k_pop <- as.integer(model$num_populations)
+  sub <- perms_chain[as.numeric(perms_chain$iteration) %in% iters, , drop = FALSE]
+  if (!nrow(sub)) {
+    return(ch)
+  }
+  sub <- sub[order(sub$iteration, sub$old_pop), , drop = FALSE]
+  n_steps <- nrow(sub) %/% k_pop
+  if (n_steps == 0L) {
+    return(ch)
+  }
+  perms <- matrix(as.integer(sub$new_pop), nrow = n_steps, ncol = k_pop,
+                  byrow = TRUE)
+  if (all(perms == rep(seq_len(k_pop), each = n_steps))) {
+    return(ch)
+  }
+  if ("population_labels" %in% active_fields && !is.null(ch$population_labels)) {
+    labels <- label_matrix(ch)
+    new_labels <- labels
+    for (t in seq_len(n_steps)) {
+      new_labels[t, ] <- perms[t, labels[t, ]]
+    }
+    ch$population_labels <- lapply(seq_len(ncol(labels)), function(i) new_labels[, i])
+  }
+  inverse <- t(apply(perms, 1L, order))
+  if ("population_membership" %in% active_fields &&
+      !is.null(ch$population_membership)) {
+    ch$population_membership <- lapply(ch$population_membership, function(per_sample) {
+      permute_population_field(per_sample, "per_step", inverse, k_pop)
+    })
+  }
+  pop_fields <- population_fields(model)
+  for (field in intersect(names(pop_fields), active_fields)) {
+    if (!is.null(ch[[field]]) && length(ch[[field]])) {
+      ch[[field]] <- permute_population_field(
+        ch[[field]], pop_fields[[field]], inverse, k_pop
+      )
+    }
+  }
+  ch
+}
+
+store_draw_blocks <- function(store, fields, model, merge_chains) {
+  require_store_packages()
+  if (is.null(store$analysis)) {
+    stop(
+      "Cannot build draw blocks for a standalone Run store without `analysis.rds`",
+      call. = FALSE
+    )
+  }
+  sampler_args <- store$analysis$sampler_args
+  k_pop <- as.integer(model$num_populations)
+  fixed <- isTRUE(model$fixed_labels)
+
+  # Read small static structure metadata once (never observations.parquet).
+  need_site_idx <- k_pop > 1L && fixed &&
+    any(c("population_labels", "population_membership", "population_weights") %in% fields)
+  samp_struct <- read_run_table(
+    store$run_dirs[[1]], "structure/samples",
+    columns = c("sample_idx", if (need_site_idx) "site_idx")
+  )
+  samp_struct <- samp_struct[order(samp_struct$sample_idx), , drop = FALSE]
+  n_samples <- nrow(samp_struct)
+  site_idx_fixed <- if (need_site_idx) as.integer(samp_struct$site_idx) else NULL
+
+  need_loci <- any(c("clone_founders", "allele_freqs", "ancestral_freqs",
+                     "latent_genotypes") %in% fields)
+  n_loci <- NULL
+  n_alleles <- NULL
+  if (need_loci) {
+    loci_struct <- read_run_table(
+      store$run_dirs[[1]], "structure/loci",
+      columns = c("locus_idx", "allele_idx")
+    )
+    loci_struct <- loci_struct[order(loci_struct$locus_idx, loci_struct$allele_idx),
+                               , drop = FALSE]
+    n_loci <- max(as.integer(loci_struct$locus_idx))
+    n_alleles <- tabulate(as.integer(loci_struct$locus_idx), nbins = n_loci)
+  }
+
+  active_rel_fields <- if (k_pop > 1L && !fixed) {
+    intersect(fields, relabel_fields(model))
+  } else {
+    character(0)
+  }
+  perms_all <- if (length(active_rel_fields)) {
+    resolve_store_relabel_perms(store, model)
+  } else {
+    NULL
+  }
+
+  chain_thunks <- vector("list", length(store$run_dirs))
+  for (c_idx in seq_along(store$run_dirs)) {
+    run_dir <- store$run_dirs[[c_idx]]
+    markers <- closed_windows(run_dir)
+    samp_markers <- Filter(function(m) {
+      identical(m$phase, "sampling") && as.integer(m$recorded_rows) > 0L
+    }, markers)
+    perms_chain <- if (!is.null(perms_all)) {
+      perms_all[perms_all$chain == c_idx, , drop = FALSE]
+    } else {
+      NULL
+    }
+    chain_thunks[[c_idx]] <- lapply(samp_markers, function(m) {
+      make_window_block_thunk(
+        run_dir = run_dir,
+        c_idx = c_idx,
+        marker = m,
+        fields = fields,
+        model = model,
+        sampler_args = sampler_args,
+        n_samples = n_samples,
+        n_loci = n_loci,
+        n_alleles = n_alleles,
+        site_idx_fixed = site_idx_fixed,
+        perms_chain = perms_chain,
+        active_rel_fields = active_rel_fields
+      )
+    })
+  }
+
+  if (merge_chains) {
+    list(unlist(chain_thunks, recursive = FALSE))
+  } else {
+    chain_thunks
+  }
+}
+
+make_window_block_thunk <- function(run_dir, c_idx, marker, fields, model,
+                                    sampler_args, n_samples, n_loci, n_alleles,
+                                    site_idx_fixed, perms_chain,
+                                    active_rel_fields) {
+  force(run_dir)
+  force(c_idx)
+  force(marker)
+  force(fields)
+  force(model)
+  force(sampler_args)
+  force(n_samples)
+  force(n_loci)
+  force(n_alleles)
+  force(site_idx_fixed)
+  force(perms_chain)
+  force(active_rel_fields)
+  function() {
+    store_window_block(
+      run_dir = run_dir,
+      c_idx = c_idx,
+      marker = marker,
+      fields = fields,
+      model = model,
+      sampler_args = sampler_args,
+      n_samples = n_samples,
+      n_loci = n_loci,
+      n_alleles = n_alleles,
+      site_idx_fixed = site_idx_fixed,
+      perms_chain = perms_chain,
+      active_rel_fields = active_rel_fields
+    )
+  }
+}
+
+# Materialize one sampling Window as a chain-shaped list holding `fields`.
+store_window_block <- function(run_dir, c_idx, marker, fields, model,
+                               sampler_args, n_samples, n_loci, n_alleles,
+                               site_idx_fixed, perms_chain, active_rel_fields) {
+  n_draws <- as.integer(marker$recorded_rows)
+  k_pop <- as.integer(model$num_populations)
+  fixed <- isTRUE(model$fixed_labels)
+  ch <- list()
+  iters <- NULL
+  handled <- character(0)
+
+  load_iters <- function() {
+    if (!is.null(iters)) {
+      return(iters)
+    }
+    rs_it <- read_window_table(run_dir, marker, "run_scalars", columns = "iteration")
+    iters <<- sort(as.numeric(rs_it$iteration))
+    iters
+  }
+
+  # 1. run_scalars fields
+  rs_field_map <- c(
+    posterior_recorded = "posterior",
+    if (!isTRUE(model$population_coi)) c(lam_coi = "lam_coi", mean_coi = "mean_coi"),
+    population_drift_mean = "population_drift_mean",
+    population_drift_concentration = "population_drift_concentration",
+    site_field_variance = "site_field_variance",
+    site_field_length = "site_field_length",
+    site_field_nugget = "site_field_nugget",
+    evenness_log_mean = "evenness_log_mean",
+    evenness_log_sd = "evenness_log_sd",
+    co_transmission_duplication = "co_transmission_duplication",
+    clone_fill_rate = "clone_fill_rate",
+    clone_concentration = "clone_concentration",
+    founder_mismatch_rate = "founder_mismatch_rate",
+    family_joining_rate = "family_joining_rate",
+    group_drift = "group_drift",
+    partial_member_rate = "partial_member_rate",
+    member_side_rate = "member_side_rate",
+    partial_side_rate = "partial_side_rate",
+    outsider_local_rate = "outsider_local_rate"
+  )
+  req_rs <- intersect(fields, names(rs_field_map))
+  if (length(req_rs)) {
+    rs_cols <- unique(unname(rs_field_map[req_rs]))
+    rs <- read_window_table(run_dir, marker, "run_scalars",
+                            columns = c("iteration", rs_cols))
+    rs <- rs[order(rs$iteration), , drop = FALSE]
+    iters <- as.numeric(rs$iteration)
+    for (f in req_rs) {
+      ch[[f]] <- as.numeric(rs[[rs_field_map[[f]]]])
+    }
+    handled <- c(handled, req_rs)
+  }
+
+  # 2. samples table fields
+  need_rel <- "relatedness" %in% fields
+  rel_on_disk <- need_rel && !identical(model$within_host, "independent_strains")
+  need_samp_pop <- k_pop > 1L && !fixed && ("population_labels" %in% fields)
+  need_evenness <- identical(model$observation, "counts") &&
+    ("within_host_evenness" %in% fields)
+  need_co_tx <- identical(model$within_host, "co_transmission") &&
+    ("co_transmitting" %in% fields)
+
+  samp_col_map <- c(
+    if ("coi" %in% fields) c(coi = "coi"),
+    if ("eps_pos" %in% fields) c(eps_pos = "eps_pos"),
+    if ("eps_neg" %in% fields) c(eps_neg = "eps_neg"),
+    if (rel_on_disk) c(relatedness = "relatedness"),
+    if (need_samp_pop) c(population_labels = "population"),
+    if (need_evenness) c(within_host_evenness = "within_host_evenness"),
+    if (need_co_tx) c(co_transmitting = "co_transmitting")
+  )
+  if (length(samp_col_map)) {
+    sdf <- read_window_table(
+      run_dir, marker, "samples",
+      columns = c("iteration", "sample_idx", unname(samp_col_map))
+    )
+    sdf <- sdf[order(sdf$iteration, sdf$sample_idx), , drop = FALSE]
+    if (is.null(iters) && nrow(sdf) > 0L) {
+      iters <- as.numeric(sdf$iteration[seq.int(1L, nrow(sdf), by = n_samples)])
+    }
+    int_fields <- c("coi", "population_labels", "co_transmitting")
+    for (f in names(samp_col_map)) {
+      col <- samp_col_map[[f]]
+      mat <- matrix(sdf[[col]], nrow = n_samples, ncol = n_draws)
+      if (f %in% int_fields) {
+        ch[[f]] <- lapply(seq_len(n_samples), function(s) as.integer(mat[s, ]))
+      } else {
+        ch[[f]] <- lapply(seq_len(n_samples), function(s) as.numeric(mat[s, ]))
+      }
+    }
+    handled <- c(handled, names(samp_col_map))
+  }
+  if (need_rel && !rel_on_disk) {
+    ch$relatedness <- rep(list(numeric(n_draws)), n_samples)
+    handled <- c(handled, "relatedness")
+  }
+
+  # 3. Trivial K = 1 and fixed-site synthesized population fields
+  if (k_pop == 1L) {
+    if ("population_labels" %in% fields) {
+      ch$population_labels <- rep(list(rep(1L, n_draws)), n_samples)
+      handled <- c(handled, "population_labels")
+    }
+    if ("population_membership" %in% fields) {
+      ch$population_membership <- rep(list(rep(list(1), n_draws)), n_samples)
+      handled <- c(handled, "population_membership")
+    }
+    if ("population_weights" %in% fields) {
+      ch$population_weights <- rep(list(1), n_draws)
+      handled <- c(handled, "population_weights")
+    }
+  } else if (fixed) {
+    if ("population_labels" %in% fields) {
+      ch$population_labels <- lapply(site_idx_fixed, function(k) rep(k, n_draws))
+      handled <- c(handled, "population_labels")
+    }
+    if ("population_membership" %in% fields) {
+      ch$population_membership <- lapply(site_idx_fixed, function(k) {
+        v <- numeric(k_pop)
+        v[[k]] <- 1
+        rep(list(v), n_draws)
+      })
+      handled <- c(handled, "population_membership")
+    }
+    if ("population_weights" %in% fields) {
+      counts <- tabulate(site_idx_fixed, nbins = k_pop)
+      w <- round_to_float32(counts / n_samples)
+      ch$population_weights <- rep(list(w), n_draws)
+      handled <- c(handled, "population_weights")
+    }
+  }
+
+  # 4. populations table fields
+  pop_field_map <- list()
+  if (k_pop > 1L && !fixed && ("population_weights" %in% fields)) {
+    pop_field_map$population_weights <- "weight"
+  }
+  if (k_pop > 1L && !isTRUE(model$site_field) && ("population_drift" %in% fields)) {
+    pop_field_map$population_drift <- "drift"
+  }
+  if (isTRUE(model$population_coi)) {
+    if ("lam_coi" %in% fields) pop_field_map$lam_coi <- "lam_coi"
+    if ("mean_coi" %in% fields) pop_field_map$mean_coi <- "mean_coi"
+  }
+  if (identical(model$within_host, "co_transmission") &&
+      ("co_transmission_fraction" %in% fields)) {
+    pop_field_map$co_transmission_fraction <- "co_transmission_fraction"
+  }
+  if (length(pop_field_map)) {
+    pop_cols <- unique(unlist(pop_field_map, use.names = FALSE))
+    pdf <- read_window_table(
+      run_dir, marker, "populations",
+      columns = c("iteration", "population", pop_cols)
+    )
+    pdf <- pdf[order(pdf$iteration, pdf$population), , drop = FALSE]
+    if (is.null(iters) && nrow(pdf) > 0L) {
+      iters <- as.numeric(pdf$iteration[seq.int(1L, nrow(pdf), by = k_pop)])
+    }
+    for (f in names(pop_field_map)) {
+      mat <- matrix(as.numeric(pdf[[pop_field_map[[f]]]]), nrow = k_pop, ncol = n_draws)
+      if (identical(f, "population_weights")) {
+        ch[[f]] <- lapply(seq_len(n_draws), function(t) mat[, t])
+      } else {
+        ch[[f]] <- lapply(seq_len(k_pop), function(k) mat[k, ])
+      }
+    }
+    handled <- c(handled, names(pop_field_map))
+  }
+
+  # 5. population_membership table (unlabelled K > 1)
+  if (k_pop > 1L && !fixed && ("population_membership" %in% fields)) {
+    mdf <- read_window_table(
+      run_dir, marker, "population_membership",
+      columns = c("iteration", "sample_idx", "population", "prob")
+    )
+    ord <- order(mdf$sample_idx, mdf$iteration, mdf$population)
+    mdf <- mdf[ord, , drop = FALSE]
+    if (is.null(iters) && nrow(mdf) > 0L) {
+      iters <- as.numeric(mdf$iteration[seq.int(1L, k_pop * n_draws, by = k_pop)])
+    }
+    probs_all <- as.numeric(mdf$prob)
+    stride <- k_pop * n_draws
+    memb_out <- vector("list", n_samples)
+    offset <- 0L
+    for (s in seq_len(n_samples)) {
+      mat <- matrix(
+        probs_all[seq.int(offset + 1L, offset + stride)],
+        nrow = k_pop, ncol = n_draws
+      )
+      memb_out[[s]] <- lapply(seq_len(n_draws), function(t) mat[, t])
+      offset <- offset + stride
+    }
+    ch$population_membership <- memb_out
+    handled <- c(handled, "population_membership")
+  }
+
+  # 6. sample_clones -> carried_clones
+  if ("carried_clones" %in% fields) {
+    empty_steps <- rep(list(integer(0)), n_draws)
+    carried <- rep(list(empty_steps), n_samples)
+    if (marker_table_rows(marker, "sample_clones") > 0L) {
+      sc <- read_window_table(
+        run_dir, marker, "sample_clones",
+        columns = c("iteration", "sample_idx", "clone_id")
+      )
+      if (nrow(sc) > 0L) {
+        w_iters <- load_iters()
+        ord <- order(sc$sample_idx, sc$iteration, sc$clone_id)
+        sc <- sc[ord, , drop = FALSE]
+        step_pos <- match(as.numeric(sc$iteration), w_iters)
+        samp_idx <- as.integer(sc$sample_idx)
+        clone_id <- as.integer(sc$clone_id)
+        by_sample <- split(seq_len(nrow(sc)), samp_idx)
+        for (s_nm in names(by_sample)) {
+          s_i <- as.integer(s_nm)
+          rows_s <- by_sample[[s_nm]]
+          steps_s <- empty_steps
+          by_step <- split(clone_id[rows_s], step_pos[rows_s])
+          for (t_nm in names(by_step)) {
+            steps_s[[as.integer(t_nm)]] <- by_step[[t_nm]]
+          }
+          carried[[s_i]] <- steps_s
+        }
+      }
+    }
+    ch$carried_clones <- carried
+    handled <- c(handled, "carried_clones")
+  }
+
+  # 7. clone_founders
+  if ("clone_founders" %in% fields) {
+    empty_mat <- matrix(integer(0), nrow = n_loci, ncol = 0L)
+    founders <- rep(list(empty_mat), n_draws)
+    if (marker_table_rows(marker, "clone_founders") > 0L) {
+      cf <- read_window_table(
+        run_dir, marker, "clone_founders",
+        columns = c("iteration", "clone_id", "founders")
+      )
+      if (nrow(cf) > 0L) {
+        w_iters <- load_iters()
+        ord <- order(cf$iteration, cf$clone_id)
+        cf <- cf[ord, , drop = FALSE]
+        step_pos <- match(as.numeric(cf$iteration), w_iters)
+        row_groups <- split(seq_len(nrow(cf)), step_pos)
+        for (nm in names(row_groups)) {
+          t_i <- as.integer(nm)
+          idx <- row_groups[[nm]]
+          vec <- as.integer(unlist(cf$founders[idx], use.names = FALSE))
+          founders[[t_i]] <- matrix(vec, nrow = n_loci, ncol = length(idx))
+        }
+      }
+    }
+    ch$clone_founders <- founders
+    handled <- c(handled, "clone_founders")
+  }
+
+  # 8. clones + families tables
+  clone_col_map <- c(
+    clone_family = "family_id",
+    clone_side = "side",
+    clone_origin = "origin",
+    clone_outsider_origin = "outsider_origin",
+    clone_descent_share = "descent_share",
+    clone_partial = "is_partial",
+    clone_outcross = "outcross_id"
+  )
+  req_clone_fields <- intersect(fields, names(clone_col_map))
+  need_likeness <- "clone_parent_likeness" %in% fields
+  if (length(req_clone_fields) || need_likeness) {
+    for (f in req_clone_fields) {
+      empty_v <- if (f == "clone_descent_share") numeric(0) else integer(0)
+      ch[[f]] <- rep(list(empty_v), n_draws)
+    }
+    if (need_likeness) {
+      ch$clone_parent_likeness <- rep(list(numeric(0)), n_draws)
+    }
+    if (marker_table_rows(marker, "clones") > 0L) {
+      clones_cols <- unique(c(
+        "iteration", "clone_id",
+        unname(clone_col_map[req_clone_fields]),
+        if (need_likeness) "family_id"
+      ))
+      cl <- read_window_table(run_dir, marker, "clones", columns = clones_cols)
+      if (nrow(cl) > 0L) {
+        w_iters <- load_iters()
+        ord <- order(cl$iteration, cl$clone_id)
+        cl <- cl[ord, , drop = FALSE]
+        step_pos <- match(as.numeric(cl$iteration), w_iters)
+        cl_groups <- split(seq_len(nrow(cl)), step_pos)
+
+        fam_groups <- NULL
+        fam_df <- NULL
+        if (need_likeness && marker_table_rows(marker, "families") > 0L) {
+          fam_df <- read_window_table(
+            run_dir, marker, "families",
+            columns = c("iteration", "family_id", "parent_likeness")
+          )
+          if (nrow(fam_df) > 0L) {
+            f_pos <- match(as.numeric(fam_df$iteration), w_iters)
+            fam_groups <- split(seq_len(nrow(fam_df)), f_pos)
+          }
+        }
+
+        for (nm in names(cl_groups)) {
+          t_i <- as.integer(nm)
+          idx <- cl_groups[[nm]]
+
+          if ("clone_family" %in% req_clone_fields) {
+            ch$clone_family[[t_i]] <- renumber_step_families(cl$family_id[idx])
+          }
+          if ("clone_side" %in% req_clone_fields) {
+            ch$clone_side[[t_i]] <- as.integer(cl$side[idx])
+          }
+          if ("clone_origin" %in% req_clone_fields) {
+            ch$clone_origin[[t_i]] <- as.integer(cl$origin[idx])
+          }
+          if ("clone_outsider_origin" %in% req_clone_fields) {
+            ch$clone_outsider_origin[[t_i]] <- as.integer(cl$outsider_origin[idx])
+          }
+          if ("clone_descent_share" %in% req_clone_fields) {
+            ch$clone_descent_share[[t_i]] <- as.numeric(cl$descent_share[idx])
+          }
+          if ("clone_partial" %in% req_clone_fields) {
+            ch$clone_partial[[t_i]] <- as.integer(cl$is_partial[idx])
+          }
+          if ("clone_outcross" %in% req_clone_fields) {
+            ch$clone_outcross[[t_i]] <- as.integer(cl$outcross_id[idx])
+          }
+          if (need_likeness) {
+            fids <- as.integer(cl$family_id[idx])
+            lik <- rep(NA_real_, length(fids))
+            ok <- !is.na(fids)
+            f_rows <- if (!is.null(fam_groups)) fam_groups[[nm]] else NULL
+            if (any(ok) && !is.null(f_rows)) {
+              m <- match(fids[ok], as.integer(fam_df$family_id[f_rows]))
+              lik[ok] <- as.numeric(fam_df$parent_likeness[f_rows][m])
+            }
+            ch$clone_parent_likeness[[t_i]] <- lik
+          }
+        }
+      }
+    }
+    handled <- c(handled, req_clone_fields, if (need_likeness) "clone_parent_likeness")
+  }
+
+  # 9. allele_freqs, ancestral_freqs, latent_genotypes
+  if ("allele_freqs" %in% fields) {
+    af <- read_window_table(
+      run_dir, marker, "allele_frequencies",
+      columns = c("iteration", "population", "locus_idx", "allele_idx", "frequency")
+    )
+    ord <- order(af$population, af$locus_idx, af$iteration, af$allele_idx)
+    af <- af[ord, , drop = FALSE]
+    freqs_all <- as.numeric(af$frequency)
+    offset <- 0L
+    af_out <- vector("list", k_pop)
+    for (k in seq_len(k_pop)) {
+      loc_list <- vector("list", n_loci)
+      for (l in seq_len(n_loci)) {
+        a_l <- n_alleles[[l]]
+        count <- a_l * n_draws
+        mat <- matrix(
+          freqs_all[seq.int(offset + 1L, offset + count)],
+          nrow = a_l, ncol = n_draws
+        )
+        loc_list[[l]] <- lapply(seq_len(n_draws), function(t) mat[, t])
+        offset <- offset + count
+      }
+      af_out[[k]] <- loc_list
+    }
+    ch$allele_freqs <- af_out
+    handled <- c(handled, "allele_freqs")
+  }
+
+  if ("ancestral_freqs" %in% fields) {
+    adf <- read_window_table(
+      run_dir, marker, "ancestral_frequencies",
+      columns = c("iteration", "locus_idx", "allele_idx", "frequency")
+    )
+    ord <- order(adf$locus_idx, adf$iteration, adf$allele_idx)
+    adf <- adf[ord, , drop = FALSE]
+    freqs_all <- as.numeric(adf$frequency)
+    anc_out <- vector("list", n_loci)
+    offset <- 0L
+    for (l in seq_len(n_loci)) {
+      a_l <- n_alleles[[l]]
+      count <- a_l * n_draws
+      mat <- matrix(
+        freqs_all[seq.int(offset + 1L, offset + count)],
+        nrow = a_l, ncol = n_draws
+      )
+      anc_out[[l]] <- lapply(seq_len(n_draws), function(t) mat[, t])
+      offset <- offset + count
+    }
+    ch$ancestral_freqs <- anc_out
+    handled <- c(handled, "ancestral_freqs")
+  }
+
+  if ("latent_genotypes" %in% fields) {
+    if (!isTRUE(sampler_args$record_latent_genotypes)) {
+      ch$latent_genotypes <- rep(list(rep(list(list()), n_loci)), n_samples)
+    } else {
+      lg_out <- lapply(seq_len(n_samples), function(...) {
+        lapply(seq_len(n_loci), function(...) rep(list(integer(0)), n_draws))
+      })
+      lg_df <- read_window_table(
+        run_dir, marker, "latent_genotypes",
+        columns = c("iteration", "sample_idx", "locus_idx", "alleles")
+      )
+      if (nrow(lg_df) > 0L) {
+        w_iters <- load_iters()
+        step_pos <- match(as.numeric(lg_df$iteration), w_iters)
+        s_vec <- as.integer(lg_df$sample_idx)
+        l_vec <- as.integer(lg_df$locus_idx)
+        a_vec <- as.character(lg_df$alleles)
+        uniq_bits <- unique(a_vec)
+        decoded <- lapply(uniq_bits, decode_latent_bitstring)
+        idx_map <- match(a_vec, uniq_bits)
+        by_sample <- split(seq_len(nrow(lg_df)), s_vec)
+        for (s_nm in names(by_sample)) {
+          s_i <- as.integer(s_nm)
+          rows_s <- by_sample[[s_nm]]
+          by_locus <- split(rows_s, l_vec[rows_s])
+          for (l_nm in names(by_locus)) {
+            l_i <- as.integer(l_nm)
+            rows_sl <- by_locus[[l_nm]]
+            lg_out[[s_i]][[l_i]][step_pos[rows_sl]] <- decoded[idx_map[rows_sl]]
+          }
+        }
+      }
+      ch$latent_genotypes <- lg_out
+    }
+    handled <- c(handled, "latent_genotypes")
+  }
+
+  remaining <- setdiff(fields, handled)
+  if (length(remaining)) {
+    stop(
+      "draw_blocks() does not support field(s) on a store: ",
+      paste(remaining, collapse = ", "),
+      call. = FALSE
+    )
+  }
+
+  if (length(active_rel_fields) && !is.null(perms_chain)) {
+    w_iters <- load_iters()
+    ch <- apply_window_relabel(ch, w_iters, perms_chain, active_rel_fields, model)
+  }
+
+  attr(ch, "chain") <- as.integer(c_idx)
+  attr(ch, "window") <- as.integer(marker$window)
+  attr(ch, "n_steps") <- n_draws
+  ch
+}

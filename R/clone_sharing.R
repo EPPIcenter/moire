@@ -180,37 +180,112 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
   if (families && model$num_populations > 1L) {
     mcmc_results <- ensure_relabeled(mcmc_results)
   }
-  mcmc_results <- fit_view(mcmc_results, shared_clone_fields(model))
-  ids <- mcmc_results$args$data$sample_ids
-  pairs <- shared_clone_pairs(mcmc_results, merge_chains, min_shared_descent)
-  groups <- if (merge_chains) {
-    list(mcmc_results$chains)
-  } else {
-    lapply(seq_along(mcmc_results$chains), function(r) mcmc_results$chains[r])
+
+  ids <- fit_sample_ids(mcmc_results)
+  locus_names <- fit_loci(mcmc_results)
+  n <- length(ids)
+  populations <- population_route(mcmc_results)
+  law <- kin_law(mcmc_results)
+
+  # Pass 1: accumulate pair matrices and per-chain steps over draw blocks,
+  # holding at most one Window in memory at a time.
+  p1_groups <- draw_blocks(mcmc_results, shared_descent_fields(model), merge_chains)
+  n_groups <- length(p1_groups)
+  pair_parts <- vector("list", n_groups)
+  step_parts <- list()
+  clone_cores_by_group <- vector("list", n_groups)
+  group_cores_by_group <- vector("list", n_groups)
+  n_steps_by_group <- integer(n_groups)
+  is_store <- inherits(mcmc_results, "moire_store")
+
+  for (g in seq_len(n_groups)) {
+    p1 <- accumulate_pass1_group(
+      p1_groups[[g]], n, families, populations, law, min_shared_descent
+    )
+    n_steps_by_group[[g]] <- p1$n_steps
+    step_parts[[length(step_parts) + 1L]] <- p1$steps
+
+    # Extract maximal-clique cores before allocating the pairs data frame so
+    # the logical adjacency matrix and the pairs table do not coexist in RAM.
+    linked_cl <- p1$co_carriage > threshold
+    diag(linked_cl) <- FALSE
+    clone_cores_by_group[[g]] <- maximal_cliques(linked_cl)
+    rm(linked_cl)
+    if (families) {
+      linked_gr <- p1$co_family > threshold
+      diag(linked_gr) <- FALSE
+      group_cores_by_group[[g]] <- maximal_cliques(linked_gr)
+      rm(linked_gr)
+    }
+
+    upper <- sample_pairs(n)
+    pdf <- build_pairs_df(
+      ids, upper, p1$co_carriage, p1$co_family, p1$co_population,
+      p1$shared_descent, p1$related, families, populations
+    )
+    rm(upper, p1)
+    if (!merge_chains) {
+      pdf$chain <- rep(as.integer(g), nrow(pdf))
+    }
+    pair_parts[[g]] <- pdf
+    if (is_store) gc(FALSE)
   }
-  posterior <- lapply(seq_along(groups), function(g) {
-    out <- posterior_clones(groups[[g]], ids, mcmc_results$args$data$loci,
-                            threshold, families, fit_model(mcmc_results))
+  rm(p1_groups)
+
+  pairs <- if (n_groups == 1L) pair_parts[[1L]] else do.call(rbind, pair_parts)
+  steps_df <- do.call(rbind, step_parts)
+  if (!is.null(steps_df) && nrow(steps_df) > 0L) {
+    rownames(steps_df) <- NULL
+  }
+
+  # Pass 2 (and rare targeted Pass 3 if maximal-clique cores merge): match
+  # cores and accumulate carriage, founders, posterior families and groups.
+  posterior <- lapply(seq_len(n_groups), function(g) {
+    block_loader <- function(fields) {
+      draw_blocks(mcmc_results, fields, merge_chains)[[g]]
+    }
+    out <- posterior_clones_from_cores(
+      clone_cores = clone_cores_by_group[[g]],
+      group_cores = if (families) group_cores_by_group[[g]] else list(),
+      n_steps = n_steps_by_group[[g]],
+      block_loader = block_loader,
+      ids = ids,
+      locus_names = locus_names,
+      threshold = threshold,
+      families = families,
+      model = model
+    )
     if (!merge_chains) {
       out <- lapply(out, function(df) {
-        df$chain <- rep(g, nrow(df))
+        df$chain <- rep(as.integer(g), nrow(df))
         df
       })
     }
     out
   })
+
   bind <- function(name) do.call(rbind, lapply(posterior, `[[`, name))
-  out <- list(pairs = pairs, steps = clone_steps_table(mcmc_results$chains, families),
-              clones = bind("clones"), carriers = bind("carriers"),
-              founders = bind("founders"))
+  out <- list(
+    pairs = pairs,
+    steps = steps_df,
+    clones = bind("clones"),
+    carriers = bind("carriers"),
+    founders = bind("founders")
+  )
   if (families) {
     out$families <- bind("families")
     out$groups <- bind("groups")
     out$group_carriers <- bind("group_carriers")
-    if (population_count(mcmc_results) > 1) {
-      out$families <- family_populations(
-        out, summarize_population_membership(mcmc_results, merge_chains)
-      )
+    if (population_count(mcmc_results) > 1L) {
+      if (nrow(out$families) > 0L) {
+        out$families <- family_populations(
+          out,
+          stream_population_membership(mcmc_results, ids, merge_chains)
+        )
+      } else {
+        out$families$population <- integer(0)
+        out$families$post_population <- numeric(0)
+      }
     }
   }
   out
@@ -244,35 +319,372 @@ shared_clone_fields <- function(model) {
   )
 }
 
+# Number of steps in one draw block (either from draw_blocks() or a plain chain).
+block_n_steps <- function(blk) {
+  n <- attr(blk, "n_steps")
+  if (!is.null(n)) {
+    return(as.integer(n))
+  }
+  length(blk$carried_clones[[1]])
+}
+
+# Normalize either a list of draw-block thunks (from draw_blocks()) or a plain
+# list of chains (from legacy internal callers) into a list of thunks.
+as_block_stream <- function(blocks) {
+  if (!length(blocks)) {
+    return(list())
+  }
+  if (is.function(blocks[[1L]])) {
+    return(blocks)
+  }
+  lapply(seq_along(blocks), function(r) {
+    ch <- blocks[[r]]
+    force(ch)
+    force(r)
+    function() {
+      if (is.null(attr(ch, "chain"))) {
+        attr(ch, "chain") <- as.integer(r)
+      }
+      if (is.null(attr(ch, "n_steps"))) {
+        attr(ch, "n_steps") <- as.integer(length(ch$carried_clones[[1]]))
+      }
+      ch
+    }
+  })
+}
+
+build_pairs_df <- function(ids, upper, co_carriage, co_family, co_population,
+                           shared_descent, related, families, populations) {
+  co_car_vec <- co_carriage[upper]
+  out <- data.frame(
+    sample_1 = ids[upper[, 1]],
+    sample_2 = ids[upper[, 2]],
+    post_co_carriage = co_car_vec,
+    stringsAsFactors = FALSE
+  )
+  if (families) {
+    out$post_co_family <- co_family[upper]
+  }
+  if (populations) {
+    out$post_co_population <- co_population[upper]
+  }
+  out$post_shared_descent <- if (is.null(shared_descent)) co_car_vec else shared_descent[upper]
+  out$post_related <- if (is.null(related)) co_car_vec else related[upper]
+  out
+}
+
+# Largest square matrix dimension whose 1-based linear indices fit in a 32-bit
+# signed integer (`floor(sqrt(.Machine$integer.max))`).
+MAX_INT_MATRIX_DIM <- 46340L
+
+# Linear column-major indices into an [n x n] matrix for all ordered pairs
+# (u, v) sharing at least one group in `groups` (a list of sample-index
+# vectors). Stays sparse so large-cohort accumulation avoids allocating dense
+# active-carrier matrices on every step.
+group_pair_indices <- function(groups, n) {
+  if (!length(groups)) {
+    return(integer(0))
+  }
+  use_dbl <- n > MAX_INT_MATRIX_DIM
+  parts <- lapply(groups, function(w) {
+    k <- length(w)
+    if (k == 0L) {
+      return(integer(0))
+    }
+    if (k == 1L) {
+      if (use_dbl) (as.numeric(w) - 1) * n + w else (w - 1L) * n + w
+    } else if (use_dbl) {
+      rep.int(w, k) + (rep(as.numeric(w), each = k) - 1) * n
+    } else {
+      rep.int(w, k) + (rep(w, each = k) - 1L) * n
+    }
+  })
+  unique(unlist(parts, use.names = FALSE))
+}
+
+# Sparse nonzero (linear index, shared descent) pairs at step `t` for an
+# [n x n] matrix, mathematically identical to step_shared_descent().
+step_sparse_descent <- function(chain, t, n, active, carried, idx_car, idx_fam,
+                                law) {
+  if (!law$families) {
+    return(list(idx = idx_car, val = rep(1, length(idx_car))))
+  }
+  if (law$parents == 0L) {
+    drift <- chain$group_drift[t]
+    only_fam <- idx_fam[!(idx_fam %in% idx_car)]
+    return(list(
+      idx = c(idx_car, only_fam),
+      val = c(rep(max(1, drift), length(idx_car)), rep(drift, length(only_fam)))
+    ))
+  }
+
+  family <- chain$clone_family[[t]]
+  share <- if (isTRUE(law$descent_share)) {
+    chain$clone_descent_share[[t]]
+  } else {
+    rep(law$member_share, length(family))
+  }
+  outcross <- if (isTRUE(law$outcross)) {
+    chain$clone_outcross[[t]]
+  } else {
+    integer(length(family))
+  }
+  likeness <- if (law$parents == 2L) {
+    chain$clone_parent_likeness[[t]]
+  } else {
+    numeric(length(family))
+  }
+  side <- if (isTRUE(law$parent_sides)) {
+    chain$clone_side[[t]]
+  } else {
+    integer(length(family))
+  }
+
+  sub <- carried[active]
+  clone_ids <- unlist(sub, use.names = FALSE)
+  host_ids <- rep(active, lengths(sub))
+  use_dbl <- n > MAX_INT_MATRIX_DIM
+
+  idx_parts <- list(idx_car)
+  val_parts <- list(rep(1, length(idx_car)))
+
+  for (members in split(seq_along(clone_ids), family[clone_ids])) {
+    hosts <- host_ids[members]
+    if (length(unique(hosts)) < 2L) {
+      next
+    }
+    cl <- clone_ids[members]
+    h <- likeness[cl[1L]]
+    s <- side[cl]
+    at_side <- outer(s != 0L, s != 0L, "&")
+    one_allele <- matrix((1 + (law$parents - 1) * h) / law$parents, length(cl), length(cl))
+    one_allele[at_side & outer(s, s, "==")] <- 1
+    one_allele[at_side & outer(s, s, "!=")] <- h
+    phi <- outer(share[cl], share[cl]) * one_allele
+    crossed <- outcross[cl]
+    same_block <- outer(crossed, crossed, "==") & outer(crossed > 0L, crossed > 0L, "&")
+    phi[same_block] <- pmax(phi[same_block], law$member_share^2 / 2)
+
+    r_h <- hosts[row(phi)]
+    c_h <- hosts[col(phi)]
+    at_idx <- if (use_dbl) (as.numeric(c_h) - 1) * n + r_h else (c_h - 1L) * n + r_h
+    idx_parts[[length(idx_parts) + 1L]] <- at_idx
+    val_parts[[length(val_parts) + 1L]] <- as.vector(phi)
+  }
+
+  all_idx <- unlist(idx_parts, use.names = FALSE)
+  all_val <- unlist(val_parts, use.names = FALSE)
+  ord <- order(all_val)
+  all_idx <- all_idx[ord]
+  all_val <- all_val[ord]
+  keep <- !duplicated(all_idx, fromLast = TRUE)
+  list(idx = all_idx[keep], val = all_val[keep])
+}
+
+# Single streaming pass over one group's draw blocks, accumulating all pair
+# matrices (co-carriage, co-family, co-population, shared descent, related) and
+# per-chain step counts while keeping at most one Window in memory.
+accumulate_pass1_group <- function(blocks, n, families, populations, law,
+                                   min_shared_descent) {
+  blocks <- as_block_stream(blocks)
+  need_separate_descent <- isTRUE(law$families)
+  need_separate_related <- need_separate_descent || isTRUE(populations)
+
+  co_car_sum <- matrix(0, n, n)
+  co_fam_sum <- if (families) matrix(0, n, n) else NULL
+  co_pop_sum <- if (populations) matrix(0, n, n) else NULL
+  shared_sum <- if (need_separate_descent) matrix(0, n, n) else NULL
+  related_sum <- if (need_separate_related) matrix(0, n, n) else NULL
+
+  n_steps <- 0L
+  chain_step_offsets <- integer(0)
+  step_parts <- list()
+
+  for (load_block in blocks) {
+    blk <- NULL
+    blk <- load_block()
+    n_b <- block_n_steps(blk)
+    if (n_b == 0L) {
+      next
+    }
+    c_idx <- attr(blk, "chain")
+    if (is.null(c_idx)) c_idx <- 1L
+    c_key <- as.character(c_idx)
+    prev_off <- if (c_key %in% names(chain_step_offsets)) chain_step_offsets[[c_key]] else 0L
+    chain_step_offsets[[c_key]] <- prev_off + n_b
+
+    sc_counts <- integer(n_b)
+    carrier_counts <- integer(n_b)
+    fam_counts <- if (families) integer(n_b) else NULL
+    labels <- if (populations) label_matrix(blk) else NULL
+
+    for (t in seq_len(n_b)) {
+      carried <- lapply(blk$carried_clones, `[[`, t)
+      lens <- lengths(carried)
+      active <- which(lens > 0L)
+
+      if (length(active) > 0L) {
+        # Per-step shared clone / carrier / family counts
+        ids_t <- unlist(carried[active], use.names = FALSE)
+        hosts_t <- rep(active, lens[active])
+        by_clone <- split(hosts_t, factor(ids_t, seq_len(max(ids_t))))
+        uniq_carriers <- lapply(by_clone, unique)
+        shared_cl <- uniq_carriers[lengths(uniq_carriers) >= 2L]
+        sc_counts[[t]] <- length(shared_cl)
+        carrier_counts[[t]] <- if (length(shared_cl)) {
+          length(unique(unlist(shared_cl, use.names = FALSE)))
+        } else {
+          0L
+        }
+
+        idx_car <- group_pair_indices(uniq_carriers, n)
+        co_car_sum[idx_car] <- co_car_sum[idx_car] + 1
+
+        idx_fam <- NULL
+        if (families) {
+          fam_t <- blk$clone_family[[t]]
+          fam_counts[[t]] <- sum(tabulate(fam_t[lengths(by_clone) >= 1L]) >= 2L)
+          by_fam <- lapply(split(hosts_t, fam_t[ids_t]), unique)
+          idx_fam <- group_pair_indices(by_fam, n)
+          co_fam_sum[idx_fam] <- co_fam_sum[idx_fam] + 1
+        }
+
+        if (need_separate_descent || populations) {
+          desc <- step_sparse_descent(
+            blk, t, n, active, carried, idx_car, idx_fam, law
+          )
+          if (need_separate_descent) {
+            shared_sum[desc$idx] <- shared_sum[desc$idx] + desc$val
+          }
+          hit_idx <- desc$idx[desc$val >= min_shared_descent]
+          if (populations) {
+            co_pop <- step_co_population(labels[t, ])
+            co_pop_sum <- co_pop_sum + co_pop
+            co_pop[hit_idx] <- TRUE
+            related_sum <- related_sum + co_pop
+          } else if (need_separate_related && length(hit_idx)) {
+            related_sum[hit_idx] <- related_sum[hit_idx] + 1
+          }
+        }
+      } else if (populations) {
+        co_pop <- step_co_population(labels[t, ])
+        co_pop_sum <- co_pop_sum + co_pop
+        related_sum <- related_sum + co_pop
+      }
+    }
+
+    st_df <- data.frame(
+      chain = rep(as.integer(c_idx), n_b),
+      step = seq.int(prev_off + 1L, prev_off + n_b),
+      shared_clones = sc_counts,
+      carriers = carrier_counts
+    )
+    if (families) {
+      st_df$families <- fam_counts
+    }
+    step_parts[[length(step_parts) + 1L]] <- st_df
+    n_steps <- n_steps + n_b
+    is_win <- !is.na(attr(blk, "window"))
+    blk <- NULL
+    if (is_win && length(blocks) > 1L) gc(FALSE)
+  }
+  blk <- NULL
+
+  steps_df <- if (length(step_parts)) {
+    do.call(rbind, step_parts)
+  } else {
+    empty_steps <- data.frame(
+      chain = integer(0), step = integer(0),
+      shared_clones = integer(0), carriers = integer(0)
+    )
+    if (families) empty_steps$families <- integer(0)
+    empty_steps
+  }
+
+  denom <- if (n_steps > 0L) n_steps else 0
+  list(
+    n_steps = n_steps,
+    co_carriage = co_car_sum / denom,
+    co_family = if (families) co_fam_sum / denom else NULL,
+    co_population = if (populations) co_pop_sum / denom else NULL,
+    shared_descent = if (need_separate_descent) shared_sum / denom else NULL,
+    related = if (need_separate_related) related_sum / denom else NULL,
+    steps = steps_df
+  )
+}
+
+# Stream sample population membership means over draw blocks (matching
+# summarize_population_membership() without loading all steps at once).
+stream_population_membership <- function(mcmc_results, ids, merge_chains) {
+  n <- length(ids)
+  k_pop <- as.integer(population_count(mcmc_results))
+  groups <- draw_blocks(mcmc_results, "population_membership", merge_chains)
+  parts <- lapply(seq_along(groups), function(g) {
+    chain_sums <- list()
+    chain_counts <- integer(0)
+    for (load_block in groups[[g]]) {
+      blk <- NULL
+      blk <- load_block()
+      n_b <- block_n_steps(blk)
+      if (n_b == 0L) next
+      c_key <- as.character(attr(blk, "chain"))
+      if (!c_key %in% names(chain_sums)) {
+        chain_sums[[c_key]] <- matrix(0, nrow = n, ncol = k_pop)
+        chain_counts[[c_key]] <- 0L
+      }
+      blk_sum <- t(vapply(blk$population_membership, function(per_sample) {
+        Reduce(`+`, per_sample)
+      }, numeric(k_pop)))
+      chain_sums[[c_key]] <- chain_sums[[c_key]] + blk_sum
+      chain_counts[[c_key]] <- chain_counts[[c_key]] + n_b
+    }
+    blk <- NULL
+    probs <- Reduce(`+`, lapply(names(chain_sums), function(c_key) {
+      chain_sums[[c_key]] / chain_counts[[c_key]]
+    })) / length(chain_sums)
+    modal <- apply(probs, 1L, which.max)
+    df <- data.frame(
+      sample_id = rep(ids, times = k_pop),
+      population = rep(seq_len(k_pop), each = n),
+      post_prob = as.vector(probs),
+      modal = as.vector(probs == probs[cbind(seq_along(modal), modal)]),
+      stringsAsFactors = FALSE
+    )
+    if (!merge_chains) {
+      df$chain <- rep(as.integer(g), nrow(df))
+    }
+    df
+  })
+  if (length(parts) == 1L) parts[[1L]] else do.call(rbind, parts)
+}
+
 # summarize_shared_clones()'s `pairs` table: one row per pair of samples,
 # with the share of steps at which they carry one clone, clones of one
 # related group and (through populations) are in one population, their mean
 # shared descent, and the share of steps at which they are related.
 shared_clone_pairs <- function(mcmc_results, merge_chains = TRUE, min_shared_descent = 0.3) {
+  model <- fit_model(mcmc_results)
   law <- kin_law(mcmc_results)
-  ids <- mcmc_results$args$data$sample_ids
+  ids <- fit_sample_ids(mcmc_results)
   n <- length(ids)
   upper <- sample_pairs(n)
-  families <- fit_model(mcmc_results)$clone_families
+  families <- isTRUE(model$clone_families)
   populations <- population_route(mcmc_results)
-  per_chain(mcmc_results, function(chains) {
-    out <- data.frame(
-      sample_1 = ids[upper[, 1]],
-      sample_2 = ids[upper[, 2]],
-      post_co_carriage = co_carriage_matrix(chains, n)[upper],
-      stringsAsFactors = FALSE
+  groups <- draw_blocks(mcmc_results, shared_descent_fields(model), merge_chains)
+  parts <- lapply(seq_along(groups), function(g) {
+    p1 <- accumulate_pass1_group(
+      groups[[g]], n, families, populations, law, min_shared_descent
     )
-    if (families) {
-      out$post_co_family <- co_carriage_matrix(chains, n, by_family = TRUE)[upper]
+    out <- build_pairs_df(
+      ids, upper, p1$co_carriage, p1$co_family, p1$co_population,
+      p1$shared_descent, p1$related, families, populations
+    )
+    if (!merge_chains) {
+      out$chain <- rep(as.integer(g), nrow(out))
     }
-    if (populations) {
-      out$post_co_population <- co_population_matrix(chains)[upper]
-    }
-    descent <- descent_matrices(chains, n, populations, law, min_shared_descent)
-    out$post_shared_descent <- descent$shared[upper]
-    out$post_related <- descent$related[upper]
     out
-  }, merge_chains)
+  })
+  if (length(parts) == 1L) parts[[1L]] else do.call(rbind, parts)
 }
 
 # Each posterior family's population: the one its carriers' membership
@@ -306,8 +718,14 @@ population_route <- function(mcmc_results) {
 # Every pair of `n` samples once, as a two-column matrix of sample indices,
 # the first smaller, ordered by the first and then the second.
 sample_pairs <- function(n) {
-  upper <- which(upper.tri(diag(n)), arr.ind = TRUE)
-  upper[order(upper[, 1], upper[, 2]), , drop = FALSE]
+  if (n < 2L) {
+    return(matrix(integer(0), nrow = 0L, ncol = 2L))
+  }
+  counts <- seq.int(n - 1L, 1L, by = -1L)
+  cbind(
+    row = rep.int(seq_len(n - 1L), counts),
+    col = sequence(counts, from = seq.int(2L, n))
+  )
 }
 
 # Steps of all `chains` in order, as (chain, step) pairs.
@@ -319,9 +737,34 @@ chain_steps <- function(chains) {
 }
 
 # The share of steps at which each pair of samples carries one clone, or with
-# `by_family`, clones of one clone family.
+# `by_family`, clones of one clone family. Accumulates over draw blocks or a
+# list of chains.
 co_carriage_matrix <- function(chains, n, by_family = FALSE) {
-  share_of_steps(chains, function(chain, t, r) step_co_carriage(chain, t, n, by_family))
+  blocks <- as_block_stream(chains)
+  total <- matrix(0, n, n)
+  n_steps <- 0L
+  for (load_block in blocks) {
+    blk <- NULL
+    blk <- load_block()
+    n_b <- block_n_steps(blk)
+    for (t in seq_len(n_b)) {
+      carried <- lapply(blk$carried_clones, `[[`, t)
+      lens <- lengths(carried)
+      active <- which(lens > 0L)
+      if (!length(active)) next
+      ids_t <- unlist(carried[active], use.names = FALSE)
+      hosts_t <- rep(active, lens[active])
+      keys <- if (by_family) blk$clone_family[[t]][ids_t] else ids_t
+      groups <- lapply(split(hosts_t, keys), unique)
+      idx <- group_pair_indices(groups, n)
+      if (length(idx)) {
+        total[idx] <- total[idx] + 1
+      }
+    }
+    n_steps <- n_steps + n_b
+  }
+  blk <- NULL
+  total / n_steps
 }
 
 # The share of steps at which each pair of samples is related by any route:
@@ -352,24 +795,50 @@ related_at_step <- function(chains, n, by_family, populations, law = NULL,
   }
 }
 
-# The mean over the steps of `chains` of each pair's shared descent
-# (`shared`) and of whether it is related (`related`: related_at_step's
+# The mean over the steps of `chains` (or draw blocks) of each pair's shared
+# descent (`shared`) and of whether it is related (`related`: related_at_step's
 # indicator), each step's shared descent taken once for both.
 descent_matrices <- function(chains, n, populations, law, min_shared_descent) {
-  labels <- if (populations) lapply(chains, label_matrix)
-  steps <- chain_steps(chains)
-  shared <- 0
-  related <- 0
-  for (s in seq_len(nrow(steps))) {
-    r <- steps[s, 1]
-    t <- steps[s, 2]
-    at_step <- step_shared_descent(chains[[r]], t, n, law)
-    shared <- shared + at_step
-    hit <- at_step >= min_shared_descent
-    if (populations) hit <- hit | step_co_population(labels[[r]][t, ])
-    related <- related + hit
+  blocks <- as_block_stream(chains)
+  shared <- matrix(0, n, n)
+  related <- matrix(0, n, n)
+  n_steps <- 0L
+  for (load_block in blocks) {
+    blk <- NULL
+    blk <- load_block()
+    n_b <- block_n_steps(blk)
+    labels <- if (populations) label_matrix(blk) else NULL
+    for (t in seq_len(n_b)) {
+      carried <- lapply(blk$carried_clones, `[[`, t)
+      lens <- lengths(carried)
+      active <- which(lens > 0L)
+      if (length(active) > 0L) {
+        ids_t <- unlist(carried[active], use.names = FALSE)
+        hosts_t <- rep(active, lens[active])
+        idx_car <- group_pair_indices(lapply(split(hosts_t, ids_t), unique), n)
+        idx_fam <- if (isTRUE(law$families) && law$parents == 0L) {
+          group_pair_indices(lapply(split(hosts_t, blk$clone_family[[t]][ids_t]), unique), n)
+        } else {
+          NULL
+        }
+        desc <- step_sparse_descent(blk, t, n, active, carried, idx_car, idx_fam, law)
+        shared[desc$idx] <- shared[desc$idx] + desc$val
+        hit_idx <- desc$idx[desc$val >= min_shared_descent]
+        if (populations) {
+          co_pop <- step_co_population(labels[t, ])
+          co_pop[hit_idx] <- TRUE
+          related <- related + co_pop
+        } else if (length(hit_idx)) {
+          related[hit_idx] <- related[hit_idx] + 1
+        }
+      } else if (populations) {
+        related <- related + step_co_population(labels[t, ])
+      }
+    }
+    n_steps <- n_steps + n_b
   }
-  list(shared = shared / nrow(steps), related = related / nrow(steps))
+  blk <- NULL
+  list(shared = shared / n_steps, related = related / n_steps)
 }
 
 require_shared_descent <- function(value) {
@@ -408,78 +877,65 @@ kin_law <- function(mcmc_results) {
 # half of a member's share: the member's share squared over two, whatever
 # the group's parents. Under group tables it is the group drift.
 step_shared_descent <- function(chain, t, n, law) {
-  out <- step_co_carriage(chain, t, n, FALSE) * 1
-  if (!law$families) {
+  out <- matrix(0, n, n)
+  carried <- lapply(chain$carried_clones, `[[`, t)
+  lens <- lengths(carried)
+  active <- which(lens > 0L)
+  if (!length(active)) {
     return(out)
   }
-  if (law$parents == 0L) {
-    drift <- chain$group_drift[t]
-    return(pmax(out, step_co_carriage(chain, t, n, TRUE) * drift))
-  }
-  family <- chain$clone_family[[t]]
-  share <- if (isTRUE(law$descent_share)) {
-    chain$clone_descent_share[[t]]
+  ids_t <- unlist(carried[active], use.names = FALSE)
+  hosts_t <- rep(active, lens[active])
+  idx_car <- group_pair_indices(lapply(split(hosts_t, ids_t), unique), n)
+  idx_fam <- if (isTRUE(law$families) && law$parents == 0L) {
+    group_pair_indices(lapply(split(hosts_t, chain$clone_family[[t]][ids_t]), unique), n)
   } else {
-    rep(law$member_share, length(family))
+    NULL
   }
-  outcross <- if (isTRUE(law$outcross)) {
-    chain$clone_outcross[[t]]
-  } else {
-    integer(length(family))
-  }
-  likeness <- if (law$parents == 2L) chain$clone_parent_likeness[[t]] else
-    numeric(length(family))
-  side <- if (isTRUE(law$parent_sides)) chain$clone_side[[t]] else integer(length(family))
-  carried <- lapply(chain$carried_clones, `[[`, t)
-  host <- rep(seq_len(n), lengths(carried))
-  clone <- unlist(carried)
-  for (members in split(seq_along(clone), family[clone])) {
-    hosts <- host[members]
-    if (length(unique(hosts)) < 2L) {
-      next
-    }
-    cl <- clone[members]
-    h <- likeness[cl[1]]
-    # The chance that the parents' alleles two clones take are one: one
-    # side's parent, opposite sides' two parents, or at * a parent chosen
-    # afresh.
-    s <- side[cl]
-    at_side <- outer(s != 0L, s != 0L, "&")
-    one_allele <- matrix((1 + (law$parents - 1) * h) / law$parents, length(cl), length(cl))
-    one_allele[at_side & outer(s, s, "==")] <- 1
-    one_allele[at_side & outer(s, s, "!=")] <- h
-    phi <- outer(share[cl], share[cl]) * one_allele
-    # Two clones of one outcross, through its side and its outsider.
-    crossed <- outcross[cl]
-    same_block <- outer(crossed, crossed, "==") & outer(crossed > 0L, crossed > 0L, "&")
-    phi[same_block] <- pmax(phi[same_block], law$member_share^2 / 2)
-    # Each pair of samples at its largest over their clones' pairs: the
-    # pairs written in increasing order, so the largest is written last.
-    at <- cbind(hosts[row(phi)], hosts[col(phi)])
-    value <- pmax(out[at], as.vector(phi))
-    order_by <- order(value)
-    out[at[order_by, , drop = FALSE]] <- value[order_by]
-  }
+  desc <- step_sparse_descent(chain, t, n, active, carried, idx_car, idx_fam, law)
+  out[desc$idx] <- desc$val
   out
 }
 
 # The share of steps at which each pair of samples shares a population other
-# than the main one.
+# than the main one. Accumulates over draw blocks or a list of chains.
 co_population_matrix <- function(chains) {
-  labels <- lapply(chains, label_matrix)
-  share_of_steps(chains, function(chain, t, r) step_co_population(labels[[r]][t, ]))
+  blocks <- as_block_stream(chains)
+  total <- 0
+  n_steps <- 0L
+  for (load_block in blocks) {
+    blk <- NULL
+    blk <- load_block()
+    n_b <- block_n_steps(blk)
+    if (n_b == 0L) next
+    labels <- label_matrix(blk)
+    for (t in seq_len(n_b)) {
+      total <- total + step_co_population(labels[t, ])
+    }
+    n_steps <- n_steps + n_b
+  }
+  blk <- NULL
+  total / n_steps
 }
 
-# The mean over the steps of `chains` of `pair_matrix(chain, t, r)`, a
-# logical [sample x sample] matrix at step t of chain r.
+# The mean over the steps of `chains` (or draw blocks) of
+# `pair_matrix(chain, t, r)`, a logical [sample x sample] matrix at step t of
+# block r.
 share_of_steps <- function(chains, pair_matrix) {
-  steps <- chain_steps(chains)
+  blocks <- as_block_stream(chains)
   total <- 0
-  for (s in seq_len(nrow(steps))) {
-    r <- steps[s, 1]
-    total <- total + pair_matrix(chains[[r]], steps[s, 2], r)
+  n_steps <- 0L
+  for (r in seq_along(blocks)) {
+    blk <- NULL
+    blk <- blocks[[r]]()
+    n_b <- block_n_steps(blk)
+    for (t in seq_len(n_b)) {
+      total <- total + pair_matrix(blk, t, r)
+    }
+    n_steps <- n_steps + n_b
   }
-  total / nrow(steps)
+  blk <- NULL
+  total / n_steps
 }
 
 step_co_carriage <- function(chain, t, n, by_family) {
@@ -502,127 +958,467 @@ step_co_population <- function(labels) {
   outer(labels, labels, "==") & outer(minor, minor)
 }
 
-# Posterior clones from the co-carriage matrix. Samples whose co-carriage
-# exceeds `threshold` are linked, and each maximal group of samples linked to
-# one another is the core of a clone, so a sample that carries two clones is
-# in two cores. At each step a core is matched to the clone that more than
-# half of its samples carry (so at most one clone matches); cores matched to
-# the same clone in more than `threshold` of the steps are one clone. A sample carries a posterior clone at the share of steps at
-# which it carries the clone matched to it.
+# Posterior clones from draw blocks (or a list of chains). Computes co-carriage
+# (and co-family when `families`) if not already supplied from Pass 1, then
+# delegates to posterior_clones_from_cores() for Pass 2 (+ rare Pass 3 on core
+# merges).
 posterior_clones <- function(chains, ids, locus_names, threshold,
                              families = FALSE, model = NULL) {
-  steps <- chain_steps(chains)
-  carriers <- lapply(seq_len(nrow(steps)), function(s) {
-    step_carriers(chains[[steps[s, 1]]], steps[s, 2])
-  })
-  sets <- posterior_sets(co_carriage_matrix(chains, length(ids)), carriers,
-                         length(ids), threshold)
-  keep <- sets$keep
-  matched <- sets$matched
-  carriage <- sets$carriage
-  carrying <- carriage > threshold
+  blocks <- as_block_stream(chains)
+  n <- length(ids)
+  co_car <- co_carriage_matrix(blocks, n)
+  linked_cl <- co_car > threshold
+  diag(linked_cl) <- FALSE
+  clone_cores <- maximal_cliques(linked_cl)
 
-  clones <- data.frame(
-    clone = seq_along(keep),
-    carriers = as.integer(colSums(carrying)[keep]),
-    post_present = colMeans(!is.na(matched[, keep, drop = FALSE]))
-  )
-  carrier_rows <- lapply(seq_along(keep), function(c) {
-    who <- which(carrying[, keep[c]])
-    data.frame(clone = rep(c, length(who)), sample_id = ids[who],
-               post_carriage = carriage[who, keep[c]], stringsAsFactors = FALSE)
-  })
-  # From the locus names: a step's founder matrix has no column to read the
-  # loci from when that step holds no clone.
-  loci <- seq_along(locus_names)
-  founder_rows <- lapply(seq_along(keep), function(c) {
-    at <- which(!is.na(matched[, keep[c]]))
-    drawn <- vapply(at, function(s) {
-      chains[[steps[s, 1]]]$clone_founders[[steps[s, 2]]][, matched[s, keep[c]]]
-    }, integer(length(loci)))
-    drawn <- matrix(drawn, nrow = length(loci))
-    counts <- lapply(loci, function(l) tabulate(drawn[l, ]))
-    data.frame(
-      clone = rep(c, length(loci)),
-      locus = locus_names[loci],
-      founder = vapply(counts, which.max, integer(1)),
-      post_founder = vapply(counts, max, integer(1)) / length(at),
-      stringsAsFactors = FALSE
-    )
-  })
-  out <- list(
-    clones = clones,
-    carriers = do.call(rbind, c(list(empty_carriers()), carrier_rows)),
-    founders = do.call(rbind, c(list(empty_founders()), founder_rows))
-  )
+  group_cores <- list()
   if (families) {
-    family <- posterior_families(
-      chains, steps, matched[, keep, drop = FALSE],
-      lapply(keep, function(k) which(carrying[, k])), threshold
+    co_fam <- co_carriage_matrix(blocks, n, by_family = TRUE)
+    linked_gr <- co_fam > threshold
+    diag(linked_gr) <- FALSE
+    group_cores <- maximal_cliques(linked_gr)
+  }
+
+  n_steps <- 0L
+  for (load_block in blocks) {
+    blk <- NULL
+    blk <- load_block()
+    n_steps <- n_steps + block_n_steps(blk)
+  }
+  blk <- NULL
+
+  posterior_clones_from_cores(
+    clone_cores = clone_cores,
+    group_cores = group_cores,
+    n_steps = n_steps,
+    block_loader = function(fields) blocks,
+    ids = ids,
+    locus_names = locus_names,
+    threshold = threshold,
+    families = families,
+    model = model
+  )
+}
+
+# Select a maximal set of vertex-disjoint pairs (a < b) from the strict
+# upper-triangular logical matrix `same`, starting from `match(TRUE, same)`
+# (column-major order) so disjoint merges resolve in one targeted pass while
+# preserving exact sequential merge order.
+select_disjoint_merge_pairs <- function(same) {
+  m <- nrow(same)
+  hits <- which(same)
+  if (!length(hits)) {
+    return(list())
+  }
+  used <- logical(m)
+  pairs <- list()
+  for (idx in hits) {
+    a <- (idx - 1L) %% m + 1L
+    b <- (idx - 1L) %/% m + 1L
+    if (!used[[a]] && !used[[b]]) {
+      pairs[[length(pairs) + 1L]] <- c(a, b)
+      used[[a]] <- TRUE
+      used[[b]] <- TRUE
+    }
+  }
+  pairs
+}
+
+# Stream one pass over `blocks` matching `clone_cores` and/or `group_cores`,
+# accumulating carriage counts, founder allele counts, per-step clone family
+# IDs, and group shares while holding at most one Window in memory.
+run_core_pass <- function(blocks, clone_cores, group_cores, n, n_steps, n_loci,
+                          families, model) {
+  n_cl <- length(clone_cores)
+  n_gr <- length(group_cores)
+  has_cl <- n_cl > 0L
+  has_gr <- families && n_gr > 0L
+  is_co_tx <- !is.null(model) && identical(model$within_host, "co_transmission")
+
+  cl_matched <- if (has_cl) matrix(NA_integer_, nrow = n_steps, ncol = n_cl) else NULL
+  cl_carriage <- if (has_cl) matrix(0L, nrow = n, ncol = n_cl) else NULL
+  cl_founders <- if (has_cl) {
+    lapply(seq_len(n_cl), function(...) lapply(seq_len(n_loci), function(...) integer(0)))
+  } else {
+    NULL
+  }
+  cl_fam_id <- if (has_cl && families) {
+    matrix(NA_integer_, nrow = n_steps, ncol = n_cl)
+  } else {
+    NULL
+  }
+
+  gr_matched <- if (has_gr) matrix(NA_integer_, nrow = n_steps, ncol = n_gr) else NULL
+  gr_carriage <- if (has_gr) matrix(0L, nrow = n, ncol = n_gr) else NULL
+  gr_share_sum <- if (has_gr) numeric(n_gr) else NULL
+  gr_present <- if (has_gr) integer(n_gr) else NULL
+
+  offset <- 0L
+  for (load_block in blocks) {
+    blk <- NULL
+    blk <- load_block()
+    n_b <- block_n_steps(blk)
+    if (n_b == 0L) {
+      next
+    }
+    step_idx <- seq.int(offset + 1L, offset + n_b)
+
+    if (has_cl) {
+      blk_carriers <- lapply(seq_len(n_b), function(t) step_carriers(blk, t))
+      blk_index <- set_index(blk_carriers, n)
+      blk_matched <- match_cores(clone_cores, blk_index)
+      cl_matched[step_idx, ] <- blk_matched
+      for (k in seq_len(n_cl)) {
+        at <- which(!is.na(blk_matched[, k]))
+        if (!length(at)) next
+        code <- (at - 1) * blk_index$width + blk_matched[at, k]
+        from <- blk_index$code_start[code]
+        held <- blk_index$members[sequence(blk_index$code_start[code + 1L] - from, from + 1L)]
+        cl_carriage[, k] <- cl_carriage[, k] + tabulate(held, n)
+
+        drawn <- vapply(at, function(t) {
+          blk$clone_founders[[t]][, blk_matched[t, k]]
+        }, integer(n_loci))
+        drawn <- matrix(drawn, nrow = n_loci)
+        for (l in seq_len(n_loci)) {
+          vals <- drawn[l, ]
+          mx <- max(vals)
+          cur <- cl_founders[[k]][[l]]
+          if (mx > length(cur)) {
+            length(cur) <- mx
+            cur[is.na(cur)] <- 0L
+          }
+          cl_founders[[k]][[l]] <- cur + tabulate(vals, length(cur))
+        }
+      }
+      if (families) {
+        for (t in seq_len(n_b)) {
+          m_t <- blk_matched[t, ]
+          if (any(!is.na(m_t))) {
+            cl_fam_id[offset + t, ] <- blk$clone_family[[t]][m_t]
+          }
+        }
+      }
+    }
+
+    if (has_gr) {
+      blk_slots <- vector("list", n_b)
+      blk_fam_carriers <- vector("list", n_b)
+      for (t in seq_len(n_b)) {
+        fam_t <- blk$clone_family[[t]]
+        held_t <- lapply(blk$carried_clones, function(clones) fam_t[clones[[t]]])
+        blk_slots[[t]] <- held_t
+        by_fam <- unlist(held_t, use.names = FALSE)
+        blk_fam_carriers[[t]] <- lapply(
+          split(rep(seq_len(n), lengths(held_t)),
+                factor(by_fam, seq_len(max(c(0L, by_fam))))),
+          unique
+        )
+      }
+      gr_index <- set_index(blk_fam_carriers, n)
+      blk_gr_matched <- match_cores(group_cores, gr_index)
+      gr_matched[step_idx, ] <- blk_gr_matched
+      for (k in seq_len(n_gr)) {
+        at <- which(!is.na(blk_gr_matched[, k]))
+        if (!length(at)) next
+        code <- (at - 1) * gr_index$width + blk_gr_matched[at, k]
+        from <- gr_index$code_start[code]
+        held <- gr_index$members[sequence(gr_index$code_start[code + 1L] - from, from + 1L)]
+        gr_carriage[, k] <- gr_carriage[, k] + tabulate(held, n)
+        for (t in at) {
+          f <- blk_gr_matched[t, k]
+          who <- blk_fam_carriers[[t]][[f]]
+          in_group <- vapply(blk_slots[[t]][who], function(h) sum(h == f), integer(1))
+          strains_who <- vapply(who, function(i) {
+            as.numeric(blk$coi[[i]][[t]] + if (is_co_tx) blk$co_transmitting[[i]][[t]] else 0L)
+          }, numeric(1))
+          gr_share_sum[k] <- gr_share_sum[k] + mean(in_group / strains_who)
+          gr_present[k] <- gr_present[k] + 1L
+        }
+      }
+    }
+
+    offset <- offset + n_b
+    is_win <- !is.na(attr(blk, "window"))
+    blk <- NULL
+    if (is_win && length(blocks) > 1L) gc(FALSE)
+  }
+  blk <- NULL
+
+  list(
+    cl_matched = cl_matched,
+    cl_carriage = cl_carriage,
+    cl_founders = cl_founders,
+    cl_fam_id = cl_fam_id,
+    gr_matched = gr_matched,
+    gr_carriage = gr_carriage,
+    gr_share_sum = gr_share_sum,
+    gr_present = gr_present
+  )
+}
+
+# Build posterior clones, carriers, founders, and (when `families`) posterior
+# families, groups and group_carriers from Pass 1's maximal-clique cores.
+# Makes one streaming pass (Pass 2) when no cores merge, plus a targeted 3rd
+# pass only when cores merge and must be re-matched.
+posterior_clones_from_cores <- function(clone_cores, group_cores, n_steps,
+                                        block_loader, ids, locus_names,
+                                        threshold, families = FALSE,
+                                        model = NULL) {
+  n <- length(ids)
+  n_loci <- length(locus_names)
+  has_cl <- length(clone_cores) > 0L
+  has_gr <- families && length(group_cores) > 0L
+
+  if (!has_cl && !has_gr) {
+    out <- list(
+      clones = data.frame(
+        clone = integer(0), carriers = integer(0), post_present = numeric(0)
+      ),
+      carriers = empty_carriers(),
+      founders = empty_founders()
+    )
+    if (families) {
+      out$clones$family <- integer(0)
+      out$families <- data.frame(
+        family = integer(0), clones = integer(0),
+        carriers = integer(0), post_co_family = numeric(0)
+      )
+      out$groups <- data.frame(
+        group = integer(0), carriers = integer(0),
+        post_present = numeric(0), group_share = numeric(0)
+      )
+      out$group_carriers <- empty_group_carriers()
+    }
+    return(out)
+  }
+
+  is_co_tx <- !is.null(model) && identical(model$within_host, "co_transmission")
+  pass_fields <- function(need_cl, need_gr) {
+    c(
+      "carried_clones",
+      if (need_cl) "clone_founders",
+      if (families && (need_cl || need_gr)) "clone_family",
+      if (need_gr) "coi",
+      if (need_gr && is_co_tx) "co_transmitting"
+    )
+  }
+
+  # Pass 2: match all initial cores and optimistically accumulate statistics.
+  p2 <- run_core_pass(
+    blocks = block_loader(pass_fields(has_cl, has_gr)),
+    clone_cores = clone_cores,
+    group_cores = group_cores,
+    n = n,
+    n_steps = n_steps,
+    n_loci = n_loci,
+    families = families,
+    model = model
+  )
+
+  cl_matched <- p2$cl_matched
+  cl_carriage <- p2$cl_carriage
+  cl_founders <- p2$cl_founders
+  cl_fam_id <- p2$cl_fam_id
+  gr_matched <- p2$gr_matched
+  gr_carriage <- p2$gr_carriage
+  gr_share_sum <- p2$gr_share_sum
+  gr_present <- p2$gr_present
+
+  same_cl <- if (has_cl) {
+    matched_together(cl_matched) > threshold * n_steps
+  } else {
+    matrix(FALSE, 0L, 0L)
+  }
+  merged_cl <- logical(length(clone_cores))
+
+  same_gr <- if (has_gr) {
+    matched_together(gr_matched) > threshold * n_steps
+  } else {
+    matrix(FALSE, 0L, 0L)
+  }
+  merged_gr <- logical(length(group_cores))
+
+  # Rare targeted Pass 3 (and further rounds only on multi-step cascades):
+  # re-match merged cores in column-major sequential order.
+  while (any(same_cl) || any(same_gr)) {
+    cl_pairs <- select_disjoint_merge_pairs(same_cl)
+    gr_pairs <- select_disjoint_merge_pairs(same_gr)
+    cand_cl <- lapply(cl_pairs, function(p) sort(union(clone_cores[[p[1L]]], clone_cores[[p[2L]]])))
+    cand_gr <- lapply(gr_pairs, function(p) sort(union(group_cores[[p[1L]]], group_cores[[p[2L]]])))
+
+    p3 <- run_core_pass(
+      blocks = block_loader(pass_fields(length(cand_cl) > 0L, length(cand_gr) > 0L)),
+      clone_cores = cand_cl,
+      group_cores = cand_gr,
+      n = n,
+      n_steps = n_steps,
+      n_loci = n_loci,
+      families = families,
+      model = model
+    )
+
+    n_cl_total <- length(clone_cores)
+    for (j in seq_along(cl_pairs)) {
+      a <- cl_pairs[[j]][1L]
+      b <- cl_pairs[[j]][2L]
+      expected_idx <- (b - 1L) * n_cl_total + a
+      if (j > 1L && !identical(match(TRUE, same_cl), expected_idx)) {
+        break
+      }
+      clone_cores[[a]] <- cand_cl[[j]]
+      merged_cl[b] <- TRUE
+      cl_matched[, b] <- NA_integer_
+      cl_matched[, a] <- p3$cl_matched[, j]
+      cl_carriage[, a] <- p3$cl_carriage[, j]
+      cl_founders[[a]] <- p3$cl_founders[[j]]
+      if (families) {
+        cl_fam_id[, b] <- NA_integer_
+        cl_fam_id[, a] <- p3$cl_fam_id[, j]
+      }
+      same_cl[b, ] <- FALSE
+      same_cl[, b] <- FALSE
+      with_a <- colSums(cl_matched == cl_matched[, a], na.rm = TRUE) > threshold * n_steps
+      same_cl[a, ] <- with_a & seq_len(n_cl_total) > a
+      same_cl[, a] <- with_a & seq_len(n_cl_total) < a
+    }
+
+    n_gr_total <- length(group_cores)
+    for (j in seq_along(gr_pairs)) {
+      a <- gr_pairs[[j]][1L]
+      b <- gr_pairs[[j]][2L]
+      expected_idx <- (b - 1L) * n_gr_total + a
+      if (j > 1L && !identical(match(TRUE, same_gr), expected_idx)) {
+        break
+      }
+      group_cores[[a]] <- cand_gr[[j]]
+      merged_gr[b] <- TRUE
+      gr_matched[, b] <- NA_integer_
+      gr_matched[, a] <- p3$gr_matched[, j]
+      gr_carriage[, a] <- p3$gr_carriage[, j]
+      gr_share_sum[a] <- p3$gr_share_sum[j]
+      gr_present[a] <- p3$gr_present[j]
+      same_gr[b, ] <- FALSE
+      same_gr[, b] <- FALSE
+      with_a <- colSums(gr_matched == gr_matched[, a], na.rm = TRUE) > threshold * n_steps
+      same_gr[a, ] <- with_a & seq_len(n_gr_total) > a
+      same_gr[, a] <- with_a & seq_len(n_gr_total) < a
+    }
+  }
+
+  # Assemble clone tables
+  if (has_cl) {
+    surv_cl <- which(!merged_cl)
+    cl_matched <- cl_matched[, surv_cl, drop = FALSE]
+    carriage <- matrix(cl_carriage[, surv_cl, drop = FALSE] / n_steps, nrow = n)
+    cl_founders <- cl_founders[surv_cl]
+    if (families) {
+      cl_fam_id <- cl_fam_id[, surv_cl, drop = FALSE]
+    }
+    carrying <- carriage > threshold
+    keep <- which(colSums(carrying) >= 2L)
+    first <- vapply(keep, function(k) which(carrying[, k])[1L], integer(1))
+    keep <- keep[order(-colSums(carrying)[keep], first)]
+
+    clones <- data.frame(
+      clone = seq_along(keep),
+      carriers = as.integer(colSums(carrying)[keep]),
+      post_present = colMeans(!is.na(cl_matched[, keep, drop = FALSE]))
+    )
+    carrier_rows <- lapply(seq_along(keep), function(c) {
+      who <- which(carrying[, keep[c]])
+      data.frame(
+        clone = rep(c, length(who)),
+        sample_id = ids[who],
+        post_carriage = carriage[who, keep[c]],
+        stringsAsFactors = FALSE
+      )
+    })
+    loci <- seq_len(n_loci)
+    founder_rows <- lapply(seq_along(keep), function(c) {
+      k <- keep[c]
+      n_pres <- sum(!is.na(cl_matched[, k]))
+      counts <- cl_founders[[k]]
+      data.frame(
+        clone = rep(c, n_loci),
+        locus = locus_names[loci],
+        founder = vapply(counts, which.max, integer(1)),
+        post_founder = vapply(counts, max, integer(1)) / n_pres,
+        stringsAsFactors = FALSE
+      )
+    })
+    out <- list(
+      clones = clones,
+      carriers = do.call(rbind, c(list(empty_carriers()), carrier_rows)),
+      founders = do.call(rbind, c(list(empty_founders()), founder_rows))
+    )
+  } else {
+    keep <- integer(0)
+    carrying <- matrix(FALSE, nrow = n, ncol = 0L)
+    out <- list(
+      clones = data.frame(
+        clone = integer(0), carriers = integer(0), post_present = numeric(0)
+      ),
+      carriers = empty_carriers(),
+      founders = empty_founders()
+    )
+  }
+
+  if (families) {
+    fam_mat <- if (has_cl) {
+      cl_fam_id[, keep, drop = FALSE]
+    } else {
+      matrix(NA_integer_, nrow = n_steps, ncol = 0L)
+    }
+    family <- posterior_families_from_ids(
+      fam_mat,
+      lapply(keep, function(k) which(carrying[, k])),
+      threshold
     )
     out$clones$family <- family$family
     out$families <- family$families
-    groups <- posterior_groups(chains, steps, ids, threshold, model)
-    out$groups <- groups$groups
-    out$group_carriers <- groups$group_carriers
+
+    if (has_gr) {
+      surv_gr <- which(!merged_gr)
+      gr_matched <- gr_matched[, surv_gr, drop = FALSE]
+      g_carriage <- matrix(gr_carriage[, surv_gr, drop = FALSE] / n_steps, nrow = n)
+      gr_share_sum <- gr_share_sum[surv_gr]
+      gr_present <- gr_present[surv_gr]
+      g_carrying <- g_carriage > threshold
+      g_keep <- which(colSums(g_carrying) >= 2L)
+      g_first <- vapply(g_keep, function(k) which(g_carrying[, k])[1L], integer(1))
+      g_keep <- g_keep[order(-colSums(g_carrying)[g_keep], g_first)]
+
+      share <- if (length(g_keep)) {
+        gr_share_sum[g_keep] / gr_present[g_keep]
+      } else {
+        numeric(0)
+      }
+      g_rows <- lapply(seq_along(g_keep), function(g) {
+        who <- which(g_carrying[, g_keep[g]])
+        data.frame(
+          group = rep(g, length(who)),
+          sample_id = ids[who],
+          post_carriage = g_carriage[who, g_keep[g]],
+          stringsAsFactors = FALSE
+        )
+      })
+      out$groups <- data.frame(
+        group = seq_along(g_keep),
+        carriers = as.integer(colSums(g_carrying)[g_keep]),
+        post_present = colMeans(!is.na(gr_matched[, g_keep, drop = FALSE])),
+        group_share = share
+      )
+      out$group_carriers <- do.call(rbind, c(list(empty_group_carriers()), g_rows))
+    } else {
+      out$groups <- data.frame(
+        group = integer(0), carriers = integer(0),
+        post_present = numeric(0), group_share = numeric(0)
+      )
+      out$group_carriers <- empty_group_carriers()
+    }
   }
   out
-}
-
-# Posterior sets of samples from `pair_share`, the share of steps at which
-# each pair is in one set, and `carriers`, the sets at each step (a list over
-# steps of lists of sample indices). Pairs above `threshold` are linked, each
-# maximal clique of linked samples is a core, a core is matched at each step
-# to the set holding more than half of it, and cores matched to one set in
-# more than `threshold` of the steps are merged. Returns `matched` (steps x
-# cores, the matched set or NA), `carriage` (samples x cores, the share of
-# steps at which the sample is in the matched set) and `keep`, the cores with
-# two or more members above `threshold`, largest first.
-posterior_sets <- function(pair_share, carriers, n, threshold) {
-  linked <- pair_share > threshold
-  diag(linked) <- FALSE
-  n_steps <- length(carriers)
-  index <- set_index(carriers, n)
-
-  cores <- maximal_cliques(linked)
-  matched <- match_cores(cores, index)
-  # `same[a, b]`, a before b: the two are matched to one set in more than
-  # `threshold` of the steps. A merge changes one core, so only its matches
-  # and its row and column are taken again; the core merged away stays in
-  # place, matched to nothing, so that the others keep their order.
-  same <- matched_together(matched) > threshold * n_steps
-  merged_away <- logical(length(cores))
-  repeat {
-    first <- match(TRUE, same)
-    if (is.na(first)) break
-    a <- (first - 1L) %% length(cores) + 1L
-    b <- (first - 1L) %/% length(cores) + 1L
-    cores[[a]] <- sort(union(cores[[a]], cores[[b]]))
-    merged_away[b] <- TRUE
-    matched[, b] <- NA_integer_
-    same[b, ] <- FALSE
-    same[, b] <- FALSE
-    matched[, a] <- match_cores(cores[a], index)
-    with_a <- colSums(matched == matched[, a], na.rm = TRUE) > threshold * n_steps
-    same[a, ] <- with_a & seq_along(cores) > a
-    same[, a] <- with_a & seq_along(cores) < a
-  }
-  cores <- cores[!merged_away]
-  matched <- matched[, !merged_away, drop = FALSE]
-
-  carriage <- vapply(seq_along(cores), function(k) {
-    at <- which(!is.na(matched[, k]))
-    code <- (at - 1) * index$width + matched[at, k]
-    from <- index$code_start[code]
-    held <- index$members[sequence(index$code_start[code + 1] - from, from + 1)]
-    tabulate(held, n) / n_steps
-  }, numeric(n))
-  carriage <- matrix(carriage, nrow = n)
-  carrying <- carriage > threshold
-  keep <- which(colSums(carrying) >= 2L)
-  first <- vapply(keep, function(k) which(carrying[, k])[1], integer(1))
-  keep <- keep[order(-colSums(carrying)[keep], first)]
-  list(matched = matched, carriage = carriage, keep = keep)
 }
 
 # `carriers` (a list over steps of sets of sample indices) laid out to be
@@ -652,7 +1448,10 @@ set_index <- function(carriers, n) {
 # Each core's set at each step, [step x core]: the first set holding more
 # than half of the core's samples, NA where none does.
 match_cores <- function(cores, index) {
-  vapply(cores, function(core) {
+  if (!length(cores)) {
+    return(matrix(NA_integer_, nrow = index$n_steps, ncol = 0L))
+  }
+  res <- vapply(cores, function(core) {
     from <- index$sample_start[core]
     held <- rle(sort(index$codes[sequence(index$sample_start[core + 1L] - from, from + 1)]))
     most <- held$values[held$lengths > length(core) / 2]
@@ -662,6 +1461,7 @@ match_cores <- function(cores, index) {
     out[step[first]] <- as.integer((most[first] - 1) %% index$width + 1)
     out
   }, integer(index$n_steps))
+  matrix(res, nrow = index$n_steps, ncol = length(cores))
 }
 
 # The number of steps at which each pair of cores is matched to one set,
@@ -695,76 +1495,22 @@ matched_together <- function(matched) {
   counts
 }
 
-# Posterior groups: posterior_sets() over the co-family matrix, with each
-# family's carriers at each step as the sets. A group's share at a step is
-# the mean over the matched family's carriers of the share of their strains
-# (strain_count()) in its slots; `group_share` is its mean over the steps at
-# which the group is present.
-posterior_groups <- function(chains, steps, ids, threshold, model) {
-  n <- length(ids)
-  strains <- lapply(chains, function(chain) {
-    vapply(seq_len(n), function(i) as.numeric(strain_count(chain, i, model)),
-           numeric(length(chain$carried_clones[[1]])))
-  })
-  slots <- vector("list", nrow(steps))
-  carriers <- vector("list", nrow(steps))
-  for (s in seq_len(nrow(steps))) {
-    chain <- chains[[steps[s, 1]]]
-    family <- chain$clone_family[[steps[s, 2]]]
-    held <- lapply(chain$carried_clones, function(clones) family[clones[[steps[s, 2]]]])
-    slots[[s]] <- held
-    by_family <- unlist(held)
-    carriers[[s]] <- lapply(split(rep(seq_len(n), lengths(held)),
-                                  factor(by_family, seq_len(max(c(0L, by_family))))),
-                            unique)
-  }
-  sets <- posterior_sets(co_carriage_matrix(chains, n, by_family = TRUE),
-                         carriers, n, threshold)
-  keep <- sets$keep
-  carrying <- sets$carriage > threshold
-  share <- vapply(keep, function(k) {
-    at <- which(!is.na(sets$matched[, k]))
-    mean(vapply(at, function(s) {
-      f <- sets$matched[s, k]
-      who <- carriers[[s]][[f]]
-      in_group <- vapply(slots[[s]][who], function(held) sum(held == f), integer(1))
-      mean(in_group / strains[[steps[s, 1]]][steps[s, 2], who])
-    }, numeric(1)))
-  }, numeric(1))
-  rows <- lapply(seq_along(keep), function(g) {
-    who <- which(carrying[, keep[g]])
-    data.frame(group = rep(g, length(who)), sample_id = ids[who],
-               post_carriage = sets$carriage[who, keep[g]], stringsAsFactors = FALSE)
-  })
-  list(
-    groups = data.frame(
-      group = seq_along(keep),
-      carriers = as.integer(colSums(carrying)[keep]),
-      post_present = colMeans(!is.na(sets$matched[, keep, drop = FALSE])),
-      group_share = share
-    ),
-    group_carriers = do.call(rbind, c(list(data.frame(
-      group = integer(0), sample_id = character(0), post_carriage = numeric(0),
-      stringsAsFactors = FALSE
-    )), rows))
-  )
-}
-
-# Posterior families from the posterior clones, given `matched`, the clone
-# id each posterior clone is at each step (NA when absent), and each one's
-# carriers. Two posterior clones are linked when they are clones of one
-# family (or one clone) in more than `threshold` of the steps, and a
-# posterior family is a set of posterior clones linked directly or through
-# others. Families are numbered by their number of carriers, largest first,
-# then by their first clone.
-posterior_families <- function(chains, steps, matched, carriers, threshold) {
-  k <- ncol(matched)
+# Posterior families from per-step family IDs `fam_ids` [n_steps x k], where
+# `fam_ids[s, c]` is the family ID of posterior clone `c` at step `s` (NA when
+# absent), and each clone's `carriers`. Two posterior clones are linked when
+# they are clones of one family (or one clone) in more than `threshold` of the
+# steps, and a posterior family is a connected component.
+posterior_families_from_ids <- function(fam_ids, carriers, threshold) {
+  k <- ncol(fam_ids)
+  n_steps <- nrow(fam_ids)
   co_family <- matrix(0, k, k)
-  for (s in seq_len(nrow(steps))) {
-    family <- chains[[steps[s, 1]]]$clone_family[[steps[s, 2]]][matched[s, ]]
-    co_family <- co_family + (outer(family, family, "==") %in% TRUE)
+  if (k > 0L && n_steps > 0L) {
+    for (s in seq_len(n_steps)) {
+      family <- fam_ids[s, ]
+      co_family <- co_family + (outer(family, family, "==") %in% TRUE)
+    }
+    co_family <- co_family / n_steps
   }
-  co_family <- co_family / nrow(steps)
   linked <- co_family > threshold
   diag(linked) <- TRUE
   group <- seq_len(k)
@@ -802,10 +1548,19 @@ empty_founders <- function() {
              post_founder = numeric(0), stringsAsFactors = FALSE)
 }
 
+empty_group_carriers <- function() {
+  data.frame(group = integer(0), sample_id = character(0),
+             post_carriage = numeric(0), stringsAsFactors = FALSE)
+}
+
 # Every maximal set of vertices all linked to one another in the symmetric
 # logical matrix `linked`, with at least two vertices (Bron-Kerbosch with a
 # pivot).
 maximal_cliques <- function(linked) {
+  active <- which(rowSums(linked) > 0L)
+  if (length(active) < 2L) {
+    return(list())
+  }
   out <- list()
   extend <- function(r, p, x) {
     if (!length(p) && !length(x)) {
@@ -820,7 +1575,7 @@ maximal_cliques <- function(linked) {
       x <- c(x, v)
     }
   }
-  extend(integer(0), seq_len(nrow(linked)), integer(0))
+  extend(integer(0), active, integer(0))
   out
 }
 
@@ -845,21 +1600,44 @@ families_at_step <- function(chain, t) {
 }
 
 clone_steps_table <- function(chains, families = FALSE) {
-  do.call(rbind, lapply(seq_along(chains), function(r) {
-    chain <- chains[[r]]
-    n_steps <- length(chain$carried_clones[[1]])
-    shared <- lapply(seq_len(n_steps), function(t) shared_at_step(chain, t))
+  blocks <- as_block_stream(chains)
+  offsets <- integer(0)
+  parts <- list()
+  for (load_block in blocks) {
+    blk <- NULL
+    blk <- load_block()
+    n_b <- block_n_steps(blk)
+    if (n_b == 0L) next
+    c_idx <- attr(blk, "chain")
+    if (is.null(c_idx)) c_idx <- 1L
+    c_key <- as.character(c_idx)
+    prev_off <- if (c_key %in% names(offsets)) offsets[[c_key]] else 0L
+    offsets[[c_key]] <- prev_off + n_b
+
+    shared <- lapply(seq_len(n_b), function(t) shared_at_step(blk, t))
     out <- data.frame(
-      chain = rep(r, n_steps),
-      step = seq_len(n_steps),
+      chain = rep(as.integer(c_idx), n_b),
+      step = seq.int(prev_off + 1L, prev_off + n_b),
       shared_clones = lengths(shared),
       carriers = vapply(shared, function(s) length(unique(unlist(s))), integer(1))
     )
     if (families) {
-      out$families <- vapply(seq_len(n_steps), function(t) {
-        families_at_step(chain, t)
+      out$families <- vapply(seq_len(n_b), function(t) {
+        families_at_step(blk, t)
       }, integer(1))
     }
-    out
-  }))
+    parts[[length(parts) + 1L]] <- out
+  }
+  blk <- NULL
+  if (!length(parts)) {
+    empty <- data.frame(
+      chain = integer(0), step = integer(0),
+      shared_clones = integer(0), carriers = integer(0)
+    )
+    if (families) empty$families <- integer(0)
+    return(empty)
+  }
+  res <- do.call(rbind, parts)
+  rownames(res) <- NULL
+  res
 }
