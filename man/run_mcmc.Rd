@@ -105,6 +105,7 @@ run_mcmc(
   kin_table_shift = 0,
   kin_neighbours = 0L,
   slot_group_limit = 20L,
+  output_dir = NULL,
   window = NULL
 )
 }
@@ -697,11 +698,22 @@ seconds, paper configuration) and gave 1.5 to 3 times the effective
 draws per CPU second of 0 on the Namibia data for the clone-sharing and
 group summaries (\code{data-raw/profiling/paper_config_ess.R}).}
 
+\item{output_dir}{Path to a new or empty directory where a live Parquet run
+store (an Analysis containing \verb{chain-01/}, ...) will be written, or \code{NULL}
+(default) to keep draws in memory. Requires the suggested \code{nanoparquet} and
+\code{jsonlite} packages. Each Window is committed atomically with a state-only
+checkpoint (\code{checkpoint.rds}, plus \code{checkpoint-burn-in.rds} when burn-in
+ends); \code{output_dir} is refused if it is non-empty, and is omitted from
+\code{analysis.rds} so a store can be moved without leaving a stale path. When
+set, \code{run_mcmc()} returns a \code{moire_store} handle from \code{\link[=open_moire_store]{open_moire_store()}}.}
+
 \item{window}{Positive integer multiple of \code{thin}, or \code{NULL} (default).
-Number of sweeps per Window. When set, the sampler canonicalizes caches
-and carried RNG state at every Window boundary so an in-memory run matches
-a windowed driver run with the same \code{seed} and \code{window}. \code{NULL} runs
-without Window canonicalization.}
+Number of sweeps per Window. With \code{output_dir}, \code{NULL} defaults to the
+smallest multiple of \code{thin} at or above 250 (\code{ceiling(250 / thin) * thin}).
+Without \code{output_dir}, \code{NULL} runs without Window canonicalization; passing
+an explicit \code{window} canonicalizes caches and carried RNG state at every
+Window boundary so the in-memory run matches a store run with the same
+\code{seed} and \code{window}.}
 }
 \value{
 List with elements:
@@ -731,6 +743,10 @@ and the Gibbs label pass cadence chosen.}
 The returned list has class \code{moire_fit}. Printing it runs \code{\link[=check_fit]{check_fit()}}
 and then prints how many samples, loci, chains, and retained draws the
 run has. \code{\link[=summarize_fit]{summarize_fit()}} is the sample table and the parameter table.
+When \code{output_dir} is supplied, \code{run_mcmc()} instead returns a \code{moire_store}
+handle opened on \code{output_dir} (see \code{\link[=open_moire_store]{open_moire_store()}}), which can be
+passed directly to \code{\link[=summarize_fit]{summarize_fit()}}, \code{\link[=check_fit]{check_fit()}}, and every
+\verb{summarize_*()} function.
 }
 \description{
 Options marked "Ignored when" or "Only used with" act in one part of the

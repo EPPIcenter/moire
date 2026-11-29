@@ -510,11 +510,21 @@
 #'  its square. The default, Beta(1, 1), says nothing about how many
 #'  clones have sampled relatives and lets the data
 #'  decide. Only used with `clone_families = TRUE`.
+#' @param output_dir Path to a new or empty directory where a live Parquet run
+#'  store (an Analysis containing `chain-01/`, ...) will be written, or `NULL`
+#'  (default) to keep draws in memory. Requires the suggested `nanoparquet` and
+#'  `jsonlite` packages. Each Window is committed atomically with a state-only
+#'  checkpoint (`checkpoint.rds`, plus `checkpoint-burn-in.rds` when burn-in
+#'  ends); `output_dir` is refused if it is non-empty, and is omitted from
+#'  `analysis.rds` so a store can be moved without leaving a stale path. When
+#'  set, `run_mcmc()` returns a `moire_store` handle from [open_moire_store()].
 #' @param window Positive integer multiple of `thin`, or `NULL` (default).
-#'  Number of sweeps per Window. When set, the sampler canonicalizes caches
-#'  and carried RNG state at every Window boundary so an in-memory run matches
-#'  a windowed driver run with the same `seed` and `window`. `NULL` runs
-#'  without Window canonicalization.
+#'  Number of sweeps per Window. With `output_dir`, `NULL` defaults to the
+#'  smallest multiple of `thin` at or above 250 (`ceiling(250 / thin) * thin`).
+#'  Without `output_dir`, `NULL` runs without Window canonicalization; passing
+#'  an explicit `window` canonicalizes caches and carried RNG state at every
+#'  Window boundary so the in-memory run matches a store run with the same
+#'  `seed` and `window`.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and
@@ -738,6 +748,10 @@
 #' The returned list has class `moire_fit`. Printing it runs [check_fit()]
 #' and then prints how many samples, loci, chains, and retained draws the
 #' run has. [summarize_fit()] is the sample table and the parameter table.
+#' When `output_dir` is supplied, `run_mcmc()` instead returns a `moire_store`
+#' handle opened on `output_dir` (see [open_moire_store()]), which can be
+#' passed directly to [summarize_fit()], [check_fit()], and every
+#' `summarize_*()` function.
 #'
 #' @examples
 #' sim <- simulate_data(
@@ -862,6 +876,7 @@ run_mcmc <-
            kin_table_shift = 0,
            kin_neighbours = 0L,
            slot_group_limit = 20L,
+           output_dir = NULL,
            window = NULL) {
     start_time <- Sys.time()
     call <- sys.call()
@@ -878,6 +893,12 @@ run_mcmc <-
     mcmc_args <- resolved$args
     seed <- mcmc_args$seed
     num_chains <- mcmc_args$num_chains
+    use_store <- !is.null(mcmc_args$output_dir)
+
+    if (use_store) {
+      require_store_packages()
+      check_empty_output_dir(mcmc_args$output_dir)
+    }
 
     # Registered here, after every argument check, so that it fires only
     # for a run that started and did not finish -- an initialization
@@ -893,6 +914,12 @@ run_mcmc <-
         ))
       }
     }, add = TRUE)
+
+    if (use_store) {
+      res <- run_mcmc_store(resolved, start_time)
+      run_completed <- TRUE
+      return(res)
+    }
 
     handle_chain_result <- function(chain) {
       if (isTRUE(chain$initialization_failed)) {

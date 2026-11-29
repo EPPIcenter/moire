@@ -52,7 +52,8 @@ Suggests:
     jsonlite,
     DBI,
     duckdb,
-    arrow
+    arrow,
+    callr
 VignetteBuilder: knitr
 Depends: 
     R (>= 4.1.0)

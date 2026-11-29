@@ -239,7 +239,18 @@ write_run_manifest <- function(run_dir, run_id, started_at, input_sha256,
 }
 
 write_run_structure <- function(run_dir, fit, chain, model, sampler_args, schema) {
-  data <- fit$args$data
+  write_run_structure_data(
+    run_dir = run_dir,
+    data = fit$args$data,
+    model = model,
+    sampler_args = sampler_args,
+    schema = schema,
+    observed_coi = if (!is.null(chain)) chain$observed_coi else NULL
+  )
+}
+
+write_run_structure_data <- function(run_dir, data, model, sampler_args, schema,
+                                     observed_coi = NULL) {
   struct_dir <- file.path(run_dir, "structure")
   store_dir_create(struct_dir)
 
@@ -249,8 +260,8 @@ write_run_structure <- function(run_dir, fit, chain, model, sampler_args, schema
   n_loci <- length(loci)
   is_missing <- sampler_args$is_missing
 
-  obs_coi <- if (!is.null(chain$observed_coi)) {
-    as.integer(chain$observed_coi)
+  obs_coi <- if (!is.null(observed_coi)) {
+    as.integer(observed_coi)
   } else {
     as.integer(calculate_naive_coi(data$data))
   }
@@ -342,7 +353,7 @@ write_run_structure <- function(run_dir, fit, chain, model, sampler_args, schema
     schema[["structure/samplers"]]
   )
 
-  export_structure_populations(run_dir, fit, model, sampler_args, schema)
+  export_structure_populations(run_dir, NULL, model, sampler_args, schema)
   invisible(struct_dir)
 }
 
