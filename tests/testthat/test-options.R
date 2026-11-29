@@ -306,3 +306,129 @@ test_that("the kin moves draw uniformly by default; kin_neighbours sets the list
   expect_warning(resolve(data, kin_neighbours = 5),
                  "`kin_neighbours` has no effect without `clone_sharing = TRUE`")
 })
+
+test_that("Paper 1 3-arg resolution matches the explicit 14-arg specification", {
+  data <- options_data()
+  sites <- rep(c("a", "b"), each = 6)
+  coords <- cbind(c(0, 10), c(0, 0))
+  rownames(coords) <- c("a", "b")
+  short <- moire:::resolve_mcmc_args(
+    data, is_missing = data$is_missing, population_labels = sites,
+    site_coordinates = coords, clone_families = TRUE, seed = 1L
+  )
+  explicit <- moire:::resolve_mcmc_args(
+    data, is_missing = data$is_missing, r_alpha = 1, r_beta = 3,
+    clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
+    founder_mismatch_beta = 1e5, free_origin = TRUE,
+    population_labels = sites, site_field = TRUE, site_coordinates = coords,
+    kin_table_moves = TRUE, kin_table_shift = 0, clone_formation_fraction = 0,
+    descent_share = TRUE, seed = 1L
+  )
+  expect_identical(short$args, explicit$args)
+  expect_identical(short$model, explicit$model)
+})
+
+test_that("shape-determining scalar options fail cleanly before downstream stages read them", {
+  data <- options_data()
+  sites <- rep(c("a", "b"), each = 6)
+  coords <- cbind(c(0, 10), c(0, 0))
+  rownames(coords) <- c("a", "b")
+  for (bad in list(1, 2.5, "two", NA, c(2, 3), TRUE)) {
+    expect_no_warning(expect_error(
+      resolve(data, population_labels = sites, clone_families = TRUE,
+              group_parents = bad),
+      "`group_parents` must be 0 \\(the urn\\), 2 or 3"
+    ))
+  }
+  for (bad in list(-1, "bad", NA, Inf, c(0, 1), NULL)) {
+    expect_no_warning(expect_error(
+      resolve(data, population_labels = sites, site_field = TRUE,
+              site_coordinates = coords, clone_families = TRUE,
+              kin_table_shift = bad),
+      "`kin_table_shift` must be a single number, 0 or more"
+    ))
+  }
+})
+
+test_that("incompatible active options error before emitting unused-option warnings", {
+  data <- options_data()
+  sites <- rep(c("a", "b"), each = 6)
+  coords <- cbind(c(0, 10), c(0, 0))
+  rownames(coords) <- c("a", "b")
+  # Each call also sets an unused option (`omega_alpha` or `drift_beta`) that
+  # would warn if unused-option checks ran before incompatibility rules.
+  expect_no_warning(expect_error(
+    resolve(data, clone_families = TRUE, num_populations = 2,
+            group_parents = 2L, omega_alpha = 2),
+    "`group_parents` needs `num_populations = 1` or `population_labels`"
+  ))
+  expect_no_warning(expect_error(
+    resolve(data, clone_families = TRUE, group_parents = 3L, omega_alpha = 2),
+    "`group_parents = 3` needs `population_labels`"
+  ))
+  expect_no_warning(expect_error(
+    resolve(data, clone_families = TRUE, group_parents = 0L,
+            descent_share = TRUE, omega_alpha = 2),
+    "`descent_share` needs `group_parents` 2 or 3"
+  ))
+  expect_no_warning(expect_error(
+    resolve(data, clone_families = TRUE, group_parents = 2L,
+            descent_share = FALSE, outcross = TRUE, omega_alpha = 2),
+    "`outcross` needs `descent_share`"
+  ))
+  expect_no_warning(expect_error(
+    resolve(data, clone_families = TRUE, group_parents = 2L,
+            free_origin = TRUE, drift_beta = 3),
+    "`free_origin` needs `population_labels` and `group_parents` 2 or 3"
+  ))
+  expect_no_warning(expect_error(
+    resolve(data, population_labels = sites, clone_families = TRUE,
+            group_parents = 3L, parent_sides = TRUE, omega_alpha = 2),
+    "`parent_sides` needs `group_parents = 2`"
+  ))
+  expect_no_warning(expect_error(
+    resolve(data, population_labels = sites, site_field = TRUE,
+            site_coordinates = coords, clone_families = TRUE,
+            descent_share = TRUE, kin_table_shift = 2, omega_alpha = 2),
+    "`descent_share` needs `kin_table_shift = 0`"
+  ))
+  expect_no_warning(expect_error(
+    resolve(data, site_field = TRUE, site_coordinates = coords, drift_beta = 3),
+    "`site_field` needs `population_labels` with two or more sites"
+  ))
+})
+
+test_that("unused options for inactive layers still warn without erroring", {
+  data <- options_data()
+  sites <- rep(c("a", "b"), each = 6)
+  coords <- cbind(c(0, 10), c(0, 0))
+  rownames(coords) <- c("a", "b")
+  expect_warning(
+    r1 <- resolve(data, clone_families = FALSE, group_parents = 0L,
+                  descent_share = TRUE, outcross = TRUE,
+                  free_origin = TRUE, parent_sides = TRUE),
+    "have no effect without `clone_families = TRUE`"
+  )
+  expect_false(r1$model$clone_families)
+  expect_false(r1$model$descent_share)
+  expect_false(r1$model$outcross)
+  expect_false(r1$model$free_origin)
+  expect_false(r1$args$parent_sides)
+
+  expect_warning(
+    r2 <- resolve(data, clone_families = TRUE, site_field = FALSE,
+                  kin_table_shift = 2),
+    "`kin_table_shift` has no effect without `site_field = TRUE`"
+  )
+  expect_false(r2$model$site_field)
+  expect_true(r2$model$descent_share)
+
+  expect_warning(
+    r3 <- resolve(data, population_labels = sites, site_field = TRUE,
+                  site_coordinates = coords, clone_families = FALSE,
+                  descent_share = TRUE, kin_table_shift = 2),
+    "`descent_share` has no effect without `clone_families = TRUE`"
+  )
+  expect_true(r3$model$site_field)
+  expect_false(r3$model$clone_families)
+})

@@ -38,8 +38,16 @@ resolve_mcmc_args <- function(data, ...) {
   args$data <- data$data
   args$sample_ids <- data$sample_ids
   args$loci <- data$loci
+  # 1. Validate shape-determining and cross-layer scalar options before any
+  #    later stage reads them.
+  args <- validate_shape_options(args, names(supplied))
+  # 2. Resolve the model shape and NULL-defaulted shape flags in dependency
+  #    order.
   args <- resolve_model_shape(args, data, names(supplied))
+  # 3. Check all cross-option incompatibilities before emitting unused-option
+  #    warnings.
   check_option_rules(args, changed)
+  # 4. Validate and transform each layer's remaining options.
   for (layer in option_layers) {
     if (!is.null(layer$resolve)) {
       args <- layer$resolve(args, data)
@@ -70,17 +78,39 @@ chain_args <- function(resolved, i) {
   args
 }
 
-# The options that decide which parts of the model run, resolved before the
-# rules between options are checked. `supplied` names the options the call
-# gave.
-resolve_model_shape <- function(args, data, supplied = character(0)) {
+# Stage 1: validate shape-determining and cross-layer scalar options so no
+# later stage reads an unvalidated value.
+validate_shape_options <- function(args, supplied = character(0)) {
   args <- resolve_population_labels(args, supplied)
   num_populations <- as.integer(args$num_populations)
   if (length(num_populations) != 1L || is.na(num_populations) || num_populations < 1L) {
     stop("`num_populations` must be a single integer of at least 1")
   }
   args$num_populations <- num_populations
+  require_flag(args$allow_relatedness, "allow_relatedness")
   require_flag(args$co_transmission, "co_transmission")
+  require_flag(args$clone_sharing, "clone_sharing")
+  require_flag(args$clone_families, "clone_families")
+  parents <- args$group_parents
+  if (!is.numeric(parents) || length(parents) != 1L || is.na(parents) ||
+        !parents %in% c(0, 2, 3)) {
+    stop("`group_parents` must be 0 (the urn), 2 or 3")
+  }
+  args$group_parents <- as.integer(parents)
+  require_flag(args$outcross, "outcross")
+  shift <- args$kin_table_shift
+  if (!is.numeric(shift) || length(shift) != 1L || !is.finite(shift) || shift < 0) {
+    stop("`kin_table_shift` must be a single number, 0 or more", call. = FALSE)
+  }
+  args$kin_table_shift <- as.numeric(shift)
+  args
+}
+
+# Stage 2: resolve the model shape and NULL-defaulted shape flags in explicit
+# dependency order (`count_observation`, `clone_sharing`, `site_field`,
+# `free_origin`, `descent_share`, `parent_sides`). `supplied` names the
+# options the call gave.
+resolve_model_shape <- function(args, data, supplied = character(0)) {
   have_reads <- !is.null(data$read_counts)
   if (is.null(args$count_observation)) {
     args$count_observation <- have_reads
@@ -95,8 +125,6 @@ resolve_model_shape <- function(args, data, supplied = character(0)) {
       "`load_long_form_data()` on a table that has a `reads` column"
     )
   }
-  require_flag(args$clone_sharing, "clone_sharing")
-  require_flag(args$clone_families, "clone_families")
   if (args$clone_families && !args$clone_sharing && !"clone_sharing" %in% supplied) {
     args$clone_sharing <- TRUE
   }
@@ -106,11 +134,21 @@ resolve_model_shape <- function(args, data, supplied = character(0)) {
   require_flag(args$site_field, "site_field")
   if (is.null(args$free_origin)) {
     args$free_origin <- args$clone_families && args$fixed_labels &&
-      args$num_populations > 1L &&
-      is.numeric(args$group_parents) && length(args$group_parents) == 1L &&
-      !is.na(args$group_parents) && args$group_parents > 0
+      args$num_populations > 1L && args$group_parents > 0L
   }
   require_flag(args$free_origin, "free_origin")
+  # On by default with the parent law, unless the kin moves shift
+  # tables, which a partial member's group does not allow for.
+  if (is.null(args$descent_share)) {
+    args$descent_share <- args$clone_families && args$group_parents > 0L &&
+      !(args$site_field && args$kin_table_shift > 0)
+  }
+  require_flag(args$descent_share, "descent_share")
+  # Sides read two parents (parent law, second version, (b)).
+  if (is.null(args$parent_sides)) {
+    args$parent_sides <- args$clone_families && args$group_parents == 2L
+  }
+  require_flag(args$parent_sides, "parent_sides")
   args
 }
 
@@ -382,15 +420,11 @@ option_layers <- list(
         stop("`clone_formation_fraction` must be a single number in [0, 1)")
       }
       args$clone_formation_fraction <- as.numeric(fraction)
-      args$initial_clones <- resolve_start_labels(args$initial_clones, "initial_clones", args)
-      # Unused without the layers they start (a note says so).
-      args$initial_families <- if (args$clone_families) {
-        resolve_start_labels(args$initial_families, "initial_families", args)
+      # Unused without the layer it starts (a warning says so).
+      args$initial_clones <- if (args$clone_sharing) {
+        resolve_start_labels(args$initial_clones, "initial_clones", args)
       }
-      if (!args$clone_sharing) {
-        args$initial_clones <- NULL
-      }
-      if (!is.null(args$initial_clones) || !is.null(args$initial_families)) {
+      if (!is.null(args$initial_clones)) {
         args$clone_formation_fraction <- 0
       }
       args
@@ -421,39 +455,12 @@ option_layers <- list(
         stop("`group_drift_min` must be a single number in [0, `group_drift_max`)")
       }
       args$group_drift_min <- as.numeric(min)
-      parents <- args$group_parents
-      if (!is.numeric(parents) || length(parents) != 1L || is.na(parents) ||
-        !parents %in% c(0, 2, 3)) {
-        stop("`group_parents` must be 0 (the urn), 2 or 3")
-      }
-      args$group_parents <- as.integer(parents)
-      if (args$clone_families && args$group_parents > 0L && args$num_populations > 1L && !args$fixed_labels) {
-        stop("`group_parents` needs `num_populations = 1` or `population_labels`: ",
-             "pass `population_labels` for multi-site related groups (or set ",
-             "`group_parents = 0` for the legacy urn)", call. = FALSE)
-      }
-      if (args$clone_families && args$group_parents == 3L && !args$fixed_labels) {
-        stop("`group_parents = 3` needs `population_labels`: without known sites ",
-             "three parents take in background drift (ADR-0017)", call. = FALSE)
-      }
       mismatch <- args$parent_mismatch_rate
       if (!is.numeric(mismatch) || length(mismatch) != 1L || is.na(mismatch) ||
         mismatch <= 0 || mismatch >= 1) {
         stop("`parent_mismatch_rate` must be a single number in (0, 1)")
       }
       args$parent_mismatch_rate <- as.numeric(mismatch)
-      # On by default with the parent law, unless the kin moves shift
-      # tables, which a partial member's group does not allow for.
-      if (is.null(args$descent_share)) {
-        shift <- args$kin_table_shift
-        args$descent_share <- args$clone_families && args$group_parents > 0L &&
-          !(isTRUE(args$site_field) && is.numeric(shift) && length(shift) == 1L &&
-              !is.na(shift) && shift > 0)
-      }
-      require_flag(args$descent_share, "descent_share")
-      if (args$clone_families && args$descent_share && args$group_parents == 0L) {
-        stop("`descent_share` needs `group_parents` 2 or 3", call. = FALSE)
-      }
       for (nm in c("descent_share_alpha", "descent_share_beta")) {
         require_positive(args[[nm]], nm)
         args[[nm]] <- as.numeric(args[[nm]])
@@ -464,32 +471,14 @@ option_layers <- list(
         stop("`descent_share_levels` must be a single integer from 1 to 99", call. = FALSE)
       }
       args$descent_share_levels <- levels
-      require_flag(args$outcross, "outcross")
-      if (args$outcross && args$clone_families && !args$descent_share) {
-        stop("`outcross` needs `descent_share`: an outcross's clones are partial ",
-             "members of a related group", call. = FALSE)
-      }
       args$outcross <- args$outcross && args$descent_share
       require_positive(args$outcross_concentration, "outcross_concentration")
       args$outcross_concentration <- as.numeric(args$outcross_concentration)
-      require_flag(args$free_origin, "free_origin")
-      if (args$clone_families && args$free_origin && (!args$fixed_labels || args$group_parents == 0L)) {
-        stop("`free_origin` needs `population_labels` and `group_parents` 2 or 3",
-             call. = FALSE)
-      }
       for (nm in c("outsider_local_alpha", "outsider_local_beta", "parent_likeness_alpha",
                    "parent_likeness_beta", "member_side_alpha", "member_side_beta",
                    "partial_side_alpha", "partial_side_beta")) {
         require_positive(args[[nm]], nm)
         args[[nm]] <- as.numeric(args[[nm]])
-      }
-      # Sides read two parents (parent law, second version, (b)).
-      if (is.null(args$parent_sides)) {
-        args$parent_sides <- args$clone_families && args$group_parents == 2L
-      }
-      require_flag(args$parent_sides, "parent_sides")
-      if (args$parent_sides && args$clone_families && args$group_parents != 2L) {
-        stop("`parent_sides` needs `group_parents = 2`", call. = FALSE)
       }
       args$parent_sides <- args$parent_sides && args$clone_families
       limit <- suppressWarnings(as.integer(args$slot_group_limit))
@@ -498,6 +487,12 @@ option_layers <- list(
         stop("`slot_group_limit` must be a single integer, 0 or more", call. = FALSE)
       }
       args$slot_group_limit <- limit
+      args$initial_families <- if (args$clone_families) {
+        resolve_start_labels(args$initial_families, "initial_families", args)
+      }
+      if (!is.null(args$initial_families)) {
+        args$clone_formation_fraction <- 0
+      }
       check_start_labels_populations(args)
       args
     }
@@ -507,19 +502,8 @@ option_layers <- list(
     without = "`site_field = TRUE`",
     options = c("site_coordinates", "site_field_length_range", "kin_table_shift"),
     resolve = function(args, data) {
-      require_flag(args$site_field, "site_field")
       if (!args$site_field) {
         return(args)
-      }
-      shift <- args$kin_table_shift
-      if (!is.numeric(shift) || length(shift) != 1L || is.na(shift) || shift < 0) {
-        stop("`kin_table_shift` must be a single number, 0 or more", call. = FALSE)
-      }
-      args$kin_table_shift <- as.numeric(shift)
-      if (args$kin_table_shift > 0 && isTRUE(args$descent_share)) {
-        stop("`descent_share` needs `kin_table_shift = 0`: a partial member's ",
-             "other alleles read every site's table, which a shifted table's ",
-             "move does not rescore", call. = FALSE)
       }
       resolve_site_field(args)
     }
@@ -550,10 +534,8 @@ founder_mismatch_beta_with_parents <- 1e5
 founder_mismatch_beta_with_families <- 49
 founder_mismatch_beta_alone <- 19
 
-default_founder_mismatch_beta <- function(clone_families, group_parents = 2) {
-  parents <- isTRUE(clone_families) && is.numeric(group_parents) &&
-    length(group_parents) == 1L && !is.na(group_parents) && group_parents > 0
-  if (parents) {
+default_founder_mismatch_beta <- function(clone_families, group_parents = 2L) {
+  if (isTRUE(clone_families) && group_parents > 0L) {
     founder_mismatch_beta_with_parents
   } else if (isTRUE(clone_families)) {
     founder_mismatch_beta_with_families
@@ -562,11 +544,11 @@ default_founder_mismatch_beta <- function(clone_families, group_parents = 2) {
   }
 }
 
-# The rules between run_mcmc()'s options, checked once the model's shape is
-# resolved: combinations the sampler cannot run are errors, and an option
-# set away from its default in a part of the model that is off is a
-# warning, since it changes nothing. `changed` names the options the call
-# set to something other than their default.
+# Stage 3: rules between run_mcmc()'s options, checked once shape options are
+# validated and resolved. Every combination the sampler cannot run errors here
+# before any unused-option warning fires; an option set away from its default
+# for an inactive part of the model warns and does not error. `changed` names
+# the options the call set to something other than their default.
 check_option_rules <- function(args, changed) {
   if (args$fixed_labels) {
     check_fixed_label_rules(args, changed)
@@ -586,6 +568,62 @@ check_option_rules <- function(args, changed) {
   }
   if (args$clone_families && !args$clone_sharing) {
     stop("`clone_families = TRUE` needs `clone_sharing = TRUE`", call. = FALSE)
+  }
+  if (args$clone_families) {
+    if (args$group_parents > 0L && args$num_populations > 1L && !args$fixed_labels) {
+      stop("`group_parents` needs `num_populations = 1` or `population_labels`: ",
+           "pass `population_labels` for multi-site related groups (or set ",
+           "`group_parents = 0` for the legacy urn)", call. = FALSE)
+    }
+    if (args$group_parents == 3L && !args$fixed_labels) {
+      stop("`group_parents = 3` needs `population_labels`: without known sites ",
+           "three parents take in background drift (ADR-0017)", call. = FALSE)
+    }
+    if (args$descent_share && args$group_parents == 0L) {
+      stop("`descent_share` needs `group_parents` 2 or 3", call. = FALSE)
+    }
+    if (args$outcross && !args$descent_share) {
+      stop("`outcross` needs `descent_share`: an outcross's clones are partial ",
+           "members of a related group", call. = FALSE)
+    }
+    if (args$free_origin && (!args$fixed_labels || args$group_parents == 0L)) {
+      stop("`free_origin` needs `population_labels` and `group_parents` 2 or 3",
+           call. = FALSE)
+    }
+    if (args$parent_sides && args$group_parents != 2L) {
+      stop("`parent_sides` needs `group_parents = 2`", call. = FALSE)
+    }
+  }
+  if (args$site_field) {
+    if (!args$fixed_labels || args$num_populations < 2L) {
+      stop("`site_field` needs `population_labels` with two or more sites",
+           call. = FALSE)
+    }
+    if (!is.null(args$site_freqs)) {
+      stop("`site_field` and `site_freqs` both set the sites' tables; use one",
+           call. = FALSE)
+    }
+    if (is.null(args$site_coordinates)) {
+      stop("`site_field = TRUE` needs `site_coordinates`", call. = FALSE)
+    }
+    if (args$kin_table_shift > 0 && args$clone_families && args$descent_share) {
+      stop("`descent_share` needs `kin_table_shift = 0`: a partial member's ",
+           "other alleles read every site's table, which a shifted table's ",
+           "move does not rescore", call. = FALSE)
+    }
+  }
+  if (!is.null(args$site_freqs) && !args$fixed_labels) {
+    stop("`site_freqs` needs `population_labels`", call. = FALSE)
+  }
+  if (args$num_populations > 1L && !args$fixed_labels) {
+    if (args$clone_sharing && !is.null(args$initial_clones)) {
+      stop("`initial_clones` at `num_populations` > 1 needs `population_labels`",
+           call. = FALSE)
+    }
+    if (args$clone_families && !is.null(args$initial_families)) {
+      stop("`initial_families` at `num_populations` > 1 needs `population_labels`",
+           call. = FALSE)
+    }
   }
   model <- resolved_fit_model(args)
   notes <- character(0)
@@ -628,18 +666,10 @@ resolve_start_labels <- function(x, name, args) {
 }
 
 # A starting clone's carriers, and a starting family's clones' carriers,
-# share a population unless families have free origins; at K > 1 that needs
-# known sites, since other labels start at random.
+# share a site unless families have free origins.
 check_start_labels_populations <- function(args) {
   given <- Filter(Negate(is.null), args[c("initial_clones", "initial_families")])
-  if (!length(given) || args$num_populations == 1L) {
-    return(invisible())
-  }
-  if (!args$fixed_labels) {
-    stop("`", names(given)[1], "` at `num_populations` > 1 needs `population_labels`",
-         call. = FALSE)
-  }
-  if (args$free_origin) {
+  if (!length(given) || args$num_populations == 1L || args$free_origin) {
     return(invisible())
   }
   for (nm in names(given)) {
@@ -748,22 +778,11 @@ resolve_mcmc_seeds <- function(seed, num_chains, n_pt) {
 # matched to `population_labels`' sites, and the range of correlation
 # lengths.
 resolve_site_field <- function(args) {
-  if (!args$fixed_labels || args$num_populations < 2L) {
-    stop("`site_field` needs `population_labels` with two or more sites",
-         call. = FALSE)
-  }
-  if (!is.null(args$site_freqs)) {
-    stop("`site_field` and `site_freqs` both set the sites' tables; use one",
-         call. = FALSE)
-  }
   coordinates <- args$site_coordinates
   bad <- function() {
     stop("`site_coordinates` must be a finite numeric matrix with one row per ",
          "site and two columns, in kilometres, its rows named by the sites' ",
          "labels or in their order", call. = FALSE)
-  }
-  if (is.null(coordinates)) {
-    stop("`site_field = TRUE` needs `site_coordinates`", call. = FALSE)
   }
   coordinates <- as.matrix(coordinates)
   if (!is.numeric(coordinates) || ncol(coordinates) != 2L ||
@@ -805,9 +824,6 @@ resolve_site_field <- function(args) {
 resolve_site_freqs <- function(freqs, args, data) {
   if (is.null(freqs)) {
     return(NULL)
-  }
-  if (!args$fixed_labels) {
-    stop("`site_freqs` needs `population_labels`", call. = FALSE)
   }
   alleles <- vapply(data$data, function(x) length(x[[1]]), integer(1))
   ok <- is.list(freqs) && length(freqs) == args$num_populations &&
