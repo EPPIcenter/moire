@@ -93,6 +93,10 @@ mcmc_driver_result <- function(driver) {
     .Call(`_moire_mcmc_driver_result`, driver)
 }
 
+fsync_path <- function(path) {
+    invisible(.Call(`_moire_fsync_path`, path))
+}
+
 input_sha256 <- function(args) {
     .Call(`_moire_input_sha256`, args)
 }

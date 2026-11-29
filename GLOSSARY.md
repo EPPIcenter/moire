@@ -538,3 +538,46 @@ many pairs were sampled at each covariate value. Read as kinship only when
 the groups' drift is at kin level (ADR-0017).
 _Avoid_: relatedness rate (relatedness is within a sample), share of pairs
 related (over all pairs, which depends on the sampling frame), cluster rate
+
+### Run store
+
+**Sweep**:
+One full MCMC pass updating all active model parameters.
+_Avoid_: iteration (that names the 1-based on-disk index), step (ambiguous)
+
+**Phase**:
+Which stage of a Run a row comes from: `"burn_in"` or `"sampling"`. Only
+`"sampling"` rows are posterior draws.
+_Avoid_: stage, epoch, mode
+
+**Window**:
+A contiguous range of sweeps committed to disk atomically under one
+`_closed/window-NNNNNN` marker. A hard kill loses at most the Window in flight.
+_Avoid_: chunk, batch, segment
+
+**Trace**:
+A Parquet table with one row (or one row per sample, locus, allele, or clone)
+per recorded sweep.
+_Avoid_: series, history, log
+
+**Block**:
+A Parquet table with one row per Window (or per sampler or temperature pair per
+Window), accumulating unthinned counts over every sweep of that Window.
+_Avoid_: summary table, aggregate, window stats
+
+**Run**:
+One independent MCMC chain (which may hold multiple **Tempered chain**s under
+parallel tempering) writing to one self-contained directory (`chain-01/`, ...).
+_Avoid_: replica, job, worker
+
+**Analysis**:
+A collection of independent Runs sharing one dataset and model recipe, stored
+as sibling Run directories under one root with `analysis.rds` and
+`analysis.json`.
+_Avoid_: project, experiment, fit directory
+
+**Checkpoint**:
+The state-only snapshot (`checkpoint.rds`, plus `checkpoint-burn-in.rds` at
+burn-in end) holding primary sampler and RNG state for exact resumption,
+excluding derived caches and recorded draws.
+_Avoid_: backup, savepoint, dump
