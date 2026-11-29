@@ -50,6 +50,11 @@
 # groups (`slot_group_limit`); 1 makes the limit bind wherever a sample
 # could join two groups of different scores.
 #
+# RELOAD in the environment (default 0, none) saves each chain's state
+# every that many steps and loads it into a freshly built run, as a resumed
+# checkpoint does: a field the checkpoint missed, or a load that changed
+# the target, shows as a gap.
+#
 # The kin moves (`kin_table_moves`, src/kin_tables.cpp) run, as they do
 # by default with clone sharing (ADR-0017); KIN=false leaves them out.
 # KIN_NEIGHBOURS sets the length of their partner lists (`kin_neighbours`,
@@ -120,6 +125,7 @@ out <- if (length(a) >= 6) a[6] else NA
 burn <- 2000L
 thin <- 10L
 skip <- strsplit(Sys.getenv("SKIP", ""), ",")[[1]]
+reload_every <- as.integer(Sys.getenv("RELOAD", "0"))
 
 # family_calibration.R's setting, prior and simulator, without running it.
 source_calibration_setting <- function(lib) {
@@ -418,7 +424,8 @@ runs <- parallel::mclapply(seq_len(chains), function(k) {
   seed <- as.integer(Sys.getenv("SEED_OFF", "100")) + k
   if (!exact_start) {
     args$seed <- seed
-    return(moire:::geweke_probe(args, burn, sweeps, thin, skip = skip)$summaries)
+    return(moire:::geweke_probe(args, burn, sweeps, thin, skip = skip,
+                                reload_every = reload_every)$summaries)
   }
   set.seed(seed)
   truth <- draw_truth()
@@ -426,14 +433,16 @@ runs <- parallel::mclapply(seq_len(chains), function(k) {
   args <- chain_args(data, 1L)
   args$seed <- seed
   moire:::geweke_probe(args, 0L, sweeps, thin, skip = skip,
-                       start = start_state(truth, data))$summaries
+                       start = start_state(truth, data),
+                       reload_every = reload_every)$summaries
   # Chains from exact starts differ in cost, so they are handed out one at
   # a time rather than in blocks per core.
 }, mc.cores = as.integer(Sys.getenv("CORES", chains)), mc.preschedule = FALSE)
-cat(sprintf("%d chains x %d sweeps (K = %d, families %s, %s start, skipping %s), %.1f minutes\n",
+cat(sprintf("%d chains x %d sweeps (K = %d, families %s, %s start, skipping %s, reloading %s), %.1f minutes\n",
             chains, sweeps, num_populations, families,
             if (exact_start) "exact" else "initialised",
             if (length(skip)) paste(skip, collapse = ", ") else "nothing",
+            if (reload_every > 0) paste("every", reload_every, "steps") else "never",
             as.numeric(difftime(Sys.time(), started, units = "mins"))))
 
 runs <- lapply(runs, function(r) cbind(r, given_clones(r), given_groups(r)))
