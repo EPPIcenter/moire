@@ -45,6 +45,34 @@ mh_reject_probe <- function(args, seed, log_ratio) {
     .Call(`_moire_mh_reject_probe`, args, seed, log_ratio)
 }
 
+sampler_reset_probe <- function(seed, n_before, n_after) {
+    .Call(`_moire_sampler_reset_probe`, seed, n_before, n_after)
+}
+
+sampler_engine_state_probe <- function(seed, n_draws) {
+    .Call(`_moire_sampler_engine_state_probe`, seed, n_draws)
+}
+
+sampler_set_engine_state_probe <- function(state) {
+    .Call(`_moire_sampler_set_engine_state_probe`, state)
+}
+
+mcmc_finalize_twice_probe <- function(args) {
+    .Call(`_moire_mcmc_finalize_twice_probe`, args)
+}
+
+genotyping_data_generation_probe <- function(args = NULL, copies = 0L) {
+    .Call(`_moire_genotyping_data_generation_probe`, args, copies)
+}
+
+sha256_probe <- function(bytes, chunk_size = 0L) {
+    .Call(`_moire_sha256_probe`, bytes, chunk_size)
+}
+
+input_sha256 <- function(args) {
+    .Call(`_moire_input_sha256`, args)
+}
+
 kin_neighbours_probe <- function(args, k) {
     .Call(`_moire_kin_neighbours_probe`, args, k)
 }

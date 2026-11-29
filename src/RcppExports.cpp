@@ -193,6 +193,88 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// sampler_reset_probe
+Rcpp::List sampler_reset_probe(int seed, int n_before, int n_after);
+RcppExport SEXP _moire_sampler_reset_probe(SEXP seedSEXP, SEXP n_beforeSEXP, SEXP n_afterSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    Rcpp::traits::input_parameter< int >::type n_before(n_beforeSEXP);
+    Rcpp::traits::input_parameter< int >::type n_after(n_afterSEXP);
+    rcpp_result_gen = Rcpp::wrap(sampler_reset_probe(seed, n_before, n_after));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sampler_engine_state_probe
+Rcpp::List sampler_engine_state_probe(int seed, int n_draws);
+RcppExport SEXP _moire_sampler_engine_state_probe(SEXP seedSEXP, SEXP n_drawsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    Rcpp::traits::input_parameter< int >::type n_draws(n_drawsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sampler_engine_state_probe(seed, n_draws));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sampler_set_engine_state_probe
+std::string sampler_set_engine_state_probe(std::string state);
+RcppExport SEXP _moire_sampler_set_engine_state_probe(SEXP stateSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::string >::type state(stateSEXP);
+    rcpp_result_gen = Rcpp::wrap(sampler_set_engine_state_probe(state));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_finalize_twice_probe
+Rcpp::List mcmc_finalize_twice_probe(Rcpp::List args);
+RcppExport SEXP _moire_mcmc_finalize_twice_probe(SEXP argsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_finalize_twice_probe(args));
+    return rcpp_result_gen;
+END_RCPP
+}
+// genotyping_data_generation_probe
+Rcpp::List genotyping_data_generation_probe(Rcpp::Nullable<Rcpp::List> args, int copies);
+RcppExport SEXP _moire_genotyping_data_generation_probe(SEXP argsSEXP, SEXP copiesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type copies(copiesSEXP);
+    rcpp_result_gen = Rcpp::wrap(genotyping_data_generation_probe(args, copies));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sha256_probe
+std::string sha256_probe(Rcpp::RawVector bytes, int chunk_size);
+RcppExport SEXP _moire_sha256_probe(SEXP bytesSEXP, SEXP chunk_sizeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::RawVector >::type bytes(bytesSEXP);
+    Rcpp::traits::input_parameter< int >::type chunk_size(chunk_sizeSEXP);
+    rcpp_result_gen = Rcpp::wrap(sha256_probe(bytes, chunk_size));
+    return rcpp_result_gen;
+END_RCPP
+}
+// input_sha256
+std::string input_sha256(Rcpp::List args);
+RcppExport SEXP _moire_input_sha256(SEXP argsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    rcpp_result_gen = Rcpp::wrap(input_sha256(args));
+    return rcpp_result_gen;
+END_RCPP
+}
 // kin_neighbours_probe
 Rcpp::List kin_neighbours_probe(Rcpp::List args, int k);
 RcppExport SEXP _moire_kin_neighbours_probe(SEXP argsSEXP, SEXP kSEXP) {
@@ -350,6 +432,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_origin_log_mass_probe", (DL_FUNC) &_moire_origin_log_mass_probe, 3},
     {"_moire_log_product_probe", (DL_FUNC) &_moire_log_product_probe, 1},
     {"_moire_mh_reject_probe", (DL_FUNC) &_moire_mh_reject_probe, 3},
+    {"_moire_sampler_reset_probe", (DL_FUNC) &_moire_sampler_reset_probe, 3},
+    {"_moire_sampler_engine_state_probe", (DL_FUNC) &_moire_sampler_engine_state_probe, 2},
+    {"_moire_sampler_set_engine_state_probe", (DL_FUNC) &_moire_sampler_set_engine_state_probe, 1},
+    {"_moire_mcmc_finalize_twice_probe", (DL_FUNC) &_moire_mcmc_finalize_twice_probe, 1},
+    {"_moire_genotyping_data_generation_probe", (DL_FUNC) &_moire_genotyping_data_generation_probe, 2},
+    {"_moire_sha256_probe", (DL_FUNC) &_moire_sha256_probe, 2},
+    {"_moire_input_sha256", (DL_FUNC) &_moire_input_sha256, 1},
     {"_moire_kin_neighbours_probe", (DL_FUNC) &_moire_kin_neighbours_probe, 2},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},

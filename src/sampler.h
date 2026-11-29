@@ -7,6 +7,8 @@
 
 #include <random>
 #include <array>
+#include <string>
+#include <vector>
 
 class Sampler
 {
@@ -30,6 +32,13 @@ class Sampler
 
    public:
     std::ranlux24 eng;
+
+    /// The engine's state serialized under std::locale::classic(), and back.
+    std::string engine_state() const;
+    void set_engine_state(std::string const &state);
+    /// Discard state carried between draws by every member distribution and
+    /// clear the ztpois and log-Beta memos.
+    void reset_carried_state();
 
     float get_epsilon_log_prior(float x, float alpha, float beta);
     float get_relatedness_log_prior(float x, float alpha, float beta);

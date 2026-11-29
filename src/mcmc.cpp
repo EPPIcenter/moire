@@ -820,13 +820,7 @@ void MCMC::record_clone_families(Chain const &chain)
     }
 }
 
-void MCMC::finalize()
-{
-    for (size_t i = 0; i < swap_barriers.size(); ++i)
-    {
-        swap_barriers[i] /= (num_swaps / 2);
-    }
-}
+void MCMC::finalize() const {}
 
 float MCMC::get_llik() { return chains[swap_indices[0]].get_llik(); }
 float MCMC::get_prior() { return chains[swap_indices[0]].get_prior(); }

@@ -6,6 +6,7 @@
 #include "observation_model.h"
 
 #include <Rcpp.h>
+#include <cstdint>
 #include <vector>
 
 //------------------------------------------------
@@ -48,11 +49,17 @@ class GenotypingData
     GenotypingData(){};
     GenotypingData(const Rcpp::List &args);
 
+    // Monotonically incremented only by GenotypingData(const Rcpp::List &)
+    // when the process-wide static dataset is replaced (never by default or
+    // copy constructors, which run inside OpenMP loops).
+    static std::uint64_t generation();
+
     const std::vector<int> &get_observed_alleles(int locus, int sample) const;
     Observation get_observation(int locus, int sample) const;
     bool is_missing(int locus, int sample) const;
 
    private:
+    static std::uint64_t generation_;
     void build_read_counts(const Rcpp::List &args);
 };
 

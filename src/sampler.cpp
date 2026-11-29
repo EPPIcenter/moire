@@ -8,12 +8,55 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <locale>
 #include <random>
+#include <sstream>
+#include <stdexcept>
 #include <tuple>
 
 Sampler::Sampler(std::uint32_t seed) : eng(seed)
 {
     init_distributions();
+}
+
+std::string Sampler::engine_state() const
+{
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << eng;
+    return out.str();
+}
+
+void Sampler::set_engine_state(std::string const &state)
+{
+    std::istringstream in(state);
+    in.imbue(std::locale::classic());
+    std::ranlux24 parsed;
+    in >> parsed;
+    if (in.fail())
+    {
+        throw std::runtime_error("sampler engine state does not parse");
+    }
+    in >> std::ws;
+    if (!in.eof())
+    {
+        throw std::runtime_error("sampler engine state has trailing input");
+    }
+    eng = parsed;
+}
+
+void Sampler::reset_carried_state()
+{
+    unif_int_distr.reset();
+    norm_distr.reset();
+    gamma_distr.reset();
+    unif_distr.reset();
+    ber_distr.reset();
+    geom_distr.reset();
+    norm_lambda_ = -1.0f;
+    norm_value_ = 0.0f;
+    log_beta_cache_.fill(LogBetaEntry{});
+    log_beta_next_ = 0;
 }
 
 void Sampler::init_distributions()

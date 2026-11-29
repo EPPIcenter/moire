@@ -118,6 +118,13 @@ Rcpp::List run_mcmc(Rcpp::List args)
 
     mcmc.finalize();
     float runtime = timer.time_since_event(events::START_COMPUTATION).count();
+    return build_mcmc_result(mcmc, max_runtime_reached, runtime);
+}
+
+Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
+                             float runtime)
+{
+    const Parameters &params = mcmc.params;
 
     Rcpp::List acceptance_rates;
     Rcpp::List sampling_variances;
@@ -326,9 +333,14 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.add("population_drift_mean", mcmc.drift_mean_store);
     res.add("population_drift_concentration", mcmc.drift_conc_store);
     res.add("observed_coi", mcmc.genotyping_data.observed_coi);
+    std::vector<float> swap_barriers = mcmc.swap_barriers;
+    for (size_t i = 0; i < swap_barriers.size(); ++i)
+    {
+        swap_barriers[i] /= (mcmc.num_swaps / 2);
+    }
     res.add("swap_store", mcmc.swap_store);
     res.add("swap_acceptances", mcmc.swap_acceptances);
-    res.add("swap_barriers", mcmc.swap_barriers);
+    res.add("swap_barriers", swap_barriers);
     res.add("temp_gradient", mcmc.temp_gradient);
     res.add("acceptance_rates", acceptance_rates);
     res.add("sampling_variances", sampling_variances);

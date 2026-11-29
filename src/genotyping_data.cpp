@@ -21,9 +21,13 @@ float GenotypingData::floor_reads;
 std::vector<std::vector<int>> GenotypingData::depth_bucket;
 std::vector<float> GenotypingData::bucket_depths;
 std::vector<int> GenotypingData::max_reported;
+std::uint64_t GenotypingData::generation_ = 0;
+
+std::uint64_t GenotypingData::generation() { return generation_; }
 
 GenotypingData::GenotypingData(const Rcpp::List &args)
 {
+    ++generation_;
     observed_alleles = UtilFunctions::r_to_array_int(args["data"]);
     is_missing_ = UtilFunctions::r_to_mat_bool(args["is_missing"]);
 
@@ -32,6 +36,7 @@ GenotypingData::GenotypingData(const Rcpp::List &args)
 
     num_alleles = std::vector<int>(num_loci);
     observed_coi = std::vector<int>(num_samples, 0);
+    max_alleles = 0;
 
     for (size_t i = 0; i < num_loci; i++)
     {

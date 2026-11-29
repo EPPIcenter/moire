@@ -171,7 +171,7 @@ class MCMC
     SweepPhase phase_for_step(int step) const;
     // void add_chain(float temp);
     void swap_chains(SwapMode mode);
-    void finalize();
+    void finalize() const;
     void adapt_temp();
     float get_llik();
     float get_prior();
