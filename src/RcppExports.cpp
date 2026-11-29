@@ -37,8 +37,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // geweke_probe
-Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, bool keep_data, int continue_sweeps, int continue_thin, Rcpp::CharacterVector skip, Rcpp::Nullable<Rcpp::List> start);
-RcppExport SEXP _moire_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP keep_dataSEXP, SEXP continue_sweepsSEXP, SEXP continue_thinSEXP, SEXP skipSEXP, SEXP startSEXP) {
+Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, bool keep_data, int continue_sweeps, int continue_thin, Rcpp::CharacterVector skip, Rcpp::Nullable<Rcpp::List> start, int reload_every);
+RcppExport SEXP _moire_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP keep_dataSEXP, SEXP continue_sweepsSEXP, SEXP continue_thinSEXP, SEXP skipSEXP, SEXP startSEXP, SEXP reload_everySEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -51,7 +51,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type continue_thin(continue_thinSEXP);
     Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type skip(skipSEXP);
     Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type start(startSEXP);
-    rcpp_result_gen = Rcpp::wrap(geweke_probe(args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin, skip, start));
+    Rcpp::traits::input_parameter< int >::type reload_every(reload_everySEXP);
+    rcpp_result_gen = Rcpp::wrap(geweke_probe(args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin, skip, start, reload_every));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -498,7 +499,7 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
     {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 3},
-    {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 9},
+    {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 10},
     {"_moire_sweep_timing_probe", (DL_FUNC) &_moire_sweep_timing_probe, 3},
     {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 17},
     {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 10},

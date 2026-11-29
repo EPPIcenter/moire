@@ -866,11 +866,14 @@ class ChainProbe
                     present[a] = 1;
                 }
                 auto &called = GenotypingData::observed_alleles[l][i];
+                int count = 0;
                 for (int a = 0; a < num_alleles; ++a)
                 {
                     const double u = c.sampler.sample_unif();
                     called[a] = present[a] ? u >= fn : u < fp;
+                    count += called[a];
                 }
+                c.observed_count_[i * num_loci + l] = count;
             }
         }
         // The kin moves' partner lists come from the data.
@@ -1665,6 +1668,12 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
 /// still a step of the joint. Sweeps are counted as run_mcmc counts them,
 /// so clone formation and adaptation follow the arguments' burn-in. The
 /// moves named in `skip` (MCMC::skipped_moves) are left out of every sweep.
+/// With `reload_every` > 0 the run saves its state after every that many
+/// successive-conditional steps via MCMC::save_state() and loads it into a
+/// freshly constructed load-mode MCMC (MCMC::for_load()), reusing the
+/// existing GenotypingData so the reloaded run sees the redrawn data: a
+/// field the checkpoint misses, or a load that changes the target, shows as
+/// a gap in the summaries.
 ///
 /// The chain starts where run_mcmc's initialisation puts it, unless `start`
 /// gives the state of a prior simulator's draw whose data `args` holds:
@@ -1689,7 +1698,8 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
                         bool keep_data = false, int continue_sweeps = 0,
                         int continue_thin = 1,
                         Rcpp::CharacterVector skip = Rcpp::CharacterVector::create(),
-                        Rcpp::Nullable<Rcpp::List> start = R_NilValue)
+                        Rcpp::Nullable<Rcpp::List> start = R_NilValue,
+                        int reload_every = 0)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -1697,17 +1707,19 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
     {
         Rcpp::stop("the probe redraws presence/absence data");
     }
-    if (thin < 1 or continue_thin < 1 or sweeps < 0 or burn < 0 or continue_sweeps < 0)
+    if (thin < 1 or continue_thin < 1 or sweeps < 0 or burn < 0 or
+        continue_sweeps < 0 or reload_every < 0)
     {
         Rcpp::stop("`thin` and `continue_thin` must be positive, the counts non-negative");
     }
-    MCMC mcmc(genotyping_data, params);
-    if (mcmc.initialization_failed)
+    const auto skipped = Rcpp::as<std::vector<std::string>>(skip);
+    auto mcmc = std::make_unique<MCMC>(genotyping_data, params);
+    if (mcmc->initialization_failed)
     {
         Rcpp::stop("initialization failed");
     }
-    mcmc.skipped_moves = Rcpp::as<std::vector<std::string>>(skip);
-    ChainProbe probe(mcmc.chains[0]);
+    mcmc->skipped_moves = skipped;
+    auto probe = std::make_unique<ChainProbe>(mcmc->chains[0]);
     if (start.isNotNull())
     {
         const Rcpp::List given(start);
@@ -1720,7 +1732,7 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
                 "`start` takes clone sharing with independent strains or related "
                 "strains given `r`, and at K > 1 a fixed drift prior and one mean COI");
         }
-        probe.put_start_state(Rcpp::List(start));
+        probe->put_start_state(Rcpp::List(start));
     }
     const auto names = ChainProbe::summary_names();
     const int num_columns = static_cast<int>(names.size());
@@ -1747,21 +1759,31 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
     int iteration = 0;
     for (int step = 0; step < burn + sweeps; ++step)
     {
-        mcmc.sweep(probe.c, iteration, mcmc.phase_for_step(iteration),
-                   mcmc.split_merge_due(iteration));
+        mcmc->sweep(probe->c, iteration, mcmc->phase_for_step(iteration),
+                    mcmc->split_merge_due(iteration));
         ++iteration;
-        probe.redraw_observations();
+        probe->redraw_observations();
+        if (reload_every > 0 and (step + 1) % reload_every == 0)
+        {
+            // Reuse genotyping_data so its static members keep the redrawn data.
+            Rcpp::List state = mcmc->save_state();
+            probe.reset();
+            mcmc = MCMC::for_load(genotyping_data, params);
+            mcmc->skipped_moves = skipped;
+            mcmc->load_state(state);
+            probe = std::make_unique<ChainProbe>(mcmc->chains[0]);
+        }
         if (step < burn or (step - burn) % thin != 0)
         {
             continue;
         }
-        recorded.push_back(probe.summaries());
+        recorded.push_back(probe->summaries());
         if (params.site_field)
         {
-            auto const &f = probe.c.site_field();
-            field_rows.push_back({f.variance, f.length, f.nugget, probe.c.p_anc[0][0],
-                                  probe.c.p[0][0][0],
-                                  probe.c.p[params.num_populations - 1][0][0]});
+            auto const &f = probe->c.site_field();
+            field_rows.push_back({f.variance, f.length, f.nugget, probe->c.p_anc[0][0],
+                                  probe->c.p[0][0][0],
+                                  probe->c.p[params.num_populations - 1][0][0]});
         }
         if (keep_data)
         {
@@ -1772,12 +1794,12 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
             std::vector<std::vector<double>> rows;
             for (int t = 1; t <= continue_sweeps; ++t)
             {
-                mcmc.sweep(probe.c, iteration, mcmc.phase_for_step(iteration),
-                           mcmc.split_merge_due(iteration));
+                mcmc->sweep(probe->c, iteration, mcmc->phase_for_step(iteration),
+                            mcmc->split_merge_due(iteration));
                 ++iteration;
                 if (t % continue_thin == 0)
                 {
-                    rows.push_back(probe.summaries());
+                    rows.push_back(probe->summaries());
                 }
             }
             continued.push_back(as_matrix(rows));
