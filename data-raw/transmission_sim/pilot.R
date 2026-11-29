@@ -21,11 +21,12 @@ seed <- as.integer(arg(3, 1)); n <- as.integer(arg(4, 100)); num_loci <- as.inte
 scheme <- arg(6, "reactive"); chains <- as.integer(arg(7, 2)); burnin <- as.integer(arg(8, 500)); samples <- as.integer(arg(9, 300))
 model <- arg(10, "none")
 if (!model %in% c("none", "paper")) stop("model must be none or paper")
-suppressMessages(library(moire, lib.loc = lib))
-source("data-raw/sampling_frame/stepping_stone.R")
-for (f in c("meiosis.R", "transmission.R", "field.R", "sampling.R")) source(file.path("data-raw/transmission_sim", f))
+suppressMessages({
+  library(moire, lib.loc = lib)
+  library(pfsim)
+})
 set.seed(seed)
-panel <- read_panel("data-raw/transmission_sim/panels/mad4hatter_d1.csv")
+panel <- pfsim::mad4hatter_d1
 # The field is simulated at every locus of the panel, so that a seed's
 # field is the same whatever `loci`; the loci observed are drawn apart.
 r <- recombination_fractions(panel)
