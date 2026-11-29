@@ -19,9 +19,8 @@
 //   F-model               update_p_anc, update_drift, update_drift_hyper,
 //                         calculate_p_prior
 //   running totals        initialize_likelihood, save_*, restore_*
-// The spatial moves (initialize_spatial, update_spatial, update_spatial_coi
-// and their helpers) are in spatial_field.cpp; the population parameters
-// that split-merge and the label moves share are in population_parameter.cpp;
+// The population parameters (mean COI, co-transmission fraction) that
+// split-merge and the label moves share are in population_parameter.cpp;
 // the observation terms and their saved copies are in observation_state.cpp.
 
 #include "chain.h"
@@ -422,7 +421,6 @@ void Chain::initialize_parameters()
     // Labels first: population tables are seeded from their starting members.
     initialize_populations();
     initialize_p();
-    initialize_spatial();
     initialize_clones();
     initialize_likelihood();
 }
@@ -460,20 +458,14 @@ void Chain::update_latent_genotypes(int iteration)
             auto &latent = latent_genotypes_new[l][i];
             const int idx = i * num_loci + l;
             const float curr_llik = genotyping_llik_new[idx];
-            const double curr_tempered =
-                transmission_tempered() ? tempered_term(i, idx) : 0.0;
             const float log_q_curr =
                 latent_proposal_log_density(i, l, bound, state, latent);
             const float log_q_prop =
                 sample_latent_proposal(i, l, bound, state, latent_prop_);
             std::swap(latent, latent_prop_);
             calculate_genotype_likelihood(i, l);
-            // With transmission tempering only the term's transmission part
-            // is at the sample's temperature.
             const double log_ratio =
-                (transmission_tempered()
-                     ? tempered_term(i, idx) - curr_tempered
-                     : (genotyping_llik_new[idx] - curr_llik) * sample_temp(i)) +
+                (genotyping_llik_new[idx] - curr_llik) * sample_temp(i) +
                 log_q_curr - log_q_prop;
             if (mh_reject(log_ratio))
             {
@@ -694,22 +686,6 @@ void binomial_weights(int n, double q, std::vector<double> &out)
     }
 }
 
-// Lognormal density of an effective count whose median is `mu`, with log
-// standard deviation 1, dropping -log(s) - log(sqrt(2 pi)). Those terms
-// do not depend on the state. mu is the center of log e, so the plotted
-// surface sits on the typical effective count rather than the arithmetic
-// mean of a skewed lognormal. Per sample the prior is diffuse, and the
-// spatial field pools the samples.
-double log_ecoi_mean_density(double effective, double mu)
-{
-    if (!(effective > 0.0) || !(mu > 0.0))
-    {
-        return -std::numeric_limits<double>::infinity();
-    }
-    const double z = std::log(effective) - std::log(mu);
-    return -std::log(effective) - 0.5 * z * z;
-}
-
 double log_add(double a, double b)
 {
     if (a == -std::numeric_limits<double>::infinity()) return b;
@@ -730,7 +706,6 @@ void Chain::update_eff_coi(int iteration)
         const double log_mono =
             sampler.get_coi_log_prior(1, coi_mean(i)) +
             sample_temp(i) * ecoi_loglik_mono_ +
-            spatial_ecoi_log_prior(i, 1.0) +
             (params.clone_sharing ? clone_slot_log_prior(1, carried_count(i))
                                   : 0.0);
 
@@ -743,16 +718,14 @@ void Chain::update_eff_coi(int iteration)
                 log_lo + sampler.sample_unif() * (log_hi - log_lo)));
             if (prop_e > 1.0f and prop_e < params.max_coi)
             {
-                const double log_prop_m =
-                    eff_coi_log_marginal(i, prop_e, min_m, ecoi_prop_);
                 const double log_prop =
-                    log_prop_m + spatial_ecoi_log_prior(i, prop_e);
+                    eff_coi_log_marginal(i, prop_e, min_m, ecoi_prop_);
                 const double log_ratio =
                     log_prop - log_mono - eff_coi_log_jump_density(prop_e);
                 if (!mh_reject(log_ratio))
                 {
                     std::swap(ecoi_state_[i], ecoi_prop_);
-                    eff_coi_commit(i, ecoi_state_[i], log_prop_m);
+                    eff_coi_commit(i, ecoi_state_[i], log_prop);
                     continue;
                 }
             }
@@ -767,18 +740,15 @@ void Chain::update_eff_coi(int iteration)
         const float prop_e = std::get<0>(prop_adj);
         const float adj = std::get<1>(prop_adj);
 
-        double log_curr = eff_coi_log_marginal(i, curr_e, min_m, ecoi_state_[i]) +
-                          spatial_ecoi_log_prior(i, curr_e);
+        double log_curr = eff_coi_log_marginal(i, curr_e, min_m, ecoi_state_[i]);
         if (prop_e > 1.0f and prop_e < params.max_coi)
         {
-            const double log_prop_m =
-                eff_coi_log_marginal(i, prop_e, min_m, ecoi_prop_);
             const double log_prop =
-                log_prop_m + spatial_ecoi_log_prior(i, prop_e);
+                eff_coi_log_marginal(i, prop_e, min_m, ecoi_prop_);
             if (!mh_reject(log_prop - log_curr + adj))
             {
                 std::swap(ecoi_state_[i], ecoi_prop_);
-                eff_coi_commit(i, ecoi_state_[i], log_prop_m);
+                eff_coi_commit(i, ecoi_state_[i], log_prop);
                 log_curr = log_prop;
                 ++eff_coi_accept[i];
             }
@@ -1554,7 +1524,7 @@ void Chain::calculate_co_transmission_hyper_prior()
     co_transmission_hyper_prior_ = sum;
 }
 
-double Chain::psi_log_likelihood(float psi_value, int tempered)
+double Chain::psi_log_likelihood(float psi_value)
 {
     const int max_coi = params.max_coi;
     const std::size_t num_loci = genotyping_data.num_loci;
@@ -1563,10 +1533,6 @@ double Chain::psi_log_likelihood(float psi_value, int tempered)
     long exponent = 0;
     for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
     {
-        if (tempered >= 0 and tempered_[i] != tempered)
-        {
-            continue;
-        }
         const int j = m[i];
         const int bb = b[i];
         lineage_weights_.fill(LineageLaw::co_transmission(j, bb, psi_value),
@@ -1607,10 +1573,7 @@ double Chain::psi_log_target(double logit_psi)
     }
     // Beta prior and the logit Jacobian, psi (1 - psi).
     const float psi_float = static_cast<float>(psi_value);
-    const double tempered_llik =
-        targeted() ? psi_log_likelihood(psi_float, 0) +
-                         temp * psi_log_likelihood(psi_float, 1)
-                   : psi_log_likelihood(psi_float) * temp;
+    const double tempered_llik = psi_log_likelihood(psi_float) * temp;
     return tempered_llik +
            sampler.get_relatedness_log_prior(static_cast<float>(psi_value),
                                              params.psi_alpha,
@@ -1784,11 +1747,6 @@ void Chain::update_psi(int iteration)
  */
 void Chain::update_p(int iteration)
 {
-    if (params.spatial)
-    {
-        update_spatial(iteration);
-        return;
-    }
     if (params.site_field)
     {
         update_site_field(iteration);
@@ -2011,11 +1969,10 @@ void Chain::update_p_for_population(int pop, int iteration)
             p_pop[j] = prop_p;
 
             // The new likelihood is the current one plus the scored change,
-            // so a rejected proposal leaves the terms untouched. Targeted
-            // tempering splits the total by sample, and a term that is not
-            // finite has to be counted, so those write the terms first.
+            // so a rejected proposal leaves the terms untouched. A term
+            // that is not finite has to be counted, so that writes first.
             const double change = score_member_terms(pop, j, idx);
-            const bool written = targeted() or std::isnan(change);
+            const bool written = std::isnan(change);
             double new_llik = calc_new_likelihood() + change;
             if (written)
             {
@@ -2744,9 +2701,9 @@ float Chain::unit_tempered_transmission_llik(AllocationUnits const &units,
     float res = 0.0f;
     for (const int s : units.samples[unit])
     {
-        res += summand_temp(s) * transmission_llik(s, tables);
+        res += transmission_llik(s, tables);
     }
-    return sum_temp() * res;
+    return temp * res;
 }
 
 float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
@@ -3774,11 +3731,6 @@ float Chain::log_omega_density(float x, std::pair<float, float> const &shape)
  */
 void Chain::update_mean_coi(int iteration)
 {
-    if (params.spatial && !spatial_ecoi())
-    {
-        update_spatial_coi(iteration);
-        return;
-    }
     for (int g = 0; g < num_coi_groups(); ++g)
     {
         if (params.population_coi and samples_by_population_[g].empty())
@@ -3799,10 +3751,6 @@ void Chain::update_mean_coi(int iteration)
         {
             update_mean_coi_plain(g, iteration);
         }
-    }
-    if (spatial_ecoi())
-    {
-        update_spatial_coi(iteration);
     }
 }
 
@@ -4023,41 +3971,13 @@ double Chain::calc_new_prior()
     sum += calc_f_model_prior();
     // Exactly zero unless the co-transmission model is on.
     sum += co_transmission_hyper_prior_;
-    if (params.spatial)
-    {
-        sum += spatial_prior_;
-    }
     if (params.site_field)
     {
         sum += site_field_prior_;
     }
-    sum += spatial_ecoi_log_prior_sum();
     if (params.clone_sharing)
     {
         sum += founder_prior_total_.value() + clone_hyper_prior_;
-    }
-    return sum;
-}
-
-double Chain::spatial_ecoi_log_prior(int sample, double effective) const
-{
-    if (!spatial_ecoi())
-    {
-        return 0.0;
-    }
-    return log_ecoi_mean_density(effective, spatial_field_.lambda_at[sample]);
-}
-
-double Chain::spatial_ecoi_log_prior_sum() const
-{
-    if (!spatial_ecoi())
-    {
-        return 0.0;
-    }
-    double sum = 0.0;
-    for (int i = 0; i < static_cast<int>(m.size()); ++i)
-    {
-        sum += spatial_ecoi_log_prior(i, sample_effective_coi(i));
     }
     return sum;
 }
@@ -4073,7 +3993,7 @@ double Chain::calc_f_model_prior()
 
 void Chain::resync_totals()
 {
-    genotyping_llik_total_.reset(genotyping_llik_new, genotyping_tx_new);
+    genotyping_llik_total_.reset(genotyping_llik_new);
     sample_prior_total_.reset(eps_neg_prior_new);
     // clone_slot_prior_new is empty without clone sharing.
     for (const auto *terms : {&eps_pos_prior_new, &relatedness_prior_new,
@@ -4205,16 +4125,6 @@ float Chain::get_llik(int sample) {
         return llik;
     #endif
 }
-double Chain::get_tx_llik(int sample) const
-{
-    const std::size_t row_idx = sample * genotyping_data.num_loci;
-    double res = 0.0;
-    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
-    {
-        res += genotyping_tx_new[row_idx + l];
-    }
-    return res;
-}
 
 float Chain::get_prior(int sample) { 
     float prior = 0.0f;
@@ -4232,17 +4142,7 @@ float Chain::get_prior(int sample) {
 }
 
 float Chain::get_posterior(int sample) { 
-    if (!transmission_tempered())
-    {
-        return get_llik(sample) * sample_temp(sample) + get_prior(sample);
-    }
-    const std::size_t row_idx = sample * genotyping_data.num_loci;
-    double llik_tempered = 0.0;
-    for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
-    {
-        llik_tempered += tempered_term(sample, row_idx + l);
-    }
-    return static_cast<float>(llik_tempered) + get_prior(sample);
+    return get_llik(sample) * sample_temp(sample) + get_prior(sample);
 }
 
 void Chain::calculate_genotype_likelihood(int sample_idx, int locus_idx)
@@ -4342,14 +4242,6 @@ void Chain::calculate_coi_likelihood(int sample_idx)
 
 void Chain::calculate_mean_coi_likelihood(int group)
 {
-    // Without relatedness the spatial baseline carries this prior. With
-    // relatedness the Poisson mean stays one number and keeps the gamma,
-    // and the spatial baseline is the mean of effective complexity.
-    if (params.spatial && !spatial_ecoi())
-    {
-        mean_coi_hyper_prior_new[group] = 0.0f;
-        return;
-    }
     mean_coi_hyper_prior_new[group] = sampler.get_coi_mean_log_hyper_prior(
         mean_coi[group], params.mean_coi_shape, params.mean_coi_scale);
 }
@@ -4691,11 +4583,6 @@ void Chain::initialize_likelihood()
     genotyping_tx_part_old.resize(num_samples * num_loci);
     genotyping_obs_part_new.resize(num_samples * num_loci);
     genotyping_obs_part_old.resize(num_samples * num_loci);
-    if (transmission_tempered())
-    {
-        genotyping_tx_new.resize(num_samples * num_loci);
-        genotyping_tx_old.resize(num_samples * num_loci);
-    }
 
     eps_neg_prior_new.resize(num_samples);
     eps_neg_prior_old.resize(num_samples);
@@ -4818,10 +4705,6 @@ void Chain::save_genotype_likelihood(int sample_idx, int locus_idx)
     genotyping_llik_old.at(idx) = genotyping_llik_new.at(idx);
     genotyping_tx_part_old[idx] = genotyping_tx_part_new[idx];
     genotyping_obs_part_old[idx] = genotyping_obs_part_new[idx];
-    if (!genotyping_tx_new.empty())
-    {
-        genotyping_tx_old[idx] = genotyping_tx_new[idx];
-    }
 }
 
 void Chain::save_eps_neg_likelihood(int sample_idx)
@@ -4857,9 +4740,7 @@ void Chain::save_mean_coi_likelihood(int group)
 void Chain::restore_genotype_likelihood(int sample_idx, int locus_idx)
 {
     const int idx = sample_idx * genotyping_data.num_loci + locus_idx;
-    genotyping_llik_total_.set(
-        genotyping_llik_new, genotyping_tx_new, idx, genotyping_llik_old[idx],
-        genotyping_tx_old.empty() ? 0.0f : genotyping_tx_old[idx]);
+    genotyping_llik_total_.set(genotyping_llik_new, idx, genotyping_llik_old[idx]);
     genotyping_tx_part_new[idx] = genotyping_tx_part_old[idx];
     genotyping_obs_part_new[idx] = genotyping_obs_part_old[idx];
 }
@@ -4902,100 +4783,6 @@ void Chain::restore_mean_coi_likelihood(int group)
 void Chain::set_llik(float llik) { this->llik = llik; }
 
 void Chain::set_temp(float temp) { this->temp = temp; }
-
-void Chain::set_tempered_samples(std::vector<int> const &samples)
-{
-    const std::size_t num_loci = genotyping_data.num_loci;
-    tempered_.assign(genotyping_data.num_samples, 0);
-    for (const int i : samples)
-    {
-        tempered_[i] = 1;
-    }
-    auto &hot_term = genotyping_llik_total_.hot_term;
-    hot_term.assign(genotyping_data.num_samples * num_loci, 0);
-    for (std::size_t i = 0; i < genotyping_data.num_samples; ++i)
-    {
-        std::fill_n(hot_term.begin() + i * num_loci, num_loci, tempered_[i]);
-    }
-    if (genotyping_llik_new.size() == hot_term.size())
-    {
-        resync_totals();
-    }
-}
-
-std::vector<int> Chain::choose_tempered_samples(int min_group) const
-{
-    const int num_samples = static_cast<int>(genotyping_data.num_samples);
-    std::vector<char> chosen(num_samples, 0);
-    // A sample outside the main population is a kin group's candidate home,
-    // unless the populations are known sites.
-    if (params.num_populations > 1 and !params.fixed_labels)
-    {
-        std::vector<int> size(params.num_populations, 0);
-        for (const int k : z)
-        {
-            ++size[k];
-        }
-        const int main_population = static_cast<int>(
-            std::max_element(size.begin(), size.end()) - size.begin());
-        for (int i = 0; i < num_samples; ++i)
-        {
-            chosen[i] = z[i] != main_population;
-        }
-    }
-    if (params.clone_sharing)
-    {
-        // Each group's carriers: a family's, or without families (or while
-        // they are held) a clone's.
-        const bool by_family = params.clone_families and !families_held_;
-        const std::size_t num_groups =
-            by_family ? family_clones.size() : clone_carriers.size();
-        std::vector<std::vector<int>> carriers(num_groups);
-        for (int i = 0; i < num_samples; ++i)
-        {
-            for (const int c : carried_clones[i])
-            {
-                const int g = by_family ? clone_family[c] : c;
-                if (g >= 0 and (carriers[g].empty() or carriers[g].back() != i))
-                {
-                    carriers[g].push_back(i);
-                }
-            }
-        }
-        for (auto const &group : carriers)
-        {
-            if (static_cast<int>(group.size()) >= min_group)
-            {
-                for (const int i : group)
-                {
-                    chosen[i] = 1;
-                }
-            }
-        }
-    }
-    std::vector<int> res;
-    for (int i = 0; i < num_samples; ++i)
-    {
-        if (chosen[i])
-        {
-            res.push_back(i);
-        }
-    }
-    return res;
-}
-
-std::vector<int> Chain::tempered_samples() const
-{
-    std::vector<int> res;
-    for (std::size_t i = 0; i < tempered_.size(); ++i)
-    {
-        if (tempered_[i])
-        {
-            res.push_back(static_cast<int>(i));
-        }
-    }
-    return res;
-}
 
 float Chain::get_temp() { return this->temp; }
 
@@ -5047,10 +4834,6 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     std::iota(all_samples_.begin(), all_samples_.end(), 0);
     llik = std::numeric_limits<float>::lowest();
     this->temp = temp;
-    if (targeted())
-    {
-        set_tempered_samples(params.tempered_samples);
-    }
     build_kin_neighbours();
 
     initialize_parameters();

@@ -85,21 +85,6 @@ test_that("population_labels rejects bad labels and the label moves' options", {
       paste0("`", names(opt), "` acts on population labels")
     )
   }
-  expect_error(
-    resolve_sites(sim$data, population_labels = sim$site, clone_sharing = TRUE,
-                  clone_families = TRUE, group_exchange = TRUE),
-    "`group_exchange = TRUE` moves samples between populations"
-  )
-  coords <- cbind(seq_along(sim$site), 0)
-  expect_error(
-    resolve_sites(sim$data, population_labels = sim$site, spatial = TRUE,
-                  coordinates = coords),
-    "`spatial = TRUE` cannot be combined with more than one site"
-  )
-  # One site is one population; the surface can then run.
-  r <- resolve_sites(sim$data, population_labels = rep("x", 20), spatial = TRUE,
-                     coordinates = coords)
-  expect_identical(r$args$num_populations, 1L)
 })
 
 test_that("labels, weights and membership never change over a fit", {
@@ -140,8 +125,8 @@ test_that("clone families run within fixed sites, which are not a kin route", {
   fit <- moire::run_mcmc(
     sim$data, verbose = FALSE, burnin = 40, samples_per_chain = 20,
     max_coi = 6, seed = 3L, population_labels = sim$site,
-    clone_sharing = TRUE, clone_families = TRUE, population_coi = TRUE,
-    targeted_tempering = TRUE, pt_chains = 2, tempering_min_group = 1L
+    clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L,
+    population_coi = TRUE, pt_chains = 2
   )
   chain <- fit$chains[[1]]
   truth <- match(sim$site, c("east", "north", "south"))

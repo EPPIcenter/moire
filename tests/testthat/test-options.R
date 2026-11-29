@@ -55,8 +55,8 @@ test_that("count_observation follows the data's read counts", {
 
 test_that("the rules between options are checked before any part resolves", {
   expect_error(
-    resolve(options_data(), spatial = TRUE, num_populations = 2),
-    "`num_populations` must be 1"
+    resolve(options_data(), co_transmission = TRUE, allow_relatedness = FALSE),
+    "`allow_relatedness` cannot be FALSE"
   )
 })
 
@@ -85,36 +85,43 @@ test_that("a fit records the sampler arguments it ran with, less the data", {
   expect_identical(fit$sampler_args$pt_chains, c(1, 0))
 })
 
-test_that("the spatial surface records its resolved knots and length range", {
-  data <- options_data()
-  coordinates <- cbind(seq(0, 110, by = 10), 0)
-  r <- resolve(data, spatial = TRUE, coordinates = coordinates)
-  expect_identical(r$args$knots, coordinates)
-  expect_identical(r$args$spatial_length_range, c(10, 110))
-  expect_null(r$call_args$knots)
-})
-
 test_that("one chain rounds samples_per_chain like several do", {
   r <- resolve(options_data(), samples_per_chain = 10.6)
   expect_equal(moire:::chain_args(r, 1)$samples, 11)
 })
 
-test_that("knots placed by k-means follow the run's seed, not the caller's", {
+test_that("Paper 1 multi-site related-group defaults resolve cleanly from 3 arguments", {
   data <- options_data()
-  set.seed(4)
-  coordinates <- cbind(runif(12, 0, 100), runif(12, 0, 100))
-  place <- function(seed) {
-    moire:::resolve_mcmc_args(data, seed = seed, spatial = TRUE,
-                              coordinates = coordinates, max_spatial_knots = 4)$args$knots
-  }
-  set.seed(1)
-  first <- place(7L)
-  after <- runif(1)
-  set.seed(2)
-  expect_identical(place(7L), first)
-  set.seed(1)
-  invisible(place(8L))
-  expect_identical(runif(1), after)
+  sites <- rep(c("a", "b"), each = 6)
+  coords <- cbind(c(0, 10), c(0, 0))
+  rownames(coords) <- c("a", "b")
+  r <- resolve(data, population_labels = sites, site_coordinates = coords,
+               clone_families = TRUE)
+  expect_true(r$model$clone_sharing)
+  expect_true(r$model$clone_families)
+  expect_identical(r$model$group_parents, 2L)
+  expect_true(r$model$free_origin)
+  expect_true(r$model$descent_share)
+  expect_true(r$args$parent_sides)
+  expect_true(r$model$site_field)
+  expect_identical(r$args$founder_mismatch_beta, 1e5)
+  expect_identical(r$args$max_shared_clones, 4L)
+  expect_identical(r$args$r_beta, 3)
+  expect_identical(r$args$clone_formation_fraction, 0)
+  # Without site_coordinates: F-model with free_origin and two-parent groups.
+  rf <- resolve(data, population_labels = sites, clone_families = TRUE)
+  expect_false(rf$model$site_field)
+  expect_true(rf$model$free_origin)
+  expect_identical(rf$model$group_parents, 2L)
+  # Single site in population_labels: free_origin stays FALSE.
+  r1 <- resolve(data, population_labels = rep("a", 12), clone_families = TRUE)
+  expect_false(r1$model$free_origin)
+  # Unused clone-family options warn without failing cross-option checks.
+  expect_warning(
+    ru <- resolve(data, clone_families = FALSE, group_parents = 0L, descent_share = TRUE),
+    "`group_parents`, `descent_share` have no effect without `clone_families = TRUE`"
+  )
+  expect_false(ru$model$clone_families)
 })
 
 test_that("clone sharing is one part of the model, with its own options", {
@@ -122,6 +129,7 @@ test_that("clone sharing is one part of the model, with its own options", {
   r <- resolve(data, clone_sharing = TRUE, max_shared_clones = 2)
   expect_true(r$model$clone_sharing)
   expect_identical(r$args$max_shared_clones, 2L)
+  expect_identical(resolve(data, clone_sharing = TRUE)$args$max_shared_clones, 4L)
   expect_true(resolve(data, clone_sharing = TRUE, num_populations = 3)$model$clone_sharing)
   expect_false(resolve(data)$model$clone_sharing)
   expect_error(resolve(data, clone_sharing = NA), "`clone_sharing` must be TRUE or FALSE")
@@ -141,11 +149,6 @@ test_that("clone sharing refuses the parts of the model it has not been built fo
     resolve(data, clone_sharing = TRUE, co_transmission = TRUE),
     "`clone_sharing = TRUE` cannot be combined with `co_transmission = TRUE`"
   )
-  expect_error(
-    resolve(data, clone_sharing = TRUE, spatial = TRUE,
-            coordinates = cbind(seq(0, 110, by = 10), 0)),
-    "`clone_sharing = TRUE` cannot be combined with `spatial = TRUE`"
-  )
 })
 
 test_that("a clone-sharing option set with clone sharing off warns", {
@@ -163,16 +166,16 @@ test_that("the founder mismatch rate's default prior depends on the model, and a
   alone <- resolve(data, clone_sharing = TRUE)$args
   expect_identical(alone$founder_mismatch_alpha, 1)
   expect_identical(alone$founder_mismatch_beta, 19)
-  # With clone families: mean 0.02, relatives belong to families.
-  families <- resolve(data, clone_sharing = TRUE, clone_families = TRUE)$args
+  # With legacy urn clone families (group_parents = 0): mean 0.02.
+  families <- resolve(data, clone_sharing = TRUE, clone_families = TRUE,
+                      group_parents = 0)$args
   expect_identical(families$founder_mismatch_alpha, 1)
   expect_identical(families$founder_mismatch_beta, 49)
-  # With the parent law: held near 0, so parents bound a group's alleles.
-  parents <- resolve(data, clone_sharing = TRUE, clone_families = TRUE,
-                     group_parents = 2)$args
+  # With the default parent law (group_parents = 2): held near 0.
+  parents <- resolve(data, clone_families = TRUE)$args
   expect_identical(parents$founder_mismatch_beta, 1e5)
   expect_identical(
-    resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
+    resolve(data, clone_families = TRUE, group_parents = 2,
             founder_mismatch_beta = 49)$args$founder_mismatch_beta,
     49
   )
@@ -233,13 +236,19 @@ test_that("clone families are their own part of the model, with their own option
                "unknown option `family_founder_law`")
 })
 
-test_that("clone families need clone sharing, and work with several populations", {
+test_that("clone families auto-enable clone sharing and guard unlabelled K > 1", {
   data <- options_data()
+  expect_true(resolve(data, clone_families = TRUE)$model$clone_sharing)
   expect_error(
-    resolve(data, clone_families = TRUE),
+    resolve(data, clone_families = TRUE, clone_sharing = FALSE),
     "`clone_families = TRUE` needs `clone_sharing = TRUE`"
   )
-  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, num_populations = 2)
+  expect_error(
+    resolve(data, clone_families = TRUE, num_populations = 2),
+    "`group_parents` needs `num_populations = 1` or `population_labels`"
+  )
+  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE,
+               group_parents = 0L, num_populations = 2)
   expect_true(r$model$clone_families)
   expect_identical(r$args$num_populations, 2L)
 })

@@ -72,17 +72,6 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
         latent_genotypes_store[i].resize(genotyping_data.num_loci);
     }
     mean_coi_store.resize(params.population_coi ? params.num_populations : 1);
-    if (params.spatial)
-    {
-        const int n_loci = static_cast<int>(genotyping_data.num_loci);
-        spatial_baseline_store.resize(n_loci);
-        spatial_loading_store.resize(n_loci);
-        const int n_res = static_cast<int>(params.resistance_loci.size());
-        resistance_field_store.resize(n_res);
-        resistance_length_store.resize(n_res);
-        resistance_scale_store.resize(n_res);
-        resistance_baseline_store.resize(n_res);
-    }
     m_store.resize(genotyping_data.num_samples);
     r_store.resize(genotyping_data.num_samples);
     b_store.resize(params.co_transmission ? genotyping_data.num_samples : 0);
@@ -95,10 +84,6 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
         params.count_observation ? genotyping_data.num_samples : 0);
     eps_pos_store.resize(genotyping_data.num_samples);
     data_llik_store.resize(genotyping_data.num_samples);
-    if (params.targeted_tempering and params.tempering_transmission)
-    {
-        data_tx_llik_store.resize(genotyping_data.num_samples);
-    }
     swap_acceptances.resize(params.pt_chains.size() - 1, 0);
     swap_barriers.resize(params.pt_chains.size() - 1, 0.0);
     swap_indices.resize(params.pt_chains.size(), 0);
@@ -206,13 +191,6 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     }
 
     std::iota(swap_indices.begin(), swap_indices.end(), 0);
-    if (params.targeted_tempering and !params.tempered_samples.empty())
-    {
-        tempered_samples = chains[0].tempered_samples();
-        tempering_frozen_at = 0;
-    }
-    // Only the hot chain is recorded; swaps and adaptation move the flag later.
-    chains[swap_indices[0]].set_hot(true);
 };
 
 void MCMC::within_host_moves(Chain &chain, int step, const MoveHook &after_move)
@@ -329,13 +307,6 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
             // It merges the pieces a clone formed in; with families held,
             // it places the clones it makes in no family.
             run("clone_split_merge", [&] { chain.update_clone_split_merge(step); });
-            // A kin group between a population of its own and a group of a
-            // larger population; it runs once groups have started.
-            if (params.group_exchange and !forming_clones(step))
-            {
-                run("group_exchange",
-                    [&] { chain.update_population_family_exchange(step); });
-            }
         }
         // Kin and their sites' tables together (site field).
         if (params.kin_table_moves)
@@ -407,11 +378,6 @@ bool MCMC::forming_clones(int step) const
 
 void MCMC::burnin(int step)
 {
-    if (params.targeted_tempering and tempering_frozen_at < 0 and
-        step >= params.tempering_freeze_step)
-    {
-        freeze_tempered_samples(step);
-    }
 #pragma omp parallel for
     for (auto &chain : chains)
     {
@@ -439,12 +405,10 @@ void MCMC::swap_chains(int step, bool burnin)
         auto &chain_a = chains[swap_indices[i]];
         auto &chain_b = chains[swap_indices[i + 1]];
 
-        // With targeted tempering the rungs differ only in the tempered
-        // samples' likelihood, so only it enters.
-        float V_a = -static_cast<float>(chain_a.swap_llik());
+        float V_a = -chain_a.get_llik();
         float temp_a = chain_a.get_temp();
 
-        float V_b = -static_cast<float>(chain_b.swap_llik());
+        float V_b = -chain_b.get_llik();
         float temp_b = chain_b.get_temp();
 
         float acceptanceRatio = (temp_b - temp_a) * (V_b - V_a);
@@ -465,12 +429,6 @@ void MCMC::swap_chains(int step, bool burnin)
             chain_a.set_temp(temp_b);
             chain_b.set_temp(temp_a);
 
-            if (i == 0)
-            {
-                chain_b.set_hot(true);
-                chain_a.set_hot(false);
-            }
-
             if (!burnin)
             {
                 swap_acceptances[i]++;
@@ -487,21 +445,6 @@ void MCMC::swap_chains(int step, bool burnin)
 }
 
 int MCMC::get_hot_chain() { return swap_indices[0]; }
-
-void MCMC::freeze_tempered_samples(int step)
-{
-    tempered_samples =
-        chains[swap_indices[0]].choose_tempered_samples(params.tempering_min_group);
-    for (auto &chain : chains)
-    {
-        chain.set_tempered_samples(tempered_samples);
-    }
-    tempering_frozen_at = step;
-    // Until now every rung targeted the posterior and every swap was
-    // accepted: the barriers start here.
-    num_swaps = 0;
-    std::fill(swap_barriers.begin(), swap_barriers.end(), 0.0f);
-}
 
 // Re-space the temperature ladder so that every adjacent pair of chains has
 // the same accumulated communication barrier (expected swap rejections).
@@ -560,11 +503,9 @@ void MCMC::adapt_temp()
     }
 
     // update the temperatures using the new gradient
-    chains[swap_indices[0]].set_hot(true);
     for (size_t i = 1; i < chains.size() - 1; i++)
     {
         chains[swap_indices[i]].set_temp(new_temp_gradient[i]);
-        chains[swap_indices[i]].set_hot(false);
     }
 
     temp_gradient = new_temp_gradient;
@@ -578,152 +519,109 @@ void MCMC::sample(int step)
     for (auto &chain : chains)
     {
         sweep(chain, params.burnin + step, split_merge_due(step));
+    }
 
-        if ((params.thin == 0 or step % params.thin == 0) and
-            (chain.get_hot() or chains.size() == 1))
+    if (params.thin == 0 or step % params.thin == 0)
+    {
+        auto &chain = chains[swap_indices[0]];
+        for (int kk = 0; kk < params.num_populations; ++kk)
+        {
+            for (size_t ii = 0; ii < genotyping_data.num_loci; ++ii)
+            {
+                p_store[kk][ii].push_back(chain.p[kk][ii]);
+            }
+        }
+        pi_store.push_back(chain.pi);
+        if (chain.uses_f_model())
         {
             for (int kk = 0; kk < params.num_populations; ++kk)
             {
-                for (size_t ii = 0; ii < genotyping_data.num_loci; ++ii)
-                {
-                    p_store[kk][ii].push_back(chain.p[kk][ii]);
-                }
+                drift_store[kk].push_back(chain.drift[kk]);
             }
-            pi_store.push_back(chain.pi);
-            if (chain.uses_f_model())
+            if (params.hierarchical_drift)
             {
-                for (int kk = 0; kk < params.num_populations; ++kk)
-                {
-                    drift_store[kk].push_back(chain.drift[kk]);
-                }
-                if (params.hierarchical_drift)
-                {
-                    drift_mean_store.push_back(chain.drift_a / (chain.drift_a + chain.drift_b));
-                    drift_conc_store.push_back(chain.drift_a + chain.drift_b);
-                }
-                if (params.sample_ancestral)
-                {
-                    for (size_t ii = 0; ii < genotyping_data.num_loci; ++ii)
-                    {
-                        p_anc_store[ii].push_back(chain.p_anc[ii]);
-                    }
-                }
+                drift_mean_store.push_back(chain.drift_a / (chain.drift_a + chain.drift_b));
+                drift_conc_store.push_back(chain.drift_a + chain.drift_b);
             }
-            if (params.site_field)
+            if (params.sample_ancestral)
             {
                 for (size_t ii = 0; ii < genotyping_data.num_loci; ++ii)
                 {
                     p_anc_store[ii].push_back(chain.p_anc[ii]);
                 }
-                site_field_variance_store.push_back(chain.site_field().variance);
-                site_field_length_store.push_back(chain.site_field().length);
-                site_field_nugget_store.push_back(chain.site_field().nugget);
             }
+        }
+        if (params.site_field)
+        {
+            for (size_t ii = 0; ii < genotyping_data.num_loci; ++ii)
+            {
+                p_anc_store[ii].push_back(chain.p_anc[ii]);
+            }
+            site_field_variance_store.push_back(chain.site_field().variance);
+            site_field_length_store.push_back(chain.site_field().length);
+            site_field_nugget_store.push_back(chain.site_field().nugget);
+        }
 
-            for (size_t jj = 0; jj < genotyping_data.num_samples; ++jj)
+        for (size_t jj = 0; jj < genotyping_data.num_samples; ++jj)
+        {
+            m_store[jj].push_back(chain.m[jj]);
+            eps_neg_store[jj].push_back(chain.eps_neg[jj]);
+            if (!kappa_store.empty())
             {
-                m_store[jj].push_back(chain.m[jj]);
-                eps_neg_store[jj].push_back(chain.eps_neg[jj]);
-                if (!kappa_store.empty())
-                {
-                    kappa_store[jj].push_back(chain.evenness()->kappa[jj]);
-                }
-                eps_pos_store[jj].push_back(chain.eps_pos[jj]);
-                r_store[jj].push_back(chain.r[jj]);
-                if (params.co_transmission)
-                {
-                    b_store[jj].push_back(chain.b[jj]);
-                }
-                if (params.clone_sharing)
-                {
-                    carried_clones_store[jj].push_back(
-                        live_clone_ids(chain, chain.carried_clones[jj]));
-                }
-                data_llik_store[jj].push_back(chain.get_llik(jj));
-                if (!data_tx_llik_store.empty())
-                {
-                    data_tx_llik_store[jj].push_back(
-                        static_cast<float>(chain.get_tx_llik(jj)));
-                }
-                z_store[jj].push_back(chain.z[jj] + 1);
-                membership_store[jj].push_back(chain.membership[jj]);
-
-                if (params.record_latent_genotypes) {
-                    for (size_t kk = 0; kk < genotyping_data.num_loci; ++kk)
-                    {
-                        latent_genotypes_store[jj][kk].push_back(chain.latent_genotypes_new[kk][jj]);
-                    }
-                }
+                kappa_store[jj].push_back(chain.evenness()->kappa[jj]);
             }
-            if (params.spatial)
-            {
-                const auto at_knots = chain.spatial_field_.neutral_at_knots();
-                spatial_field_store.emplace_back(at_knots.begin(),
-                                                 at_knots.end());
-                spatial_length_store.push_back(
-                    static_cast<float>(chain.spatial_field_.ell));
-                for (int locus = 0; locus < chain.spatial_field_.n_loci;
-                     ++locus)
-                {
-                    const auto &base = chain.spatial_field_.alpha[locus];
-                    const auto &load = chain.spatial_field_.loading[locus];
-                    spatial_baseline_store[locus].emplace_back(base.begin(),
-                                                               base.end());
-                    spatial_loading_store[locus].emplace_back(load.begin(),
-                                                              load.end());
-                }
-                for (int r = 0;
-                     r < static_cast<int>(chain.spatial_field_.resistance_loci.size());
-                     ++r)
-                {
-                    const auto h = chain.spatial_field_.resistance_at_knots(r);
-                    resistance_field_store[r].emplace_back(h.begin(), h.end());
-                    resistance_length_store[r].push_back(
-                        static_cast<float>(chain.spatial_field_.ell_r[r]));
-                    resistance_scale_store[r].push_back(
-                        static_cast<float>(chain.spatial_field_.scale_r[r]));
-                    resistance_baseline_store[r].push_back(
-                        static_cast<float>(chain.spatial_field_.alpha_r[r]));
-                }
-                const auto h = chain.spatial_field_.coi_deviation_at_knots();
-                coi_field_store.emplace_back(h.begin(), h.end());
-                coi_length_store.push_back(
-                    static_cast<float>(chain.spatial_field_.ell_coi));
-                coi_scale_store.push_back(
-                    static_cast<float>(chain.spatial_field_.scale_coi));
-                coi_baseline_store.push_back(
-                    static_cast<float>(chain.spatial_field_.alpha_coi));
-            }
-            for (std::size_t g = 0; g < chain.mean_coi.size(); ++g)
-            {
-                mean_coi_store[g].push_back(chain.mean_coi[g]);
-            }
+            eps_pos_store[jj].push_back(chain.eps_pos[jj]);
+            r_store[jj].push_back(chain.r[jj]);
             if (params.co_transmission)
             {
-                for (std::size_t k = 0; k < omega_store.size(); ++k)
-                {
-                    omega_store[k].push_back(chain.omega[k]);
-                }
-                psi_store.push_back(chain.psi);
+                b_store[jj].push_back(chain.b[jj]);
             }
             if (params.clone_sharing)
             {
-                record_clone_founders(chain);
-                clone_fill_store.push_back(chain.clone_fill_rate);
-                clone_concentration_store.push_back(chain.clone_concentration);
-                founder_mismatch_store.push_back(chain.founder_mismatch_rate);
-                if (params.clone_families)
+                carried_clones_store[jj].push_back(
+                    live_clone_ids(chain, chain.carried_clones[jj]));
+            }
+            data_llik_store[jj].push_back(chain.get_llik(jj));
+            z_store[jj].push_back(chain.z[jj] + 1);
+            membership_store[jj].push_back(chain.membership[jj]);
+
+            if (params.record_latent_genotypes)
+            {
+                for (size_t kk = 0; kk < genotyping_data.num_loci; ++kk)
                 {
-                    record_clone_families(chain);
-                    group_drift_store.push_back(chain.urn_law.drift);
-                    family_joining_store.push_back(chain.family_joining_rate);
+                    latent_genotypes_store[jj][kk].push_back(chain.latent_genotypes_new[kk][jj]);
                 }
             }
-            if (params.count_observation)
+        }
+        for (std::size_t g = 0; g < chain.mean_coi.size(); ++g)
+        {
+            mean_coi_store[g].push_back(chain.mean_coi[g]);
+        }
+        if (params.co_transmission)
+        {
+            for (std::size_t k = 0; k < omega_store.size(); ++k)
             {
-                kappa_mu_store.push_back(chain.evenness()->mu);
-                kappa_sigma_store.push_back(chain.evenness()->sigma);
+                omega_store[k].push_back(chain.omega[k]);
             }
+            psi_store.push_back(chain.psi);
+        }
+        if (params.clone_sharing)
+        {
+            record_clone_founders(chain);
+            clone_fill_store.push_back(chain.clone_fill_rate);
+            clone_concentration_store.push_back(chain.clone_concentration);
+            founder_mismatch_store.push_back(chain.founder_mismatch_rate);
+            if (params.clone_families)
+            {
+                record_clone_families(chain);
+                group_drift_store.push_back(chain.urn_law.drift);
+                family_joining_store.push_back(chain.family_joining_rate);
+            }
+        }
+        if (params.count_observation)
+        {
+            kappa_mu_store.push_back(chain.evenness()->mu);
+            kappa_sigma_store.push_back(chain.evenness()->sigma);
         }
     }
     llik_sample.push_back(get_llik());

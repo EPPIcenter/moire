@@ -58,17 +58,13 @@ ran with:
 | `population_coi` | logical | `population_coi && num_populations > 1` |
 | `learned_drift_prior` | logical | K > 1 and `hierarchical_drift` |
 | `sampled_ancestor` | logical | K > 1 and `sample_ancestral` |
-| `spatial` | logical | `spatial` |
 | `clone_sharing` | logical | `clone_sharing` |
-| `clone_families` | logical | `clone_families` (which needs `clone_sharing`) |
-| `group_exchange` | logical | `group_exchange` with clone families and K > 1: the **Group exchange move** runs (ADR-0016, ticket 16) |
+| `clone_families` | logical | `clone_families` (enables `clone_sharing` by default) |
 | `group_parents` | integer | `group_parents` with clone families, else 0: 0 for the urn's group tables, 2 or 3 for ADR-0017's parent law (a related group of that many parent genomes, summed out) |
 | `outcross` | logical | `outcross` with descent shares: a related group's partial members are partitioned into blocks, and a block of two or more is an **Outcross** (ADR-0017, step 8); `chain$clone_outcross` is recorded |
 | `free_origin` | logical | `free_origin` with clone families: each related group has an origin, a site drawn uniformly, whose table its parents come from (ADR-0017, step 4); `clone_population` is then the origin, not the carriers' site |
 | `fixed_site_freqs` | logical | Whether `site_freqs` fixed the sites' tables (validation runs) |
 | `site_field` | logical | `site_field` with known sites: the sites' tables under a Gaussian-process prior across the sites, in place of the F-model (ADR-0017, step 4); no drift is sampled |
-| `targeted_tempering` | logical | `targeted_tempering`, or `tempered_samples` given (ADR-0016, ticket 14) |
-| `tempering_terms` | `"likelihood"`, `"transmission"`, `NA` | `tempering_terms` with targeted tempering, else `NA`: which part of a tempered sample's likelihood a tempered chain heats (ADR-0016, ticket 15) |
 
 | `thin` | integer | `thin`, at least 1 |
 | `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`); `NA` with `fixed_labels` |
@@ -95,9 +91,6 @@ Where the two differ:
 | `population_coi` | as passed | `FALSE` when K = 1 |
 | `label_gibbs_interval` | as passed, may be `"auto"` | integer; `label_gibbs_auto` says whether the sampler chose it (the cadence it chose is `model$label_gibbs_interval`) |
 | `pt_chains` | as passed, count or ladder | the starting ladder; the final one is `chain$temp_gradient` |
-| `coordinates`, `knots` | as passed, `knots` may be `NULL` | matrices (km); also `spatial_x`/`_y`, `knot_x`/`_y` |
-| `spatial_length_range` | as passed, may be `NULL` | shortest and longest correlation length; also `spatial_ell_min`/`_max` |
-| `resistance_loci` | names or positions, may be `NULL` | 1-based positions |
 | `population_labels` | as passed, may be `NULL`, named, character or factor | integer 1..K in sample order, or `NULL`; also `sites` (the site names, population order: factor levels or sorted values), `fixed_labels`, and `initial_population_labels`, `split_merge_interval` (0) and `label_gibbs_auto` (`FALSE`) set to match |
 | `detection_reads`, `kappa_*` | as passed | numeric; plus `floor_fraction`, `floor_reads` from `args$data$detection_floor` |
 
@@ -292,9 +285,6 @@ F's Metropolis step, and `clone_split_accept`, `clone_split_attempt`,
 `clone_merge_accept` and `clone_merge_attempt` for the **Clone
 split-merge** (a merge two of whose carriers are one sample counts as
 attempted and not accepted).
-With `group_exchange` and `num_populations > 1` it also gains
-`absorb_accept`, `absorb_attempt`, `release_accept` and `release_attempt`
-for the **Group exchange move** (see Diagnostics).
 
 ### `allow_relatedness = FALSE`
 
@@ -318,35 +308,6 @@ exists.
 strain count, `args$data$depth`, and `sampler_args`' `floor_fraction`,
 `floor_reads`, `detection_reads` and `is_missing`.
 
-### Spatial (`spatial = TRUE`, K = 1)
-
-Appended after `total_runtime`, all fifteen whenever `spatial = TRUE`.
-
-| Field | Shape | Term | Notes |
-|---|---|---|---|
-| `spatial_knots` | numeric matrix, knots x 2 (km) | **Knots** | Resolved knots (placed when `args$knots` is NULL). |
-| `spatial_field` | list over steps of numeric over knots | **Neutral score** f(x) | Step-major. Stored unoriented: the sign flip to increase with easting happens in the summaries (`field_sign()`, `orient_field()` in `R/spatial.R`), and `spatial_loading` must be flipped with it. |
-| `spatial_length` | numeric over steps | **Correlation length** of f | |
-| `spatial_baseline` | list over loci of list over steps of numeric over alleles | **Frequency surface** baseline α_l | Zeros at resistance loci. |
-| `spatial_loading` | list over loci of list over steps of numeric over alleles | **Frequency surface** loading B_l | Zeros at resistance loci. |
-| `resistance_loci` | integer | **Resistance locus** | 1-based positions; `integer(0)` when none named. |
-| `resistance_allele` | integer, 1 or 2 | | 1-based. |
-| `resistance_field` | list over resistance loci of list over steps of numeric over knots | | Logit-scale process; frequency is `plogis(baseline + field)`. Empty list when no resistance loci. |
-| `resistance_length`, `resistance_scale`, `resistance_baseline` | list over resistance loci of numeric over steps | **Correlation length**, process SD, logit intercept | Empty lists when no resistance loci. |
-| `coi_field` | list over steps of numeric over knots | **COI surface** deviation h(x) | `log μ = coi_baseline + coi_field`. |
-| `coi_length`, `coi_scale`, `coi_baseline` | numeric over steps | **COI surface** length, SD, intercept α | |
-
-Changed meanings under `spatial`:
-
-- `allele_freqs` is one population holding the average of the per-sample
-  tables (`SpatialField::write_mean`), not a sampled table.
-- `lam_coi`: with relatedness on and co-transmission off
-  (`Chain::spatial_ecoi`), the shared ZTP rate, and the surface is on
-  effective COI. Otherwise, the average over samples of the per-sample
-  Poisson mean from the surface, and `mean_coi` is then the ZTP mean of that
-  average, not the average ZTP mean.
-- `acceptance_rates[[r]]` gains `spatial_accept` and `coi_spatial_accept`.
-
 ### Parallel tempering (`pt_chains` > 1)
 
 Present with one replica too, then trivial.
@@ -358,21 +319,8 @@ Present with one replica too, then trivial.
 | `swap_acceptances` | numeric over adjacent pairs (replicas − 1) | Accepted swaps during sampling only; counts, not rates. |
 | `swap_barriers` | numeric over adjacent pairs | Mean swap rejection probability over the burn-in sweeps after the last temperature adaptation (`MCMC::adapt_temp` resets it; `MCMC::finalize` averages). NaN when fewer than two swap rounds counted. |
 
-A replica is recorded only when its `hot` flag is set (`MCMC::sample`). The
-replica at temperature 1 is marked hot at construction; accepted swaps at the
-cold pair (`MCMC::swap_chains`) and `MCMC::adapt_temp` move the flag.
-
-With targeted tempering (ADR-0016, ticket 14) a replica at temperature β
-raises only the **tempered samples'** likelihood to β, or with
-`tempering_terms = "transmission"` (ticket 15) only their transmission
-terms, and swaps read only that (`Chain::swap_llik`). Two more fields,
-absent without it, and a third with transmission tempering:
-
-| Field | Shape | Notes |
-|---|---|---|
-| `tempered_samples` | sample IDs | The tempered samples S, in sample order: `tempered_samples` as given, or chosen from the replica at temperature 1 (`Chain::choose_tempered_samples`) and then frozen. Empty if burn-in ended first. |
-| `data_tx_llik` | list over samples of numeric over steps | With `tempering_terms = "transmission"`: each sample's transmission log likelihood summed over loci, the part of `data_llik` a tempered chain heats; summed over S it is the swap's energy ℓ_T,S (ADR-0016, ticket 15). |
-| `tempering_frozen_at` | integer | Burn-in sweep (0-based) from which S held: 0 when given, `floor(tempering_freeze_fraction * burnin)` when chosen, −1 if never. Before it every replica sampled the posterior and every swap was accepted; `swap_barriers` restart there. |
+In `MCMC::sample`, after every chain completes its sweep, only
+`chains[swap_indices[0]]` (the chain at temperature 1) is recorded.
 
 ### Diagnostics
 
@@ -397,9 +345,6 @@ burn-in included, not rates. None of them is read by R code.
 | `group_drift_accept`, `clone_split_accept`, `clone_split_attempt`, `clone_merge_accept`, `clone_merge_attempt` | integer; clone families only (**Clone split-merge**) |
 | `group_status_accept`, `group_status_attempt` | integer; clone families only (the group-status move, `src/group_status.cpp`). One attempt per related group of two or more clones a sweep; an accept is an accepted proposal that changed a level or side |
 | `founder_phase_accept`, `founder_phase_attempt` | integer; clone sharing only (the founder-phase move, `src/founder_phase.cpp`). An attempt is a pair of one sample's clones at a locus where their founders differ; an accept is an exchange |
-| `absorb_accept`, `absorb_attempt`, `release_accept`, `release_attempt` | integer; with `model$group_exchange` only (**Group exchange move**). An attempt counts once its populations or group are chosen, so an absorb whose smaller population has a full slot, or a release that is no absorb's reverse, counts as attempted and not accepted |
-| `spatial_accept` | integer, `c(w_accept, w_attempt, ell_accept, ell_attempt)`; spatial only |
-| `coi_spatial_accept` | integer, accept/attempt pairs for weights, length, scale, intercept; spatial only |
 
 No attempt counts are exported for the per-sample or allele-frequency moves,
 and nothing for κ, ω, ψ or the per-locus latent-genotype move.
@@ -419,8 +364,8 @@ unless `"auto"` with K > 1).
 Ask `fit_model(fit)` (`R/fit_model.R`): `model$within_host`,
 `model$observation`, `model$num_populations` (or `population_count()`),
 `model$population_coi`, `model$learned_drift_prior`,
-`model$sampled_ancestor`, `model$spatial`, `model$clone_sharing`,
-`model$clone_families`, `model$thin`. Read option
+`model$sampled_ancestor`, `model$site_field`, `model$clone_sharing`,
+`model$clone_families`, `model$group_parents`, `model$free_origin`, `model$thin`. Read option
 values from `fit$sampler_args`, never from `args`, which holds them
 unresolved; and do not test which fields a chain carries.
 
@@ -439,14 +384,13 @@ quantity in `sample_quantities(model)`.
 1. `src/main.cpp:run_mcmc`: `res.add("name", value)`, inside the `if` of
    the option that produces it.
 2. Store it in `src/mcmc.h` and fill it in `MCMC::sample` inside the
-   recording branch (thin and hot-replica check), sized in the `MCMC`
-   constructor.
+   recording branch (after the parallel sweep, on `chains[swap_indices[0]]`
+   when `thin` hits), sized in the `MCMC` constructor.
 3. If it is indexed by population, list it with its layout in
    `R/fit_model.R:population_fields`, or summaries will mix labels.
 4. If a new option produces it, add the option to `model` in
    `resolved_fit_model()`, and branch on
-   `fit_model(fit)` in the summaries (`R/summary.R`, `R/fit_summary.R`, `R/populations.R`,
-   `R/spatial.R`); add a parameter-table row in `R/fit_summary.R:fit_series`
+   `fit_model(fit)` in the summaries (`R/summary.R`, `R/fit_summary.R`, `R/populations.R`); add a parameter-table row in `R/fit_summary.R:fit_series`
    if it is a population-level parameter.
 5. Update the hand-built fits in tests: `chain_of()` in
    `tests/testthat/test-fit-summary.R` (fits go through `fake_fit()`,

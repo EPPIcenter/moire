@@ -1,5 +1,5 @@
 ---
-status: accepted; the "model unchanged" framing is amended by ADR-0009 (the model is the default, not a constraint)
+status: accepted; the "model unchanged" framing is amended by ADR-0009 (the model is the default, not a constraint) and ADR-0019 (`r_beta = 3` default)
 date: 2026-09-16
 ---
 

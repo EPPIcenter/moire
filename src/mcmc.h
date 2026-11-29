@@ -46,8 +46,6 @@ class MCMC
     std::vector<double> site_field_nugget_store{};
     std::vector<std::vector<std::vector<std::vector<int>>>> latent_genotypes_store{};
     std::vector<std::vector<float>> data_llik_store{};
-    // Per-sample transmission log likelihood; with transmission tempering.
-    std::vector<std::vector<float>> data_tx_llik_store{};
     std::vector<std::vector<float>> eps_pos_store{};
     std::vector<std::vector<float>> eps_neg_store{};
     // Within-host evenness, and its hierarchy's mean and scale on the log
@@ -110,23 +108,6 @@ class MCMC
     void record_clone_families(Chain const &chain);
     // [group][step]: one group, or one per population with population_coi.
     std::vector<std::vector<float>> mean_coi_store{};
-    // Spatial model only. Field at the knots per recorded step, the
-    // correlation length, and per-locus logit baselines and loadings.
-    std::vector<std::vector<float>> spatial_field_store{};
-    std::vector<float> spatial_length_store{};
-    std::vector<std::vector<std::vector<float>>> spatial_baseline_store{};
-    std::vector<std::vector<std::vector<float>>> spatial_loading_store{};
-    // Per resistance locus: field at the knots, length, scale, logit baseline.
-    std::vector<std::vector<std::vector<float>>> resistance_field_store{};
-    std::vector<std::vector<float>> resistance_length_store{};
-    std::vector<std::vector<float>> resistance_scale_store{};
-    std::vector<std::vector<float>> resistance_baseline_store{};
-    // Mean complexity of infection. Deviation of log lambda at the knots,
-    // its length and scale, and the log baseline.
-    std::vector<std::vector<float>> coi_field_store{};
-    std::vector<float> coi_length_store{};
-    std::vector<float> coi_scale_store{};
-    std::vector<float> coi_baseline_store{};
     std::vector<int> swap_store{};
 
     std::vector<float> llik_burnin{};
@@ -142,13 +123,6 @@ class MCMC
     std::vector<float> temp_gradient{};
     size_t num_swaps = 0;
     bool even_swap = true;
-    // Targeted tempering: the tempered samples (0-based) and the burn-in
-    // sweep at which they were frozen (-1 until then; 0 when given).
-    std::vector<int> tempered_samples{};
-    int tempering_frozen_at = -1;
-    // Choose the tempered samples from the chain at temperature 1 and
-    // temper them in every rung, from sweep `step` on.
-    void freeze_tempered_samples(int step);
 
     void burnin(int step);
     void sample(int step);

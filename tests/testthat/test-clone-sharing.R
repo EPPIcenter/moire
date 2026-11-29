@@ -42,7 +42,7 @@ test_that("co-family is the share of steps at which two samples carry clones of 
   families <- list(c(1L, 1L, 2L), c(1L, 1L), c(2L, 1L, 1L))
   chain <- clone_chain(carried)
   chain$clone_family <- families
-  fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE)
+  fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
   pairs <- moire::summarize_shared_clones(fit)$pairs
   expect_identical(pairs$sample_2, c("S2", "S3", "S4", "S3", "S4", "S4"))
   expect_equal(pairs$post_co_carriage, c(1, 0, 1, 1, 0, 0) / 3)
@@ -50,7 +50,7 @@ test_that("co-family is the share of steps at which two samples carry clones of 
 
   # Family numbers are arbitrary.
   chain$clone_family[[3]] <- c(1L, 2L, 2L)
-  renumbered <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE)
+  renumbered <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
   expect_identical(moire::summarize_shared_clones(renumbered)$pairs, pairs)
 
   without <- fake_fit(list(clone_chain(carried)), clone_sharing = TRUE)
@@ -140,7 +140,7 @@ permuted_clone_ids <- list(1:4, c(4, 3, 2, 1), c(2, 4, 1, 3), c(3, 1, 4, 2), c(1
 
 family_fit <- function(...) {
   fake_fit(list(chain_of_clones(family_steps, 7, ...)),
-           clone_sharing = TRUE, clone_families = TRUE)
+           clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
 }
 
 test_that("families of two or more clones are counted per step", {
@@ -204,7 +204,7 @@ test_that("posterior groups hold co-family samples, with the share of their stra
   # A monoclonal group holds all of its carriers' strains.
   chain <- chain_of_clones(family_steps, 7)
   chain$coi[5:7] <- lapply(5:7, function(i) rep(1L, 5))
-  mono <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE)
+  mono <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
   expect_equal(moire::summarize_shared_clones(mono)$groups$group_share[2], 1)
 
   by_chain <- moire::summarize_shared_clones(family_fit(), merge_chains = FALSE)
@@ -223,7 +223,7 @@ test_that("with several populations, posterior families take their carriers' pop
   chain$population_membership <- lapply(1:7, function(i) rep(list(lean(i)), 5))
   chain$posterior_sample <- rep(0, 5)
   fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
-                  num_populations = 2L)
+                  group_parents = 0L, num_populations = 2L)
   out <- moire::summarize_shared_clones(fit)
   expect_identical(out$families$population, c(1L, 2L))
   expect_equal(out$families$post_population, c(0.9, 0.8))
@@ -252,7 +252,7 @@ related_fit <- function(labels = related_labels) {
   })
   chain$posterior_sample <- rep(0, 4)
   fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
-           num_populations = 3L)
+           group_parents = 0L, num_populations = 3L)
 }
 related_labels <- matrix(1L, 4, 14)
 related_labels[1:3, 3:4] <- 2L
@@ -464,7 +464,7 @@ test_that("without descent shares a group's pairs are related as before", {
   # Group tables: the group drift, which a chain records.
   chain <- chain_of_clones(list(group, group), 4)
   chain$group_drift <- c(0.5, 0.2)
-  urn <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE)
+  urn <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
   pairs <- moire::summarize_shared_clones(urn)$pairs
   expect_equal(pair_row(pairs, 1, 3)$post_shared_descent, 0.35)
   expect_equal(pair_row(pairs, 1, 3)$post_related, 0.5)
@@ -690,7 +690,7 @@ test_that("without data the family moves sample their prior", {
   fit <- moire::run_mcmc(
     data, is_missing = missing, clone_sharing = TRUE, max_shared_clones = 1,
     clone_fill_alpha = 4, clone_fill_beta = 1, clone_concentration_shape = 8,
-    clone_concentration_rate = 2, clone_families = TRUE,
+    clone_concentration_rate = 2, clone_families = TRUE, group_parents = 0L,
     family_join_alpha = 2, family_join_beta = 3,
     burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
   )
@@ -735,7 +735,7 @@ test_that("without data the group drift samples its prior", {
   fit <- moire::run_mcmc(
     data, is_missing = missing, clone_sharing = TRUE, max_shared_clones = 1,
     clone_fill_alpha = 4, clone_fill_beta = 1, clone_concentration_shape = 8,
-    clone_concentration_rate = 2, clone_families = TRUE,
+    clone_concentration_rate = 2, clone_families = TRUE, group_parents = 0L,
     group_drift_alpha = 3, group_drift_beta = 2,
     burnin = 100, samples_per_chain = 20000, verbose = FALSE, seed = 2L
   )

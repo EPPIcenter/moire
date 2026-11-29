@@ -57,8 +57,8 @@ limit_sites_probe <- function(args, moves, draws, ...) {
 test_that("the slot move with a group limit keeps the clone posterior: the urn", {
   moves <- c("slots", "all")
   args <- probe_args(slot_probe_data(),
-    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
-    slot_group_limit = 1L
+    clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L,
+    max_shared_clones = 2L, slot_group_limit = 1L
   )
   res <- moire:::clone_slot_probe(args,
     coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),

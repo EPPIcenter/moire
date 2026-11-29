@@ -29,30 +29,6 @@ coi_slot_probe <- function(args, z, rho, gamma, eta, draws, moves, xi = 0.5, gro
     .Call(`_moire_coi_slot_probe`, args, z, rho, gamma, eta, draws, moves, xi, group_drift, coi_rate)
 }
 
-coi_swap_probe <- function(args, z, rho, gamma, eta, draws, xi = 0.5, group_drift = 0.5, coi_rate = 0.0) {
-    .Call(`_moire_coi_swap_probe`, args, z, rho, gamma, eta, draws, xi, group_drift, coi_rate)
-}
-
-tempered_target_probe <- function(args, sweeps) {
-    .Call(`_moire_tempered_target_probe`, args, sweeps)
-}
-
-swap_probe <- function(args, coi, z, latent, rho, gamma, eta, draws) {
-    .Call(`_moire_swap_probe`, args, coi, z, latent, rho, gamma, eta, draws)
-}
-
-tempered_choice_probe <- function(args, z, carriers, family, min_group, hold_families = FALSE) {
-    .Call(`_moire_tempered_choice_probe`, args, z, carriers, family, min_group, hold_families)
-}
-
-exchange_probe <- function(args, coi, z, latent, movable, home, rho, gamma, eta, group_drift, xi, draws, repeats, home_table = NULL) {
-    .Call(`_moire_exchange_probe`, args, coi, z, latent, movable, home, rho, gamma, eta, group_drift, xi, draws, repeats, home_table)
-}
-
-exchange_round_trip_probe <- function(args, sweeps, trials, between) {
-    .Call(`_moire_exchange_round_trip_probe`, args, sweeps, trials, between)
-}
-
 founder_law_probe <- function(table, founders, parents, mismatch, drift = 0.5, shares = NULL, share = 1.0, fresh = NULL, share_fresh = NULL, outcross = NULL, likeness = 0.0, sides = NULL) {
     .Call(`_moire_founder_law_probe`, table, founders, parents, mismatch, drift, shares, share, fresh, share_fresh, outcross, likeness, sides)
 }
@@ -103,14 +79,6 @@ start_profiler <- function(str) {
 
 stop_profiler <- function() {
     .Call(`_moire_stop_profiler`)
-}
-
-spatial_interpolate_rcpp <- function(coordinates, knots, knot_values, ell) {
-    .Call(`_moire_spatial_interpolate_rcpp`, coordinates, knots, knot_values, ell)
-}
-
-spatial_transport_rcpp <- function(knots, w, ell_old, ell_new) {
-    .Call(`_moire_spatial_transport_rcpp`, knots, w, ell_old, ell_new)
 }
 
 transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE, founders = integerVector(), mismatch_rate = 0.0) {

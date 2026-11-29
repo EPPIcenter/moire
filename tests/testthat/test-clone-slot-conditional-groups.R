@@ -39,7 +39,7 @@ test_that("the clone split-merge keeps the clone posterior", {
       epsilon_pos = 0.01, epsilon_neg = 0.1
     )
     args <- probe_args(data,
-      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+      clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L, max_shared_clones = 2L
     )
     res <- moire:::clone_slot_probe(args,
       coi = rep(1L, n), z = rep(0L, n), latent = sc$latent,
@@ -79,7 +79,7 @@ test_that("the clone moves keep the clone posterior with clones carried once in 
     epsilon_pos = 0.01, epsilon_neg = 0.1
   )
   args <- probe_args(data,
-    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+    clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L, max_shared_clones = 2L
   )
   draws <- c(
     slots = 40000L, founders = 40000L, families = 40000L,
@@ -115,7 +115,7 @@ test_that("the clone moves keep the clone posterior with clones carried once in 
 test_that("with families held, the clone moves keep clone sharing alone's posterior", {
   for (move in c("slots", "founders", "families", "split_merge", "all")) {
     args <- probe_args(slot_probe_data(),
-      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+      clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L, max_shared_clones = 2L
     )
     res <- moire:::clone_slot_probe(args,
       coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
@@ -137,7 +137,7 @@ test_that("with families held, the clone moves keep clone sharing alone's poster
     epsilon_pos = 0.01, epsilon_neg = 0.1
   )
   args <- probe_args(data,
-    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+    clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L, max_shared_clones = 2L
   )
   res <- moire:::clone_slot_probe(args,
     coi = rep(1L, 5), z = rep(0L, 5),
@@ -168,10 +168,13 @@ test_that("the COI and latent-genotype moves keep the joint with the clone state
   )
   all_moves <- c("latent", "m", "slots", "families", "split_merge", "founders")
   for (families in c(FALSE, TRUE)) {
-    args <- probe_args(data,
-      clone_sharing = TRUE, clone_families = families,
-      max_shared_clones = 2L, max_coi = 3L
-    )
+    args <- do.call(probe_args, c(
+      list(
+        data, clone_sharing = TRUE, clone_families = families,
+        max_shared_clones = 2L, max_coi = 3L
+      ),
+      if (families) list(group_parents = 0L)
+    ))
     move_sets <- list("m", "latent")
     if (identical(Sys.getenv("MOIRE_SLOW_TESTS"), "true")) {
       move_sets <- c(move_sets,

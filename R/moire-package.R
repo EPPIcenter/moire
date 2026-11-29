@@ -3,10 +3,11 @@
 #' Bayesian MCMC for complexity of infection (COI), within-host relatedness,
 #' effective COI, allele frequencies, and false-positive and false-negative
 #' rates from polyallelic genotyping data. Opt-in layers: population
-#' structure (`num_populations`, with F-model allele frequencies), a
-#' per-population COI rate (`population_coi`), co-transmission
-#' (`co_transmission`; the co-transmission fraction is exploratory), and a
-#' frequency surface with a COI surface over coordinates (`spatial`). The
+#' structure (`num_populations` or known sites via `population_labels`, with
+#' F-model or spatial Gaussian-process `site_field` allele frequencies), shared
+#' clones and related groups (`clone_sharing`, `clone_families`), a
+#' per-population COI rate (`population_coi`), and experimental co-transmission
+#' (`co_transmission`). The
 #' read-count observation model is on by default when the data carry read
 #' counts.
 #'

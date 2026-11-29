@@ -86,8 +86,8 @@ test_that("an option set for a part of the model that is off warns", {
     "`r_alpha` has no effect without the related-strains model"
   )
   expect_warning(
-    probe_args(data, detection_reads = 5, coordinates = matrix(0, 12, 2)),
-    "`coordinates` has no effect without `spatial = TRUE`"
+    probe_args(data, detection_reads = 5, site_field_length_range = c(1, 50)),
+    "`site_field_length_range` has no effect without `site_field = TRUE`"
   )
   # Set, but to the default, or in the part of the model that is on.
   expect_no_warning(probe_args(data, hierarchical_drift = TRUE, split_merge_interval = 1L))
@@ -102,8 +102,7 @@ test_that("combinations the sampler cannot run are errors", {
     "`allow_relatedness` cannot be FALSE"
   )
   expect_error(
-    model_fit(data, num_populations = 2, spatial = TRUE,
-              coordinates = matrix(0, 12, 2)),
-    "`num_populations` must be 1"
+    model_fit(data, clone_families = TRUE, clone_sharing = FALSE),
+    "`clone_families = TRUE` needs `clone_sharing = TRUE`"
   )
 })

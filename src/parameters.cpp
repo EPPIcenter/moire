@@ -22,23 +22,6 @@ Parameters::Parameters(const Rcpp::List &args)
     adapt_temp = UtilFunctions::r_to_bool(args["adapt_temp"]);
     pre_adapt_steps = UtilFunctions::r_to_int(args["pre_adapt_steps"]);
     temp_adapt_steps = UtilFunctions::r_to_int(args["temp_adapt_steps"]);
-    targeted_tempering = UtilFunctions::r_to_bool(args["targeted_tempering"]);
-    tempering_transmission =
-        args.containsElementNamed("tempering_terms") and
-        Rcpp::as<std::string>(args["tempering_terms"]) == "transmission";
-    // R passes 1-based sample indices or NULL.
-    SEXP tempered = args["tempered_samples"];
-    if (!Rf_isNull(tempered))
-    {
-        tempered_samples = UtilFunctions::r_to_vector_int(tempered);
-        for (int &i : tempered_samples)
-        {
-            --i;
-        }
-    }
-    tempering_freeze_step = static_cast<int>(std::floor(
-        Rcpp::as<double>(args["tempering_freeze_fraction"]) * burnin));
-    tempering_min_group = UtilFunctions::r_to_int(args["tempering_min_group"]);
     max_initialization_tries = UtilFunctions::r_to_int(args["max_initialization_tries"]);
     record_latent_genotypes = UtilFunctions::r_to_bool(args["record_latent_genotypes"]);
     max_runtime = UtilFunctions::r_to_float(args["max_runtime"]);
@@ -165,7 +148,6 @@ Parameters::Parameters(const Rcpp::List &args)
         site_field_length_min = UtilFunctions::r_to_float(args["site_field_length_min"]);
         site_field_length_max = UtilFunctions::r_to_float(args["site_field_length_max"]);
     }
-    group_exchange = UtilFunctions::r_to_bool(args["group_exchange"]);
     kin_table_moves = clone_sharing and args.containsElementNamed("kin_table_moves") and
                       UtilFunctions::r_to_bool(args["kin_table_moves"]);
     // The shift moves the site field, so it needs one.
@@ -202,29 +184,6 @@ Parameters::Parameters(const Rcpp::List &args)
         for (int &label : initial_population_labels)
         {
             --label;
-        }
-    }
-
-    spatial = UtilFunctions::r_to_bool(args["spatial"]);
-    spatial_x = UtilFunctions::r_to_vector_float(args["spatial_x"]);
-    spatial_y = UtilFunctions::r_to_vector_float(args["spatial_y"]);
-    knot_x = UtilFunctions::r_to_vector_float(args["knot_x"]);
-    knot_y = UtilFunctions::r_to_vector_float(args["knot_y"]);
-    resistance_allele = UtilFunctions::r_to_int(args["resistance_allele"]);
-    spatial_ell_min = UtilFunctions::r_to_float(args["spatial_ell_min"]);
-    spatial_ell_max = UtilFunctions::r_to_float(args["spatial_ell_max"]);
-    spatial_baseline_sd = UtilFunctions::r_to_float(args["spatial_baseline_sd"]);
-    spatial_loading_sd = UtilFunctions::r_to_float(args["spatial_loading_sd"]);
-    if (!Rf_isNull(args["resistance_loci"]))
-    {
-        resistance_loci = UtilFunctions::r_to_vector_int(args["resistance_loci"]);
-        for (int &locus : resistance_loci)
-        {
-            --locus;
-        }
-        if (resistance_allele > 0)
-        {
-            --resistance_allele;
         }
     }
 };

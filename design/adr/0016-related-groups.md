@@ -1,5 +1,5 @@
 ---
-status: accepted for K = 1 (2026-10-19, ticket 12): related groups are what clone_families = TRUE fits; resolving ADR-0015's open item at K > 1 is open: targeted tempering (tickets 14, 15) crosses but does not make chains agree, and the exchange move (ticket 16) does not cross; the K > 1 work is parked and related groups' uptake of background drift is open, ADR-0017 (2026-10-22)
+status: accepted for K = 1 (2026-10-19, ticket 12); K > 1 parked by ADR-0017; `group_exchange` and `targeted_tempering` removed and `group_parents = 2L` made default by ADR-0019 (`group_parents = 0L` kept as opt-in)
 date: 2026-10-17
 ---
 

@@ -18,7 +18,7 @@ accepted ADR without superseding it is a finding.
 
 `Chain` keeps running totals (`llik`, `prior`, the per-term likelihood
 vectors) and caches (`jb_state_`, the effective-COI locus factors, the
-spatial field). Each one is valid only until a move
+site field). Each one is valid only until a move
 changes what it was computed from. In any diff that adds a move, reorders
 the sweep in `mcmc.cpp`, or adds a cache:
 
@@ -40,8 +40,8 @@ the sweep in `mcmc.cpp`, or adds a cache:
 `run_mcmc()`'s options are resolved in one place, `resolve_mcmc_args()`
 (`R/options.R`); `run_mcmc()` keeps their defaults (its formals) and
 documentation. An option that acts only in one part of the model
-(populations, a within-host model, the count observation model, the spatial
-surface) is listed in that part's entry of `option_layers`, which also
+(populations, a within-host model, the count observation model, the site
+field) is listed in that part's entry of `option_layers`, which also
 checks it and turns it into sampler arguments, so that setting it while the
 part is off warns. A combination the sampler cannot run is an error in
 `check_option_rules()`, not in the per-argument checks.

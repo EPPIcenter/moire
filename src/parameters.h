@@ -23,20 +23,6 @@ class Parameters
     bool adapt_temp;
     int pre_adapt_steps;
     int temp_adapt_steps;
-    // Targeted tempering (ADR-0016, ticket 14): a tempered chain raises
-    // only the tempered samples' likelihood to its temperature. They are
-    // tempered_samples (0-based) from the start when given, else chosen
-    // from the chain at temperature 1 at sweep tempering_freeze_step of
-    // burn-in (samples outside the main population, and the carriers of
-    // related groups of at least tempering_min_group carriers) and frozen.
-    bool targeted_tempering;
-    // Ticket 15: temper only the tempered samples' transmission terms,
-    // their observation terms staying at 1 (tempering_terms =
-    // "transmission"); otherwise their whole likelihood ("likelihood").
-    bool tempering_transmission;
-    std::vector<int> tempered_samples;
-    int tempering_freeze_step;
-    int tempering_min_group;
     int max_initialization_tries;
     float max_runtime;
 
@@ -218,10 +204,6 @@ class Parameters
     std::vector<float> site_y;
     float site_field_length_min;
     float site_field_length_max;
-    // The population-group exchange move (ADR-0016, ticket 16): with
-    // K > 1, a population of related samples becomes a related group of a
-    // larger population, or a group a population of its own.
-    bool group_exchange;
     // Kin-table moves (ADR-0017, step 4; kin_tables.cpp): with clone
     // sharing, moves that form or dissolve kin in one step, shifting their
     // sites' tables with them under the site field.
@@ -277,23 +259,6 @@ class Parameters
     // estimated label movement per unit cost, during burn-in; overrides
     // label_gibbs_interval.
     bool label_gibbs_auto;
-
-    // Spatial allele frequencies. Samples have coordinates in kilometres
-    // and share a Gaussian process on fixed knots instead of a single
-    // table (or a discrete mixture). Requires num_populations == 1.
-    bool spatial;
-    std::vector<float> spatial_x;
-    std::vector<float> spatial_y;
-    std::vector<float> knot_x;
-    std::vector<float> knot_y;
-    // 0-based locus indices. Empty if every locus is neutral.
-    std::vector<int> resistance_loci;
-    // 0-based allele whose frequency the resistance logit describes.
-    int resistance_allele;
-    float spatial_ell_min;
-    float spatial_ell_max;
-    float spatial_baseline_sd;
-    float spatial_loading_sd;
 
     // constructors
     Parameters(const Rcpp::List &args);

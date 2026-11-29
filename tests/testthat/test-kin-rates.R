@@ -120,7 +120,8 @@ test_that("kin rates take every route post_related takes, and can be per chain",
   families$clone_family <- list(c(1L, 1L), c(1L, 2L), c(1L, 1L), 1L)
   apart <- kin_chain(kin_carried)
   apart$clone_family <- list(1:2, 1:2, 1:2, 1L)
-  fit <- fake_fit(list(families, apart), clone_sharing = TRUE, clone_families = TRUE)
+  fit <- fake_fit(list(families, apart), clone_sharing = TRUE, clone_families = TRUE,
+                  group_parents = 0L)
   pairs <- moire::summarize_shared_clones(fit, merge_chains = FALSE)$pairs
   rates <- moire::summarize_kin_rates(fit, merge_chains = FALSE)
   expect_identical(rates$chain, 1:2)

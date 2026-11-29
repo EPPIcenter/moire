@@ -73,111 +73,113 @@ void Chain::update_group_status(int iteration)
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     collect_family_members();
     index_family_populations();
-    open_family_predictives();
-    family_table_totals_.resize(p.size());
-    for (std::size_t k = 0; k < p.size(); ++k)
-    {
-        family_table_totals_[k].resize(num_loci);
-        for (int l = 0; l < num_loci; ++l)
-        {
-            family_table_totals_[k][l] = table_total(p[k][l]);
-        }
-    }
-
     bool changed = false;
-    std::vector<int> order;
-    std::vector<int> old_descent;
-    std::vector<int> old_side;
-    for (int g = 0; g < static_cast<int>(family_members_.size()); ++g)
     {
-        auto &members = family_members_[g];
-        const int n = static_cast<int>(members.size());
-        if (n < 2)
+        FamilyPredictiveScope predictive_scope(*this);
+        family_table_totals_.resize(p.size());
+        for (std::size_t k = 0; k < p.size(); ++k)
         {
-            continue;
-        }
-        // S: a uniform size from 1 to min(n - 1, status_move_max), then a
-        // uniform subset of that size in a uniform order.
-        const int most = std::min(n - 1, status_move_max);
-        const int size = sampler.sample_random_int(1, most);
-        order = members;
-        sampler.shuffle_vec(order);
-        order.resize(size);
-        const std::vector<int> all = members;
-        auto rest = all;
-        rest.erase(std::remove_if(rest.begin(), rest.end(),
-                                  [&](int c) {
-                                      return std::find(order.begin(), order.end(), c) !=
-                                             order.end();
-                                  }),
-                   rest.end());
-        old_descent.clear();
-        old_side.clear();
-        for (const int c : order)
-        {
-            old_descent.push_back(descent_active() ? clone_descent[c] : 0);
-            old_side.push_back(sides_active() ? clone_side[c] : 0);
-        }
-        ++group_status_attempt;
-
-        // The old path: S's clones put back at their own levels and sides.
-        double log_ratio = 0.0;
-        members = rest;
-        forget_family_predictive(g);
-        for (std::size_t i = 0; i < order.size(); ++i)
-        {
-            if (i > 0)
+            family_table_totals_[k].resize(num_loci);
+            for (int l = 0; l < num_loci; ++l)
             {
-                log_ratio -= status_log_sum(order[i], g);
+                family_table_totals_[k][l] = table_total(p[k][l]);
             }
-            members.push_back(order[i]);
-            forget_family_predictive(g);
-        }
-        // The new path: each drawn given those put back before it.
-        members = rest;
-        forget_family_predictive(g);
-        for (std::size_t i = 0; i < order.size(); ++i)
-        {
-            const int c = order[i];
-            if (i > 0)
-            {
-                log_ratio += status_log_sum(c, g);
-            }
-            draw_status(c, g);
-            members.push_back(c);
-            forget_family_predictive(g);
         }
 
-        bool same = true;
-        for (std::size_t i = 0; i < order.size(); ++i)
+        std::vector<int> order;
+        std::vector<int> old_descent;
+        std::vector<int> old_side;
+        for (int g = 0; g < static_cast<int>(family_members_.size()); ++g)
         {
-            same = same and (!descent_active() or clone_descent[order[i]] == old_descent[i]) and
-                   (!sides_active() or clone_side[order[i]] == old_side[i]);
-        }
-        if (same or !mh_reject(log_ratio))
-        {
-            group_status_accept += !same;
-            changed = changed or !same;
-        }
-        else
-        {
+            auto &members = family_members_[g];
+            const int n = static_cast<int>(members.size());
+            if (n < 2)
+            {
+                continue;
+            }
+            // S: a uniform size from 1 to min(n - 1, status_move_max), then a
+            // uniform subset of that size in a uniform order.
+            const int most = std::min(n - 1, status_move_max);
+            const int size = sampler.sample_random_int(1, most);
+            order = members;
+            sampler.shuffle_vec(order);
+            order.resize(size);
+            const std::vector<int> all = members;
+            auto rest = all;
+            rest.erase(std::remove_if(rest.begin(), rest.end(),
+                                      [&](int c) {
+                                          return std::find(order.begin(), order.end(), c) !=
+                                                 order.end();
+                                      }),
+                       rest.end());
+            old_descent.clear();
+            old_side.clear();
+            for (const int c : order)
+            {
+                old_descent.push_back(descent_active() ? clone_descent[c] : 0);
+                old_side.push_back(sides_active() ? clone_side[c] : 0);
+            }
+            ++group_status_attempt;
+
+            // The old path: S's clones put back at their own levels and sides.
+            double log_ratio = 0.0;
+            members = rest;
+            forget_family_predictive(g);
             for (std::size_t i = 0; i < order.size(); ++i)
             {
-                if (descent_active())
+                if (i > 0)
                 {
-                    clone_descent[order[i]] = old_descent[i];
+                    log_ratio -= status_log_sum(order[i], g);
                 }
-                if (sides_active())
+                members.push_back(order[i]);
+                forget_family_predictive(g);
+            }
+            // The new path: each drawn given those put back before it.
+            members = rest;
+            forget_family_predictive(g);
+            for (std::size_t i = 0; i < order.size(); ++i)
+            {
+                const int c = order[i];
+                if (i > 0)
                 {
-                    clone_side[order[i]] = old_side[i];
+                    log_ratio += status_log_sum(c, g);
+                }
+                draw_status(c, g);
+                members.push_back(c);
+                forget_family_predictive(g);
+            }
+
+            bool same = true;
+            for (std::size_t i = 0; i < order.size(); ++i)
+            {
+                same = same and
+                       (!descent_active() or clone_descent[order[i]] == old_descent[i]) and
+                       (!sides_active() or clone_side[order[i]] == old_side[i]);
+            }
+            if (same or !mh_reject(log_ratio))
+            {
+                group_status_accept += !same;
+                changed = changed or !same;
+            }
+            else
+            {
+                for (std::size_t i = 0; i < order.size(); ++i)
+                {
+                    if (descent_active())
+                    {
+                        clone_descent[order[i]] = old_descent[i];
+                    }
+                    if (sides_active())
+                    {
+                        clone_side[order[i]] = old_side[i];
+                    }
                 }
             }
+            // Members in id order, as collect_family_members leaves them.
+            members = all;
+            forget_family_predictive(g);
         }
-        // Members in id order, as collect_family_members leaves them.
-        members = all;
-        forget_family_predictive(g);
     }
-    close_family_predictives();
     if (!changed)
     {
         return;

@@ -6,6 +6,26 @@
   before (`std::ranlux24_base`) left a small bias in one Gibbs step. Fits for
   a given `seed` differ from those of earlier versions.
 
+* The default within-host relatedness prior is now `Beta(1, 3)` (`r_alpha = 1`,
+  `r_beta = 3`, mean `0.25`) rather than the flat `Beta(1, 1)` prior of
+  earlier versions. `Beta(1, 3)` retains full support across realistic
+  within-host relatedness values while suppressing unidentifiable mass near
+  `r = 1` that otherwise inflated integer COI at fixed effective COI. Pass
+  `r_beta = 1` to recover the flat prior.
+
+* `run_mcmc(clone_families = TRUE)` now defaults to the two-parent related
+  group model (`group_parents = 2L`, `descent_share = TRUE`,
+  `parent_sides = TRUE`, `founder_mismatch_beta = 1e5`,
+  `max_shared_clones = 4L`), automatically enables `clone_sharing = TRUE`,
+  and automatically enables `free_origin = TRUE` when `population_labels` is
+  supplied and `site_field = TRUE` when `site_coordinates` is supplied. Pass
+  `group_parents = 0L` for the legacy Pólya-urn group table.
+
+* Removed parked exploratory options from `run_mcmc()`: `group_exchange`,
+  `targeted_tempering` (and `tempered_samples` / `tempering_*`), and the
+  rank-one continuous `spatial = TRUE` surface (superseded for neutral
+  isolation by distance by the per-allele `site_field` Gaussian process).
+
 * This is a new major release. Fits saved by earlier versions of moire,
   including development builds of this one, are not read: summaries stop
   with an error instead of guessing the model from the fields present. Rerun

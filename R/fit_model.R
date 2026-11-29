@@ -9,8 +9,6 @@
 # label interval the sampler will choose is not known yet).
 resolved_fit_model <- function(mcmc_args, chains = NULL) {
   k <- as.integer(mcmc_args$num_populations)
-  targeted <- isTRUE(mcmc_args$targeted_tempering) ||
-    !is.null(mcmc_args$tempered_samples)
   list(
     within_host = within_host_model(mcmc_args$co_transmission,
                                     mcmc_args$allow_relatedness),
@@ -22,10 +20,8 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
       !isTRUE(mcmc_args$site_field),
     sampled_ancestor = k > 1 && (isTRUE(mcmc_args$sample_ancestral) ||
       isTRUE(mcmc_args$site_field)),
-    spatial = isTRUE(mcmc_args$spatial),
     clone_sharing = isTRUE(mcmc_args$clone_sharing),
     clone_families = isTRUE(mcmc_args$clone_families),
-    group_exchange = isTRUE(mcmc_args$group_exchange),
     group_parents = if (isTRUE(mcmc_args$clone_families)) {
       as.integer(mcmc_args$group_parents)
     } else {
@@ -37,12 +33,6 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     free_origin = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$free_origin),
     fixed_site_freqs = !is.null(mcmc_args$site_freqs),
     site_field = isTRUE(mcmc_args$site_field),
-    targeted_tempering = targeted,
-    tempering_terms = if (targeted) {
-      if (is.null(mcmc_args$tempering_terms)) "likelihood" else mcmc_args$tempering_terms
-    } else {
-      NA_character_
-    },
     thin = max(1L, as.integer(mcmc_args$thin)),
     label_gibbs_interval = if (isTRUE(mcmc_args$fixed_labels)) {
       NA_integer_

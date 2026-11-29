@@ -28,6 +28,7 @@ scratch\.R
 ^cran-comments\.md$
 ^CRAN-SUBMISSION$
 ^CLAUDE\.md$
+^\.claude$
 ^AGENTS\.md$
 ^CODING_STANDARDS\.md$
 ^\.scratch$

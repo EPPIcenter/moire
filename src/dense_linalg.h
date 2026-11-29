@@ -6,8 +6,8 @@
 #include <cmath>
 #include <vector>
 
-// Small dense linear algebra on row-major n x n matrices, for the spatial
-// surface (spatial_field.cpp) and the site field (site_field.cpp).
+// Small dense linear algebra on row-major n x n matrices, for the site
+// Gaussian-process field (site_field.cpp).
 namespace dense
 {
 // Lower Cholesky of a symmetric matrix, in place. Returns false if it is

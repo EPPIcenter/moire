@@ -85,7 +85,9 @@ test_that("site_field's options are checked", {
   expect_error(resolve(population_labels = labels, site_field = TRUE,
                        site_coordinates = site_field_coords, site_freqs = tables),
                "`site_field` and `site_freqs` both set the sites' tables")
-  expect_warning(resolve(site_coordinates = site_field_coords),
+  expect_true(resolve(population_labels = labels,
+                      site_coordinates = site_field_coords)$model$site_field)
+  expect_warning(resolve(site_field = FALSE, site_coordinates = site_field_coords),
                  "no effect without `site_field = TRUE`")
 })
 

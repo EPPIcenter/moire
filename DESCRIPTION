@@ -53,4 +53,4 @@ Depends:
     R (>= 4.1.0)
 Config/testthat/edition: 3
 Config/testthat/parallel: true
-Config/testthat/start-first: clone-slot-conditional, clone-slot-conditional-groups, targeted-tempering, clone-sharing, free-origin, populations
+Config/testthat/start-first: clone-slot-conditional, clone-slot-conditional-groups, clone-sharing, free-origin, populations

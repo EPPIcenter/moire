@@ -89,18 +89,18 @@ configurations <- list(
   ),
   clone_families = list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
-    clone_families = TRUE, max_coi = 8
+    clone_families = TRUE, group_parents = 0L, max_coi = 8
   ),
   clone_families_populations = list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
-    clone_families = TRUE, max_coi = 8, num_populations = 3,
+    clone_families = TRUE, group_parents = 0L, max_coi = 8, num_populations = 3,
     population_concentration = 1, population_coi = TRUE,
     sample_ancestral = TRUE, hierarchical_drift = TRUE
   ),
   # Known sites: labels and weights fixed, groups within each site.
   site_labels = list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
-    clone_families = TRUE, max_coi = 8, population_coi = TRUE,
+    clone_families = TRUE, group_parents = 0L, max_coi = 8, population_coi = TRUE,
     population_labels = rep(c("a", "b", "c"), length.out = 25)
   ),
   # Clone sharing runs the kin moves by default (ADR-0017); here without.
@@ -109,7 +109,7 @@ configurations <- list(
   ),
   kin_moves_populations = list(
     .clones = 0.8, .families = TRUE, clone_sharing = TRUE,
-    clone_families = TRUE, max_coi = 8, num_populations = 3,
+    clone_families = TRUE, group_parents = 0L, max_coi = 8, num_populations = 3,
     population_concentration = 1
   ),
   kin_moves_sites = list(
@@ -213,29 +213,6 @@ for (name in names(configurations)) {
   })
 }
 
-test_that("every move leaves its cached state current: spatial", {
-  knots <- cbind(seq(0, 100, by = 20), 0)
-  coordinates <- cbind(rep(knots[, 1], each = 6), 0)
-  set.seed(11)
-  sim <- moire::simulate_spatial_data(
-    coordinates, knots, ell = 60, knot_field = as.numeric(scale(knots[, 1])),
-    baselines = rep(list(c(-0.2, 0.4, 0.1, -0.3)), 4),
-    loadings = rep(list(c(1.4, 0.4, -0.4, -1.4)), 4),
-    resistance = list(
-      alpha = -0.2, knot_field = c(-1.2, -1.2, 1.3, 1.3, -1.2, -1.2),
-      ell = 25, allele = 2L
-    ),
-    mean_coi = NULL, sample_cois = rep(2L, nrow(coordinates)),
-    epsilon_pos = 0.01, epsilon_neg = 0.05,
-    internal_relatedness = rep(0.3, nrow(coordinates)), missingness = 0
-  )
-  expect_clean_state(probe_args(
-    sim, spatial = TRUE, coordinates = sim$coordinates, knots = sim$knots,
-    resistance_loci = sim$resistance$locus, resistance_allele = 2L,
-    spatial_length_range = c(10, 150), max_coi = 5
-  ))
-})
-
 # Clone formation holds only the family layer: the label, mixing-weight
 # and split-merge moves and the clone split-merge run from the first sweep
 # (ADR-0015, 2026-10-15; held at their random start, two populations' labels
@@ -243,9 +220,9 @@ test_that("every move leaves its cached state current: spatial", {
 test_that("clone formation leaves the labels, weights and split-merges running", {
   data <- state_sim(clone_sharing_fraction = 0.8, clone_families = TRUE)
   args <- probe_args(
-    data, clone_sharing = TRUE, clone_families = TRUE, max_coi = 8,
-    num_populations = 3, population_concentration = 1, burnin = 60,
-    clone_formation_fraction = 0.5
+    data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L,
+    max_coi = 8, num_populations = 3, population_concentration = 1,
+    burnin = 60, clone_formation_fraction = 0.5
   )
   forming <- moire:::sweep_state_probe(args, sweeps = 30)
   expect_true(all(c("z", "clone_groups", "pi", "split_merge", "clone_split_merge",
@@ -263,8 +240,8 @@ test_that("clone formation holds the family layer, with no clone in a family, th
   data <- state_sim(clone_sharing_fraction = 0.8, clone_families = TRUE)
   probe <- function(burnin, num_populations, seed = 5L) {
     args <- probe_args(
-      data, clone_sharing = TRUE, clone_families = TRUE, max_coi = 8,
-      num_populations = num_populations, burnin = burnin,
+      data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L,
+      max_coi = 8, num_populations = num_populations, burnin = burnin,
       clone_formation_fraction = 0.5, seed = seed
     )
     moire:::sweep_state_probe(args, sweeps = 30)

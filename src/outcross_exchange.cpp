@@ -58,7 +58,7 @@ void Chain::update_outcross_exchange(int iteration)
         return;
     }
     index_family_populations();
-    open_family_predictives();
+    FamilyPredictiveScope predictive_scope(*this);
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     // The founder prior's sums in the current state, which an attempt
     // changes by the terms of the groups it changes (as the kin moves'
@@ -79,7 +79,6 @@ void Chain::update_outcross_exchange(int iteration)
             outcross_release();
         }
     }
-    close_family_predictives();
 }
 
 std::vector<int> Chain::outcross_absorbable() const

@@ -62,7 +62,7 @@ for (name in names(slot_scenarios)) {
 test_that("the clone moves keep the clone posterior with clone families", {
   for (move in c("slots", "founders", "families", "split_merge", "all")) {
     args <- probe_args(slot_probe_data(),
-      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+      clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L, max_shared_clones = 2L
     )
     res <- moire:::clone_slot_probe(args,
       coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
@@ -88,7 +88,7 @@ test_that("the clone moves keep the clone posterior with clone families", {
 test_that("the clone moves keep the clone posterior whatever the clone ids", {
   for (move in c("slots", "founders", "families", "split_merge", "all")) {
     args <- probe_args(slot_probe_data(),
-      clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L
+      clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L, max_shared_clones = 2L
     )
     res <- moire:::clone_slot_probe(args,
       coi = c(2L, 1L, 1L), z = c(0L, 0L, 0L),
@@ -122,7 +122,7 @@ test_that("the clone moves keep the clone posterior with clone families in two p
   )
   data$is_missing[2, 4] <- TRUE
   args <- probe_args(data,
-    clone_sharing = TRUE, clone_families = TRUE, max_shared_clones = 2L,
+    clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L, max_shared_clones = 2L,
     num_populations = 2L
   )
   scenarios <- list(list(

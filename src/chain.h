@@ -21,7 +21,6 @@
 #include "mcmc_utils.h"
 #include "sampler.h"
 #include "site_field.h"
-#include "spatial_field.h"
 #include "transmission_process.h"
 
 #include <Rcpp.h>
@@ -41,8 +40,7 @@ inline constexpr float max_fraction =
 // COI means live on (min_mean_coi, max_coi).
 inline constexpr float min_mean_coi = 1e-5f;
 
-// Defined in chain.cpp (indexed at its top), except the spatial methods,
-// which are in spatial_field.cpp. The test hook ChainProbe is in
+// Defined in chain.cpp (indexed at its top). The test hook ChainProbe is in
 // chain_probe.cpp.
 class Chain
 {
@@ -283,7 +281,6 @@ class Chain
     /// log density of the proposal for e when leaving m = 1: e - 1
     /// log-uniform on (ecoi_jump_floor, max_coi - 1).
     double eff_coi_log_jump_density(float e) const;
-    bool hot = false;
 
     CombinationIndicesGenerator allele_index_generator_;
 
@@ -402,10 +399,9 @@ class Chain
     static std::vector<int> units_among(AllocationUnits const &units,
                                         std::vector<int> const &members,
                                         int skip_a, int skip_b);
-    /// A unit's samples' tempered transmission terms under `tables`, each
-    /// sample's at its own temperature, and its clones' founders as draws
-    /// from them (with families, each family's founders with its family
-    /// founders summed out).
+    /// A unit's samples' tempered transmission terms under `tables` (scaled
+    /// by `temp`), and its clones' founders as draws from them (with
+    /// families, each family's founders with its family founders summed out).
     float unit_tempered_transmission_llik(AllocationUnits const &units, int unit,
                                           Tables const &tables);
     float unit_founder_log_prior(AllocationUnits const &units, int unit,
@@ -463,14 +459,10 @@ class Chain
     void restore_relatedness_likelihood(int sample_idx);
     void restore_mean_coi_likelihood(int group);
 
-    const std::vector<float> &frequency_table(int sample, int locus) const;
-    void initialize_spatial();
-    void update_spatial(int iteration);
-    void recompute_loci(std::vector<int> const &loci);
-    void save_loci(std::vector<int> const &loci);
-    void restore_loci(std::vector<int> const &loci);
-    // Prior density of the spatial field. Zero unless params.spatial.
-    double spatial_prior_{0.0};
+    const std::vector<float> &frequency_table(int sample, int locus) const
+    {
+        return p[params.num_populations > 1 ? z[sample] : 0][locus];
+    }
 
     // The site field (ADR-0017, step 4), in site_field.cpp: with known
     // sites and params.site_field, a Gaussian-process prior across the
@@ -545,15 +537,12 @@ class Chain
     /// current only within one slot's Gibbs step.
     void founder_tables(int sample, int except);
     std::vector<std::vector<double>> clone_with_{};
-    /// The temperature of the sample clone_with_ was filled for.
-    float clone_with_temp_{1.0f};
     std::vector<double> clone_base_{};
     /// Rescore every term that reads sample i's carried clones and take it
     /// as accepted.
     void commit_clone_sample(int sample);
     /// A free clone id in `population`, with founders drawn at each locus
-    /// from log p + clone_with_temp_ * clone_with_ (clone_with_ filled for
-    /// the sample).
+    /// from log p + temp * clone_with_ (clone_with_ filled for the sample).
     int new_clone_from_tables(int population);
     void calculate_clone_slot_prior(int sample);
     void save_clone_slot_prior(int sample);
@@ -750,8 +739,8 @@ class Chain
     /// (0 for *; 1 or 2 with sides_active()) for every clone of `members`,
     /// in that order, and its log (family_log_predictive), and the family's
     /// founder prior term (family_founder_term), cached per family
-    /// and locus while a move has the cache open (open_family_predictives
-    /// to close_family_predictives); with it closed, computed afresh. The
+    /// and locus while a move holds a FamilyPredictiveScope; with it
+    /// closed, computed afresh. The
     /// predictive reads the family's members, their founders, descent
     /// levels, outcrosses and sides, the table, the family's parent likeness and
     /// the founder law (F, the parents' mismatch rate, held group tables). The slot, family, clone
@@ -780,6 +769,28 @@ class Chain
     bool family_sides_alike(int family, int locus) const;
     void open_family_predictives();
     void close_family_predictives();
+    struct FamilyPredictiveScope
+    {
+        Chain &chain;
+        explicit FamilyPredictiveScope(Chain &c) : chain(c)
+        {
+            chain.open_family_predictives();
+        }
+        ~FamilyPredictiveScope() { chain.close_family_predictives(); }
+        FamilyPredictiveScope(FamilyPredictiveScope const &) = delete;
+        FamilyPredictiveScope &operator=(FamilyPredictiveScope const &) = delete;
+    };
+    struct HeldGroupTablesScope
+    {
+        Chain &chain;
+        HeldGroupTablesScope(Chain &c, int iteration) : chain(c)
+        {
+            chain.update_group_tables(iteration);
+        }
+        ~HeldGroupTablesScope() { chain.urn_law.held = false; }
+        HeldGroupTablesScope(HeldGroupTablesScope const &) = delete;
+        HeldGroupTablesScope &operator=(HeldGroupTablesScope const &) = delete;
+    };
     void forget_family_predictive(int family);
     /// Size the cache for family ids below `families`, so that references
     /// into it stay valid while those are read.
@@ -1009,102 +1020,21 @@ class Chain
     double prior;
     float temp;
 
-    // Targeted tempering (ADR-0016, ticket 14). With
-    // params.targeted_tempering the chain targets
-    // p(x) L_S(x)^temp L_rest(x), S the samples marked in tempered_ (none
-    // until MCMC freezes S, so that until then every rung targets the
-    // posterior); without it every sample is tempered, p(x) L(x)^temp, as
-    // before. llik_hot_ and llik_cold_ are the accepted llik's parts over S
-    // and the rest, kept only when targeted. With
-    // params.tempering_transmission (ticket 15) only the transmission part
-    // T_i of a tempered sample's terms is raised to temp, its observation
-    // part O_i staying at 1: p(x) prod_{i in S} T_i^temp O_i L_rest(x), and
-    // llik_hot_ is the tempered samples' transmission parts alone.
-    std::vector<char> tempered_{};
-    double llik_hot_{0.0};
-    double llik_cold_{0.0};
-    bool targeted() const { return params.targeted_tempering; }
-    bool transmission_tempered() const
-    {
-        return targeted() and params.tempering_transmission;
-    }
-    /// The power sample i's likelihood is raised to.
-    float sample_temp(int i) const
-    {
-        return !targeted() or tempered_[i] ? temp : 1.0f;
-    }
-    /// A term summed over samples is tempered as sum_temp() times the sum
-    /// of summand_temp(i) times sample i's part: temp outside the sum
-    /// without targeting, as before, and each sample's weight inside it
-    /// with.
-    float summand_temp(int i) const { return targeted() ? sample_temp(i) : 1.0f; }
-    float sum_temp() const { return targeted() ? 1.0f : temp; }
+    /// The power sample i's likelihood is raised to (uniform across samples).
+    float sample_temp(int /*i*/) const { return temp; }
     /// The tempered log likelihood of the live terms, whose total is
     /// `new_llik`.
-    double tempered_llik(double new_llik) const
-    {
-        if (!targeted())
-        {
-            return new_llik * temp;
-        }
-        return genotyping_llik_total_.cold.value() +
-               temp * genotyping_llik_total_.hot.value();
-    }
+    double tempered_llik(double new_llik) const { return new_llik * temp; }
     /// The tempered log likelihood of the live terms (total `new_llik`)
     /// less the accepted state's.
     double tempered_llik_change(double new_llik) const
     {
-        if (!targeted())
-        {
-            return (new_llik - llik) * temp;
-        }
-        return (genotyping_llik_total_.cold.value() - llik_cold_) +
-               temp * (genotyping_llik_total_.hot.value() - llik_hot_);
+        return (new_llik - llik) * temp;
     }
     /// The accepted state's tempered log likelihood.
-    double accepted_tempered_llik() const
-    {
-        if (!targeted())
-        {
-            return llik * temp;
-        }
-        return llik_cold_ + temp * llik_hot_;
-    }
+    double accepted_tempered_llik() const { return llik * temp; }
     /// Take the live terms, whose total is `new_llik`, as accepted.
-    void accept_llik(double new_llik)
-    {
-        llik = new_llik;
-        if (targeted())
-        {
-            llik_hot_ = genotyping_llik_total_.hot.value();
-            llik_cold_ = genotyping_llik_total_.cold.value();
-        }
-    }
-    /// Temper `samples` (0-based) and no others, with targeted tempering;
-    /// rescores the totals.
-    void set_tempered_samples(std::vector<int> const &samples);
-    std::vector<int> tempered_samples() const;
-    /// The samples targeted tempering would temper in this state: those
-    /// outside the main population (the one with most members), and every
-    /// carrier of a related group (with clone families, a family; without,
-    /// a shared clone) of at least `min_group` carriers. In sample order.
-    std::vector<int> choose_tempered_samples(int min_group) const;
-    /// The log likelihood a swap between rungs reads: the tempered
-    /// samples' with targeting, everything's without.
-    double swap_llik() const { return targeted() ? llik_hot_ : llik; }
-    /// The live term `idx` of sample i, tempered: its transmission part at
-    /// sample_temp(i) and its observation part at 1 with transmission
-    /// tempering, the whole term at sample_temp(i) otherwise.
-    double tempered_term(int i, std::size_t idx) const
-    {
-        if (!transmission_tempered())
-        {
-            return genotyping_llik_new[idx] * sample_temp(i);
-        }
-        const float tx = genotyping_tx_new[idx];
-        return LikelihoodTotal::obs_part(genotyping_llik_new[idx], tx) +
-               static_cast<double>(sample_temp(i)) * tx;
-    }
+    void accept_llik(double new_llik) { llik = new_llik; }
 
     // Running total of an array of log terms, so that an MH step costs O(1)
     // rather than a pass over every sample and locus. Non-finite terms (a
@@ -1162,92 +1092,7 @@ class Chain
     // The arrays reported by calc_new_likelihood() and calc_new_prior(),
     // maintained at every write and re-derived by resync_totals() once per
     // sweep.
-    // The genotyping terms' total and, under targeted tempering, its parts:
-    // the tempered samples' terms (hot) and the rest's (cold). With
-    // transmission tempering, `txs` holds each term's transmission part,
-    // hot sums the tempered samples' transmission parts and cold everything
-    // else (their observation parts with it); `txs` is empty otherwise.
-    struct LikelihoodTotal
-    {
-        RunningTotal all{};
-        RunningTotal hot{};
-        RunningTotal cold{};
-        // Per term (sample * loci + locus): whether its sample is tempered.
-        // Empty without targeted tempering, when only `all` is kept.
-        std::vector<char> hot_term{};
-
-        /// A term's observation part, its value less its transmission
-        /// part; 0 when that is not finite, the term then being -inf
-        /// through its hot part.
-        static float obs_part(float value, float tx)
-        {
-            return std::isfinite(tx) ? value - tx : 0.0f;
-        }
-        /// Set term `idx` to `value`, of which `tx` is the transmission
-        /// part (read only when `txs` is kept).
-        void set(std::vector<float> &terms, std::vector<float> &txs,
-                 std::size_t idx, float value, float tx)
-        {
-            if (!hot_term.empty())
-            {
-                if (!hot_term[idx])
-                {
-                    cold.remove(terms[idx]);
-                    cold.add(value);
-                }
-                else if (txs.empty())
-                {
-                    hot.remove(terms[idx]);
-                    hot.add(value);
-                }
-                else
-                {
-                    hot.remove(txs[idx]);
-                    hot.add(tx);
-                    cold.remove(obs_part(terms[idx], txs[idx]));
-                    cold.add(obs_part(value, tx));
-                }
-            }
-            if (!txs.empty())
-            {
-                txs[idx] = tx;
-            }
-            all.set(terms, idx, value);
-        }
-        void reset(const std::vector<float> &terms,
-                   const std::vector<float> &txs)
-        {
-            all.reset(terms);
-            if (hot_term.empty())
-            {
-                return;
-            }
-            hot = RunningTotal{};
-            cold = RunningTotal{};
-            for (std::size_t idx = 0; idx < terms.size(); ++idx)
-            {
-                if (!hot_term[idx])
-                {
-                    cold.add(terms[idx]);
-                }
-                else if (txs.empty())
-                {
-                    hot.add(terms[idx]);
-                }
-                else
-                {
-                    hot.add(txs[idx]);
-                    cold.add(obs_part(terms[idx], txs[idx]));
-                }
-            }
-        }
-        double value() const { return all.value(); }
-    };
-    LikelihoodTotal genotyping_llik_total_{};
-    // Each genotyping term's transmission part, live and accepted, kept
-    // only with transmission tempering (empty otherwise).
-    std::vector<float> genotyping_tx_new{};
-    std::vector<float> genotyping_tx_old{};
+    RunningTotal genotyping_llik_total_{};
     // Each genotyping term's transmission and observation parts as last
     // set, live and accepted, so that a move changing only one side (the
     // error rates and evenness touch only the observation part) rescores
@@ -1260,8 +1105,7 @@ class Chain
     /// Set term `idx` to tx + obs, its transmission and observation parts.
     void set_genotype_term(std::size_t idx, float tx, float obs)
     {
-        genotyping_llik_total_.set(genotyping_llik_new, genotyping_tx_new, idx,
-                                   tx + obs, tx);
+        genotyping_llik_total_.set(genotyping_llik_new, idx, tx + obs);
         genotyping_tx_part_new[idx] = tx;
         genotyping_obs_part_new[idx] = obs;
     }
@@ -2240,69 +2084,9 @@ class Chain
     std::vector<int> outcross_saved_outsiders_{};
 
    public:
-    /// Population-group exchange, in population_family_exchange.cpp: a
-    /// Metropolis-Hastings move between a population of related samples
-    /// and a related group in a larger population (ADR-0016, ticket 16).
-    /// An absorb moves every sample of one population into a larger one
-    /// and seats each in a new clone of one new family; a release moves a
-    /// family's carriers to an empty population and drops the family's
-    /// clones. With clone families, params.group_exchange and K > 1, once
-    /// families have started.
-    void update_population_family_exchange(int iteration);
-    void propose_absorb();
-    void propose_release();
-    int absorb_attempt{0};
-    int absorb_accept{0};
-    int release_attempt{0};
-    int release_accept{0};
-    /// Sample i's tempered transmission terms under population `pop`'s
-    /// table with each founder added to those of the clones it carries but
-    /// `except` (or -1): [locus][allele], zeros at a missing locus.
-    CarrierRows exchange_rows(int sample, int pop, int except);
-    /// The absorb's new clones for `samples` (in order) under population
-    /// `pop`, given each sample's rows: the sequential allocation, each
-    /// sample joining a new clone so far by its carriers (the Chinese
-    /// restaurant process) or starting one by the clone concentration,
-    /// weighted by the clone's founders summed out under the table; then
-    /// each clone's founders in turn from the urn's predictive given the
-    /// clones before it, times its carriers' rows. `clone_of` (parallel to
-    /// `samples`, clones numbered by first carrier) and `founders`
-    /// ([clone][locus]) are drawn when `draw`, read otherwise. Returns the
-    /// log probability.
-    double exchange_clones(int pop, std::vector<int> const &samples,
-                           std::vector<CarrierRows> const &rows,
-                           std::vector<int> &clone_of,
-                           std::vector<std::vector<int>> &founders, bool draw);
-    /// Families in the family process (one or more clones).
-    int active_family_count() const;
-    /// A proposal the exchange takes instead of drawing its own, for the
-    /// round-trip probe (exchange_round_trip_probe), which also forces the
-    /// decision to accept. Unused otherwise.
-    struct ExchangeForce
-    {
-        int from{-1};  // absorb: the smaller population; release: the family
-        int to{-1};    // absorb: the larger population; release: the empty one
-        std::vector<int> clone_of;               // absorb's allocation
-        std::vector<std::vector<int>> founders;  // absorb's, per new clone
-        // The emptied (absorb) or filled (release) population's table.
-        Tables p_moved;
-        float drift{0.0f};
-        std::vector<float> pi;
-        std::vector<float> params;
-    };
-    ExchangeForce const *exchange_force_{nullptr};
     bool force_accept_{false};
-    /// The last split-merge or exchange decision's log ratio, and what the
-    /// last exchange attempt chose, for the probes: whether it reached the
-    /// decision, its populations and family, and a release's allocation
-    /// and founders.
+    /// The last split-merge decision's log ratio, for the round-trip probe.
     double last_split_merge_log_ratio_{0.0};
-    bool last_exchange_evaluated_{false};
-    int last_exchange_from_{-1};
-    int last_exchange_to_{-1};
-    int last_exchange_family_{-1};
-    std::vector<int> last_release_clone_of_{};
-    std::vector<std::vector<int>> last_release_founders_{};
 
     // Latent Genotypes
     std::vector<std::vector<std::vector<int>>> latent_genotypes_old{};
@@ -2331,20 +2115,7 @@ class Chain
     }
     float coi_mean(int sample) const
     {
-        // With relatedness the spatial field is the mean of effective COI,
-        // not the Poisson mean, so the count prior stays the shared lambda.
-        if (params.spatial && !spatial_ecoi())
-        {
-            return static_cast<float>(spatial_field_.lambda_at[sample]);
-        }
         return mean_coi[coi_group(sample)];
-    }
-    // Spatial prior on effective COI, used when relatedness is on.
-    // Co-transmission keeps the spatial Poisson mean.
-    bool spatial_ecoi() const
-    {
-        return params.spatial && params.allow_relatedness &&
-               !params.co_transmission;
     }
     double sample_effective_coi(int sample) const
     {
@@ -2400,9 +2171,7 @@ class Chain
     std::vector<std::vector<float>> psi_factors_{};
     /// Sum over samples and loci of log sum_d P(d | J_i, B_i, psi) f_il(d)
     /// from the cached factors, up to a psi-independent constant.
-    /// Over every sample, or with `tempered` 0 or 1 over the samples
-    /// targeted tempering leaves untempered or tempers.
-    double psi_log_likelihood(float psi_value, int tempered = -1);
+    double psi_log_likelihood(float psi_value);
     /// Log target of the psi slice sampler on the logit scale.
     double psi_log_target(double logit_psi);
     /// The within-host model as the likelihood sees it: everything that
@@ -2446,10 +2215,7 @@ class Chain
     std::vector<float> eff_coi_var{};
 
     // Allele Frequencies, indexed [population][locus][allele].
-    // With params.spatial this holds the mean table; the per-sample tables
-    // live on spatial_field_.
     std::vector<std::vector<std::vector<float>>> p{};
-    SpatialField spatial_field_{};
     std::vector<float> prop_p{};
     std::vector<std::vector<std::vector<float>>> p_prop_var{};
     std::vector<std::vector<std::vector<int>>> p_accept{};
@@ -2593,14 +2359,6 @@ class Chain
     void update_kappa_hyper();
     void update_samples(int iteration);
     void update_mean_coi(int iteration);
-    void update_spatial_coi(int iteration);
-    // Log density of one sample's effective COI under the spatial mean.
-    // Zero unless spatial_ecoi().
-    double spatial_ecoi_log_prior(int sample, double effective) const;
-    double spatial_ecoi_log_prior_sum() const;
-    double spatial_coi_log_ratio(std::vector<double> const &lambda_old);
-    void accept_spatial_coi();
-    void rebuild_spatial_coi();
     /// Gibbs update of every sample's population label.
     void update_z(int iteration);
     /// Gibbs pass over every label against all K tables; sets membership to
@@ -2705,9 +2463,6 @@ class Chain
     float get_prior();
     float get_posterior();
     float get_llik(int sample);
-    /// Sample i's transmission log likelihood summed over loci; kept only
-    /// with transmission tempering.
-    double get_tx_llik(int sample) const;
     float get_prior(int sample);
     float get_posterior(int sample);
 
@@ -2727,8 +2482,6 @@ class Chain
     void resync_totals();
     void set_temp(float temp);
     float get_temp();
-    void set_hot(bool hot) { this->hot = hot; };
-    bool get_hot() { return hot; };
 };
 
 #endif  // CHAIN_H_

@@ -400,7 +400,7 @@ test_that("the Metropolized label move targets the same distribution as Gibbs", 
   sim <- two_population_data(n_loci = 4, n_per_pop = 8)
   sim$data$is_missing[] <- TRUE
   occupancy <- function(gibbs_interval) {
-    res <- run_pops(sim$data, num_populations = 4, burnin = 500, samples_per_chain = 6000,
+    res <- run_pops(sim$data, num_populations = 4, burnin = 500, samples_per_chain = 12000,
                     split_merge_interval = 0, population_concentration = 0.5,
                     label_gibbs_interval = gibbs_interval, seed = 4L)
     chain <- res$chains[[1]]

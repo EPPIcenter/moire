@@ -182,7 +182,7 @@ family_fit <- function(drift, n = 200) {
     clone_family = rep(list(integer(0)), n),
     group_drift = rep(drift + c(-0.01, 0.01), n / 2),
     family_joining_rate = rep(c(0.45, 0.55), n / 2)
-  )), clone_sharing = TRUE, clone_families = TRUE)
+  )), clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
 }
 
 test_that("the group drift joins the parameter table, checked against its prior", {

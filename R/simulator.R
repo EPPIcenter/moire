@@ -204,9 +204,9 @@ simulate_sample_genotype <- function(sample_cois, locus_allele_dist,
   # d draws are what the multinomial spreads over alleles. Relatedness gives
   # d = 1 + Binom(m - 1, 1 - r); co-transmission gives d = J + Binom(B, psi),
   # with `sample_cois` holding J. One line apart, as the models are.
-  # A matrix distribution has one row per sample: the spatial model, where
-  # each sample has its own frequency table. A vector is shared, and the
-  # draws are the same ones the vector path has always made.
+  # A matrix distribution has one row per sample, where each sample has its
+  # own frequency table. A vector is shared, and the draws are the same ones
+  # the vector path has always made.
   dist_for <- function(i) {
     if (is.matrix(locus_allele_dist)) {
       locus_allele_dist[i, ]

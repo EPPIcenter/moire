@@ -18,7 +18,7 @@ run_mcmc(
   eps_neg_alpha = 10,
   eps_neg_beta = 190,
   r_alpha = 1,
-  r_beta = 1,
+  r_beta = 3,
   mean_coi_shape = 0.1,
   mean_coi_scale = 10,
   max_eps_pos = 2,
@@ -33,11 +33,6 @@ run_mcmc(
   adapt_temp = TRUE,
   pre_adapt_steps = 25,
   temp_adapt_steps = 25,
-  targeted_tempering = FALSE,
-  tempered_samples = NULL,
-  tempering_freeze_fraction = 0.4,
-  tempering_min_group = 10L,
-  tempering_terms = "likelihood",
   max_initialization_tries = 10000,
   max_runtime = Inf,
   seed = NULL,
@@ -60,15 +55,6 @@ run_mcmc(
   psi_alpha = 2,
   psi_beta = 4,
   fixed_psi = FALSE,
-  spatial = FALSE,
-  coordinates = NULL,
-  knots = NULL,
-  resistance_loci = NULL,
-  resistance_allele = 2L,
-  spatial_length_range = NULL,
-  spatial_baseline_sd = 2,
-  spatial_loading_sd = 1,
-  max_spatial_knots = 40L,
   count_observation = NULL,
   detection_reads = 20,
   kappa_mu_mean = -0.7,
@@ -76,7 +62,7 @@ run_mcmc(
   kappa_sigma_shape = 2,
   kappa_sigma_scale = 0.5,
   clone_sharing = FALSE,
-  max_shared_clones = 3L,
+  max_shared_clones = 4L,
   clone_fill_alpha = 1,
   clone_fill_beta = 1,
   clone_concentration_shape = 1,
@@ -90,7 +76,7 @@ run_mcmc(
   group_drift_alpha = 2,
   group_drift_beta = 2,
   group_drift_min = 0.4,
-  group_parents = 0L,
+  group_parents = 2L,
   parent_mismatch_rate = 0.02,
   descent_share = NULL,
   descent_share_alpha = 1,
@@ -101,8 +87,7 @@ run_mcmc(
   group_drift_max = 0.9,
   family_join_alpha = 1,
   family_join_beta = 1,
-  group_exchange = FALSE,
-  free_origin = FALSE,
+  free_origin = NULL,
   outsider_local_alpha = 1,
   outsider_local_beta = 1,
   parent_likeness_alpha = 1,
@@ -113,7 +98,7 @@ run_mcmc(
   partial_side_alpha = 1,
   partial_side_beta = 1,
   site_freqs = NULL,
-  site_field = FALSE,
+  site_field = NULL,
   site_coordinates = NULL,
   site_field_length_range = NULL,
   kin_table_moves = TRUE,
@@ -166,10 +151,13 @@ locus. See the note on error rate priors below.}
 Beta distribution for eps_neg prior. Default \code{190}.}
 
 \item{r_alpha}{Positive Numeric. Alpha parameter in Beta
-distribution for relatedness prior}
+distribution for relatedness prior. Default \code{1}.}
 
 \item{r_beta}{Positive Numeric. Beta parameter in Beta
-distribution for relatedness prior}
+distribution for relatedness prior. Default \code{3} (prior mean \code{0.25},
+retaining full support across realistic within-host relatedness values
+while suppressing unidentifiable mass near \eqn{r = 1}; pass \code{r_beta = 1}
+for the flat prior of earlier versions).}
 
 \item{mean_coi_shape}{shape parameter for gamma hyperprior on mean COI}
 
@@ -219,36 +207,6 @@ parallel tempering temperatures. Only used if \code{adapt_temp} is TRUE.}
 \item{temp_adapt_steps}{Number of steps to take between temperature
 adaptation steps. Only used if \code{adapt_temp} is TRUE.}
 
-\item{targeted_tempering}{Logical. With \code{TRUE}, a tempered chain raises
-only the likelihood of the tempered samples to its temperature, and the
-rest's stays at 1, so the ladder needs as many rungs as those samples
-ask for rather than the whole data set (ADR-0016, ticket 14). The
-tempered samples are \code{tempered_samples} if given; otherwise they are
-chosen from the chain at temperature 1 after \code{tempering_freeze_fraction}
-of burn-in and frozen: the samples outside the main population (the one
-with most members) and every carrier of a related group (a clone family,
-or without families a shared clone) of at least \code{tempering_min_group}
-carriers. Until then every chain samples the posterior. The chain at
-temperature 1 samples the posterior throughout. Needs \code{pt_chains} > 1
-to have an effect.}
-
-\item{tempered_samples}{Sample IDs to temper, fixed from the start; turns
-on \code{targeted_tempering}.}
-
-\item{tempering_freeze_fraction}{Number in \eqn{[0, 1]}. Share of burn-in
-after which the tempered samples are chosen. Choose it after clone
-formation (\code{clone_formation_fraction}), when related groups exist.}
-
-\item{tempering_min_group}{Smallest related group, in carriers, whose
-carriers are tempered.}
-
-\item{tempering_terms}{\code{"likelihood"} (default) or \code{"transmission"}. Which
-part of each tempered sample's likelihood a tempered chain raises to its
-temperature: the whole of it, or only its transmission terms (those
-that tie its latent genotypes to its population, related group and
-clones' founders), its observation terms staying at 1 so that its
-latent genotypes stay pinned to the data (ADR-0016, ticket 15).}
-
 \item{max_initialization_tries}{Number of times to try to initialize the
 chain before giving up}
 
@@ -277,8 +235,7 @@ numbered in the order of the factor's levels (unused levels dropped) or
 of the sorted distinct values; \code{fit$sampler_args$sites} gives the names
 in that order. See Known sites. Cannot be combined with
 \code{initial_population_labels}, \code{population_concentration},
-\code{split_merge_interval}, \code{label_gibbs_interval} or \code{group_exchange = TRUE}, which act on labels, nor with \code{spatial = TRUE} at more than one
-site.}
+\code{split_merge_interval} or \code{label_gibbs_interval}, which act on labels.}
 
 \item{population_concentration}{Positive numeric. Dirichlet concentration
 on the population mixing weights, either a scalar shared by every
@@ -394,41 +351,9 @@ with \code{co_transmission = TRUE}.}
 
 \item{fixed_psi}{Logical. Hold \eqn{\psi} at its prior mean instead of
 sampling it, which removes that trade-off at the cost of assuming the
-duplication probability. Only used with \code{co_transmission = TRUE}.}
-
-\item{spatial}{Logical. Give each sample a frequency table from a
-Gaussian process on its coordinates, instead of one shared table.
-Requires \code{num_populations = 1}. See Spatial allele frequencies.}
-
-\item{coordinates}{Numeric matrix with one row per sample and two
-columns, easting and northing in kilometres. Required when
-\code{spatial = TRUE}.}
-
-\item{knots}{Numeric matrix of knot locations in kilometres, or \code{NULL}
-to place one knot per distinct coordinate (k-means centres when there
-are more than \code{max_spatial_knots}, placed from \code{seed}).}
-
-\item{resistance_loci}{Loci that get their own spatial field rather than
-a loading on the shared one: a character vector of locus names, an
-integer vector of positions, or \code{NULL}. Each must be biallelic. The
-frequency that is mapped is \code{resistance_allele}.}
-
-\item{resistance_allele}{Which allele of a resistance locus the logit
-field describes. 1 or 2; default 2.}
-
-\item{spatial_length_range}{Length-two numeric vector, the shortest and
-longest correlation length in kilometres. \code{NULL} uses 10 km, or a fifth
-of the study diameter when that is smaller, up to the distance between
-the furthest knots.}
-
-\item{spatial_baseline_sd}{Standard deviation of the normal prior on the
-free logit baseline of each neutral allele, and on a resistance locus's
-logit intercept.}
-
-\item{spatial_loading_sd}{Standard deviation of the normal prior on each
-neutral allele's loading. Zero loadings are a spatially constant table.}
-
-\item{max_spatial_knots}{Maximum number of knots when \code{knots} is \code{NULL}.}
+duplication probability. Only used with \code{co_transmission = TRUE}.
+(Experimental: \code{co_transmission = TRUE} is not yet recommended for
+publication alongside shared-descent inference.)}
 
 \item{count_observation}{Logical or \code{NULL}. Model the per-allele read
 counts rather than presence/absence alone. Under the presence/absence
@@ -466,14 +391,14 @@ every locus, drawn once from the allele frequencies. With
 \code{num_populations > 1} each shared clone belongs to a population: its
 founders are drawn from that population's frequencies and all its
 carriers are in it. Allele frequencies then count each shared clone
-once, however many samples carry it. Exploratory. Cannot be
-combined with \code{co_transmission} or \code{spatial} yet. Adds \code{carried_clones},
-\code{clone_founders}, \code{clone_fill_rate}, \code{clone_concentration} and
-\code{founder_mismatch_rate} to each chain; \code{\link[=summarize_shared_clones]{summarize_shared_clones()}}
-reads them.}
+once, however many samples carry it. Automatically enabled when
+\code{clone_families = TRUE}. Cannot be combined with \code{co_transmission} yet.
+Adds \code{carried_clones}, \code{clone_founders}, \code{clone_fill_rate},
+\code{clone_concentration} and \code{founder_mismatch_rate} to each chain;
+\code{\link[=summarize_shared_clones]{summarize_shared_clones()}} reads them.}
 
 \item{max_shared_clones}{Positive integer. Most shared clones one sample
-can carry. Only used with \code{clone_sharing = TRUE}.}
+can carry (default \code{4L}). Only used with \code{clone_sharing = TRUE}.}
 
 \item{clone_fill_alpha, clone_fill_beta}{Positive numeric. Beta prior on
 the clone fill rate \eqn{\rho}, the chance a clone slot holds a shared
@@ -488,12 +413,13 @@ than joining one. Only used with \code{clone_sharing = TRUE}.}
 Beta prior on the founder mismatch rate \eqn{\eta}, the chance a
 carrier's strain lacks its clone's founder allele at a locus.
 \code{founder_mismatch_beta = NULL}, the default, depends on the model. With
-\code{clone_families = TRUE} it is 49: Beta(1, 49), with mean 0.02, makes a
+\code{clone_families = TRUE} and \code{group_parents} 2 or 3 (the default) it is
+1e5, which holds \eqn{\eta} near 0: a looser prior lets a group's clones
+stray from its parents, and background drift then joins groups
+(ADR-0017). With \code{clone_families = TRUE} and the legacy urn
+(\code{group_parents = 0}) it is 49: Beta(1, 49), with mean 0.02, makes a
 shared clone the same strain give or take rare differences, and leaves
-close relatives to related groups. With \code{group_parents} 2 or 3 as well
-it is 1e5, which holds \eqn{\eta} near 0: a looser prior lets a group's
-clones stray from its parents, and background drift then joins groups
-(ADR-0017). With clone sharing alone it is 19:
+close relatives to related groups. With clone sharing alone it is 19:
 Beta(1, 19), with mean 0.05, lets a shared clone hold close relatives,
 which would otherwise draw a population of their own. A value you give
 is used in either model. Only used with \code{clone_sharing = TRUE}.}
@@ -525,14 +451,17 @@ clone's. \code{initial_clones} needs \code{clone_sharing = TRUE};
 \code{initial_families} needs \code{clone_families = TRUE}.}
 
 \item{clone_families}{Logical. Let clones form related groups: clones
-descended from recent common ancestors, such as recombinant siblings,
-whose founders are draws from a group table drawn towards the
-population's allele frequencies. Every clone with a carrier, carried
-once included, can be in a group, so a group can hold relatives that
-share no clone. Needs \code{clone_sharing = TRUE}. Exploratory. Adds
-\code{clone_family}, \code{group_drift} and \code{family_joining_rate} to each chain;
-\code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds the co-family probability of each pair
-of samples and the posterior groups with their group share.}
+descended from recent common ancestors, such as recombinant siblings.
+Setting \code{clone_families = TRUE} automatically enables \code{clone_sharing}
+unless \code{clone_sharing = FALSE} is explicitly passed. Every clone with a
+carrier, carried once included, can be in a group, so a group can hold
+relatives that share no clone. Adds \code{clone_family}, \code{family_joining_rate},
+and under the default \code{group_parents = 2L} also \code{clone_parent_likeness},
+\code{clone_descent_share}, \code{partial_member_rate}, \code{clone_side},
+\code{member_side_rate}, and \code{partial_side_rate} (plus \code{clone_origin} and
+\code{clone_outsider_origin} with \code{free_origin}; \code{group_drift} is recorded
+only with \code{group_parents = 0L}). \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} reports
+co-family probability, shared descent, and posterior groups.}
 
 \item{group_drift_alpha, group_drift_beta}{Positive numeric. Beta prior on
 the group drift \eqn{F} rescaled from \eqn{[}\code{group_drift_min},
@@ -551,20 +480,16 @@ chance one half, so a sibship's drift is about 0.5 or more; the default
 stepping-stone landscape, ADR-0017) to the population tables. Set 0 for
 the unfloored prior. Only used with \code{clone_families = TRUE}.}
 
-\item{group_parents}{0, 2 or 3. The founder law of related groups. 0,
-the default, is the group table above (a Pólya urn). 2 or 3 makes a
-related group a set of that many parent genomes, drawn from the
-population's (or site's) frequencies, and each of its clones' founder
-at a locus one parent's allele, chosen uniformly, or at rate
-\code{parent_mismatch_rate} a fresh draw (ADR-0017, kin as a few parents).
-A group then shows at most that many alleles a locus however large it
-grows, as clones, full sibships (2) and lineages inbred among
-themselves (2) do, and local drift does not; the parents are summed
-out, and the group drift and its options are unused. Needs
-\code{num_populations = 1} or \code{population_labels}; 3, which admits
-half-sibships, needs \code{population_labels}, since without known sites
-three parents also take in local drift. Exploratory. Only used with
-\code{clone_families = TRUE}.}
+\item{group_parents}{0, 2 or 3. The founder law of related groups. \code{2}
+(the default) or \code{3} makes a related group a set of that many parent
+genomes, drawn from the population's (or site's) frequencies, and each
+of its clones' founder at a locus one parent's allele, chosen uniformly,
+or at rate \code{parent_mismatch_rate} a fresh draw (ADR-0017). A group then
+shows at most that many alleles a locus however large it grows, and
+local drift does not join groups; the parents are summed out, and
+\verb{group_drift_*} options are unused. \code{0} selects the legacy Pólya-urn
+group table. Needs \code{num_populations = 1} or \code{population_labels}; \code{3}
+needs \code{population_labels}. Only used with \code{clone_families = TRUE}.}
 
 \item{parent_mismatch_rate}{Number in \eqn{(0, 1)}. With \code{group_parents}
 2 or 3, the chance that a clone's founder at a locus is a fresh draw
@@ -641,22 +566,14 @@ its square. The default, Beta(1, 1), says nothing about how many
 clones have sampled relatives and lets the data
 decide. Only used with \code{clone_families = TRUE}.}
 
-\item{group_exchange}{Logical. With more than one population, add the
-population-group exchange move: one Metropolis-Hastings step that turns
-a population of related samples into a related group of a larger
-population, its samples each given a new clone of the group, or a
-group into a population of its own. Exploratory: it keeps the
-posterior, but on real data it rarely accepts, and chains still keep
-whichever of the two homes a kin group found first. Adds \verb{absorb_*}
-and \verb{release_*} counts to each chain's \code{acceptance_rates}. Only used
-with \code{clone_families = TRUE}.}
-
-\item{free_origin}{Logical. With \code{population_labels} and \code{group_parents}
-2 or 3, give each related group an origin, a site drawn uniformly,
-whose table its parents are drawn from, whatever sites its carriers are
-at, rather than tying a group and its carriers to one site. Each chain
-gains \code{clone_origin} and \code{clone_outsider_origin}. Exploratory
-(ADR-0017, step 4).}
+\item{free_origin}{Logical, or \code{NULL}. With \code{population_labels} and
+\code{group_parents} 2 or 3, give each related group an origin, a site drawn
+uniformly, whose table its parents are drawn from, whatever sites its
+carriers are at, rather than tying a group and its carriers to one site.
+\code{NULL} (the default) enables \code{free_origin} automatically whenever
+\code{population_labels} is supplied with \code{clone_families = TRUE} and
+\code{group_parents > 0}, and disables it otherwise. Each chain gains
+\code{clone_origin} and \code{clone_outsider_origin}.}
 
 \item{outsider_local_alpha, outsider_local_beta}{Positive numeric. With
 \code{free_origin} and \code{descent_share} at two or more sites, each clone also
@@ -717,15 +634,16 @@ frequencies, fixed rather than sampled: a list with one list per site
 per locus. For validation on simulations, where the true tables are
 known.}
 
-\item{site_field}{Logical. With \code{population_labels}, give the sites'
-tables a prior that lets nearby sites agree, in place of each site's
-independent drift from the ancestral table: each site's log allele
+\item{site_field}{Logical, or \code{NULL}. With \code{population_labels}, give the
+sites' tables a prior that lets nearby sites agree, in place of each
+site's independent drift from the ancestral table: each site's log allele
 frequencies are the ancestral table's plus a Gaussian process across
 the sites, with an exponential kernel of a learned correlation length
 and a learned nugget (a site's own drift), scaled so that its variance
-reads as F. Needs \code{site_coordinates}. Each chain records
+reads as F. \code{NULL} (the default) enables \code{site_field} automatically
+whenever \code{site_coordinates} is supplied. Each chain records
 \code{site_field_variance}, \code{site_field_length} and \code{site_field_nugget}, and
-the ancestral table in \code{ancestral_freqs}. Exploratory (ADR-0017, step 4).}
+the ancestral table in \code{ancestral_freqs}.}
 
 \item{site_coordinates}{With \code{site_field = TRUE}, a numeric matrix with
 one row per site and two columns, in kilometres: rows named by the
@@ -775,8 +693,8 @@ that shares little with the sample. Other moves join any group, so the
 limit changes the sampler's speed, not its target. 0 weighs every
 group. The default, 20, cut the Namibia sweep about sixfold (59 to 10
 seconds, paper configuration) and gave 1.5 to 3 times the effective
-draws per CPU second of 0 on Zambezi for the clone-sharing and group
-summaries (\code{data-raw/profiling/paper_config_ess.R}).}
+draws per CPU second of 0 on the Namibia data for the clone-sharing and
+group summaries (\code{data-raw/profiling/paper_config_ess.R}).}
 }
 \value{
 List with elements:
@@ -796,7 +714,8 @@ results through those functions rather than from these fields.}
 within-host model (\code{"independent_strains"}, \code{"related_strains"} or
 \code{"co_transmission"}), the observation model (\code{"binary"} or
 \code{"counts"}), \code{num_populations}, \code{population_coi}, whether the drift
-prior was learned and the ancestral table sampled, \code{spatial}, \code{thin},
+prior was learned and the ancestral table sampled, \code{site_field},
+\code{clone_sharing}, \code{clone_families}, \code{group_parents}, \code{free_origin}, \code{thin},
 and the Gibbs label pass cadence chosen.}
 \item{seed}{Integer seed used for the run.}
 \item{chain_seeds}{Integer seed used for each chain.}
@@ -882,59 +801,22 @@ the two velocities.
 
 When samples come from known sites (villages, health facilities),
 \code{population_labels} makes each site a population and fixes every
-sample's label to its site. No label move, split-merge move or
-population-group exchange runs, so there is no partition for the
-mixture to choose. Each site's allele frequencies are drawn from the
-shared ancestral table with that site's drift \eqn{F_k}, as in the
-F-model above. The ancestral table is then a mean over sites rather
-than over samples: a site with many samples pins down its own table
-and counts once in the ancestral one, and more samples at a site
-sharpen its drift rather than adding populations.
+sample's label to its site. No label move or split-merge move runs, so
+there is no partition for the mixture to choose. Each site's allele
+frequencies are drawn from the shared ancestral table with that site's
+drift \eqn{F_k} (or via a spatial Gaussian process when
+\code{site_coordinates} is supplied). The ancestral table is then a mean over
+sites rather than over samples: a site with many samples pins down its
+own table and counts once in the ancestral one, and more samples at a
+site sharpen its drift rather than adding populations.
 
 The mixing weights do not enter the model. \code{population_weights} holds
 each site's share of the samples at every step, \code{population_membership}
 is 1 for the sample's site, and the parameter table has no weight rows.
 \code{population_coi = TRUE} gives each site its own mean COI. With
-\code{clone_sharing = TRUE}, a shared clone and its related group stay within
-one site, as they stay within one population, and
-\code{\link[=summarize_shared_clones]{summarize_shared_clones()}} does not count two samples of one site as
-related. \code{fit$model$fixed_labels} is \code{TRUE}.
-}
-
-\section{Spatial allele frequencies}{
-
-With \code{spatial = TRUE} each sample has a coordinate and the allele
-frequencies at that coordinate come from a Gaussian process on a set of
-knots. Neutral loci share one spatial score, with a logit baseline and a
-loading per allele, so a cline is one map rather than a separate smooth
-for every allele. A locus in \code{resistance_loci} has its own process; its
-frequency map is the posterior of that process, and
-\code{\link[=summarize_resistance_frequency]{summarize_resistance_frequency()}} also reports how closely it follows
-the neutral score. The correlation length is uniform on the log scale
-over \code{spatial_length_range}. The neutral variance is fixed at 1 and the
-size of the cline is carried by the loadings, which removes the trade
-between the two. The sign of the neutral score is fixed after sampling,
-by \code{\link[=summarize_spatial_field]{summarize_spatial_field()}}. This is a different model from
-\code{num_populations > 1}, and the two cannot be fit together.
-
-The same knots carry a second process, the COI surface, for typical
-effective COI at each coordinate, with its own length and scale. A scale
-at its floor is one value for the whole area. Without relatedness the
-surface is the Poisson mean of COI, and under co-transmission that of
-inoculations. With relatedness it is the median of a log-normal factor on
-each sample's effective COI, \code{1 + (m - 1) (1 - r)}; the COI rate stays one
-number for the whole sample, and relatedness keeps one shared prior.
-\code{\link[=summarize_spatial_coi]{summarize_spatial_coi()}} reports the surface.
-
-Each chain then also returns \code{spatial_knots}, \code{spatial_field} (the
-neutral score at the knots, per recorded step), \code{spatial_length},
-\code{spatial_baseline}, \code{spatial_loading}, \code{coi_field} (the deviation of the
-log COI surface at the knots), \code{coi_length}, \code{coi_scale}, \code{coi_baseline},
-\code{resistance_field}, \code{resistance_length}, \code{resistance_scale} and
-\code{resistance_baseline} (empty lists when no resistance loci were named).
-\code{allele_freqs} is the mean of the per-sample tables. With relatedness and
-without co-transmission, \code{lam_coi} is the shared COI rate; otherwise it is
-the average of the per-sample surface values.
+\code{clone_families = TRUE}, \code{free_origin} defaults to \code{TRUE} when two or more
+sites are given, so related groups can span sites while drawing their
+parents from an inferred origin. \code{fit$model$fixed_labels} is \code{TRUE}.
 }
 
 \section{Clone sharing}{
@@ -968,7 +850,7 @@ their carriers and founders. \code{\link[=summarize_fit]{summarize_fit()}} adds 
 \eqn{\gamma} and \eqn{\eta} to its parameter table, and \code{\link[=check_fit]{check_fit()}}
 checks them and the mixing of the most uncertain pairs' co-carriage.
 
-Clone sharing is exploratory. With \code{num_populations > 1} the clones
+With \code{num_populations > 1} the clones
 linked through samples carrying more than one, with their carriers,
 change population together, in the label move and in the population
 split-merge, which allocates whole groups and counts each clone's
@@ -984,30 +866,33 @@ Shared clones can be relatives rather than one strain: recombinant
 siblings that differ at several loci, which a shared clone, the same
 strain give or take rare differences, does not describe. With
 \code{clone_families = TRUE} clones join related groups by a Chinese
-restaurant process with the family concentration \eqn{\delta}. A group
-has a group table at each locus, a Dirichlet draw around its
-population's allele frequencies with the group drift \eqn{F}, between
-\code{group_drift_min} and \code{group_drift_max}, and each of its clones'
-founders is a draw from it. A sibship's two parental alleles at a locus are both in its table. A
-clone alone in its group has the founders it has without groups. Every
-clone with a carrier is in the group process, a clone carried by one
-sample included, so a group can hold samples that share no clone, as a
-small population of relatives does. The group tables are summed out,
-not sampled. \code{\link[=summarize_shared_clones]{summarize_shared_clones()}} adds the posterior probability
-that two samples carry clones of one group.
+restaurant process with the family concentration \eqn{\delta}. Under the
+default parent law (\code{group_parents = 2L}), each related group has two
+parent genomes drawn from its origin's (or population's) allele
+frequencies, summed out analytically, with a learned parent likeness
+\eqn{h}, per-clone parent sides (\code{parent_sides = TRUE}), and per-clone
+descent shares (\code{descent_share = TRUE}) so both full and partial relatives
+are represented without absorbing background drift. Setting
+\code{group_parents = 0L} selects the legacy Pólya-urn group table with group
+drift \eqn{F} between \code{group_drift_min} and \code{group_drift_max}. A clone
+alone in its group has the founders it has without groups. Every clone
+with a carrier is in the group process, a clone carried by one sample
+included, so a group can hold samples that share no clone.
+\code{\link[=summarize_shared_clones]{summarize_shared_clones()}} reports posterior co-family probability,
+shared descent, and posterior groups.
 
 Besides moving one carrier at a time, the sampler proposes merging two
 clones of one population into one, or splitting a clone's carriers in
-two, with their groups and founders, up to 20 times a sweep. This
-lets a clone that formed in pieces, each
-piece with its own founders, come together. \code{acceptance_rates} reports \code{clone_split_accept},
-\code{clone_split_attempt}, \code{clone_merge_accept} and \code{clone_merge_attempt}.
+two, with their groups and founders, up to 20 times a sweep, alongside
+reversible one-step kin moves (\code{kin_table_moves}). \code{acceptance_rates}
+reports \code{clone_split_accept}, \code{clone_split_attempt}, \code{clone_merge_accept},
+and \code{clone_merge_attempt}.
 
-A group, its clones and their carriers share one population. With
-\code{num_populations > 1} a linked group (related groups and clones linked
-through samples carrying clones of more than one, with their carriers)
-changes population together, its group tables drawn for the move, and
-the 512-class bound applies to it too. Clone families are exploratory.
+With \code{population_labels} and two or more sites, \code{free_origin} defaults to
+\code{TRUE} so related groups can span sites while each group draws its parents
+from an inferred origin. With \code{group_parents = 0L} and unlabelled
+\code{num_populations > 1}, linked groups change population together, subject
+to the 512-class bound.
 }
 
 \section{Initialization failure}{

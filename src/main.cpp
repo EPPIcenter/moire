@@ -144,20 +144,6 @@ Rcpp::List run_mcmc(Rcpp::List args)
         rates.add("label_attempt", chain.label_attempt);
         rates.add("merge_accept", chain.merge_accept);
         rates.add("merge_attempt", chain.merge_attempt);
-        if (params.spatial)
-        {
-            const auto &field = chain.spatial_field_;
-            rates.add("spatial_accept",
-                      Rcpp::IntegerVector::create(
-                          field.w_accept, field.w_attempt, field.ell_accept,
-                          field.ell_attempt));
-            rates.add("coi_spatial_accept",
-                      Rcpp::IntegerVector::create(
-                          field.coi_w_accept, field.coi_w_attempt,
-                          field.coi_ell_accept, field.coi_ell_attempt,
-                          field.coi_scale_accept, field.coi_scale_attempt,
-                          field.coi_alpha_accept, field.coi_alpha_attempt));
-        }
         if (params.clone_sharing)
         {
             rates.add("founder_mismatch_accept", chain.founder_mismatch_accept);
@@ -192,13 +178,6 @@ Rcpp::List run_mcmc(Rcpp::List args)
             rates.add("clone_merge_attempt", chain.clone_merge_attempt);
             rates.add("group_status_accept", chain.group_status_accept);
             rates.add("group_status_attempt", chain.group_status_attempt);
-            if (params.group_exchange)
-            {
-                rates.add("absorb_accept", chain.absorb_accept);
-                rates.add("absorb_attempt", chain.absorb_attempt);
-                rates.add("release_accept", chain.release_accept);
-                rates.add("release_attempt", chain.release_attempt);
-            }
         }
         acceptance_rates.push_back(rates.list());
 
@@ -351,55 +330,10 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.add("swap_acceptances", mcmc.swap_acceptances);
     res.add("swap_barriers", mcmc.swap_barriers);
     res.add("temp_gradient", mcmc.temp_gradient);
-    if (params.targeted_tempering)
-    {
-        // 1-based, for R.
-        std::vector<int> tempered = mcmc.tempered_samples;
-        for (int &i : tempered)
-        {
-            ++i;
-        }
-        res.add("tempered_samples", tempered);
-        res.add("tempering_frozen_at", mcmc.tempering_frozen_at);
-        if (params.tempering_transmission)
-        {
-            res.add("data_tx_llik", mcmc.data_tx_llik_store);
-        }
-    }
     res.add("acceptance_rates", acceptance_rates);
     res.add("sampling_variances", sampling_variances);
     res.add("label_schedule", label_schedule);
     res.add("max_runtime_reached", max_runtime_reached);
     res.add("total_runtime", runtime);
-    if (params.spatial)
-    {
-        const int m = static_cast<int>(params.knot_x.size());
-        Rcpp::NumericMatrix knots(m, 2);
-        for (int i = 0; i < m; ++i)
-        {
-            knots(i, 0) = params.knot_x[i];
-            knots(i, 1) = params.knot_y[i];
-        }
-        Rcpp::IntegerVector resistance(params.resistance_loci.size());
-        for (std::size_t i = 0; i < params.resistance_loci.size(); ++i)
-        {
-            resistance[i] = params.resistance_loci[i] + 1;
-        }
-        res.add("spatial_knots", knots);
-        res.add("spatial_field", mcmc.spatial_field_store);
-        res.add("spatial_length", mcmc.spatial_length_store);
-        res.add("spatial_baseline", mcmc.spatial_baseline_store);
-        res.add("spatial_loading", mcmc.spatial_loading_store);
-        res.add("resistance_loci", resistance);
-        res.add("resistance_allele", params.resistance_allele + 1);
-        res.add("resistance_field", mcmc.resistance_field_store);
-        res.add("resistance_length", mcmc.resistance_length_store);
-        res.add("resistance_scale", mcmc.resistance_scale_store);
-        res.add("resistance_baseline", mcmc.resistance_baseline_store);
-        res.add("coi_field", mcmc.coi_field_store);
-        res.add("coi_length", mcmc.coi_length_store);
-        res.add("coi_scale", mcmc.coi_scale_store);
-        res.add("coi_baseline", mcmc.coi_baseline_store);
-    }
     return res.list();
 }

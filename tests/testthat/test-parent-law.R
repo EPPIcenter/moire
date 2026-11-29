@@ -160,11 +160,11 @@ resolve <- function(data, ...) moire:::resolve_mcmc_args(data, seed = 1L, ...)
 test_that("group_parents is checked and needs one population or known sites", {
   data <- parent_data()
   r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE)
-  expect_identical(r$args$group_parents, 0L)
-  expect_identical(r$args$parent_mismatch_rate, 0.02)
-  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2)
   expect_identical(r$args$group_parents, 2L)
   expect_identical(r$model$group_parents, 2L)
+  expect_identical(r$args$parent_mismatch_rate, 0.02)
+  r0 <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 0)
+  expect_identical(r0$args$group_parents, 0L)
   expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 1),
                "`group_parents` must be 0 \\(the urn\\), 2 or 3")
   expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
@@ -175,18 +175,18 @@ test_that("group_parents is checked and needs one population or known sites", {
   expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
                        group_parents = 2, parent_mismatch_rate = 0),
                "`parent_mismatch_rate` must be a single number in \\(0, 1\\)")
-  expect_warning(resolve(data, clone_sharing = TRUE, group_parents = 2),
+  expect_warning(resolve(data, clone_sharing = TRUE, group_parents = 0),
                  "`group_parents` has no effect without `clone_families = TRUE`")
 })
 
 test_that("descent_share is checked and needs the parent law", {
   data <- parent_data()
   # On by default with the parent law, off with the urn and where asked.
-  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2)
+  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE)
   expect_true(r$args$descent_share)
   expect_true(r$model$descent_share)
-  r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE)
-  expect_false(r$args$descent_share)
+  r0 <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 0)
+  expect_false(r0$args$descent_share)
   r <- resolve(data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2,
                descent_share = FALSE)
   expect_false(r$args$descent_share)
@@ -197,7 +197,7 @@ test_that("descent_share is checked and needs the parent law", {
                        group_parents = 2, descent_share = TRUE, descent_share_levels = 0),
                "`descent_share_levels` must be a single integer from 1 to 99")
   expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
-                       descent_share = TRUE),
+                       group_parents = 0, descent_share = TRUE),
                "`descent_share` needs `group_parents` 2 or 3")
   expect_error(resolve(data, clone_sharing = TRUE, clone_families = TRUE,
                        group_parents = 2, descent_share = TRUE, descent_share_beta = 0),
@@ -285,7 +285,7 @@ test_that("parent likeness is checked and recorded with two parents only", {
     expect_true(all(by_group == 1))
   }
   urn <- moire::run_mcmc(
-    data, clone_sharing = TRUE, clone_families = TRUE,
+    data, clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L,
     burnin = 20, samples_per_chain = 20, verbose = FALSE, seed = 3L
   )
   expect_null(urn$chains[[1]]$clone_parent_likeness)

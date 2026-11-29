@@ -365,7 +365,6 @@ void Chain::founder_tables(int sample, int except)
         founder_row(sample, static_cast<int>(l), except, clone_with_[l],
                     clone_base_[l]);
     }
-    clone_with_temp_ = sample_temp(sample);
 }
 
 int Chain::claim_clone_id(int population)
@@ -438,7 +437,7 @@ int Chain::new_clone_from_tables(int population)
         {
             clone_log_weights_[a] = static_cast<float>(
                 std::log(static_cast<double>(table[a])) +
-                clone_with_temp_ * clone_with_[l][a]);
+                temp * clone_with_[l][a]);
         }
         clone_founders[id][l] =
             sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
@@ -965,227 +964,228 @@ void Chain::update_clone_slots(int iteration)
     // The move is Gibbs and reads no founder prior, so the founder prior is
     // rescored once, after the last sample, if any sample's clones changed.
     bool any_clones_changed = false;
-    open_family_predictives();
-    // With families active a new clone enters the family process, summed
-    // over the families it could join; otherwise over its founders alone.
-    const bool new_in_family = families_active();
-    slot_families_limited_ = new_in_family and params.slot_group_limit > 0;
-    if (new_in_family)
     {
-        if (params.free_origin)
-        {
-            origin_tables_.fill(p);
-        }
-    }
-    else
-    {
-        slot_log_tables_.resize(p.size());
-        for (std::size_t k = 0; k < p.size(); ++k)
-        {
-            slot_log_tables_[k].resize(num_loci);
-            for (std::size_t l = 0; l < num_loci; ++l)
-            {
-                auto const &table = p[k][l];
-                auto &logs = slot_log_tables_[k][l];
-                logs.resize(table.size());
-                for (std::size_t a = 0; a < table.size(); ++a)
-                {
-                    logs[a] = std::log(static_cast<double>(table[a]));
-                }
-            }
-        }
-    }
-
-    // A slot's options (clone_choices_) and their log weights
-    // (clone_log_weights_) for sample i, given the clones it carries.
-    const auto fill_slot_weights = [&](int i) {
-        const int pop = z[i];
-        auto const &carried = carried_clones[i];
-        founder_tables(i, -1);
-        int filled_elsewhere = 0;
-        for (const int n_c : clone_carriers)
-        {
-            filled_elsewhere += n_c;
-        }
-        const double log_seat = std::log(filled_elsewhere + gamma);
-
-        double base = 0.0;
-        for (const double b : clone_base_)
-        {
-            base += b;
-        }
-        clone_choices_.assign(1, -1);
-        clone_log_weights_.assign(1, static_cast<float>(log_not_rho + clone_with_temp_ * base));
-        for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
-        {
-            // Only clones of the sample's population: their carriers
-            // share it. With free origins, any clone.
-            if (clone_carriers[c] == 0 or
-                (!params.free_origin and clone_population[c] != pop) or
-                std::find(carried.begin(), carried.end(), c) != carried.end())
-            {
-                continue;
-            }
-            double lik = 0.0;
-            for (std::size_t l = 0; l < num_loci; ++l)
-            {
-                lik += clone_with_[l][clone_founders[c][l]];
-            }
-            // With families active the clone is in a family already
-            // (clone_joins_families), so taking it changes no family.
-            clone_choices_.push_back(c);
-            clone_log_weights_.push_back(static_cast<float>(
-                log_rho + std::log(static_cast<double>(clone_carriers[c])) -
-                log_seat + clone_with_temp_ * lik));
-        }
-        // A new clone in the sample's population, its founders summed
-        // against that population's table, or over the families it could
-        // join.
-        double new_lik = 0.0;
+        FamilyPredictiveScope predictive_scope(*this);
+        // With families active a new clone enters the family process, summed
+        // over the families it could join; otherwise over its founders alone.
+        const bool new_in_family = families_active();
+        slot_families_limited_ = new_in_family and params.slot_group_limit > 0;
         if (new_in_family)
         {
-            new_lik = new_clone_family_log_weights(pop);
+            if (params.free_origin)
+            {
+                origin_tables_.fill(p);
+            }
         }
         else
         {
-            // With free origins, summed over its origin too.
-            const int sites = params.free_origin ? static_cast<int>(p.size()) : 1;
-            origin_by_site_.assign(sites, 0.0);
-            for (int d = 0; d < sites; ++d)
+            slot_log_tables_.resize(p.size());
+            for (std::size_t k = 0; k < p.size(); ++k)
             {
-                const int k = params.free_origin ? d : pop;
+                slot_log_tables_[k].resize(num_loci);
                 for (std::size_t l = 0; l < num_loci; ++l)
                 {
-                    const auto &logs = slot_log_tables_[k][l];
-                    row.resize(logs.size());
-                    for (std::size_t a = 0; a < logs.size(); ++a)
+                    auto const &table = p[k][l];
+                    auto &logs = slot_log_tables_[k][l];
+                    logs.resize(table.size());
+                    for (std::size_t a = 0; a < table.size(); ++a)
                     {
-                        row[a] = logs[a] + clone_with_temp_ * clone_with_[l][a];
+                        logs[a] = std::log(static_cast<double>(table[a]));
                     }
-                    origin_by_site_[d] += log_sum_exp(row);
-                }
-            }
-            new_lik = params.free_origin ? origin_log_mass(origin_by_site_)
-                                         : origin_by_site_[0];
-        }
-        clone_choices_.push_back(new_clone_choice);
-        clone_log_weights_.push_back(static_cast<float>(
-            log_rho + std::log(gamma) - log_seat + new_lik));
-    };
-
-    for (const int i : indices)
-    {
-        const int pop = z[i];
-        const int n = std::min(m[i], params.max_shared_clones);
-        if (slot_families_limited_ and n > 0)
-        {
-            slot_latent_.resize(num_loci);
-            for (std::size_t l = 0; l < num_loci; ++l)
-            {
-                slot_latent_[l].assign(genotyping_data.num_alleles[l], 0);
-                for (const int a : latent_genotypes_new[l][i])
-                {
-                    slot_latent_[l][a] = 1;
                 }
             }
         }
-        slot_scratch_ = carried_clones[i];
-        slot_scratch_.resize(n, -1);
-        sampler.shuffle_vec(slot_scratch_);
-        bool changed = false;
-        bool clones_changed = false;
-        // A slot left empty leaves the state as its weights took it, so an
-        // empty slot after it has the same weights.
-        bool weights_current = false;
 
-        for (int s = 0; s < n; ++s)
-        {
-            const int held = slot_scratch_[s];
-            // A clone carried here only and in an outcross stays: the move
-            // makes no outcross clone, so it could not propose the reverse.
-            // On the other states it is the Gibbs step restricted to them.
-            if (held >= 0 and outcross_active() and clone_carriers[held] == 1 and
-                clone_outcross[held] > 0)
+        // A slot's options (clone_choices_) and their log weights
+        // (clone_log_weights_) for sample i, given the clones it carries.
+        const auto fill_slot_weights = [&](int i) {
+            const int pop = z[i];
+            auto const &carried = carried_clones[i];
+            founder_tables(i, -1);
+            int filled_elsewhere = 0;
+            for (const int n_c : clone_carriers)
             {
-                continue;
+                filled_elsewhere += n_c;
             }
-            // With a limit on the groups a new clone may join, the step
-            // is the Gibbs step restricted to the states in which the
-            // slot is empty, holds a clone carried elsewhere, holds a new
-            // clone in a group of its own or holds a new clone in an
-            // allowed group. The allowed groups are a function of what
-            // the slot's state leaves alone, read without ids
-            // (fill_slot_families: the slot's clone is left out where it
-            // has no other carrier, and with it goes any group it was
-            // alone in), so they are the same from every one of those
-            // states, and the draw from their conditional keeps the
-            // posterior. A slot whose clone, carried here only, is in a
-            // group of two or more that is not allowed is outside them,
-            // and stays: from inside, no draw reaches it, so the step is
-            // the identity there and the restricted Gibbs step elsewhere,
-            // each reversible. The family step and the kin moves join and
-            // leave every group, so the chain still reaches each one.
-            if (slot_families_limited_ and (held >= 0 or !weights_current))
+            const double log_seat = std::log(filled_elsewhere + gamma);
+
+            double base = 0.0;
+            for (const double b : clone_base_)
             {
-                const bool alone = held >= 0 and clone_carriers[held] == 1;
-                fill_slot_families(i, alone ? held : -1);
-                if (alone and in_family(held) and family_clones[clone_family[held]] >= 2 and
-                    !slot_family_allowed_[clone_family[held]])
+                base += b;
+            }
+            clone_choices_.assign(1, -1);
+            clone_log_weights_.assign(1, static_cast<float>(log_not_rho + temp * base));
+            for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
+            {
+                // Only clones of the sample's population: their carriers
+                // share it. With free origins, any clone.
+                if (clone_carriers[c] == 0 or
+                    (!params.free_origin and clone_population[c] != pop) or
+                    std::find(carried.begin(), carried.end(), c) != carried.end())
                 {
                     continue;
                 }
-            }
-            auto &carried = carried_clones[i];
-            if (held >= 0)
-            {
-                carried.erase(std::find(carried.begin(), carried.end(), held));
-                --clone_carriers[held];
-                // A clone that leaves the family process (left with no
-                // carrier) leaves its family.
-                if (in_family(held) and !clone_joins_families(held))
+                double lik = 0.0;
+                for (std::size_t l = 0; l < num_loci; ++l)
                 {
-                    leave_family(held);
-                    clones_changed = true;
+                    lik += clone_with_[l][clone_founders[c][l]];
+                }
+                // With families active the clone is in a family already
+                // (clone_joins_families), so taking it changes no family.
+                clone_choices_.push_back(c);
+                clone_log_weights_.push_back(static_cast<float>(
+                    log_rho + std::log(static_cast<double>(clone_carriers[c])) -
+                    log_seat + temp * lik));
+            }
+            // A new clone in the sample's population, its founders summed
+            // against that population's table, or over the families it could
+            // join.
+            double new_lik = 0.0;
+            if (new_in_family)
+            {
+                new_lik = new_clone_family_log_weights(pop);
+            }
+            else
+            {
+                // With free origins, summed over its origin too.
+                const int sites = params.free_origin ? static_cast<int>(p.size()) : 1;
+                origin_by_site_.assign(sites, 0.0);
+                for (int d = 0; d < sites; ++d)
+                {
+                    const int k = params.free_origin ? d : pop;
+                    for (std::size_t l = 0; l < num_loci; ++l)
+                    {
+                        const auto &logs = slot_log_tables_[k][l];
+                        row.resize(logs.size());
+                        for (std::size_t a = 0; a < logs.size(); ++a)
+                        {
+                            row[a] = logs[a] + temp * clone_with_[l][a];
+                        }
+                        origin_by_site_[d] += log_sum_exp(row);
+                    }
+                }
+                new_lik = params.free_origin ? origin_log_mass(origin_by_site_)
+                                             : origin_by_site_[0];
+            }
+            clone_choices_.push_back(new_clone_choice);
+            clone_log_weights_.push_back(static_cast<float>(
+                log_rho + std::log(gamma) - log_seat + new_lik));
+        };
+
+        for (const int i : indices)
+        {
+            const int pop = z[i];
+            const int n = std::min(m[i], params.max_shared_clones);
+            if (slot_families_limited_ and n > 0)
+            {
+                slot_latent_.resize(num_loci);
+                for (std::size_t l = 0; l < num_loci; ++l)
+                {
+                    slot_latent_[l].assign(genotyping_data.num_alleles[l], 0);
+                    for (const int a : latent_genotypes_new[l][i])
+                    {
+                        slot_latent_[l][a] = 1;
+                    }
                 }
             }
-            if (held >= 0 or !weights_current)
+            slot_scratch_ = carried_clones[i];
+            slot_scratch_.resize(n, -1);
+            sampler.shuffle_vec(slot_scratch_);
+            bool changed = false;
+            bool clones_changed = false;
+            // A slot left empty leaves the state as its weights took it, so an
+            // empty slot after it has the same weights.
+            bool weights_current = false;
+
+            for (int s = 0; s < n; ++s)
             {
-                fill_slot_weights(i);
+                const int held = slot_scratch_[s];
+                // A clone carried here only and in an outcross stays: the move
+                // makes no outcross clone, so it could not propose the reverse.
+                // On the other states it is the Gibbs step restricted to them.
+                if (held >= 0 and outcross_active() and clone_carriers[held] == 1 and
+                    clone_outcross[held] > 0)
+                {
+                    continue;
+                }
+                // With a limit on the groups a new clone may join, the step
+                // is the Gibbs step restricted to the states in which the
+                // slot is empty, holds a clone carried elsewhere, holds a new
+                // clone in a group of its own or holds a new clone in an
+                // allowed group. The allowed groups are a function of what
+                // the slot's state leaves alone, read without ids
+                // (fill_slot_families: the slot's clone is left out where it
+                // has no other carrier, and with it goes any group it was
+                // alone in), so they are the same from every one of those
+                // states, and the draw from their conditional keeps the
+                // posterior. A slot whose clone, carried here only, is in a
+                // group of two or more that is not allowed is outside them,
+                // and stays: from inside, no draw reaches it, so the step is
+                // the identity there and the restricted Gibbs step elsewhere,
+                // each reversible. The family step and the kin moves join and
+                // leave every group, so the chain still reaches each one.
+                if (slot_families_limited_ and (held >= 0 or !weights_current))
+                {
+                    const bool alone = held >= 0 and clone_carriers[held] == 1;
+                    fill_slot_families(i, alone ? held : -1);
+                    if (alone and in_family(held) and family_clones[clone_family[held]] >= 2 and
+                        !slot_family_allowed_[clone_family[held]])
+                    {
+                        continue;
+                    }
+                }
+                auto &carried = carried_clones[i];
+                if (held >= 0)
+                {
+                    carried.erase(std::find(carried.begin(), carried.end(), held));
+                    --clone_carriers[held];
+                    // A clone that leaves the family process (left with no
+                    // carrier) leaves its family.
+                    if (in_family(held) and !clone_joins_families(held))
+                    {
+                        leave_family(held);
+                        clones_changed = true;
+                    }
+                }
+                if (held >= 0 or !weights_current)
+                {
+                    fill_slot_weights(i);
+                }
+
+                int chosen = clone_choices_[sampler.sample_categorical_log(
+                    clone_log_weights_, clone_probs_)];
+                weights_current = chosen == -1;
+                if (chosen == new_clone_choice)
+                {
+                    // It may take the id `held` has just freed, with new
+                    // founders, so it is a change even then.
+                    chosen = new_in_family      ? new_clone_in_family(pop)
+                             : params.free_origin ? new_clone_from_tables(draw_origin())
+                                                  : new_clone_from_tables(pop);
+                    clones_changed = true;
+                    changed = true;
+                }
+                if (chosen >= 0)
+                {
+                    carried.push_back(chosen);
+                    ++clone_carriers[chosen];
+                }
+                if (held >= 0 and clone_carriers[held] == 0)
+                {
+                    clones_changed = true;
+                }
+                changed = changed or chosen != held;
+                slot_scratch_[s] = chosen;
             }
 
-            int chosen = clone_choices_[sampler.sample_categorical_log(
-                clone_log_weights_, clone_probs_)];
-            weights_current = chosen == -1;
-            if (chosen == new_clone_choice)
+            if (changed)
             {
-                // It may take the id `held` has just freed, with new
-                // founders, so it is a change even then.
-                chosen = new_in_family      ? new_clone_in_family(pop)
-                         : params.free_origin ? new_clone_from_tables(draw_origin())
-                                              : new_clone_from_tables(pop);
-                clones_changed = true;
-                changed = true;
+                commit_clone_sample(i);
             }
-            if (chosen >= 0)
-            {
-                carried.push_back(chosen);
-                ++clone_carriers[chosen];
-            }
-            if (held >= 0 and clone_carriers[held] == 0)
-            {
-                clones_changed = true;
-            }
-            changed = changed or chosen != held;
-            slot_scratch_[s] = chosen;
+            any_clones_changed = any_clones_changed or clones_changed;
         }
-
-        if (changed)
-        {
-            commit_clone_sample(i);
-        }
-        any_clones_changed = any_clones_changed or clones_changed;
     }
-    close_family_predictives();
     slot_families_limited_ = false;
     if (any_clones_changed)
     {
@@ -1724,11 +1724,10 @@ double Chain::group_locus_log_weights(CloneGroup const &group,
         {
             if (!carrier_tx_[s].empty())
             {
-                tx += summand_temp(group.samples[s]) *
-                      carrier_tx_[s][carrier_class_key(held[s], classes, digit)];
+                tx += carrier_tx_[s][carrier_class_key(held[s], classes, digit)];
             }
         }
-        out[t] = w + sum_temp() * tx;
+        out[t] = w + temp * tx;
     }
     return log_sum_exp(out);
 }
@@ -1816,70 +1815,71 @@ void Chain::update_clone_groups(int iteration)
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     // The move conditions on the group tables, drawn from their
     // conditional for it and summed out again after it.
-    update_group_tables(iteration);
-    clone_groups_seen_ = find_clone_groups();
-    clone_group_probs_.assign(clone_groups_seen_.size(), {});
-    std::vector<float> probs;
-
-    for (std::size_t g = 0; g < clone_groups_seen_.size(); ++g)
     {
-        auto const &group = clone_groups_seen_[g];
-        ++clone_group_attempts;
-        const int k_old = z[group.samples[0]];
-        auto &founders_before = group_founders_before_;
-        founders_before.resize(group.clones.size());
-        for (std::size_t q = 0; q < group.clones.size(); ++q)
+        HeldGroupTablesScope held_tables(*this, iteration);
+        clone_groups_seen_ = find_clone_groups();
+        clone_group_probs_.assign(clone_groups_seen_.size(), {});
+        std::vector<float> probs;
+
+        for (std::size_t g = 0; g < clone_groups_seen_.size(); ++g)
         {
-            founders_before[q] = clone_founders[group.clones[q]];
-        }
-        const int k_new = params.clone_families ? move_urn_family_group(group, probs)
-                                                : move_clone_group(group, probs);
-        if (k_new < 0)
-        {
-            ++clone_group_capped;
+            auto const &group = clone_groups_seen_[g];
+            ++clone_group_attempts;
+            const int k_old = z[group.samples[0]];
+            auto &founders_before = group_founders_before_;
+            founders_before.resize(group.clones.size());
+            for (std::size_t q = 0; q < group.clones.size(); ++q)
+            {
+                founders_before[q] = clone_founders[group.clones[q]];
+            }
+            const int k_new = params.clone_families ? move_urn_family_group(group, probs)
+                                                    : move_clone_group(group, probs);
+            if (k_new < 0)
+            {
+                ++clone_group_capped;
+                for (const int i : group.samples)
+                {
+                    std::fill(membership[i].begin(), membership[i].end(), 0.0f);
+                    membership[i][z[i]] = 1.0f;
+                }
+                continue;
+            }
+            clone_group_probs_[g].assign(probs.begin(), probs.end());
+            if (k_new != z[group.samples[0]])
+            {
+                ++clone_group_moves;
+            }
+
+            for (const int c : group.clones)
+            {
+                clone_population[c] = k_new;
+            }
+            // A carrier's term at a locus changes with its population or its
+            // clones' founders there.
             for (const int i : group.samples)
             {
-                std::fill(membership[i].begin(), membership[i].end(), 0.0f);
-                membership[i][z[i]] = 1.0f;
-            }
-            continue;
-        }
-        clone_group_probs_[g].assign(probs.begin(), probs.end());
-        if (k_new != z[group.samples[0]])
-        {
-            ++clone_group_moves;
-        }
-
-        for (const int c : group.clones)
-        {
-            clone_population[c] = k_new;
-        }
-        // A carrier's term at a locus changes with its population or its
-        // clones' founders there.
-        for (const int i : group.samples)
-        {
-            z[i] = k_new;
-            membership[i].assign(probs.begin(), probs.end());
-            for (int l = 0; l < num_loci; ++l)
-            {
-                bool changed = k_new != k_old;
-                for (std::size_t q = 0; q < group.clones.size() and !changed; ++q)
+                z[i] = k_new;
+                membership[i].assign(probs.begin(), probs.end());
+                for (int l = 0; l < num_loci; ++l)
                 {
-                    changed = clone_founders[group.clones[q]][l] != founders_before[q][l] and
-                              carries(i, group.clones[q]);
+                    bool changed = k_new != k_old;
+                    for (std::size_t q = 0; q < group.clones.size() and !changed; ++q)
+                    {
+                        changed = clone_founders[group.clones[q]][l] != founders_before[q][l] and
+                                  carries(i, group.clones[q]);
+                    }
+                    if (changed)
+                    {
+                        calculate_genotype_likelihood(i, l);
+                        save_genotype_likelihood(i, l);
+                    }
                 }
-                if (changed)
-                {
-                    calculate_genotype_likelihood(i, l);
-                    save_genotype_likelihood(i, l);
-                }
+                commit_label_prior(i);
             }
-            commit_label_prior(i);
         }
     }
 
     index_samples_by_population();
-    urn_law.held = false;
     for (int l = 0; l < num_loci; ++l)
     {
         calculate_founder_prior(l);

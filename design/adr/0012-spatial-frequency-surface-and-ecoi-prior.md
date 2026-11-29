@@ -1,5 +1,5 @@
 ---
-status: proposed; narrowed by ADR-0017 (2026-10-22): the one neutral score fits clines shared across loci, not neutral isolation by distance
+status: dropped (narrowed by ADR-0017; superseded by `site_field` and removed by ADR-0019)
 date: 2026-09-26
 ---
 

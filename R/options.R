@@ -95,9 +95,22 @@ resolve_model_shape <- function(args, data, supplied = character(0)) {
       "`load_long_form_data()` on a table that has a `reads` column"
     )
   }
-  require_flag(args$spatial, "spatial")
   require_flag(args$clone_sharing, "clone_sharing")
   require_flag(args$clone_families, "clone_families")
+  if (args$clone_families && !args$clone_sharing && !"clone_sharing" %in% supplied) {
+    args$clone_sharing <- TRUE
+  }
+  if (is.null(args$site_field)) {
+    args$site_field <- !is.null(args$site_coordinates)
+  }
+  require_flag(args$site_field, "site_field")
+  if (is.null(args$free_origin)) {
+    args$free_origin <- args$clone_families && args$fixed_labels &&
+      args$num_populations > 1L &&
+      is.numeric(args$group_parents) && length(args$group_parents) == 1L &&
+      !is.na(args$group_parents) && args$group_parents > 0
+  }
+  require_flag(args$free_origin, "free_origin")
   args
 }
 
@@ -321,41 +334,6 @@ option_layers <- list(
       args
     }
   ),
-  spatial = list(
-    used = function(model) model$spatial,
-    without = "`spatial = TRUE`",
-    options = c(
-      "coordinates", "knots", "resistance_loci", "resistance_allele",
-      "spatial_length_range", "spatial_baseline_sd", "spatial_loading_sd",
-      "max_spatial_knots"
-    ),
-    resolve = function(args, data) {
-      for (nm in c("spatial_baseline_sd", "spatial_loading_sd")) {
-        value <- args[[nm]]
-        if (!is.numeric(value) || length(value) != 1L || !is.finite(value) ||
-          value <= 0) {
-          stop(sprintf("`%s` must be a single positive number", nm))
-        }
-      }
-      resistance_allele <- as.integer(args$resistance_allele)
-      if (length(resistance_allele) != 1L || is.na(resistance_allele) ||
-        !resistance_allele %in% c(1L, 2L)) {
-        stop("`resistance_allele` must be 1 or 2")
-      }
-      args$resistance_allele <- resistance_allele
-      if (!args$spatial) {
-        args$spatial_x <- numeric(0)
-        args$spatial_y <- numeric(0)
-        args$knot_x <- numeric(0)
-        args$knot_y <- numeric(0)
-        args$resistance_loci <- integer(0)
-        args$spatial_ell_min <- 1
-        args$spatial_ell_max <- 2
-        return(args)
-      }
-      resolve_spatial(args)
-    }
-  ),
   clone_sharing = list(
     used = function(model) model$clone_sharing,
     without = "`clone_sharing = TRUE`",
@@ -423,7 +401,7 @@ option_layers <- list(
     without = "`clone_families = TRUE`",
     options = c("family_join_alpha", "family_join_beta", "group_drift_alpha",
                 "group_drift_beta", "group_drift_min", "group_drift_max",
-                "group_exchange", "group_parents", "parent_mismatch_rate",
+                "group_parents", "parent_mismatch_rate",
                 "descent_share", "descent_share_alpha", "descent_share_beta",
                 "descent_share_levels", "outcross", "outcross_concentration",
                 "free_origin", "outsider_local_alpha", "outsider_local_beta",
@@ -431,9 +409,6 @@ option_layers <- list(
                 "member_side_alpha", "member_side_beta", "partial_side_alpha",
                 "partial_side_beta", "initial_families", "slot_group_limit"),
     resolve = function(args, data) {
-      require_flag(args$group_exchange, "group_exchange")
-      args$group_exchange <- args$group_exchange && args$clone_families &&
-        args$num_populations > 1L
       for (nm in c("family_join_alpha", "family_join_beta", "group_drift_alpha",
                    "group_drift_beta")) {
         require_positive(args[[nm]], nm)
@@ -452,12 +427,12 @@ option_layers <- list(
         stop("`group_parents` must be 0 (the urn), 2 or 3")
       }
       args$group_parents <- as.integer(parents)
-      if (args$group_parents > 0L && args$num_populations > 1L && !args$fixed_labels) {
+      if (args$clone_families && args$group_parents > 0L && args$num_populations > 1L && !args$fixed_labels) {
         stop("`group_parents` needs `num_populations = 1` or `population_labels`: ",
-             "the move that changes a related group's population holds group ",
-             "tables, which the parent law does not have", call. = FALSE)
+             "pass `population_labels` for multi-site related groups (or set ",
+             "`group_parents = 0` for the legacy urn)", call. = FALSE)
       }
-      if (args$group_parents == 3L && !args$fixed_labels) {
+      if (args$clone_families && args$group_parents == 3L && !args$fixed_labels) {
         stop("`group_parents = 3` needs `population_labels`: without known sites ",
              "three parents take in background drift (ADR-0017)", call. = FALSE)
       }
@@ -476,7 +451,7 @@ option_layers <- list(
               !is.na(shift) && shift > 0)
       }
       require_flag(args$descent_share, "descent_share")
-      if (args$descent_share && args$group_parents == 0L) {
+      if (args$clone_families && args$descent_share && args$group_parents == 0L) {
         stop("`descent_share` needs `group_parents` 2 or 3", call. = FALSE)
       }
       for (nm in c("descent_share_alpha", "descent_share_beta")) {
@@ -498,7 +473,7 @@ option_layers <- list(
       require_positive(args$outcross_concentration, "outcross_concentration")
       args$outcross_concentration <- as.numeric(args$outcross_concentration)
       require_flag(args$free_origin, "free_origin")
-      if (args$free_origin && (!args$fixed_labels || args$group_parents == 0L)) {
+      if (args$clone_families && args$free_origin && (!args$fixed_labels || args$group_parents == 0L)) {
         stop("`free_origin` needs `population_labels` and `group_parents` 2 or 3",
              call. = FALSE)
       }
@@ -548,42 +523,6 @@ option_layers <- list(
       }
       resolve_site_field(args)
     }
-  ),
-  targeted_tempering = list(
-    used = function(model) model$targeted_tempering,
-    without = "`targeted_tempering = TRUE` or `tempered_samples`",
-    options = c("tempering_freeze_fraction", "tempering_min_group",
-                "tempering_terms"),
-    resolve = function(args, data) {
-      require_flag(args$targeted_tempering, "targeted_tempering")
-      ids <- args$tempered_samples
-      if (!is.null(ids)) {
-        idx <- match(as.character(ids), as.character(args$sample_ids))
-        if (!length(idx) || anyNA(idx) || anyDuplicated(idx)) {
-          stop("`tempered_samples` must be distinct sample IDs of the data")
-        }
-        args$targeted_tempering <- TRUE
-        args$tempered_samples <- as.integer(idx)
-      }
-      fraction <- args$tempering_freeze_fraction
-      if (!is.numeric(fraction) || length(fraction) != 1L || is.na(fraction) ||
-        fraction < 0 || fraction > 1) {
-        stop("`tempering_freeze_fraction` must be a single number in [0, 1]")
-      }
-      args$tempering_freeze_fraction <- as.numeric(fraction)
-      min_group <- suppressWarnings(as.integer(args$tempering_min_group))
-      if (length(min_group) != 1L || is.na(min_group) || min_group < 1L ||
-        min_group != args$tempering_min_group) {
-        stop("`tempering_min_group` must be a single positive integer")
-      }
-      args$tempering_min_group <- min_group
-      terms <- args$tempering_terms
-      if (!is.character(terms) || length(terms) != 1L ||
-        !terms %in% c("likelihood", "transmission")) {
-        stop("`tempering_terms` must be \"likelihood\" or \"transmission\"")
-      }
-      args
-    }
   )
 )
 
@@ -611,7 +550,7 @@ founder_mismatch_beta_with_parents <- 1e5
 founder_mismatch_beta_with_families <- 49
 founder_mismatch_beta_alone <- 19
 
-default_founder_mismatch_beta <- function(clone_families, group_parents = 0) {
+default_founder_mismatch_beta <- function(clone_families, group_parents = 2) {
   parents <- isTRUE(clone_families) && is.numeric(group_parents) &&
     length(group_parents) == 1L && !is.na(group_parents) && group_parents > 0
   if (parents) {
@@ -621,93 +560,6 @@ default_founder_mismatch_beta <- function(clone_families, group_parents = 0) {
   } else {
     founder_mismatch_beta_alone
   }
-}
-
-# The spatial surface's arguments: coordinates, knots, resistance loci and
-# the range of correlation lengths.
-resolve_spatial <- function(args) {
-  coordinates <- args$coordinates
-  if (is.null(coordinates)) {
-    stop("`spatial = TRUE` needs `coordinates`, one row per sample")
-  }
-  coordinates <- as.matrix(coordinates)
-  if (ncol(coordinates) != 2L || nrow(coordinates) != length(args$sample_ids) ||
-    any(!is.finite(coordinates))) {
-    stop(
-      "`coordinates` must be a finite numeric matrix with one row per ",
-      "sample and two columns, in kilometres"
-    )
-  }
-  knots <- args$knots
-  if (is.null(knots)) {
-    # k-means draws its starts; the run's seed makes them reproducible.
-    knots <- with_seed(args$seed, place_spatial_knots(coordinates, args$max_spatial_knots))
-  }
-  knots <- as.matrix(knots)
-  if (ncol(knots) != 2L || nrow(knots) < 2L || any(!is.finite(knots))) {
-    stop("`knots` must be a finite numeric matrix with at least two rows and two columns")
-  }
-  resistance_loci <- args$resistance_loci
-  if (is.null(resistance_loci)) {
-    resistance_idx <- integer(0)
-  } else if (is.character(resistance_loci)) {
-    resistance_idx <- match(resistance_loci, args$loci)
-    if (anyNA(resistance_idx)) {
-      stop("`resistance_loci` names a locus that is not in the data")
-    }
-  } else {
-    resistance_idx <- as.integer(resistance_loci)
-    if (anyNA(resistance_idx) || any(resistance_idx < 1L) ||
-      any(resistance_idx > length(args$loci))) {
-      stop("`resistance_loci` must be locus names or positions in the data")
-    }
-  }
-  for (j in resistance_idx) {
-    if (length(args$data[[j]][[1]]) != 2L) {
-      stop("resistance loci must be biallelic")
-    }
-  }
-  distances <- as.numeric(stats::dist(knots))
-  range <- args$spatial_length_range
-  ell_max <- if (is.null(range)) max(distances) else range[2]
-  ell_min <- if (is.null(range)) min(10, ell_max / 5) else range[1]
-  if (length(ell_min) != 1L || length(ell_max) != 1L ||
-    !is.finite(ell_min) || !is.finite(ell_max) || ell_min <= 0 ||
-    ell_min >= ell_max) {
-    stop("`spatial_length_range` must be two positive numbers, shortest then longest")
-  }
-  args$coordinates <- coordinates
-  args$knots <- knots
-  args$spatial_length_range <- c(as.numeric(ell_min), as.numeric(ell_max))
-  args$spatial_x <- as.numeric(coordinates[, 1])
-  args$spatial_y <- as.numeric(coordinates[, 2])
-  args$knot_x <- as.numeric(knots[, 1])
-  args$knot_y <- as.numeric(knots[, 2])
-  args$resistance_loci <- as.integer(resistance_idx)
-  args$spatial_ell_min <- as.numeric(ell_min)
-  args$spatial_ell_max <- as.numeric(ell_max)
-  args$spatial_baseline_sd <- as.numeric(args$spatial_baseline_sd)
-  args$spatial_loading_sd <- as.numeric(args$spatial_loading_sd)
-  args
-}
-
-# Evaluate `expr` with R's generator seeded by `seed`, leaving the caller's
-# generator state as it was.
-with_seed <- function(seed, expr) {
-  env <- globalenv()
-  had_seed <- exists(".Random.seed", envir = env, inherits = FALSE)
-  if (had_seed) {
-    saved <- get(".Random.seed", envir = env, inherits = FALSE)
-  }
-  on.exit({
-    if (had_seed) {
-      assign(".Random.seed", saved, envir = env)
-    } else if (exists(".Random.seed", envir = env, inherits = FALSE)) {
-      rm(".Random.seed", envir = env)
-    }
-  })
-  set.seed(seed)
-  expr
 }
 
 # The rules between run_mcmc()'s options, checked once the model's shape is
@@ -726,22 +578,11 @@ check_option_rules <- function(args, changed) {
       call. = FALSE
     )
   }
-  if (args$spatial && args$num_populations > 1L) {
+  if (args$clone_sharing && args$co_transmission) {
     stop(
-      "`spatial = TRUE` uses coordinates in place of latent populations, ",
-      "so `num_populations` must be 1",
+      "`clone_sharing = TRUE` cannot be combined with `co_transmission = TRUE` yet",
       call. = FALSE
     )
-  }
-  if (args$clone_sharing) {
-    for (part in c("co_transmission", "spatial")) {
-      if (args[[part]]) {
-        stop(sprintf(
-          "`clone_sharing = TRUE` cannot be combined with `%s = TRUE` yet",
-          part
-        ), call. = FALSE)
-      }
-    }
   }
   if (args$clone_families && !args$clone_sharing) {
     stop("`clone_families = TRUE` needs `clone_sharing = TRUE`", call. = FALSE)
@@ -830,20 +671,6 @@ check_fixed_label_rules <- function(args, changed) {
       if (length(given) == 1L) " acts" else " act",
       " on population labels, which `population_labels` fixes; drop ",
       if (length(given) == 1L) "it" else "them",
-      call. = FALSE
-    )
-  }
-  if (isTRUE(args$group_exchange)) {
-    stop(
-      "`group_exchange = TRUE` moves samples between populations, which ",
-      "`population_labels` fixes",
-      call. = FALSE
-    )
-  }
-  if (args$spatial && args$num_populations > 1L) {
-    stop(
-      "`spatial = TRUE` cannot be combined with more than one site in ",
-      "`population_labels`: the frequency surface replaces populations",
       call. = FALSE
     )
   }

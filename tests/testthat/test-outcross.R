@@ -28,7 +28,7 @@ test_that("outcross's options are checked", {
                        descent_share = FALSE, outcross = TRUE),
                "`outcross` needs `descent_share`")
   # The urn has no descent shares.
-  expect_error(resolve(clone_families = TRUE, outcross = TRUE),
+  expect_error(resolve(clone_families = TRUE, group_parents = 0L, outcross = TRUE),
                "`outcross` needs `descent_share`")
   expect_error(resolve(clone_families = TRUE, group_parents = 2L, outcross = NA),
                "outcross")

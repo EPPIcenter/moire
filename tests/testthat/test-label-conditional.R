@@ -95,7 +95,7 @@ test_that("label moves score the joint density with clone families", {
   groups <- 0
   for (data in list(probe_sim(4, FALSE, 0.8, TRUE), probe_sim(10, TRUE, 0.8, TRUE))) {
     args <- probe_args(data, num_populations = 3, population_concentration = 1,
-                       clone_sharing = TRUE, clone_families = TRUE, max_coi = 8)
+                       clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L, max_coi = 8)
     res <- moire:::label_kernel_probe(args, sweeps = 30, split_merge_attempts = 200)
     expect_lt(res$start_drift, 1e-3)
     expect_lt(res$mh_ratio, 1e-3)
@@ -206,7 +206,7 @@ for (name in names(family_scenarios)) {
   test_that(paste("the group-label move keeps its conditional with clone families:", name), {
     sc <- family_scenarios[[name]]
     args <- probe_args(group_probe_data(length(sc$coi)),
-      clone_sharing = TRUE, clone_families = TRUE,
+      clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L,
       max_shared_clones = 2L, num_populations = 2L
     )
     draws <- 40000L

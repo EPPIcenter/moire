@@ -664,6 +664,10 @@ void Chain::reserve_family_predictives(int families)
 
 void Chain::open_family_predictives()
 {
+    if (family_predictives_open_)
+    {
+        Rcpp::stop("FamilyPredictiveScope cannot be nested");
+    }
     for (auto &filled : family_predictive_filled_)
     {
         std::fill(filled.begin(), filled.end(), 0);
@@ -812,7 +816,7 @@ double Chain::new_clone_family_log_weights(int population)
         double peak = -std::numeric_limits<double>::infinity();
         for (std::size_t a = 0; a < table.size(); ++a)
         {
-            rows[a] = clone_with_temp_ * clone_with_[l][a];
+            rows[a] = temp * clone_with_[l][a];
             peak = std::max(peak, rows[a]);
         }
         double mass = 0.0;
@@ -1375,296 +1379,297 @@ void Chain::update_clone_families(int iteration)
     const int n = static_cast<int>(order.size());
     const double log_delta =
         n >= 2 ? std::log(family_concentration_at(n, family_joining_rate)) : 0.0;
-    open_family_predictives();
-    family_table_totals_.resize(p.size());
-    for (std::size_t k = 0; k < p.size(); ++k)
     {
-        family_table_totals_[k].resize(num_loci);
-        for (int l = 0; l < num_loci; ++l)
+        FamilyPredictiveScope predictive_scope(*this);
+        family_table_totals_.resize(p.size());
+        for (std::size_t k = 0; k < p.size(); ++k)
         {
-            family_table_totals_[k][l] = table_total(p[k][l]);
-        }
-    }
-
-    for (const int c : order)
-    {
-        const int k = clone_population[c];
-        const int g0 = clone_family[c];
-        auto &old_members = family_members_[g0];
-        old_members.erase(std::find(old_members.begin(), old_members.end(), c));
-        // Out of its outcross: a partner left alone in the block is a
-        // partial member again, at the level it kept.
-        if (outcross_active() and clone_outcross[c] > 0)
-        {
-            const int block = clone_outcross[c];
-            clone_outcross[c] = 0;
-            int left = -1;
-            int count = 0;
-            for (const int d : old_members)
-            {
-                if (clone_outcross[d] == block)
-                {
-                    left = d;
-                    ++count;
-                }
-            }
-            if (count == 1)
-            {
-                clone_outcross[left] = 0;
-            }
-        }
-        leave_family(c);
-
-        // Each family of c's population, by its clones and the predictive
-        // of c's founders; or a new family, c's founders fresh from the
-        // table. The Ewens denominator is the same for every option.
-        family_options_.clear();
-        family_option_block_.clear();
-        clone_log_weights_.clear();
-        for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
-        {
-            // With free origins any family, under its origin's table.
-            if (family_clones[g] == 0 or
-                (!params.free_origin and family_population_[g] != k))
-            {
-                continue;
-            }
-            const int kg = family_population_[g];
-            const double log_size = std::log(static_cast<double>(family_clones[g]));
-            double w = log_size;
-            // With outcrosses, the family's partial members, among whom c
-            // as a partial member alone in its block takes the outcross
-            // prior's factor.
-            const int partial = outcross_active() ? count_partial(family_members_[g]) : 0;
-            if (descent_active())
-            {
-                // c's descent level summed out, and with sides its side.
-                const double member_log = family_descent_terms(c, g);
-                const double alone =
-                    outcross_active() ? outcross_join_log_prior(0, partial) : 0.0;
-                w += sides_active()
-                         ? side_level_log_sum(side_terms_, descent_fresh_, alone)
-                         : descent_level_log_sum(member_log, descent_part_, descent_fresh_,
-                                                 alone);
-                // Its outsider origin, held, given the family's origin.
-                if (two_origins())
-                {
-                    w += outsider_log_prior(clone_outsider[c], kg);
-                }
-            }
-            else if (sides_active())
-            {
-                family_descent_terms(c, g);
-                w += side_level_log_sum(side_terms_, descent_fresh_);
-            }
-            else
-            {
-                for (int l = 0; l < num_loci; ++l)
-                {
-                    auto const &pred =
-                        family_predictive(g, p[kg][l], family_members_[g], l);
-                    w += std::log(pred[clone_founders[c][l]]);
-                }
-            }
-            family_options_.push_back(g);
-            clone_log_weights_.push_back(static_cast<float>(w));
-            if (!outcross_active())
-            {
-                continue;
-            }
-            family_option_block_.push_back(-1);
-            if (partial == 0)
-            {
-                continue;
-            }
-            // Joining each block of the family's partial members: a partial
-            // member's prior mass (its level, which the outcross does not
-            // read, drawn after), the block's size, and the family's
-            // founders' mass with c in the block over their mass without c.
-            auto const &members = family_members_[g];
-            double without = 0.0;
+            family_table_totals_[k].resize(num_loci);
             for (int l = 0; l < num_loci; ++l)
             {
-                without += family_founder_term(g, l);
+                family_table_totals_[k][l] = table_total(p[k][l]);
             }
-            const double log_partial = std::log(static_cast<double>(partial_member_rate));
-            for (std::size_t i = 0; i < members.size(); ++i)
+        }
+
+        for (const int c : order)
+        {
+            const int k = clone_population[c];
+            const int g0 = clone_family[c];
+            auto &old_members = family_members_[g0];
+            old_members.erase(std::find(old_members.begin(), old_members.end(), c));
+            // Out of its outcross: a partner left alone in the block is a
+            // partial member again, at the level it kept.
+            if (outcross_active() and clone_outcross[c] > 0)
             {
-                const int d = members[i];
-                const int block = clone_outcross[d];
-                // An outcross shares one outsider origin, so c, whose own
-                // the step holds, may join only a block of its.
-                if (clone_descent[d] == 0 or
-                    (two_origins() and clone_outsider[d] != clone_outsider[c]))
+                const int block = clone_outcross[c];
+                clone_outcross[c] = 0;
+                int left = -1;
+                int count = 0;
+                for (const int d : old_members)
                 {
-                    continue;
-                }
-                // Each outcross once, at its first clone here.
-                int size = 1;
-                bool first = true;
-                if (block > 0)
-                {
-                    size = 0;
-                    for (std::size_t j = 0; j < members.size(); ++j)
+                    if (clone_outcross[d] == block)
                     {
-                        if (clone_outcross[members[j]] == block)
-                        {
-                            first = first and j >= i;
-                            ++size;
-                        }
+                        left = d;
+                        ++count;
                     }
                 }
-                if (!first)
+                if (count == 1)
+                {
+                    clone_outcross[left] = 0;
+                }
+            }
+            leave_family(c);
+
+            // Each family of c's population, by its clones and the predictive
+            // of c's founders; or a new family, c's founders fresh from the
+            // table. The Ewens denominator is the same for every option.
+            family_options_.clear();
+            family_option_block_.clear();
+            clone_log_weights_.clear();
+            for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
+            {
+                // With free origins any family, under its origin's table.
+                if (family_clones[g] == 0 or
+                    (!params.free_origin and family_population_[g] != k))
                 {
                     continue;
                 }
-                double with = 0.0;
-                for (int l = 0; l < num_loci; ++l)
+                const int kg = family_population_[g];
+                const double log_size = std::log(static_cast<double>(family_clones[g]));
+                double w = log_size;
+                // With outcrosses, the family's partial members, among whom c
+                // as a partial member alone in its block takes the outcross
+                // prior's factor.
+                const int partial = outcross_active() ? count_partial(family_members_[g]) : 0;
+                if (descent_active())
                 {
-                    with += outcross_join_log_mass(g, members, c, d, l);
+                    // c's descent level summed out, and with sides its side.
+                    const double member_log = family_descent_terms(c, g);
+                    const double alone =
+                        outcross_active() ? outcross_join_log_prior(0, partial) : 0.0;
+                    w += sides_active()
+                             ? side_level_log_sum(side_terms_, descent_fresh_, alone)
+                             : descent_level_log_sum(member_log, descent_part_, descent_fresh_,
+                                                     alone);
+                    // Its outsider origin, held, given the family's origin.
+                    if (two_origins())
+                    {
+                        w += outsider_log_prior(clone_outsider[c], kg);
+                    }
+                }
+                else if (sides_active())
+                {
+                    family_descent_terms(c, g);
+                    w += side_level_log_sum(side_terms_, descent_fresh_);
+                }
+                else
+                {
+                    for (int l = 0; l < num_loci; ++l)
+                    {
+                        auto const &pred =
+                            family_predictive(g, p[kg][l], family_members_[g], l);
+                        w += std::log(pred[clone_founders[c][l]]);
+                    }
                 }
                 family_options_.push_back(g);
-                family_option_block_.push_back(d);
-                clone_log_weights_.push_back(static_cast<float>(
-                    log_size + log_partial + outcross_join_log_prior(size, partial) + with -
-                    without));
-            }
-        }
-        double w = log_delta;
-        if (two_origins())
-        {
-            // A new family's origin, summed over the sites, and c's level
-            // there: alone, a partial member's founders are its share of
-            // the origin's table and the rest of its outsider origin's.
-            fill_lone_masses(c);
-            const int outsider = clone_outsider[c];
-            origin_by_site_.resize(p.size());
-            for (int d = 0; d < static_cast<int>(p.size()); ++d)
-            {
-                origin_by_site_[d] =
-                    outsider_log_prior(outsider, d) +
-                    descent_level_log_sum(lone_member_log_[d], lone_masses_[d],
-                                          lone_masses_[outsider]);
-            }
-            w += origin_log_mass(origin_by_site_);
-        }
-        else if (params.free_origin)
-        {
-            // A new family's origin, summed over the sites.
-            origin_by_site_.assign(p.size(), 0.0);
-            for (std::size_t d = 0; d < p.size(); ++d)
-            {
+                clone_log_weights_.push_back(static_cast<float>(w));
+                if (!outcross_active())
+                {
+                    continue;
+                }
+                family_option_block_.push_back(-1);
+                if (partial == 0)
+                {
+                    continue;
+                }
+                // Joining each block of the family's partial members: a partial
+                // member's prior mass (its level, which the outcross does not
+                // read, drawn after), the block's size, and the family's
+                // founders' mass with c in the block over their mass without c.
+                auto const &members = family_members_[g];
+                double without = 0.0;
                 for (int l = 0; l < num_loci; ++l)
                 {
-                    origin_by_site_[d] +=
-                        std::log(static_cast<double>(p[d][l][clone_founders[c][l]]));
+                    without += family_founder_term(g, l);
+                }
+                const double log_partial = std::log(static_cast<double>(partial_member_rate));
+                for (std::size_t i = 0; i < members.size(); ++i)
+                {
+                    const int d = members[i];
+                    const int block = clone_outcross[d];
+                    // An outcross shares one outsider origin, so c, whose own
+                    // the step holds, may join only a block of its.
+                    if (clone_descent[d] == 0 or
+                        (two_origins() and clone_outsider[d] != clone_outsider[c]))
+                    {
+                        continue;
+                    }
+                    // Each outcross once, at its first clone here.
+                    int size = 1;
+                    bool first = true;
+                    if (block > 0)
+                    {
+                        size = 0;
+                        for (std::size_t j = 0; j < members.size(); ++j)
+                        {
+                            if (clone_outcross[members[j]] == block)
+                            {
+                                first = first and j >= i;
+                                ++size;
+                            }
+                        }
+                    }
+                    if (!first)
+                    {
+                        continue;
+                    }
+                    double with = 0.0;
+                    for (int l = 0; l < num_loci; ++l)
+                    {
+                        with += outcross_join_log_mass(g, members, c, d, l);
+                    }
+                    family_options_.push_back(g);
+                    family_option_block_.push_back(d);
+                    clone_log_weights_.push_back(static_cast<float>(
+                        log_size + log_partial + outcross_join_log_prior(size, partial) + with -
+                        without));
                 }
             }
-            w += origin_log_mass(origin_by_site_);
-        }
-        else
-        {
-            for (int l = 0; l < num_loci; ++l)
+            double w = log_delta;
+            if (two_origins())
             {
-                w += std::log(static_cast<double>(p[k][l][clone_founders[c][l]]));
+                // A new family's origin, summed over the sites, and c's level
+                // there: alone, a partial member's founders are its share of
+                // the origin's table and the rest of its outsider origin's.
+                fill_lone_masses(c);
+                const int outsider = clone_outsider[c];
+                origin_by_site_.resize(p.size());
+                for (int d = 0; d < static_cast<int>(p.size()); ++d)
+                {
+                    origin_by_site_[d] =
+                        outsider_log_prior(outsider, d) +
+                        descent_level_log_sum(lone_member_log_[d], lone_masses_[d],
+                                              lone_masses_[outsider]);
+                }
+                w += origin_log_mass(origin_by_site_);
             }
-        }
-        family_options_.push_back(-1);
-        if (outcross_active())
-        {
-            family_option_block_.push_back(-1);
-        }
-        clone_log_weights_.push_back(static_cast<float>(w));
-
-        const int option = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
-        int g1 = family_options_[option];
-        const int join = outcross_active() ? family_option_block_[option] : -1;
-        if (join >= 0)
-        {
-            // Into `join`'s block, at a partial level from the prior, which
-            // the outcross does not read: uniform over the partial levels;
-            // at the block's side.
-            clone_descent[c] = sampler.sample_random_int(1, descent_levels());
-            int block = clone_outcross[join];
-            if (block == 0)
+            else if (params.free_origin)
             {
-                block = free_outcross_id();
-                clone_outcross[join] = block;
-            }
-            clone_outcross[c] = block;
-            if (sides_active())
-            {
-                clone_side[c] = clone_side[join];
-            }
-        }
-        int new_origin = -1;
-        if (join < 0 and g1 >= 0 and sides_active())
-        {
-            // Its side and level given the family, from their weights there.
-            family_descent_terms(c, g1);
-            const double alone =
-                descent_active() and outcross_active()
-                    ? outcross_join_log_prior(0, count_partial(family_members_[g1]))
-                    : 0.0;
-            side_level_log_sum(side_terms_, descent_fresh_, alone);
-            int level = 0;
-            clone_side[c] = draw_side_level(side_terms_, descent_fresh_, alone, level);
-            if (descent_active())
-            {
-                clone_descent[c] = level;
-            }
-        }
-        else if (join < 0 and descent_active())
-        {
-            // Its level given the family: from the levels' weights there;
-            // in a family of its own, with two origins from its origin,
-            // drawn first, and the levels' weights there; otherwise, where
-            // its founders are its origin's table's at any level, from the
-            // prior.
-            if (g1 >= 0)
-            {
-                const double member_log = family_descent_terms(c, g1);
-                const double alone =
-                    outcross_active()
-                        ? outcross_join_log_prior(0, count_partial(family_members_[g1]))
-                        : 0.0;
-                descent_level_weights(member_log, descent_part_, descent_fresh_, alone);
-            }
-            else if (two_origins())
-            {
-                new_origin = draw_origin();
-                descent_level_weights(lone_member_log_[new_origin], lone_masses_[new_origin],
-                                      lone_masses_[clone_outsider[c]]);
+                // A new family's origin, summed over the sites.
+                origin_by_site_.assign(p.size(), 0.0);
+                for (std::size_t d = 0; d < p.size(); ++d)
+                {
+                    for (int l = 0; l < num_loci; ++l)
+                    {
+                        origin_by_site_[d] +=
+                            std::log(static_cast<double>(p[d][l][clone_founders[c][l]]));
+                    }
+                }
+                w += origin_log_mass(origin_by_site_);
             }
             else
             {
-                descent_level_weights(0.0, {}, {});
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    w += std::log(static_cast<double>(p[k][l][clone_founders[c][l]]));
+                }
             }
-            clone_descent[c] = draw_descent_level();
+            family_options_.push_back(-1);
+            if (outcross_active())
+            {
+                family_option_block_.push_back(-1);
+            }
+            clone_log_weights_.push_back(static_cast<float>(w));
+
+            const int option = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
+            int g1 = family_options_[option];
+            const int join = outcross_active() ? family_option_block_[option] : -1;
+            if (join >= 0)
+            {
+                // Into `join`'s block, at a partial level from the prior, which
+                // the outcross does not read: uniform over the partial levels;
+                // at the block's side.
+                clone_descent[c] = sampler.sample_random_int(1, descent_levels());
+                int block = clone_outcross[join];
+                if (block == 0)
+                {
+                    block = free_outcross_id();
+                    clone_outcross[join] = block;
+                }
+                clone_outcross[c] = block;
+                if (sides_active())
+                {
+                    clone_side[c] = clone_side[join];
+                }
+            }
+            int new_origin = -1;
+            if (join < 0 and g1 >= 0 and sides_active())
+            {
+                // Its side and level given the family, from their weights there.
+                family_descent_terms(c, g1);
+                const double alone =
+                    descent_active() and outcross_active()
+                        ? outcross_join_log_prior(0, count_partial(family_members_[g1]))
+                        : 0.0;
+                side_level_log_sum(side_terms_, descent_fresh_, alone);
+                int level = 0;
+                clone_side[c] = draw_side_level(side_terms_, descent_fresh_, alone, level);
+                if (descent_active())
+                {
+                    clone_descent[c] = level;
+                }
+            }
+            else if (join < 0 and descent_active())
+            {
+                // Its level given the family: from the levels' weights there;
+                // in a family of its own, with two origins from its origin,
+                // drawn first, and the levels' weights there; otherwise, where
+                // its founders are its origin's table's at any level, from the
+                // prior.
+                if (g1 >= 0)
+                {
+                    const double member_log = family_descent_terms(c, g1);
+                    const double alone =
+                        outcross_active()
+                            ? outcross_join_log_prior(0, count_partial(family_members_[g1]))
+                            : 0.0;
+                    descent_level_weights(member_log, descent_part_, descent_fresh_, alone);
+                }
+                else if (two_origins())
+                {
+                    new_origin = draw_origin();
+                    descent_level_weights(lone_member_log_[new_origin], lone_masses_[new_origin],
+                                          lone_masses_[clone_outsider[c]]);
+                }
+                else
+                {
+                    descent_level_weights(0.0, {}, {});
+                }
+                clone_descent[c] = draw_descent_level();
+            }
+            // Alone in a new family, its side from the prior for its level,
+            // which its founders do not read.
+            if (g1 < 0)
+            {
+                draw_lone_side(c);
+            }
+            if (params.free_origin)
+            {
+                clone_population[c] = g1 >= 0          ? family_population_[g1]
+                                      : new_origin >= 0 ? new_origin
+                                                        : draw_origin();
+            }
+            if (g1 < 0)
+            {
+                // A new family's h from its prior, which its founders, c's
+                // alone, do not read.
+                g1 = free_family_id();
+                draw_likeness(g1);
+            }
+            join_family(c, g1);
+            family_members_[g1].push_back(c);
         }
-        // Alone in a new family, its side from the prior for its level,
-        // which its founders do not read.
-        if (g1 < 0)
-        {
-            draw_lone_side(c);
-        }
-        if (params.free_origin)
-        {
-            clone_population[c] = g1 >= 0          ? family_population_[g1]
-                                  : new_origin >= 0 ? new_origin
-                                                    : draw_origin();
-        }
-        if (g1 < 0)
-        {
-            // A new family's h from its prior, which its founders, c's
-            // alone, do not read.
-            g1 = free_family_id();
-            draw_likeness(g1);
-        }
-        join_family(c, g1);
-        family_members_[g1].push_back(c);
     }
-    close_family_predictives();
 
     for (int l = 0; l < num_loci; ++l)
     {
@@ -2333,11 +2338,10 @@ void Chain::score_family_group_carriers(FamilyGroupLayout const &layout, int loc
             {
                 if (!carrier_tx_[s].empty())
                 {
-                    tx += summand_temp(part.samples[s]) *
-                          carrier_tx_[s][carrier_class_key(held[s], cl, clone_class)];
+                    tx += carrier_tx_[s][carrier_class_key(held[s], cl, clone_class)];
                 }
             }
-            out.tx[h][t] = sum_temp() * tx;
+            out.tx[h][t] = temp * tx;
         }
     }
 }

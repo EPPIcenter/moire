@@ -67,12 +67,11 @@ void Chain::update_clone_split_merge(int iteration)
         filled += n_c;
     }
     const int attempts = std::min(max_clone_split_merge_attempts, filled / 2);
-    open_family_predictives();
+    FamilyPredictiveScope predictive_scope(*this);
     for (int t = 0; t < attempts; ++t)
     {
         clone_split_merge_attempt();
     }
-    close_family_predictives();
 }
 
 Chain::CloneState Chain::save_clone_state() const

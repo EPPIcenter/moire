@@ -85,8 +85,8 @@ test_that("free_origin and site_freqs are checked and recorded", {
   )
   expect_error(
     moire:::resolve_mcmc_args(data, seed = 1L, clone_sharing = TRUE,
-                              clone_families = TRUE, population_labels = labels,
-                              free_origin = TRUE),
+                              clone_families = TRUE, group_parents = 0L,
+                              population_labels = labels, free_origin = TRUE),
     "`free_origin` needs `population_labels` and `group_parents` 2 or 3"
   )
   expect_error(

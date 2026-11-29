@@ -68,11 +68,11 @@ test_that("a starting family across sites needs free_origin", {
     seed = 1L, clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
     population_labels = labels, initial_families = family
   )
-  expect_error(do.call(moire::run_mcmc, args),
+  expect_error(do.call(moire::run_mcmc, c(args, list(free_origin = FALSE))),
     "`initial_families` puts samples at different sites in one family; that needs `free_origin = TRUE`")
-  # Free origins take it; the shared clones (each carried at both sites)
-  # are kept through the first sweep.
-  fit <- do.call(moire::run_mcmc, c(args, free_origin = TRUE,
+  # Free origins take it (and are enabled by default for site-labelled families);
+  # the shared clones (each carried at both sites) are kept through the first sweep.
+  fit <- do.call(moire::run_mcmc, c(args,
                                     list(initial_clones = data$sample_clone)))
   related <- moire:::related_matrix(fit$chains, 12, TRUE, FALSE)
   for (clone in 1:2) {

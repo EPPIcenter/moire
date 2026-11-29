@@ -83,7 +83,7 @@ void Chain::update_kin_tables(int iteration)
     const int attempts = std::max(1, static_cast<int>(genotyping_data.num_samples) / 4);
     // The cache serves the founder prior of an attempt that shifts a
     // table, which is summed afresh.
-    open_family_predictives();
+    FamilyPredictiveScope predictive_scope(*this);
     kin_log_filled_.assign(p.size(), 0);
     if (params.free_origin)
     {
@@ -120,7 +120,6 @@ void Chain::update_kin_tables(int iteration)
             kin_sib_attempt();
         }
     }
-    close_family_predictives();
 }
 
 void Chain::build_kin_neighbours()

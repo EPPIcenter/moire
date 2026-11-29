@@ -13,7 +13,8 @@ test_that("the Geweke probe records summaries, data and continued chains", {
   )
   data$is_missing[1, 2] <- TRUE
   args <- probe_args(data,
-    clone_sharing = TRUE, clone_families = TRUE, max_coi = 6, burnin = 8
+    clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L,
+    max_coi = 6, burnin = 8
   )
   res <- moire:::geweke_probe(args, burn = 4L, sweeps = 6L, thin = 2L,
                               keep_data = TRUE, continue_sweeps = 4L,
