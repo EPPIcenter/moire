@@ -2581,6 +2581,11 @@ class Chain
     void resync_totals();
     void set_temp(float temp);
     float get_temp();
+
+    /// Save and load primary state, and rebuild every derived cache from it.
+    Rcpp::List save_state() const;
+    void load_state(Rcpp::List state);
+    void canonicalize();
 };
 
 #endif  // CHAIN_H_

@@ -835,3 +835,79 @@ SEXP openmp_enabled()
         return Rcpp::wrap(false);
     #endif
 }
+
+MCMC::MCMC(GenotypingData genotyping_data, Parameters params, LoadMode)
+    : genotyping_data(genotyping_data),
+      params(params),
+      swap_sampler(Seed::swap_sampler(params.seed))
+{
+    p_store.resize(params.num_populations);
+    for (auto &pop_store : p_store)
+    {
+        pop_store.resize(genotyping_data.num_loci);
+    }
+    z_store.resize(genotyping_data.num_samples);
+    membership_store.resize(genotyping_data.num_samples);
+    if (params.num_populations > 1 and !params.site_field)
+    {
+        drift_store.resize(params.num_populations);
+        if (params.sample_ancestral)
+        {
+            p_anc_store.resize(genotyping_data.num_loci);
+        }
+    }
+    if (params.site_field)
+    {
+        p_anc_store.resize(genotyping_data.num_loci);
+    }
+    latent_genotypes_store.resize(genotyping_data.num_samples);
+    for (size_t i = 0; i < genotyping_data.num_samples; ++i)
+    {
+        latent_genotypes_store[i].resize(genotyping_data.num_loci);
+    }
+    mean_coi_store.resize(params.population_coi ? params.num_populations : 1);
+    m_store.resize(genotyping_data.num_samples);
+    r_store.resize(genotyping_data.num_samples);
+    b_store.resize(params.co_transmission ? genotyping_data.num_samples : 0);
+    omega_store.resize(
+        params.co_transmission ? (params.num_populations > 1 ? params.num_populations : 1) : 0);
+    carried_clones_store.resize(
+        params.clone_sharing ? genotyping_data.num_samples : 0);
+    eps_neg_store.resize(genotyping_data.num_samples);
+    kappa_store.resize(
+        params.count_observation ? genotyping_data.num_samples : 0);
+    eps_pos_store.resize(genotyping_data.num_samples);
+    data_llik_store.resize(genotyping_data.num_samples);
+    swap_acceptances.resize(params.pt_chains.size() - 1, 0);
+    swap_barriers.resize(params.pt_chains.size() - 1, 0.0);
+    swap_indices.resize(params.pt_chains.size(), 0);
+
+    omp_set_num_threads(params.pt_num_threads);
+
+    const size_t n_pt = params.pt_chains.size();
+    std::vector<std::unique_ptr<Chain>> constructed(n_pt);
+    temp_gradient = params.pt_chains;
+
+    #pragma omp parallel for
+    for (size_t i = 0; i < n_pt; i++)
+    {
+        float temp = params.pt_chains[i];
+        constructed[i] = std::make_unique<Chain>(
+            genotyping_data, params, temp, Seed::pt_replica(params.seed, i));
+    }
+
+    chains.reserve(n_pt);
+    for (auto &p : constructed)
+    {
+        chains.push_back(std::move(*p));
+    }
+
+    std::iota(swap_indices.begin(), swap_indices.end(), 0);
+}
+
+std::unique_ptr<MCMC> MCMC::for_load(GenotypingData genotyping_data,
+                                     Parameters params)
+{
+    return std::make_unique<MCMC>(std::move(genotyping_data), std::move(params),
+                                  LoadMode{});
+}
