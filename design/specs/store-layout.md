@@ -325,11 +325,11 @@ families identically to `fit_object` when serving legacy clone-family APIs.
 - **`sample_clones`** (one row per filled clone slot):
   `sample_idx` (int32), `clone_id` (int32).
 - **`clones`** (one row per active clone):
-  `clone_id` (int32), `family_id` (int32, nullable during clone formation),
-  `outsider_origin` (int32, if `free_origin`), `descent_share` (double, if
-  `descent_share`), `is_partial` (bool, if `descent_share`), `side` (int8:
-  `0 = *`, `1`, `2`, if `parent_sides`), `outcross_id` (int32, `0` if none, if
-  `outcross`).
+  `clone_id` (int32), `family_id` (int32, if `clone_families`, nullable during
+  clone formation), `origin` (int32, if `free_origin`), `outsider_origin`
+  (int32, if `free_origin`), `descent_share` (double, if `descent_share`),
+  `is_partial` (bool, if `descent_share`), `side` (int8: `0 = *`, `1`, `2`, if
+  `parent_sides`), `outcross_id` (int32, `0` if none, if `outcross`).
 - **`families`** (one row per active related group; `clone_families`):
   `family_id` (int32), `origin` (int32, if `free_origin`), `parent_likeness`
   (double, if `group_parents == 2`).
