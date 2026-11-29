@@ -106,7 +106,8 @@ Parameters::Parameters(const Rcpp::List &args)
                UtilFunctions::r_to_bool(args["outcross"]);
     outcross_concentration =
         outcross ? UtilFunctions::r_to_float(args["outcross_concentration"]) : 1.0f;
-    free_origin =args.containsElementNamed("free_origin") and
+    free_origin = clone_families and group_parents > 0 and
+                  args.containsElementNamed("free_origin") and
                   UtilFunctions::r_to_bool(args["free_origin"]);
     const bool outsiders = free_origin and descent_share and
                            args.containsElementNamed("outsider_local_alpha");

@@ -180,23 +180,65 @@ class ChainProbe
         return true;
     }
 
-    /// Whether every clone family's clones share one population.
+    /// Whether every live clone has an in-range population (origin) and every
+    /// clone family's clones share one population matching `families_[g].population`.
     bool families_share_population() const
     {
+        const int num_pops = static_cast<int>(c.p.size());
         std::vector<int> population(c.families_.size(), Chain::no_population);
         for (std::size_t k = 0; k < c.clones_.size(); ++k)
         {
-            const int g = c.clones_[k].family;
+            const auto &meta = c.clones_[k];
+            if (meta.is_live() and
+                (meta.population < 0 or meta.population >= num_pops))
+            {
+                return false;
+            }
+            const int g = meta.family;
             if (g == Chain::no_family)
             {
                 continue;
             }
             int &pop = population[g];
-            if (pop != Chain::no_population and pop != c.clones_[k].population)
+            if (pop != Chain::no_population and pop != meta.population)
             {
                 return false;
             }
-            pop = c.clones_[k].population;
+            pop = meta.population;
+        }
+        for (std::size_t g = 0; g < c.families_.size(); ++g)
+        {
+            if (c.families_[g].is_live() and
+                c.families_[g].population != population[g])
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Whether every clone's descent level is in range (and at full_member_descent
+    /// whenever descent shares are off or families are held).
+    bool descent_ok() const
+    {
+        for (const auto &meta : c.clones_)
+        {
+            if (!meta.is_live())
+            {
+                continue;
+            }
+            if (!c.descent_active() or c.families_held())
+            {
+                if (meta.descent != Chain::full_member_descent)
+                {
+                    return false;
+                }
+            }
+            else if (meta.descent < Chain::full_member_descent or
+                     meta.descent > c.descent_levels())
+            {
+                return false;
+            }
         }
         return true;
     }
@@ -458,6 +500,7 @@ class ChainProbe
                 e.add_fresh("clone_outcross", mismatch(families_ok and outcross_ok()));
             }
             e.add_fresh("clone_outsider", mismatch(outsiders_ok()));
+            e.add_fresh("clone_descent", mismatch(descent_ok()));
             e.add_fresh("family_likeness", mismatch(likeness_ok()));
             e.add_fresh("clone_side", mismatch(sides_ok()));
         }
@@ -3509,12 +3552,13 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
         Rcpp::Named("capped") = c.clone_group_capped - capped_before,
         Rcpp::Named("moves") = c.clone_group_moves - moves_before,
         Rcpp::Named("drift") = drift,
-        Rcpp::Named("group_table") = watched >= 0 ? mean : NA_REAL,
+        Rcpp::Named("group_table") = watched != Chain::no_family ? mean : NA_REAL,
         Rcpp::Named("group_table_expected") =
-            watched >= 0 ? expected_sum / draws : NA_REAL,
+            watched != Chain::no_family ? expected_sum / draws : NA_REAL,
         Rcpp::Named("group_table_sd") =
-            watched >= 0 ? std::sqrt(std::max(0.0, table_sq / draws - mean * mean))
-                         : NA_REAL);
+            watched != Chain::no_family
+                ? std::sqrt(std::max(0.0, table_sq / draws - mean * mean))
+                : NA_REAL);
 }
 
 /// The exact joint of every sample's COI, its latent genotypes and the

@@ -1854,6 +1854,7 @@ void Chain::update_clone_groups(int iteration)
     }
 
     index_samples_by_population();
+    index_family_populations();
     for (int l = 0; l < num_loci; ++l)
     {
         calculate_founder_prior(l);

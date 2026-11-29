@@ -413,7 +413,22 @@ test_that("unused options for inactive layers still warn without erroring", {
   expect_false(r1$model$descent_share)
   expect_false(r1$model$outcross)
   expect_false(r1$model$free_origin)
+  expect_false(r1$args$descent_share)
+  expect_false(r1$args$outcross)
+  expect_false(r1$args$free_origin)
   expect_false(r1$args$parent_sides)
+
+  # Passing free_origin = TRUE with clone_families = FALSE must not bypass
+  # cross-site checks on initial_clones or leak free_origin into sampler_args.
+  expect_warning(
+    expect_error(
+      resolve(data, population_labels = sites, clone_sharing = TRUE,
+              clone_families = FALSE, free_origin = TRUE,
+              initial_clones = rep(1L, 12)),
+      "`initial_clones` puts samples at different sites in one clone; that needs `free_origin = TRUE`"
+    ),
+    "`free_origin` has no effect without `clone_families = TRUE`"
+  )
 
   expect_warning(
     r2 <- resolve(data, clone_families = TRUE, site_field = FALSE,

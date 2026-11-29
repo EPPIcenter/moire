@@ -475,7 +475,7 @@ double Chain::side_level_log_sum(SideTerms const &terms, std::vector<double> con
 int Chain::draw_side_level(SideTerms const &terms, std::vector<double> const &fresh,
                            double partial_log_factor, int &level)
 {
-    int side = 0;
+    int side = side_index(ParentSide::Any);
     if (terms.sides > 1)
     {
         const double high = *std::max_element(side_weights_.begin(), side_weights_.end());
@@ -486,7 +486,7 @@ int Chain::draw_side_level(SideTerms const &terms, std::vector<double> const &fr
         }
         side = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
     }
-    level = 0;
+    level = full_member_descent;
     if (descent_active())
     {
         descent_level_weights(terms.member_log[side] + terms.member_prior[side],

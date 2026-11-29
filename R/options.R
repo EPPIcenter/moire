@@ -471,6 +471,8 @@ option_layers <- list(
         stop("`descent_share_levels` must be a single integer from 1 to 99", call. = FALSE)
       }
       args$descent_share_levels <- levels
+      args$free_origin <- args$free_origin && args$clone_families
+      args$descent_share <- args$descent_share && args$clone_families
       args$outcross <- args$outcross && args$descent_share
       require_positive(args$outcross_concentration, "outcross_concentration")
       args$outcross_concentration <- as.numeric(args$outcross_concentration)

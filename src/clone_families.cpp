@@ -91,6 +91,7 @@ void Chain::hold_families()
     for (auto &meta : clones_)
     {
         meta.family = no_family;
+        meta.descent = full_member_descent;
         meta.outcross = no_outcross;
         meta.side = ParentSide::Any;
     }
@@ -302,7 +303,7 @@ double Chain::descent_level_weights(double member_log, std::vector<double> const
 {
     auto &weights = descent_weights_;
     weights.resize(descent_levels() + 1);
-    weights[0] = descent_log_prior(0) + member_log;
+    weights[full_member_descent] = descent_log_prior(full_member_descent) + member_log;
     for (int level = 1; level <= descent_levels(); ++level)
     {
         const double share = descent_grid_share(level);
@@ -428,7 +429,7 @@ void Chain::level_products(std::vector<double> const *const *fresh, int num_fres
 double Chain::level_log_sum_at(double member_log, int f, int block,
                                double partial_log_factor) const
 {
-    const double member = descent_log_prior(0) + member_log;
+    const double member = descent_log_prior(full_member_descent) + member_log;
     double partial = descent_log_prior(1) + level_base_log_[f] + level_scale_[block] +
                      level_log_total_[block];
     if (partial_log_factor != 0.0)
@@ -575,9 +576,10 @@ std::vector<double> const &Chain::family_predictive(int family,
     auto &scratch = family_predictive_scratch_;
     if (!family_predictives_open_)
     {
+        const bool sided = side != side_index(ParentSide::Any);
         family_locus_log_mass(family, table, members, -1, locus, &scratch[0],
-                              side != 0 ? &family_side_scratch_ : nullptr);
-        if (side != 0)
+                              sided ? &family_side_scratch_ : nullptr);
+        if (sided)
         {
             scratch[side].swap(family_side_scratch_[side - 1]);
         }

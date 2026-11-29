@@ -3171,6 +3171,7 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     if (params.clone_sharing)
     {
         index_clone_populations();
+        index_family_populations();
         for (std::size_t l = 0; l < num_loci; ++l)
         {
             calculate_founder_prior(static_cast<int>(l));
@@ -3178,7 +3179,6 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
     }
     if (clones_before != nullptr)
     {
-        index_family_populations();
         calculate_clone_hyper_prior();
         for (const int s : affected)
         {
@@ -3242,6 +3242,7 @@ bool Chain::accept_split_merge(int k, int k2, std::vector<int> const &affected,
         if (params.clone_sharing)
         {
             index_clone_populations();
+            index_family_populations();
             for (std::size_t l = 0; l < num_loci; ++l)
             {
                 restore_founder_prior(static_cast<int>(l));
@@ -4678,7 +4679,7 @@ void Chain::initialize_likelihood()
         {
             for (auto &meta : clones_)
             {
-                if (meta.population == no_population)
+                if (meta.is_live() and meta.population == no_population)
                 {
                     meta.population = 0;
                 }
@@ -4692,7 +4693,7 @@ void Chain::initialize_likelihood()
         {
             for (auto &meta : clones_)
             {
-                if (meta.outsider == no_population)
+                if (meta.is_live() and meta.outsider == no_population)
                 {
                     meta.outsider = 0;
                 }
