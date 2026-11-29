@@ -68,10 +68,21 @@ gibbs_interval_used <- function(chains) {
   as.integer(schedule[[1]][["gibbs_interval"]])
 }
 
-# The model of a fit. A fit is read only through the fields the current
-# version writes; anything else is refused here rather than half-read.
+# The model of a fit or store. A fit is read only through the fields the
+# current version writes; anything else is refused here rather than half-read.
 #' @noRd
 fit_model <- function(mcmc_results) {
+  if (inherits(mcmc_results, "moire_store")) {
+    if (is.null(mcmc_results$analysis) || is.null(mcmc_results$analysis$model)) {
+      stop(
+        "cannot read model from a standalone Run store without `analysis.rds`",
+        call. = FALSE
+      )
+    }
+    model <- mcmc_results$analysis$model
+    model$label_gibbs_interval <- store_label_gibbs_interval(mcmc_results, model)
+    return(model)
+  }
   if (!inherits(mcmc_results, "moire_fit") || is.null(mcmc_results$model)) {
     stop(
       "not a fit from this version of moire's run_mcmc(); fits saved by ",

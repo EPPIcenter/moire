@@ -72,6 +72,9 @@ fit_view <- function(x, fields) {
       call. = FALSE
     )
   }
+  if (inherits(x, "moire_store")) {
+    return(store_fit_view(x, fields, model))
+  }
   need_posterior <- "posterior_recorded" %in% fields
   stored <- setdiff(fields, "posterior_recorded")
   for (i in seq_along(x$chains)) {

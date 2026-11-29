@@ -69,6 +69,10 @@ sha256_probe <- function(bytes, chunk_size = 0L) {
     .Call(`_moire_sha256_probe`, bytes, chunk_size)
 }
 
+fsync_path <- function(path) {
+    invisible(.Call(`_moire_fsync_path`, path))
+}
+
 input_sha256 <- function(args) {
     .Call(`_moire_input_sha256`, args)
 }

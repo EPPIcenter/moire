@@ -264,6 +264,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// fsync_path
+void fsync_path(std::string path);
+RcppExport SEXP _moire_fsync_path(SEXP pathSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::string >::type path(pathSEXP);
+    fsync_path(path);
+    return R_NilValue;
+END_RCPP
+}
 // input_sha256
 std::string input_sha256(Rcpp::List args);
 RcppExport SEXP _moire_input_sha256(SEXP argsSEXP) {
@@ -438,6 +448,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_mcmc_finalize_twice_probe", (DL_FUNC) &_moire_mcmc_finalize_twice_probe, 1},
     {"_moire_genotyping_data_generation_probe", (DL_FUNC) &_moire_genotyping_data_generation_probe, 2},
     {"_moire_sha256_probe", (DL_FUNC) &_moire_sha256_probe, 2},
+    {"_moire_fsync_path", (DL_FUNC) &_moire_fsync_path, 1},
     {"_moire_input_sha256", (DL_FUNC) &_moire_input_sha256, 1},
     {"_moire_kin_neighbours_probe", (DL_FUNC) &_moire_kin_neighbours_probe, 2},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
