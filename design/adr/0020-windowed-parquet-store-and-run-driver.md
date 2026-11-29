@@ -3,7 +3,7 @@ status: proposed
 date: 2026-11-29
 ---
 
-# Windowed Parquet run store, exact checkpoints, and chunked `MCMCDriver`
+# Windowed Parquet run store, exact checkpoints, and windowed `MCMCDriver`
 
 Establishes the post–Paper 1 (v4.0) sampling and storage architecture for
 `moire`, aligning on-disk output, crash recovery, and diagnostics with the
@@ -52,7 +52,7 @@ At national surveillance scale this design hits four concrete walls:
 
 ## Decision
 
-### 1. Chunked `MCMCDriver` with two C++ sinks; `nanoparquet`-only writer in R
+### 1. Windowed `MCMCDriver` with two C++ sinks; `nanoparquet`-only writer in R
 
 Unlike `plasmotrack` (a standalone CMake/Conan C++20 binary linking Apache
 Arrow directly), `moire` is a CRAN Rcpp package. Linking `libarrow` in

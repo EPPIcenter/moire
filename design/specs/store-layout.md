@@ -64,7 +64,7 @@ either a whole `<analysis>/` or any individual `<analysis>/chain-01/` directly.
 <run>/
 ├── manifest.json                     Run manifest, written once at Run start
 ├── structure/                        Static lookup & input tables (written once at Run start)
-│   ├── samples.parquet               Sample metadata, sites, observed COI
+│   ├── samples.parquet               Sample metadata, sites, naive COI
 │   ├── loci.parquet                  Locus and allele index order
 │   ├── observations.parquet          Observed allele presence and read counts
 │   ├── depth.parquet                 Per-sample, per-locus read depth (when reads present)
@@ -72,7 +72,7 @@ either a whole `<analysis>/` or any individual `<analysis>/chain-01/` directly.
 │   └── samplers.parquet              Sampler id -> (type, target) lookup
 ├── run_scalars/window-NNNNNN.parquet
 ├── samples/window-NNNNNN.parquet
-├── populations/window-NNNNNN.parquet            (K > 1 or population_coi or co_transmission)
+├── populations/window-NNNNNN.parquet            (when any of weight, drift, lam_coi, or co_transmission_fraction is active)
 ├── population_membership/window-NNNNNN.parquet  (unlabelled K > 1 only)
 ├── allele_frequencies/window-NNNNNN.parquet     (sampling only)
 ├── ancestral_frequencies/window-NNNNNN.parquet  (sampling only; sample_ancestral or site_field)
@@ -289,7 +289,7 @@ and self-describing.
 | `co_transmitting` | int32 | `co_transmission` ($B_i$) |
 | `data_llik` | float | optional (`record_data_llik = FALSE` by default) |
 
-### `populations` (Trace, `K` rows per recorded sweep; omitted when `K == 1 && !population_coi && !co_transmission`)
+### `populations` (Trace, `K` rows per recorded sweep; present when any of `weight`, `drift`, `lam_coi`, or `co_transmission_fraction` is active, i.e. `(K > 1 && (!fixed_labels || !site_field)) || population_coi || co_transmission`)
 
 | Column | Type | Present when |
 |---|---|---|
@@ -525,22 +525,18 @@ Every field is checked against current `HEAD` (`src/mcmc.h`, `src/chain.h`,
 
 ### Cache rebuild & `Chain::canonicalize()`
 
-Both `Chain::load_state()` and the live Window boundary call
+Both `Chain::load_state()` and every live Window close (full or partial) call
 `Chain::canonicalize()`:
+- Save `tx_evals_` locally.
 - `latent_genotypes_old = latent_genotypes_new;`
 - `transmission_.clear_memos();`
 - `index_samples_by_population();`
-- `collect_family_members();` / `count_clone_carriers();` / `count_family_clones();`
+- `count_clone_carriers();` -> `count_family_clones();` -> `collect_family_members();` (strict order: `count_family_clones()` clears invalid clone families and resizes `families_` before `collect_family_members()` populates `family_members_`, which `calculate_founder_prior()` inside `initialize_likelihood()` reads).
 - `calculate_co_transmission_hyper_prior();`
 - `calculate_drift_hyper_prior();`
-- If `params.site_field`: `site_field_.build_kernel(length, nugget)` and
-  `site_field_.refresh(l, a)` for all loci and alleles, recomputing `p` from
-  `(p_anc, g)`.
-- `initialize_likelihood();` (rebuilds `genotyping_llik_new`, `obs_` terms,
-  `founder_terms_`, `OriginTables`, `llik`, `prior`, and clears transient
-  `ecoi_state_` / `jb_state_`).
+- `initialize_likelihood();` (when `params.site_field`, calls `refresh_site_field()` to rebuild the kernel and recompute `p` from `(p_anc, g)`; rebuilds `genotyping_llik_new`, `obs_` terms, `llik`, `prior`, and saved/old copies; intra-sweep caches like `founder_terms_`, `OriginTables`, `ecoi_state_`, and `jb_state_` are initialized before read by their moves).
 - `sampler.reset_carried_state();`
-- Restore `tx_evals_` to its pre-canonicalize value.
+- Restore `tx_evals_` to its saved value.
 
 ### `resume_mcmc()` refusal rules
 
