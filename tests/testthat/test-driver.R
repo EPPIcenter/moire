@@ -36,7 +36,9 @@ test_that("stepping a driver with window = 7 matches run_mcmc_rcpp() and follows
   )
   cargs <- chain_args(resolved, 1L)
 
-  ref <- run_mcmc_rcpp(cargs)
+  cargs_win <- cargs
+  cargs_win$window <- 7L
+  ref <- run_mcmc_rcpp(cargs_win)
 
   created <- mcmc_driver_new(cargs, window = 7L, sink = "accumulate")
   expect_true(is.list(created))
@@ -165,7 +167,9 @@ test_that("window = NA produces one Window per phase and burnin = 0 starts in sa
   cargs_zero_burn <- cargs
   cargs_zero_burn$burnin <- 0L
   cargs_zero_burn$samples <- 10L
-  ref_zero <- run_mcmc_rcpp(cargs_zero_burn)
+  cargs_zero_burn_win <- cargs_zero_burn
+  cargs_zero_burn_win$window <- 6L
+  ref_zero <- run_mcmc_rcpp(cargs_zero_burn_win)
   created_zero <- mcmc_driver_new(cargs_zero_burn, window = 6L)
   z0 <- mcmc_driver_step(created_zero$driver)
   expect_identical(z0$window, 0L)

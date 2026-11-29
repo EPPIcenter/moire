@@ -224,6 +224,28 @@ option_layers <- list(
       if (args$max_coi < 1) {
         stop("Max COI must be greater than 1")
       }
+      thin <- args$thin
+      if (!is.numeric(thin) || length(thin) != 1L || !is.finite(thin) ||
+          thin < 1 || thin != round(thin) || thin > .Machine$integer.max) {
+        stop("`thin` must be a single positive integer", call. = FALSE)
+      }
+      args$thin <- as.integer(thin)
+      if (!is.null(args$window)) {
+        window <- args$window
+        if (!is.numeric(window) || length(window) != 1L || !is.finite(window) ||
+            window < 1 || window != round(window) || window > .Machine$integer.max) {
+          stop("`window` must be a single positive integer", call. = FALSE)
+        }
+        window <- as.integer(window)
+        if (window %% args$thin != 0L) {
+          stop(
+            sprintf("`window` (%d) must be a positive multiple of `thin` (%d)",
+                    window, args$thin),
+            call. = FALSE
+          )
+        }
+        args$window <- window
+      }
       if (length(args$pt_chains) == 1) {
         args$pt_chains <- seq(1, 0, length.out = args$pt_chains)**args$pt_grad
       }

@@ -89,6 +89,18 @@ mcmc_driver_step <- function(driver) {
     .Call(`_moire_mcmc_driver_step`, driver)
 }
 
+mcmc_driver_checkpoint <- function(driver) {
+    .Call(`_moire_mcmc_driver_checkpoint`, driver)
+}
+
+mcmc_driver_restore <- function(args, checkpoint, window = NULL, sink = "accumulate") {
+    .Call(`_moire_mcmc_driver_restore`, args, checkpoint, window, sink)
+}
+
+mcmc_driver_extend <- function(driver, samples) {
+    invisible(.Call(`_moire_mcmc_driver_extend`, driver, samples))
+}
+
 mcmc_driver_result <- function(driver) {
     .Call(`_moire_mcmc_driver_result`, driver)
 }

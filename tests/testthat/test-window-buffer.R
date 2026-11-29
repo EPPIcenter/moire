@@ -498,6 +498,7 @@ test_that("unlabelled K = 3 with PT = 3, auto label schedule, and temp adaptatio
     population_coi = TRUE,
     label_gibbs_interval = "auto",
     pt_chains = 3,
+    pt_grad = 2,
     adapt_temp = TRUE,
     pre_adapt_steps = 4,
     temp_adapt_steps = 8,

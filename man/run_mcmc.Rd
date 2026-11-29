@@ -104,7 +104,8 @@ run_mcmc(
   kin_table_moves = TRUE,
   kin_table_shift = 0,
   kin_neighbours = 0L,
-  slot_group_limit = 20L
+  slot_group_limit = 20L,
+  window = NULL
 )
 }
 \arguments{
@@ -695,6 +696,12 @@ group. The default, 20, cut the Namibia sweep about sixfold (59 to 10
 seconds, paper configuration) and gave 1.5 to 3 times the effective
 draws per CPU second of 0 on the Namibia data for the clone-sharing and
 group summaries (\code{data-raw/profiling/paper_config_ess.R}).}
+
+\item{window}{Positive integer multiple of \code{thin}, or \code{NULL} (default).
+Number of sweeps per Window. When set, the sampler canonicalizes caches
+and carried RNG state at every Window boundary so an in-memory run matches
+a windowed driver run with the same \code{seed} and \code{window}. \code{NULL} runs
+without Window canonicalization.}
 }
 \value{
 List with elements:
