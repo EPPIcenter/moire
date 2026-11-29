@@ -69,6 +69,18 @@ sha256_probe <- function(bytes, chunk_size = 0L) {
     .Call(`_moire_sha256_probe`, bytes, chunk_size)
 }
 
+mcmc_driver_new <- function(args, window = NULL, sink = "accumulate") {
+    .Call(`_moire_mcmc_driver_new`, args, window, sink)
+}
+
+mcmc_driver_step <- function(driver) {
+    .Call(`_moire_mcmc_driver_step`, driver)
+}
+
+mcmc_driver_result <- function(driver) {
+    .Call(`_moire_mcmc_driver_result`, driver)
+}
+
 input_sha256 <- function(args) {
     .Call(`_moire_input_sha256`, args)
 }
