@@ -171,12 +171,17 @@
 #' }
 summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
                                     threshold = 0.5, min_shared_descent = 0.3) {
-  if (!fit_model(mcmc_results)$clone_sharing) {
+  model <- fit_model(mcmc_results)
+  if (!model$clone_sharing) {
     stop("these results were not fit with `clone_sharing = TRUE`")
   }
   require_shared_descent(min_shared_descent)
+  families <- isTRUE(model$clone_families)
+  if (families && model$num_populations > 1L) {
+    mcmc_results <- ensure_relabeled(mcmc_results)
+  }
+  mcmc_results <- fit_view(mcmc_results, shared_clone_fields(model))
   ids <- mcmc_results$args$data$sample_ids
-  families <- fit_model(mcmc_results)$clone_families
   pairs <- shared_clone_pairs(mcmc_results, merge_chains, min_shared_descent)
   groups <- if (merge_chains) {
     list(mcmc_results$chains)
@@ -209,6 +214,34 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     }
   }
   out
+}
+
+# Chain fields read by shared-descent and related-pair summaries.
+shared_descent_fields <- function(model) {
+  families <- isTRUE(model$clone_families)
+  parents <- if (is.null(model$group_parents)) 0L else as.integer(model$group_parents)
+  c(
+    "carried_clones",
+    if (model$num_populations > 1L && !isTRUE(model$fixed_labels)) "population_labels",
+    if (families) "clone_family",
+    if (families && parents == 0L) "group_drift",
+    if (families && parents == 2L) "clone_parent_likeness",
+    if (isTRUE(model$descent_share)) "clone_descent_share",
+    if (isTRUE(model$outcross)) "clone_outcross",
+    if (isTRUE(model$parent_sides)) "clone_side"
+  )
+}
+
+# Chain fields read by summarize_shared_clones().
+shared_clone_fields <- function(model) {
+  families <- isTRUE(model$clone_families)
+  c(
+    shared_descent_fields(model),
+    "clone_founders",
+    if (families) "coi",
+    if (families && identical(model$within_host, "co_transmission")) "co_transmitting",
+    if (families && model$num_populations > 1L) "population_membership"
+  )
 }
 
 # summarize_shared_clones()'s `pairs` table: one row per pair of samples,
@@ -347,14 +380,17 @@ require_shared_descent <- function(value) {
 
 # What two clones of one related group share under a fit's founder law:
 # whether it has related groups, their number of parents (0 for group
-# tables) and a member's descent share.
+# tables), which optional founder-law layers ran, and a member's descent share.
 kin_law <- function(mcmc_results) {
   model <- fit_model(mcmc_results)
-  mismatch <- mcmc_results$args$parent_mismatch_rate
-  parents <- model$group_parents
-  list(families = isTRUE(model$clone_families),
-       parents = if (is.null(parents)) 0L else as.integer(parents),
-       member_share = 1 - if (is.null(mismatch)) 0.02 else mismatch)
+  list(
+    families = isTRUE(model$clone_families),
+    parents = as.integer(model$group_parents),
+    descent_share = isTRUE(model$descent_share),
+    outcross = isTRUE(model$outcross),
+    parent_sides = isTRUE(model$parent_sides),
+    member_share = 1 - mcmc_results$sampler_args$parent_mismatch_rate
+  )
 }
 
 # Each pair of samples' shared descent at step t, [sample x sample]: 1 if
@@ -370,31 +406,30 @@ kin_law <- function(mcmc_results) {
 # if either is at *; with three parents 1 / 3. Two clones of one outcross
 # (ADR-0017, step 8) share the group's side or their outsider, each with a
 # half of a member's share: the member's share squared over two, whatever
-# the group's parents. Under group tables it is the group drift (1 if the
-# chain records none).
+# the group's parents. Under group tables it is the group drift.
 step_shared_descent <- function(chain, t, n, law) {
   out <- step_co_carriage(chain, t, n, FALSE) * 1
   if (!law$families) {
     return(out)
   }
   if (law$parents == 0L) {
-    drift <- if (is.null(chain$group_drift)) 1 else chain$group_drift[t]
+    drift <- chain$group_drift[t]
     return(pmax(out, step_co_carriage(chain, t, n, TRUE) * drift))
   }
   family <- chain$clone_family[[t]]
-  share <- if (is.null(chain$clone_descent_share)) {
-    rep(law$member_share, length(family))
-  } else {
+  share <- if (isTRUE(law$descent_share)) {
     chain$clone_descent_share[[t]]
-  }
-  outcross <- if (is.null(chain$clone_outcross)) {
-    integer(length(family))
   } else {
+    rep(law$member_share, length(family))
+  }
+  outcross <- if (isTRUE(law$outcross)) {
     chain$clone_outcross[[t]]
+  } else {
+    integer(length(family))
   }
   likeness <- if (law$parents == 2L) chain$clone_parent_likeness[[t]] else
     numeric(length(family))
-  side <- if (is.null(chain$clone_side)) integer(length(family)) else chain$clone_side[[t]]
+  side <- if (isTRUE(law$parent_sides)) chain$clone_side[[t]] else integer(length(family))
   carried <- lapply(chain$carried_clones, `[[`, t)
   host <- rep(seq_len(n), lengths(carried))
   clone <- unlist(carried)

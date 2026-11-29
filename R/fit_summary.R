@@ -45,6 +45,11 @@
 summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
                            upper_quantile = 0.975, merge_chains = TRUE) {
   mcmc_results <- align_fit(mcmc_results)
+  model <- fit_model(mcmc_results)
+  mcmc_results <- fit_view(
+    mcmc_results,
+    c(sample_table_fields(model), fit_series_fields(model))
+  )
   list(
     samples = sample_table(mcmc_results, lower_quantile, upper_quantile, merge_chains),
     parameters = parameter_table(
@@ -135,6 +140,8 @@ check_fit <- function(mcmc_results, ess_min = 50, rhat_max = 1.01,
     stop("`max_coi_share` must be a single number in [0, 1)")
   }
   mcmc_results <- align_fit(mcmc_results)
+  model <- fit_model(mcmc_results)
+  mcmc_results <- fit_view(mcmc_results, check_fit_fields(model, uncertain_pairs))
   flags <- rbind(
     sample_flags(mcmc_results, ess_min, rhat_max),
     coi_cap_flags(mcmc_results, max_coi_share),
@@ -157,10 +164,11 @@ check_fit <- function(mcmc_results, ess_min = 50, rhat_max = 1.01,
 #' @export
 print.moire_fit <- function(x, ...) {
   check_fit(x)
-  n_samples <- length(x$args$data$sample_ids)
-  n_loci <- length(x$args$data$loci)
-  n_chains <- length(x$chains)
-  n_draws <- length(recorded_posterior(x$chains[[1]], fit_model(x)$thin))
+  view <- fit_view(x, "posterior_recorded")
+  n_samples <- length(view$args$data$sample_ids)
+  n_loci <- length(view$args$data$loci)
+  n_chains <- length(view$chains)
+  n_draws <- length(view$chains[[1]]$posterior_recorded)
   plural <- function(n, word, many = paste0(word, "s")) {
     paste0(n, " ", if (n == 1) word else many)
   }
@@ -179,6 +187,52 @@ align_fit <- function(mcmc_results) {
     mcmc_results <- ensure_relabeled(mcmc_results)
   }
   mcmc_results
+}
+
+sample_table_fields <- function(model) {
+  c(
+    effective_coi_fields(model),
+    "relatedness",
+    if (identical(model$observation, "counts")) "within_host_evenness",
+    if (model$num_populations > 1L) "population_membership"
+  )
+}
+
+fit_series_fields <- function(model) {
+  k_pop <- model$num_populations
+  site_field <- isTRUE(model$site_field)
+  fixed_labels <- isTRUE(model$fixed_labels)
+  co_tx <- identical(model$within_host, "co_transmission")
+  parents <- if (is.null(model$group_parents)) 0L else as.integer(model$group_parents)
+  need_labels <- isTRUE(model$population_coi) ||
+    (k_pop > 1L && !site_field) ||
+    (k_pop > 1L && !fixed_labels) ||
+    (co_tx && k_pop > 1L)
+  c(
+    "mean_coi",
+    if (need_labels) "population_labels",
+    if (k_pop > 1L && !site_field) "population_drift",
+    if (site_field) {
+      c("site_field_variance", "site_field_length", "site_field_nugget")
+    },
+    if (isTRUE(model$learned_drift_prior)) {
+      c("population_drift_mean", "population_drift_concentration")
+    },
+    if (k_pop > 1L && !fixed_labels) "population_weights",
+    if (co_tx) c("co_transmission_fraction", "co_transmission_duplication"),
+    if (isTRUE(model$clone_sharing)) {
+      c("clone_fill_rate", "clone_concentration", "founder_mismatch_rate")
+    },
+    if (isTRUE(model$clone_families) && parents == 0L) "group_drift"
+  )
+}
+
+check_fit_fields <- function(model, uncertain_pairs) {
+  c(
+    effective_coi_fields(model),
+    fit_series_fields(model),
+    if (isTRUE(model$clone_sharing) && uncertain_pairs > 0) "carried_clones"
+  )
 }
 
 check_fit_args <- function(ess_min, rhat_max, prior_mass, min_occupancy,
@@ -340,7 +394,7 @@ sample_flags <- function(mcmc_results, ess_min, rhat_max) {
 # none of the second.
 coi_cap_flags <- function(mcmc_results, max_coi_share) {
   ids <- mcmc_results$args$data$sample_ids
-  max_coi <- mcmc_results$args$max_coi
+  max_coi <- mcmc_results$sampler_args$max_coi
   co_transmission <- fit_model(mcmc_results)$within_host == "co_transmission"
   capped <- function(chain, s) {
     bound <- chain$coi[[s]]

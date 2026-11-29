@@ -118,8 +118,10 @@ test_that("pair covariates can be a data frame of pairs or a function of the pai
 test_that("kin rates take every route post_related takes, and can be per chain", {
   families <- kin_chain(kin_carried)
   families$clone_family <- list(c(1L, 1L), c(1L, 2L), c(1L, 1L), 1L)
+  families$group_drift <- rep(0.8, 4)
   apart <- kin_chain(kin_carried)
   apart$clone_family <- list(1:2, 1:2, 1:2, 1L)
+  apart$group_drift <- rep(0.8, 4)
   fit <- fake_fit(list(families, apart), clone_sharing = TRUE, clone_families = TRUE,
                   group_parents = 0L)
   pairs <- moire::summarize_shared_clones(fit, merge_chains = FALSE)$pairs

@@ -446,6 +446,7 @@ as_delimited_data <- function(data, sep = ";") {
 #' plots <- plot_chain_swaps(mcmc_results)
 #' plots[[1]]
 plot_chain_swaps <- function(mcmc_results) {
+  mcmc_results <- fit_view(mcmc_results, c("swap_acceptances", "temp_gradient"))
   plots <- lapply(mcmc_results$chains, function(chain) {
     # swaps for a chain happen every 2 samples
     swaps_per_chain <- mcmc_results$sampler_args$samples_per_chain / 2

@@ -32,24 +32,29 @@
 #'  analysis of mixtures of distributions. Journal of Computational and
 #'  Graphical Statistics 19, 313--331.
 relabel_populations <- function(mcmc_results, pivot = NULL) {
-  num_populations <- population_count(mcmc_results)
+  model <- fit_model(mcmc_results)
+  num_populations <- model$num_populations
   if (num_populations < 2) {
     return(mcmc_results)
   }
   if (is.null(pivot)) {
     pivot <- map_allocation(mcmc_results)
-  } else {
-    pivot <- as.integer(pivot)
-    if (length(pivot) != length(mcmc_results$args$data$sample_ids) ||
-      anyNA(pivot) || any(pivot < 1L | pivot > num_populations)) {
-      stop("`pivot` must give one label in 1..num_populations per sample")
-    }
+  }
+  mcmc_results <- fit_view(mcmc_results, relabel_fields(model))
+  pivot <- as.integer(pivot)
+  if (length(pivot) != length(mcmc_results$args$data$sample_ids) ||
+    anyNA(pivot) || any(pivot < 1L | pivot > num_populations)) {
+    stop("`pivot` must give one label in 1..num_populations per sample")
   }
   mcmc_results$chains <- lapply(mcmc_results$chains, relabel_chain, pivot = pivot,
                                 num_populations = num_populations,
-                                model = fit_model(mcmc_results))
+                                model = model)
   mcmc_results$pivot <- pivot
   mcmc_results
+}
+
+relabel_fields <- function(model) {
+  c("population_labels", "population_membership", names(population_fields(model)))
 }
 
 population_count <- function(mcmc_results) {
@@ -65,13 +70,18 @@ label_matrix <- function(chain) {
 # and the draws every thin-th sweep, from the first.
 recorded_posterior <- function(chain, thin) {
   thin <- max(1L, as.integer(thin))
-  chain$posterior_sample[seq(1, length(chain$posterior_sample), by = thin)]
+  n <- length(chain$posterior_sample)
+  if (n == 0L) {
+    return(numeric(0))
+  }
+  chain$posterior_sample[seq(1L, n, by = thin)]
 }
 
 # Allocation at the recorded draw of highest log posterior across chains.
 map_allocation <- function(mcmc_results) {
-  best <- lapply(mcmc_results$chains, function(chain) {
-    posterior <- recorded_posterior(chain, fit_model(mcmc_results)$thin)
+  view <- fit_view(mcmc_results, c("population_labels", "posterior_recorded"))
+  best <- lapply(view$chains, function(chain) {
+    posterior <- chain$posterior_recorded
     step <- which.max(posterior)
     list(value = posterior[step], labels = label_matrix(chain)[step, ])
   })
@@ -239,6 +249,7 @@ ensure_relabeled <- function(mcmc_results) {
 summarize_population_membership <- function(mcmc_results, merge_chains = TRUE) {
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
+  mcmc_results <- fit_view(mcmc_results, "population_membership")
   sample_ids <- mcmc_results$args$data$sample_ids
   num_populations <- population_count(mcmc_results)
   per_chain(mcmc_results, function(chains) {
@@ -289,6 +300,7 @@ summarize_population_weights <- function(mcmc_results, lower_quantile = .025,
                                          upper_quantile = .975, merge_chains = TRUE) {
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
+  mcmc_results <- fit_view(mcmc_results, c("population_weights", "population_labels"))
   num_populations <- population_count(mcmc_results)
   per_chain(mcmc_results, function(chains) {
     weights <- do.call(rbind, lapply(chains, function(chain) do.call(rbind, chain$population_weights)))
@@ -321,7 +333,15 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
                                        upper_quantile = .975, merge_chains = TRUE) {
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
-  num_populations <- population_count(mcmc_results)
+  model <- fit_model(mcmc_results)
+  fields <- c(
+    "population_drift", "population_labels",
+    if (isTRUE(model$learned_drift_prior)) {
+      c("population_drift_mean", "population_drift_concentration")
+    }
+  )
+  mcmc_results <- fit_view(mcmc_results, fields)
+  num_populations <- model$num_populations
   per_chain(mcmc_results, function(chains) {
     drift <- do.call(rbind, lapply(chains, function(chain) do.call(cbind, chain$population_drift)))
     labels <- do.call(rbind, lapply(chains, label_matrix))
@@ -400,13 +420,19 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
 summarize_co_transmission <- function(mcmc_results, lower_quantile = .025,
                                       upper_quantile = .975,
                                       merge_chains = TRUE) {
-  if (fit_model(mcmc_results)$within_host != "co_transmission") {
+  model <- fit_model(mcmc_results)
+  if (model$within_host != "co_transmission") {
     stop("these results were not fit with `co_transmission = TRUE`")
   }
-  num_populations <- population_count(mcmc_results)
+  num_populations <- model$num_populations
   if (num_populations > 1) {
     mcmc_results <- ensure_relabeled(mcmc_results)
   }
+  fields <- c(
+    "co_transmission_fraction", "co_transmission_duplication",
+    if (num_populations > 1L) "population_labels"
+  )
+  mcmc_results <- fit_view(mcmc_results, fields)
   per_chain(mcmc_results, function(chains) {
     omega <- do.call(rbind, lapply(chains, function(chain) {
       do.call(cbind, chain$co_transmission_fraction)
@@ -456,6 +482,7 @@ summarize_population_coi <- function(mcmc_results, lower_quantile = .025,
                                      upper_quantile = .975, merge_chains = TRUE) {
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
+  mcmc_results <- fit_view(mcmc_results, c("population_labels", "coi"))
   num_populations <- population_count(mcmc_results)
   per_chain(mcmc_results, function(chains) {
     draws <- lapply(seq_len(num_populations), function(k) {
@@ -495,6 +522,7 @@ summarize_ancestral_freqs <- function(mcmc_results, lower_quantile = .025,
   if (!fit_model(mcmc_results)$sampled_ancestor) {
     stop("no ancestral table was sampled; run with `sample_ancestral = TRUE`")
   }
+  mcmc_results <- fit_view(mcmc_results, "ancestral_freqs")
   mcmc_results$chains <- lapply(mcmc_results$chains, function(chain) {
     chain$allele_freqs <- chain$ancestral_freqs
     chain

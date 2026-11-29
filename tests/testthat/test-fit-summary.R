@@ -227,6 +227,9 @@ test_that("a spare population's drift is not flagged and its weight still is", {
       population_weights = weights(minor),
       population_membership = lapply(1:2, function(i) {
         lapply(seq_len(n), function(t) c(0.7, 0.3))
+      }),
+      allele_freqs = lapply(1:2, function(k) {
+        rep(list(rep(list(c(1 / 3, 1 / 3, 1 / 3)), n)), 2)
       })
     )
   }
@@ -322,4 +325,66 @@ test_that("the allele-frequency medoid is chosen among every draw, by draw", {
   med <- moire::calculate_med_allele_freqs(fit)
   expect_equal(med[[1]], c(0.5, 0.5))
   expect_equal(moire::calculate_med_allele_freqs(fit, merge_chains = FALSE)[[1]][[2]], c(0.5, 0.5))
+})
+
+test_that("fit_view() validates requested fields against the model and chains, and serves posterior_recorded", {
+  chain <- chain_of(6, list(steps(6, 2)))
+  chain$posterior_sample <- c(1, 2, 3, 4, 5, 6)
+  fit <- fake_fit(list(chain), thin = 2)
+  expect_identical(moire:::fit_view(fit, "coi"), fit)
+  expect_error(moire:::fit_view(fit, "no_such_field"), "no_such_field")
+  expect_error(moire:::fit_view(fit, "ancestral_freqs"), "ancestral_freqs")
+  expect_error(moire:::fit_view(unclass(fit), "coi"), "not a fit from this version")
+
+  view <- moire:::fit_view(fit, c("coi", "posterior_recorded"))
+  expect_identical(view$chains[[1]]$posterior_recorded, c(1, 3, 5))
+
+  # A field valid for the model but missing on a hand-built chain still errors.
+  incomplete <- fake_fit(list(chain_of(4, list(steps(4, 2)))),
+                         clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
+  expect_error(moire:::fit_view(incomplete, "group_drift"), "group_drift")
+})
+
+test_that("coi_cap_flags() reads the resolved max_coi from sampler_args, not args", {
+  n <- 100
+  at_cap <- c(steps(95, 6), steps(5, 8))
+  fit <- fake_fit(list(chain_of(n, coi = list(at_cap, steps(n, 7)))), max_coi = 8)
+  # Passed args holds a larger value; the resolved sampler_args cap is 8.
+  fit$args$max_coi <- 20
+  flags <- quiet_check(fit, ess_min = 1)
+  cap <- flags[flags$parameter == "coi", ]
+  expect_identical(cap$sample_id, "S1")
+  expect_match(cap$reason, "max_coi \\(8\\) in 5.0% of draws")
+})
+
+test_that("map_allocation() reads posterior_recorded rather than posterior_sample", {
+  chain <- list(
+    coi = list(c(1L, 1L, 1L), c(1L, 1L, 1L)),
+    population_labels = list(c(1L, 2L, 1L), c(2L, 1L, 2L)),
+    posterior_recorded = c(-10, -2, -5)
+  )
+  fit <- fake_fit(list(chain), num_populations = 2L)
+  expect_identical(moire:::map_allocation(fit), c(2L, 1L))
+})
+
+test_that("exported summaries route through fit_view() and error naming missing fields", {
+  bare <- fake_fit(list(list(coi = list(c(1L, 2L)))))
+  expect_error(moire::summarize_epsilon_neg(bare), "eps_neg")
+  expect_error(moire::summarize_epsilon_pos(bare), "eps_pos")
+  expect_error(moire::summarize_relatedness(bare), "relatedness")
+  expect_error(moire::summarize_effective_coi(bare), "relatedness")
+  expect_error(moire::summarize_allele_freqs(bare), "allele_freqs")
+  expect_error(moire::summarize_he(bare), "allele_freqs")
+  expect_error(moire::calculate_med_allele_freqs(bare), "allele_freqs")
+  expect_error(moire::summarize_fit(bare), "relatedness|mean_coi")
+  expect_error(quiet_check(bare), "relatedness|mean_coi")
+  expect_error(moire::plot_chain_swaps(bare), "swap_acceptances|temp_gradient")
+
+  bare_clones <- fake_fit(list(list(coi = list(c(1L, 2L)))), clone_sharing = TRUE)
+  expect_error(moire::summarize_shared_clones(bare_clones), "carried_clones")
+  expect_error(moire::summarize_kin_rates(bare_clones), "carried_clones")
+
+  bare_pop <- fake_fit(list(list(coi = list(c(1L, 2L)))), num_populations = 2L)
+  expect_error(moire::relabel_populations(bare_pop, pivot = 1L), "population_labels")
+  expect_error(moire::summarize_ancestral_freqs(bare_pop), "ancestral_freqs")
 })

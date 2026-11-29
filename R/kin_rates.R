@@ -101,10 +101,12 @@ summarize_kin_rates <- function(mcmc_results, coordinates = NULL,
                                 site_pairs = FALSE, pair_covariates = NULL,
                                 lower_quantile = .025, upper_quantile = .975,
                                 merge_chains = TRUE, min_shared_descent = 0.3) {
-  if (!fit_model(mcmc_results)$clone_sharing) {
+  model <- fit_model(mcmc_results)
+  if (!model$clone_sharing) {
     stop("these results were not fit with `clone_sharing = TRUE`; ",
          "kin rates need shared clones", call. = FALSE)
   }
+  mcmc_results <- fit_view(mcmc_results, shared_descent_fields(model))
   ids <- mcmc_results$args$data$sample_ids
   n <- length(ids)
   upper <- sample_pairs(n)
