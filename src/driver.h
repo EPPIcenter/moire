@@ -46,6 +46,11 @@ class MCMCDriver
     MCMCDriver(Parameters params, GenotypingData genotyping_data,
                int window_size, SinkMode sink);
 
+    static int parse_window_arg(SEXP window);
+    static std::unique_ptr<MCMCDriver> restore(const Rcpp::List &args,
+                                               const Rcpp::List &checkpoint,
+                                               int window_size, SinkMode sink);
+
     bool initialization_failed() const { return mcmc_->initialization_failed; }
     Rcpp::List initialization_failure_list() const;
 
@@ -63,11 +68,18 @@ class MCMCDriver
 
     StepReport step(const SweepCallback &on_sweep = nullptr);
     Rcpp::List step_r();
+    Rcpp::List checkpoint() const;
+    void extend(int new_samples_target);
     Rcpp::List result() const;
 
     float elapsed_minutes() const;
 
    private:
+    struct LoadMode {};
+    MCMCDriver(Parameters params, GenotypingData genotyping_data,
+               int window_size, SinkMode sink, std::string input_sha256,
+               std::string run_id, LoadMode);
+
     bool max_runtime_exceeded() const;
     int next_window_target(int phase_done, int phase_target) const;
 
@@ -76,6 +88,8 @@ class MCMCDriver
     std::uint64_t data_generation_ = 0;
     int window_size_ = 0;
     SinkMode sink_ = SinkMode::Accumulate;
+    std::string input_sha256_{};
+    std::string run_id_{};
     std::unique_ptr<MCMC> mcmc_{};
     std::unique_ptr<WindowBuffer> window_buffer_{};
 

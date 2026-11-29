@@ -57,8 +57,14 @@ Rcpp::List run_mcmc(Rcpp::List args)
         UtilFunctions::print("Populations:", params.num_populations);
     }
 
-    MCMCDriver driver(std::move(params), std::move(genotyping_data), 0,
-                      MCMCDriver::SinkMode::Accumulate);
+    int window_size = 0;
+    if (args.containsElementNamed("window"))
+    {
+        window_size = MCMCDriver::parse_window_arg(args["window"]);
+    }
+
+    MCMCDriver driver(std::move(params), std::move(genotyping_data),
+                      window_size, MCMCDriver::SinkMode::Accumulate);
     if (driver.initialization_failed())
     {
         return driver.initialization_failure_list();

@@ -328,6 +328,42 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// mcmc_driver_checkpoint
+Rcpp::List mcmc_driver_checkpoint(SEXP driver);
+RcppExport SEXP _moire_mcmc_driver_checkpoint(SEXP driverSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type driver(driverSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_checkpoint(driver));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_driver_restore
+Rcpp::List mcmc_driver_restore(Rcpp::List args, Rcpp::List checkpoint, SEXP window, std::string sink);
+RcppExport SEXP _moire_mcmc_driver_restore(SEXP argsSEXP, SEXP checkpointSEXP, SEXP windowSEXP, SEXP sinkSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type checkpoint(checkpointSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type window(windowSEXP);
+    Rcpp::traits::input_parameter< std::string >::type sink(sinkSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_restore(args, checkpoint, window, sink));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_driver_extend
+void mcmc_driver_extend(SEXP driver, SEXP samples);
+RcppExport SEXP _moire_mcmc_driver_extend(SEXP driverSEXP, SEXP samplesSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type driver(driverSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type samples(samplesSEXP);
+    mcmc_driver_extend(driver, samples);
+    return R_NilValue;
+END_RCPP
+}
 // mcmc_driver_result
 Rcpp::List mcmc_driver_result(SEXP driver);
 RcppExport SEXP _moire_mcmc_driver_result(SEXP driverSEXP) {
@@ -539,6 +575,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_sha256_probe", (DL_FUNC) &_moire_sha256_probe, 2},
     {"_moire_mcmc_driver_new", (DL_FUNC) &_moire_mcmc_driver_new, 3},
     {"_moire_mcmc_driver_step", (DL_FUNC) &_moire_mcmc_driver_step, 1},
+    {"_moire_mcmc_driver_checkpoint", (DL_FUNC) &_moire_mcmc_driver_checkpoint, 1},
+    {"_moire_mcmc_driver_restore", (DL_FUNC) &_moire_mcmc_driver_restore, 4},
+    {"_moire_mcmc_driver_extend", (DL_FUNC) &_moire_mcmc_driver_extend, 2},
     {"_moire_mcmc_driver_result", (DL_FUNC) &_moire_mcmc_driver_result, 1},
     {"_moire_fsync_path", (DL_FUNC) &_moire_fsync_path, 1},
     {"_moire_input_sha256", (DL_FUNC) &_moire_input_sha256, 1},

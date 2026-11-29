@@ -464,10 +464,13 @@ Every field is checked against current `HEAD` (`src/mcmc.h`, `src/chain.h`,
 
 1. **Header & build guard:**
    - `format_version`, `run_id`, `input_sha256`, `package_version`,
-     `compiler_id`, `stdlib_id`, `window`, `sweeps_done`, `last_closed_window`,
+     `compiler_id`, `stdlib_id`, `window`, `sweeps_done`, `burnin_done`,
+     `samples_done`, `samples_target`, `last_closed_window`, `burn_in_ended`,
      `num_tempered_chains`, `num_samples`, `num_loci`, `num_populations`.
-   - `check_llik` and `check_prior` (one `float` per tempered chain, compared
-     immediately against rebuilt caches after `load_state()`).
+   - `check_llik` and `check_prior` (one `double` per tempered chain, reading
+     `Chain::llik` and `Chain::prior` directly — never `float`-truncated
+     `get_llik()`/`get_prior()` — and compared immediately for exact equality
+     against rebuilt caches after `load_state()`).
 2. **`MCMC` ensemble state (`src/mcmc.h`):**
    - `swap_indices`, `swap_acceptances`, `swap_barriers`, `temp_gradient`,
      `num_swaps`, `even_swap`.
@@ -539,6 +542,16 @@ Both `Chain::load_state()` and every live Window close (full or partial) call
 - `initialize_likelihood();` (when `params.site_field`, calls `refresh_site_field()` to rebuild the kernel and recompute `p` from `(p_anc, g)`; rebuilds `genotyping_llik_new`, `obs_` terms, `llik`, `prior`, and saved/old copies; intra-sweep caches like `founder_terms_`, `OriginTables`, `ecoi_state_`, and `jb_state_` are initialized before read by their moves).
 - `sampler.reset_carried_state();`
 - Restore `tx_evals_` to its saved value.
+
+**Window-grid scope of exact resume:** Exact bit-identical resumption holds on
+the Window grid (same build and `window`). A hard kill rolls back to the last
+closed Window, which lies on the grid, so resuming matches an uninterrupted run;
+extending a completed run matches a longer uninterrupted run whenever the
+original `samples_per_chain` is a multiple of `window`. A Window closed early
+off the grid (by `max_runtime` or `SIGINT`) still canonicalizes unconditionally
+before returning so checkpoint `check_llik`/`check_prior` match on restore, and
+resuming continues validly from that state rather than bit-identically to an
+uninterrupted run.
 
 ### `resume_mcmc()` refusal rules
 

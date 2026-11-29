@@ -510,6 +510,11 @@
 #'  its square. The default, Beta(1, 1), says nothing about how many
 #'  clones have sampled relatives and lets the data
 #'  decide. Only used with `clone_families = TRUE`.
+#' @param window Positive integer multiple of `thin`, or `NULL` (default).
+#'  Number of sweeps per Window. When set, the sampler canonicalizes caches
+#'  and carried RNG state at every Window boundary so an in-memory run matches
+#'  a windowed driver run with the same `seed` and `window`. `NULL` runs
+#'  without Window canonicalization.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and
@@ -856,7 +861,8 @@ run_mcmc <-
            kin_table_moves = TRUE,
            kin_table_shift = 0,
            kin_neighbours = 0L,
-           slot_group_limit = 20L) {
+           slot_group_limit = 20L,
+           window = NULL) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")

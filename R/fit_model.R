@@ -34,7 +34,10 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     free_origin = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$free_origin),
     fixed_site_freqs = !is.null(mcmc_args$site_freqs),
     site_field = isTRUE(mcmc_args$site_field),
-    thin = max(1L, as.integer(mcmc_args$thin)),
+    thin = {
+      t <- suppressWarnings(as.integer(mcmc_args$thin))
+      if (length(t) == 1L && !is.na(t) && t >= 1L) t else 1L
+    },
     label_gibbs_interval = if (isTRUE(mcmc_args$fixed_labels)) {
       NA_integer_
     } else {

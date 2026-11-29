@@ -136,11 +136,17 @@ only if `_closed/window-NNNNNN` exists**).
 
 ### 3. Bit-identical checkpoints via `state_io.h` + uncompressed RDS + window canonicalization
 
-Resuming a stopped or completed run produces the **exact** draws (`identical()`
-modulo wall-clock timings) of an uninterrupted run on the same build and
-`window`, rather than merely matching the target distribution. This makes any
-omitted state field or cache bug fail loudly as an immediate diff instead of
-hiding as a subtle statistical drift.
+Resuming a stopped or completed run on the Window grid produces the **exact**
+draws (`identical()` modulo wall-clock timings) of an uninterrupted run on the
+same build and `window`, rather than merely matching the target distribution.
+A hard kill rolls back to the last closed Window (which sits on the grid), so a
+killed and resumed run equals the uninterrupted run; an extension equals the
+longer uninterrupted run whenever the original `samples_per_chain` is a multiple
+of `window`. A Window cut short off the grid by `max_runtime` or `SIGINT`
+canonicalizes at that early boundary, so resuming produces a valid continuation
+rather than bit-identical draws to an uninterrupted run. Exact resume on the
+grid makes any omitted state field or cache bug fail loudly as an immediate diff
+instead of hiding as a subtle statistical drift.
 
 Four concrete mechanisms guarantee exactness:
 
@@ -171,8 +177,9 @@ Four concrete mechanisms guarantee exactness:
    cache from primary state, clear history-dependent transmission memos, and
    reset `Sampler`'s carried state. Draws then depend on `(seed, window)`, so
    `window` is recorded in `manifest.json` and cannot be changed on resume.
-   Each checkpoint also stores every tempered chain's `llik` and `prior` as
-   check values verified immediately after the load rebuild.
+   Each checkpoint also stores every tempered chain's `Chain::llik` and
+   `Chain::prior` as `double` check values (never `float`-truncated
+   `get_llik()`/`get_prior()`) verified immediately after the load rebuild.
 3. **Stateless RNG distributions + classic-locale `std::ranlux24`.** `Sampler`
    holds `std::normal_distribution<float>` and `std::gamma_distribution<float>`
    members whose spare variates are cached inside `libstdc++`/`libc++`.
@@ -339,7 +346,8 @@ determinism and state-serialization work ahead of the filesystem layer:
      2. Exact resume & extension: `run_mcmc(burnin = 200, samples = 200,
         output_dir = ...)` is `identical()` (modulo wall-clock fields) to a
         `kill -9` stopped run (mid-burn-in, at burn-in boundary, mid-sampling)
-        resumed in a new R process, and to `samples = 100` extended to `200`.
+        resumed in a new R process, and to `samples = 100` extended to `200`
+        when `window` divides `100` (on the Window grid).
      3. Crash-recovery tests: corrupted `.in-flight` files, uncommitted window
         without `_closed/` marker, marker with missing table file on simulated
         stale filesystem, refusal on mismatched `window`/options/build.
