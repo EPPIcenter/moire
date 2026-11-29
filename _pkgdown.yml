@@ -35,7 +35,6 @@ reference:
   - starts_with("summarize_")
   - starts_with("calculate_")
   - relabel_populations
-  - spatial_interpolate
 - title: Utilities
 - contents:
   - starts_with("load_")

@@ -482,34 +482,18 @@ One Metropolis-Hastings step that divides a population in two or combines two
 into one, with everything that belongs to them.
 _Avoid_: reversible jump (the number of populations is fixed)
 
-**Group exchange move**:
-One Metropolis-Hastings step between two homes of a kin group: an absorb
-moves every sample of a population into a larger one, each with a new
-clone of one new related group, and a release moves a related group's
-carriers to an empty population of their own and drops its clones.
-`group_exchange` (ADR-0016, ticket 16). The code calls it the
-population-family exchange.
-_Avoid_: swap (that is parallel tempering's), flip
-
 **Outcross exchange move**:
 One Metropolis-Hastings step between the two readings of a sibship whose
 parent is of another group's lineage: an absorb makes a related group of
 two or more members one outcross of another group, and a release makes an
 outcross a related group of its own, founders unchanged. Runs with
 `outcross` (ADR-0017, step 8).
-_Avoid_: group merge, group exchange (the population-family move's)
+_Avoid_: group merge, group exchange
 
 **Tempered chain**:
 A chain whose likelihood is raised to a temperature below 1 under parallel
-tempering. Only the chain at temperature 1 samples the posterior. Under
-targeted tempering only the **tempered samples'** likelihood is raised.
+tempering. Only the chain at temperature 1 samples the posterior.
 _Avoid_: replica, heated chain
-
-**Tempered samples** (S):
-The samples whose likelihood a tempered chain raises to its temperature
-under targeted tempering; every other sample's stays at 1. Given, or chosen
-in burn-in and then frozen. Fit field `tempered_samples`.
-_Avoid_: hot samples, target set
 
 **Ill-conditioned start**:
 A starting state whose likelihood is not finite.
@@ -521,42 +505,18 @@ failure cause** is a locus or sample present in most of them; otherwise the
 data are a **hard starting set**.
 _Avoid_: crash, flaky init
 
-### Spatial
+### Site field
 
-**Frequency surface**:
-Allele frequencies that vary smoothly with a sample's coordinates, in place
-of populations.
-_Avoid_: spatial populations, smoothed frequencies
-
-**Neutral score** (\(f(x)\)):
-The one smooth map every neutral locus's frequencies follow, each by its own
-**loading**.
-_Avoid_: spatial field (there are several), cline, PC1
-
-**Loading** (\(B_l\)):
-How strongly a locus's frequencies follow the neutral score; zero is a
-spatially constant table.
-_Avoid_: effect size, slope
-
-**Knots**:
-The fixed locations where every spatial process is held; samples read a
-kriged value.
-_Avoid_: grid, sites, facilities
+**Site field** (`site_field`):
+A per-allele Gaussian-process prior over known sites' log allele frequencies
+(given `site_coordinates`), letting nearby sites agree in place of each
+site's independent F-model drift.
+_Avoid_: spatial field (ambiguous), frequency surface
 
 **Correlation length** (\(\ell\)):
-The distance over which a spatial process stays correlated. At its ceiling,
-no spatial structure.
+The distance over which the site field stays correlated across sites
+(`site_field_length`). At its ceiling, no spatial decay across sites.
 _Avoid_: bandwidth, range, connectivity (an interpretation)
-
-**Resistance locus**:
-A biallelic locus mapped by its own spatial process instead of a loading on
-the neutral score.
-_Avoid_: marker locus, selected locus
-
-**COI surface** (\(\mu(x)\)):
-The typical effective COI at a coordinate, as a prior on each sample's
-effective COI.
-_Avoid_: COI map, transmission intensity map
 
 ### Fit report
 

@@ -571,8 +571,8 @@ decide. Only used with \code{clone_families = TRUE}.}
 uniformly, whose table its parents are drawn from, whatever sites its
 carriers are at, rather than tying a group and its carriers to one site.
 \code{NULL} (the default) enables \code{free_origin} automatically whenever
-\code{population_labels} is supplied with \code{clone_families = TRUE} and
-\code{group_parents > 0}, and disables it otherwise. Each chain gains
+\code{population_labels} has two or more sites with \code{clone_families = TRUE}
+and \code{group_parents > 0}, and disables it otherwise. Each chain gains
 \code{clone_origin} and \code{clone_outsider_origin}.}
 
 \item{outsider_local_alpha, outsider_local_beta}{Positive numeric. With

@@ -17,14 +17,17 @@
   group model (`group_parents = 2L`, `descent_share = TRUE`,
   `parent_sides = TRUE`, `founder_mismatch_beta = 1e5`,
   `max_shared_clones = 4L`), automatically enables `clone_sharing = TRUE`,
-  and automatically enables `free_origin = TRUE` when `population_labels` is
-  supplied and `site_field = TRUE` when `site_coordinates` is supplied. Pass
-  `group_parents = 0L` for the legacy Pólya-urn group table.
+  and automatically enables `free_origin = TRUE` when `population_labels` has
+  two or more sites and `site_field = TRUE` when `site_coordinates` is
+  supplied. Pass `group_parents = 0L` for the legacy Pólya-urn group table.
 
 * Removed parked exploratory options from `run_mcmc()`: `group_exchange`,
   `targeted_tempering` (and `tempered_samples` / `tempering_*`), and the
-  rank-one continuous `spatial = TRUE` surface (superseded for neutral
-  isolation by distance by the per-allele `site_field` Gaussian process).
+  rank-one continuous `spatial = TRUE` surface along with its exported
+  functions `simulate_spatial_data()`, `spatial_interpolate()`,
+  `summarize_spatial_field()`, `summarize_spatial_coi()`, and
+  `summarize_resistance_frequency()` (superseded for neutral isolation by
+  distance by the per-allele `site_field` Gaussian process).
 
 * This is a new major release. Fits saved by earlier versions of moire,
   including development builds of this one, are not read: summaries stop
@@ -133,45 +136,17 @@
   renumbers groups and tables. With `clone_families = FALSE`, the
   default, the draws for a seed are unchanged.
 
-* `run_mcmc(targeted_tempering = TRUE)`, or `tempered_samples = `, makes
-  parallel tempering heat only some samples: a chain at temperature β
-  raises only the tempered samples' likelihood to β, and adjacent chains
-  swap on that part alone, so that a few rungs can move a group of
-  related samples between a population and a related group. The tempered
-  samples are given, or chosen from the chain at temperature 1 after
-  `tempering_freeze_fraction` of burn-in (the samples outside the main
-  population and the carriers of related groups of at least
-  `tempering_min_group`). `tempering_terms = "transmission"` heats only
-  their transmission terms, leaving their observation terms at 1. The fit
-  records `tempered_samples`, `tempering_frozen_at` and, with
-  transmission tempering, `data_tx_llik`. On Zambezi (457 samples, K = 8)
-  eight chains cost about ten times a sweep, and the cold chain moved a
-  22-sample kin group between a population and a related group hundreds
-  of times where untempered chains never did, but after 12,000 sweeps the
-  chains still disagreed on how often. Exploratory, off by default; off,
-  fits are unchanged.
-
-* `run_mcmc(clone_families = TRUE, group_parents = 2)` makes a related
-  group a set of two parent genomes (three with `group_parents = 3`, which
-  needs `population_labels`): each of its clones' founders at a locus is
-  one parent's allele, or at `parent_mismatch_rate` (0.02) a fresh draw
-  (ADR-0017, kin as a few parents). The parents are summed out. A group
-  then shows at most two alleles a locus however large it grows, as
-  clones, full sibships and lineages inbred among themselves do and local
-  drift does not, which the urn's group table, a free local table for a
-  large group at any drift, let related groups take in. Needs
-  `num_populations = 1` or `population_labels`. Exploratory; the default,
-  0, keeps the urn.
-
-* `run_mcmc(group_exchange = TRUE)`, with `clone_families = TRUE` and
-  more than one population, adds a move between two homes of a kin
-  group: a population of related samples is absorbed into a larger
-  population as a related group, each sample given a new clone of the
-  group, or a group is released into an empty population of its own.
-  The acceptance counts are in each chain's `acceptance_rates`
-  (`absorb_*`, `release_*`). On Zambezi (457 samples, K = 8) it accepted 4
-  of about 70,000 attempts and did not make the chains agree on where the
-  kin groups go. Exploratory, off by default; off, fits are unchanged.
+* `run_mcmc(clone_families = TRUE, group_parents = 2)` (now the default for
+  `clone_families = TRUE`) makes a related group a set of two parent genomes
+  (three with `group_parents = 3`, which needs `population_labels`): each of
+  its clones' founders at a locus is one parent's allele, or at
+  `parent_mismatch_rate` (0.02) a fresh draw (ADR-0017, kin as a few
+  parents). The parents are summed out. A group then shows at most two
+  alleles a locus however large it grows, as clones, full sibships and
+  lineages inbred among themselves do and local drift does not, which the
+  urn's group table, a free local table for a large group at any drift, let
+  related groups take in. Needs `num_populations = 1` or `population_labels`.
+  Pass `group_parents = 0L` for the legacy urn.
 
 * `simulate_data()` simulates shared clones. `clone_sharing_fraction` sets
   the share of samples in clone sharing, which join shared clones by a
@@ -201,18 +176,19 @@
   part of the model that is off: a population option with
   `num_populations = 1`, `omega_*` or `psi_*` without `co_transmission`,
   `r_alpha` and `r_beta` outside the related-strains model, `kappa_*` or
-  `detection_reads` without read counts, and the spatial options without
-  `spatial = TRUE`. These were documented as ignored and were silently
+  `detection_reads` without read counts, and site-field options without
+  `site_field = TRUE`. These were documented as ignored and were silently
   ignored; `population_coi = TRUE` with one population was reset to
   `FALSE` without a word.
 
 * A fit records the model it ran with in `fit$model`, every option
   resolved: the within-host model, the observation model, the number of
   populations, whether the mean COI is per population, the drift prior and
-  ancestral table, the spatial surface, `thin`, and the Gibbs label pass
+  ancestral table, `site_field`, `clone_sharing`, `clone_families`,
+  `group_parents`, `free_origin`, `thin`, and the Gibbs label pass
   cadence the sampler chose. `fit$sampler_args` holds the arguments the
-  sampler ran with, every option resolved: the knots placed, the range of
-  correlation lengths, the reporting floor, the expanded concentration.
+  sampler ran with, every option resolved: the site-field correlation length
+  range, the reporting floor, the expanded concentration.
   `fit$args` still holds the arguments as passed.
   The layout of `fit$chains` is internal and may change; read fits through
   `summarize_fit()` and the `summarize_*()` functions.
@@ -223,17 +199,6 @@
   middle of their prior. Cutoffs are arguments (`ess_min`, `rhat_max`,
   `prior_mass`, `min_occupancy`). Printing a fit runs the check.
   `prob_polyclonal` is no longer returned by `summarize_coi()`.
-
-* A spatial frequency surface, `run_mcmc(spatial = TRUE, coordinates = )`,
-  in place of latent populations (requires `num_populations = 1`).
-  Coordinates are easting and northing in kilometres. Neutral loci load on
-  one Gaussian-process score held at knots (one per distinct coordinate, or
-  k-means centres above `max_spatial_knots`), so a cline is one map; loci in
-  `resistance_loci` get their own process. The same knots carry a COI
-  surface for typical effective COI. `summarize_spatial_field()`,
-  `summarize_resistance_frequency()` and `summarize_spatial_coi()` report
-  them; `simulate_spatial_data()` and `spatial_interpolate()` simulate and
-  krige. The model is new and has been checked on one real dataset.
 
 * A co-transmission model, `run_mcmc(co_transmission = TRUE)`. Within-host
   relatedness is modelled through the mechanism that produces it rather
@@ -464,11 +429,6 @@
   returns the draw with the smallest summed distance to all the others, as
   documented. On the shipped `mcmc_results` the error against the true
   frequencies falls from 0.017 to 0.012. The bug dates from 3.x.
-* `run_mcmc(spatial = TRUE)` with more sites than `max_spatial_knots` placed
-  its k-means knots from R's global random state, so `seed` did not
-  reproduce the run. The knots are now placed from `seed`, and the caller's
-  random state is left as it was. Such runs place different knots than
-  before.
 * A single chain (`num_chains = 1`) now rounds a fractional
   `samples_per_chain` as several chains do, instead of truncating it.
 * With parallel tempering, the temperature-1 chain recorded no draws until

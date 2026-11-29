@@ -50,8 +50,10 @@ and `targeted_tempering`; keeps `group_parents = 0L` as opt-in).
   (`N = 2,585`, caps 3, 4, 5) showed cap 3 still truncated a small tail of
   high-COI multi-clone carriers while cap 4 matched cap 5 at lower cost.
 - **3-argument Paper 1 API:** `run_mcmc(data, population_labels = sites,
-  site_coordinates = coords, clone_families = TRUE)` now resolves to the exact
-  Paper 1 configuration (`paper1_run.R`) without requiring 10+ opt-in flags.
+  site_coordinates = coords, clone_families = TRUE)` resolves to Paper 1's
+  model (`paper1_run.R`) at the updated `max_shared_clones = 4L` cap
+  (`paper1_run.R` ran at the previous default `3L`) without requiring 10+
+  opt-in flags.
 - **Removed experiments:** ADR-0017 showed the rank-one `spatial = TRUE`
   surface cannot represent neutral isolation by distance (superseded by
   per-allele `site_field`), `group_exchange` rarely accepted on multi-clone
@@ -66,4 +68,6 @@ and `targeted_tempering`; keeps `group_parents = 0L` as opt-in).
 - Existing callers relying on the Pólya-urn group table with `clone_families =
   TRUE` must pass `group_parents = 0L` explicitly.
 - Passing any removed option (`spatial`, `group_exchange`,
-  `targeted_tempering`, etc.) stops with `unknown option`.
+  `targeted_tempering`, etc.) to `run_mcmc()` stops with R's `unused
+  argument` error (or `unknown option` if `resolve_mcmc_args()` is called
+  directly).

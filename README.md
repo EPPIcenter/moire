@@ -22,8 +22,7 @@ The default model is described in `vignette("mcmc_demo")` and
 - Co-transmission: `run_mcmc(co_transmission = TRUE)`. The
   co-transmission fraction is exploratory. See
   `vignette("co_transmission")`.
-- Spatial frequency surface: `run_mcmc(spatial = TRUE, coordinates = )`.
-  See “Spatial allele frequencies” in `?run_mcmc`.
+- Known sites and related groups: `run_mcmc(population_labels = sites, site_coordinates = coords, clone_families = TRUE)` fits per-site allele frequencies (with a spatial Gaussian-process site field) and two-parent related groups with shared clones. See "Known sites" and "Clone families" in `?run_mcmc`.
 
 ## Installation
 

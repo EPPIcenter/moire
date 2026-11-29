@@ -19,7 +19,7 @@ The default model is described in `vignette("mcmc_demo")` and `vignette("related
 - Population structure: `run_mcmc(num_populations = K)` fits latent populations with F-model allele frequencies. See `vignette("populations")`.
 - Read counts: a `reads` column in long-form data turns on the read-count observation model. See `vignette("count_data")` and `vignette("count_observation")`.
 - Co-transmission: `run_mcmc(co_transmission = TRUE)`. The co-transmission fraction is exploratory. See `vignette("co_transmission")`.
-- Spatial frequency surface: `run_mcmc(spatial = TRUE, coordinates = )`. See "Spatial allele frequencies" in `?run_mcmc`.
+- Known sites and related groups: `run_mcmc(population_labels = sites, site_coordinates = coords, clone_families = TRUE)` fits per-site allele frequencies (with a spatial Gaussian-process site field) and two-parent related groups with shared clones. See "Known sites" and "Clone families" in `?run_mcmc`.
 
 ## Installation
 

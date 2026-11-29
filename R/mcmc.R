@@ -426,8 +426,8 @@
 #'  uniformly, whose table its parents are drawn from, whatever sites its
 #'  carriers are at, rather than tying a group and its carriers to one site.
 #'  `NULL` (the default) enables `free_origin` automatically whenever
-#'  `population_labels` is supplied with `clone_families = TRUE` and
-#'  `group_parents > 0`, and disables it otherwise. Each chain gains
+#'  `population_labels` has two or more sites with `clone_families = TRUE`
+#'  and `group_parents > 0`, and disables it otherwise. Each chain gains
 #'  `clone_origin` and `clone_outsider_origin`.
 #' @param outsider_local_alpha,outsider_local_beta Positive numeric. With
 #'  `free_origin` and `descent_share` at two or more sites, each clone also
