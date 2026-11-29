@@ -229,79 +229,29 @@ store_schema <- function(model, sampler_args) {
 }
 
 # Canonical sampler lookup table for `<run>/structure/samplers.parquet`,
-# matching the Shared Wire Contract sampler IDs.
+# backed by C++ `mcmc_samplers()` so live runs and exports stay in lockstep.
 active_samplers_table <- function(model, sampler_args) {
-  add <- function(rows, sampler, type, target) {
-    rbind(rows, data.frame(
-      sampler = sampler,
-      type = type,
-      target = target,
-      stringsAsFactors = FALSE
-    ))
+  args <- if (is.null(sampler_args)) list() else sampler_args
+  if (is.null(args$num_populations)) {
+    args$num_populations <- as.integer(model$num_populations)
   }
-
-  rows <- data.frame(
-    sampler = c(
-      "allele_freq", "coi", "eps_neg", "eps_pos", "eff_coi", "full_sample",
-      "mean_coi", "drift", "ancestral_freq", "drift_mean", "drift_conc",
-      "split", "split_blocked", "label", "merge"
-    ),
-    type = c(
-      "mh", "mh", "mh", "mh", "mh", "mh",
-      "mh", "mh", "mh", "mh", "mh",
-      "split_merge", "diagnostic", "mh", "split_merge"
-    ),
-    target = c(
-      "allele_frequencies", "coi", "eps_neg", "eps_pos", "effective_coi",
-      "sample", "lam_coi", "population_drift", "ancestral_frequencies",
-      "population_drift_mean", "population_drift_concentration",
-      "populations", "populations", "population_labels", "populations"
-    ),
-    stringsAsFactors = FALSE
-  )
-
-  clone_sharing <- isTRUE(model$clone_sharing)
-  k_pop <- as.integer(model$num_populations)
-
-  if (clone_sharing) {
-    rows <- add(rows, c("founder_mismatch", "founder_phase"),
-                c("mh", "mh"),
-                c("founder_mismatch_rate", "clone_founders"))
+  if (is.null(args$clone_sharing)) {
+    args$clone_sharing <- isTRUE(model$clone_sharing)
   }
-  if (clone_sharing && k_pop > 1L) {
-    rows <- add(rows, c("clone_group", "clone_group_capped"),
-                c("gibbs", "diagnostic"),
-                c("clone_groups", "clone_groups"))
+  if (is.null(args$clone_families)) {
+    args$clone_families <- isTRUE(model$clone_families)
   }
-  if (clone_sharing && isTRUE(sampler_args$kin_table_moves)) {
-    rows <- add(rows, c("kin_carrier", "kin_member", "kin_pair", "kin_sib"),
-                rep("mh", 4L),
-                rep("kin_tables", 4L))
+  if (is.null(args$count_observation)) {
+    args$count_observation <- identical(model$observation, "counts")
   }
-  if (isTRUE(model$clone_families)) {
-    rows <- add(rows, c("group_drift", "clone_split", "clone_merge", "group_status"),
-                c("mh", "split_merge", "split_merge", "mh"),
-                c("group_drift", "clones", "clones", "clones"))
+  if (is.null(args$site_field)) {
+    args$site_field <- isTRUE(model$site_field)
   }
-  if (identical(model$observation, "counts")) {
-    rows <- add(rows, "within_host_evenness", "mh", "within_host_evenness")
+  if (is.null(args$outcross)) {
+    args$outcross <- isTRUE(model$outcross)
   }
-  if (isTRUE(model$site_field)) {
-    rows <- add(rows, c("site_field_pcn", "site_field_hyper", "site_field_anc"),
-                c("pcn", "mh", "mh"),
-                c("site_field", "site_field_hyperparameters", "ancestral_frequencies"))
+  if (is.null(args$co_transmission)) {
+    args$co_transmission <- identical(model$within_host, "co_transmission")
   }
-  if (isTRUE(model$outcross)) {
-    rows <- add(rows, c("outcross_absorb", "outcross_release"),
-                c("mh", "mh"),
-                c("outcross", "outcross"))
-  }
-  if (identical(model$within_host, "co_transmission")) {
-    rows <- add(rows, c("omega", "psi"),
-                c("mh", "mh"),
-                c("co_transmission_fraction", "co_transmission_duplication"))
-  }
-
-  rownames(rows) <- NULL
-  rows
+  mcmc_samplers(args)
 }
