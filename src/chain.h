@@ -2359,8 +2359,11 @@ class Chain
     void update_kappa_hyper();
     void update_samples(int iteration);
     void update_mean_coi(int iteration);
-    /// Gibbs update of every sample's population label.
-    void update_z(int iteration);
+    /// Gibbs or Metropolized update of every sample's population label.
+    /// `adapt_schedule` is true during burn-in (when label_gibbs_auto adapts
+    /// between Gibbs and Metropolized cadences) and false during sampling
+    /// (which freezes the schedule).
+    void update_z(int iteration, bool adapt_schedule = false);
     /// Gibbs pass over every label against all K tables; sets membership to
     /// the conditional probabilities. With label_gibbs_auto it also
     /// accumulates, for the state it leaves, the expected number of label
@@ -2395,11 +2398,21 @@ class Chain
     /// functions of the Gibbs fraction, so the best schedule is an endpoint:
     /// Gibbs every sweep, or the Metropolized move with a Gibbs pass every
     /// label_mh_cadence sweeps (the memberships and these estimates need
-    /// it). Adapted at each Gibbs pass of burn-in; frozen after.
+    /// it). The schedule moves Uninitialized -> Adapting once Gibbs,
+    /// Metropolized, and inter-sweep costs have each been observed during
+    /// burn-in, and -> Frozen when sampling starts.
     struct LabelSchedule
     {
+        enum class Stage
+        {
+            Uninitialized,
+            Adapting,
+            Frozen,
+        };
+
+        Stage stage = Stage::Uninitialized;
         bool use_mh = false;
-        // Exponential moving averages.
+        // Exponential moving averages (NaN until first observed, for reporting).
         double switches_gibbs = std::numeric_limits<double>::quiet_NaN();
         double switches_mh = std::numeric_limits<double>::quiet_NaN();
         double cost_gibbs = std::numeric_limits<double>::quiet_NaN();
@@ -2408,13 +2421,33 @@ class Chain
         // Last decision's velocities, for reporting.
         double velocity_gibbs = std::numeric_limits<double>::quiet_NaN();
         double velocity_mixed = std::numeric_limits<double>::quiet_NaN();
+        // Which EMA groups have at least one observation.
+        bool has_sweep_mark = false;
+        bool has_gibbs_stats = false;
+        bool has_mh_stats = false;
+        bool has_other_stats = false;
         // Bookkeeping across sweeps.
-        long long sweep_mark = -1;
+        long long sweep_mark = 0;
         long long last_label_tx = 0;
         // Accumulators for the pass in progress.
         double pass_switches_gibbs = 0.0;
         double pass_switches_mh = 0.0;
         long long pass_obs_evals = 0;
+
+        bool ready_to_adapt() const
+        {
+            return has_gibbs_stats and has_mh_stats and has_other_stats;
+        }
+
+        void freeze() { stage = Stage::Frozen; }
+
+        void advance_stage()
+        {
+            if (stage == Stage::Uninitialized and ready_to_adapt())
+            {
+                stage = Stage::Adapting;
+            }
+        }
     };
     LabelSchedule label_schedule_{};
     static constexpr int label_mh_cadence = 10;

@@ -124,16 +124,36 @@ class MCMC
     size_t num_swaps = 0;
     bool even_swap = true;
 
+    /// Phase of the sampler driving a sweep: clone formation holds related
+    /// groups while shared clones form; burn-in runs every layer and adapts
+    /// the label schedule; sampling freezes the label schedule.
+    enum class SweepPhase
+    {
+        CloneFormation,
+        Burnin,
+        Sampling,
+    };
+
+    /// Parallel-tempering swap mode: pre-adapt burn-in leaves barriers and
+    /// acceptances untouched; adaptive burn-in accumulates communication
+    /// barriers; sampling records swap acceptances.
+    enum class SwapMode
+    {
+        PreAdapt,
+        AdaptBurnin,
+        Sampling,
+    };
+
     void burnin(int step);
     void sample(int step);
     // Called after each move of a sweep with the move's name. Only the probe
     // (src/chain_probe.cpp) passes one.
     using MoveHook = std::function<void(const char *move)>;
-    // One sweep of every move, in order, on one chain. Burn-in and sampling
-    // both run it; split-merge runs only when `split_merge`, and the family
-    // moves not while forming_clones(step), through which clone families
-    // are held (Chain::hold_families) and after which they start.
-    void sweep(Chain &chain, int step, bool split_merge,
+    // One sweep of every move, in order, on one chain. `phase` drives the
+    // hold_families / start_families transitions (CloneFormation vs Burnin /
+    // Sampling) and whether Chain::update_z adapts its label schedule
+    // (anything before Sampling). Split-merge runs only when `split_merge`.
+    void sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
                const MoveHook &after_move = nullptr);
     void within_host_moves(Chain &chain, int step,
                            const MoveHook &after_move = nullptr);
@@ -147,8 +167,10 @@ class MCMC
     // Whether `step` is in clone formation (Parameters), when clone
     // families are held.
     bool forming_clones(int step) const;
+    SweepPhase phase_for_burnin_step(int step) const;
+    SweepPhase phase_for_step(int step) const;
     // void add_chain(float temp);
-    void swap_chains(int step, bool burnin = false);
+    void swap_chains(SwapMode mode);
     void finalize();
     void adapt_temp();
     float get_llik();

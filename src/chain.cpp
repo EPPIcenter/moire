@@ -2059,11 +2059,11 @@ constexpr double obs_eval_cost = 0.25;
 constexpr double other_work_factor = 3.0;
 constexpr double schedule_ema_weight = 0.2;
 
-void ema(double &avg, double value)
+void update_ema(double &avg, bool initialized, double value)
 {
-    avg = std::isnan(avg) ? value
-                          : (1 - schedule_ema_weight) * avg +
-                                schedule_ema_weight * value;
+    avg = initialized
+              ? (1 - schedule_ema_weight) * avg + schedule_ema_weight * value
+              : value;
 }
 }  // namespace
 
@@ -2087,9 +2087,7 @@ int Chain::label_gibbs_interval_used() const
 void Chain::decide_label_schedule()
 {
     auto &sch = label_schedule_;
-    if (std::isnan(sch.switches_gibbs) or std::isnan(sch.switches_mh) or
-        std::isnan(sch.cost_gibbs) or std::isnan(sch.cost_mh) or
-        std::isnan(sch.cost_other))
+    if (sch.stage != LabelSchedule::Stage::Adapting)
     {
         return;
     }
@@ -2110,13 +2108,18 @@ void Chain::decide_label_schedule()
     sch.use_mh = sch.velocity_mixed >= margin * sch.velocity_gibbs;
 }
 
-void Chain::update_z(int iteration)
+void Chain::update_z(int iteration, bool adapt_schedule)
 {
     if (params.num_populations == 1 or params.fixed_labels)
     {
         return;
     }
     auto &sch = label_schedule_;
+    if (params.label_gibbs_auto and !adapt_schedule)
+    {
+        sch.freeze();
+    }
+
     bool run_gibbs;
     if (!params.label_gibbs_auto)
     {
@@ -2131,7 +2134,7 @@ void Chain::update_z(int iteration)
     {
         // While on Gibbs during burn-in, one Metropolized pass in every
         // label_mh_cadence keeps its cost estimate current.
-        run_gibbs = iteration >= params.burnin or
+        run_gibbs = sch.stage == LabelSchedule::Stage::Frozen or
                     iteration % label_mh_cadence != label_mh_cadence / 2;
     }
 
@@ -2139,14 +2142,16 @@ void Chain::update_z(int iteration)
     {
         // The sweep since the last label pass, less that pass, is the rest
         // of the sweep's cost.
-        if (sch.sweep_mark >= 0)
+        if (sch.has_sweep_mark)
         {
-            ema(sch.cost_other,
-                other_work_factor *
-                    static_cast<double>(tx_evals_ - sch.sweep_mark -
-                                        sch.last_label_tx));
+            update_ema(sch.cost_other, sch.has_other_stats,
+                       other_work_factor *
+                           static_cast<double>(tx_evals_ - sch.sweep_mark -
+                                               sch.last_label_tx));
+            sch.has_other_stats = true;
         }
         sch.sweep_mark = tx_evals_;
+        sch.has_sweep_mark = true;
         sch.pass_switches_gibbs = 0.0;
         sch.pass_switches_mh = 0.0;
         sch.pass_obs_evals = 0;
@@ -2167,17 +2172,22 @@ void Chain::update_z(int iteration)
         const double cost = sch.last_label_tx + obs_eval_cost * sch.pass_obs_evals;
         if (run_gibbs)
         {
-            ema(sch.cost_gibbs, cost);
-            ema(sch.switches_gibbs, sch.pass_switches_gibbs);
-            ema(sch.switches_mh, sch.pass_switches_mh);
-            if (iteration < params.burnin)
-            {
-                decide_label_schedule();
-            }
+            update_ema(sch.cost_gibbs, sch.has_gibbs_stats, cost);
+            update_ema(sch.switches_gibbs, sch.has_gibbs_stats,
+                       sch.pass_switches_gibbs);
+            update_ema(sch.switches_mh, sch.has_gibbs_stats,
+                       sch.pass_switches_mh);
+            sch.has_gibbs_stats = true;
         }
         else
         {
-            ema(sch.cost_mh, cost);
+            update_ema(sch.cost_mh, sch.has_mh_stats, cost);
+            sch.has_mh_stats = true;
+        }
+        sch.advance_stage();
+        if (run_gibbs and sch.stage == LabelSchedule::Stage::Adapting)
+        {
+            decide_label_schedule();
         }
     }
     index_samples_by_population();

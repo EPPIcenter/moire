@@ -1562,7 +1562,8 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
     };
     for (int s = 0; s < sweeps; ++s)
     {
-        mcmc.sweep(probe.c, s, mcmc.split_merge_due(s), check);
+        mcmc.sweep(probe.c, s, mcmc.phase_for_step(s), mcmc.split_merge_due(s),
+                   check);
     }
     Rcpp::DataFrame res = Rcpp::DataFrame::create(
         Rcpp::Named("move") = moves, Rcpp::Named("fresh") = fresh,
@@ -1680,7 +1681,8 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
     int iteration = 0;
     for (int step = 0; step < burn + sweeps; ++step)
     {
-        mcmc.sweep(probe.c, iteration, mcmc.split_merge_due(iteration));
+        mcmc.sweep(probe.c, iteration, mcmc.phase_for_step(iteration),
+                   mcmc.split_merge_due(iteration));
         ++iteration;
         probe.redraw_observations();
         if (step < burn or (step - burn) % thin != 0)
@@ -1704,7 +1706,8 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
             std::vector<std::vector<double>> rows;
             for (int t = 1; t <= continue_sweeps; ++t)
             {
-                mcmc.sweep(probe.c, iteration, mcmc.split_merge_due(iteration));
+                mcmc.sweep(probe.c, iteration, mcmc.phase_for_step(iteration),
+                           mcmc.split_merge_due(iteration));
                 ++iteration;
                 if (t % continue_thin == 0)
                 {
@@ -1770,12 +1773,13 @@ Rcpp::DataFrame sweep_timing_probe(Rcpp::List args, int warmup, int sweeps)
     };
     for (int s = 0; s < warmup; ++s)
     {
-        mcmc.sweep(chain, s, mcmc.split_merge_due(s));
+        mcmc.sweep(chain, s, mcmc.phase_for_step(s), mcmc.split_merge_due(s));
     }
     for (int s = warmup; s < warmup + sweeps; ++s)
     {
         last = clock::now();
-        mcmc.sweep(chain, s, mcmc.split_merge_due(s), time);
+        mcmc.sweep(chain, s, mcmc.phase_for_step(s), mcmc.split_merge_due(s),
+                   time);
     }
     return Rcpp::DataFrame::create(
         Rcpp::Named("move") = moves, Rcpp::Named("seconds") = seconds,

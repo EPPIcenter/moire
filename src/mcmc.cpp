@@ -229,7 +229,7 @@ void MCMC::within_host_moves(Chain &chain, int step, const MoveHook &after_move)
     run("mean_coi", [&] { chain.update_mean_coi(step); });
 }
 
-void MCMC::sweep(Chain &chain, int step, bool split_merge,
+void MCMC::sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
                  const MoveHook &after_move)
 {
     const auto run = [&](const char *move, auto &&update) {
@@ -243,16 +243,18 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
             after_move(move);
         }
     };
+    const bool in_clone_formation = (phase == SweepPhase::CloneFormation);
+    const bool adapt_label_schedule = (phase != SweepPhase::Sampling);
     chain.resync_totals();
-    // Families wait for clones: held through clone formation, started when
-    // it ends.
-    if (params.clone_families and forming_clones(step) != chain.families_held())
+    // Families wait for clones: held while in CloneFormation, started on the
+    // first sweep after leaving it.
+    if (params.clone_families)
     {
-        if (forming_clones(step))
+        if (in_clone_formation and !chain.families_held())
         {
             run("hold_families", [&] { chain.hold_families(); });
         }
-        else
+        else if (!in_clone_formation and chain.families_held())
         {
             run("start_families", [&] { chain.start_families(step); });
         }
@@ -272,7 +274,7 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
     // start, they let the populations converge on the same mixed
     // frequencies, and freed, one drained into the other (ADR-0015,
     // 2026-10-15).
-    run("z", [&] { chain.update_z(step); });
+    run("z", [&] { chain.update_z(step, adapt_label_schedule); });
     if (params.clone_sharing and params.num_populations > 1)
     {
         run("clone_groups", [&] { chain.update_clone_groups(step); });
@@ -293,7 +295,7 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         run("clone_slots", [&] { chain.update_clone_slots(step); });
         if (params.clone_families)
         {
-            if (!forming_clones(step))
+            if (!in_clone_formation)
             {
                 run("clone_families", [&] { chain.update_clone_families(step); });
                 // A related group into an outcross of another and back,
@@ -329,7 +331,7 @@ void MCMC::sweep(Chain &chain, int step, bool split_merge,
         run("clone_fill", [&] { chain.update_clone_fill(step); });
         run("clone_concentration", [&] { chain.update_clone_concentration(step); });
         run("founder_mismatch", [&] { chain.update_founder_mismatch(step); });
-        if (params.clone_families and !forming_clones(step))
+        if (params.clone_families and !in_clone_formation)
         {
             run("group_drift", [&] { chain.update_group_drift(step); });
             run("family_joining", [&] { chain.update_family_joining(step); });
@@ -376,12 +378,28 @@ bool MCMC::forming_clones(int step) const
     return params.clone_sharing and step < params.clone_formation_steps;
 }
 
+MCMC::SweepPhase MCMC::phase_for_burnin_step(int step) const
+{
+    return forming_clones(step) ? SweepPhase::CloneFormation
+                                : SweepPhase::Burnin;
+}
+
+MCMC::SweepPhase MCMC::phase_for_step(int step) const
+{
+    if (step >= params.burnin)
+    {
+        return SweepPhase::Sampling;
+    }
+    return phase_for_burnin_step(step);
+}
+
 void MCMC::burnin(int step)
 {
+    const SweepPhase phase = phase_for_burnin_step(step);
 #pragma omp parallel for
     for (auto &chain : chains)
     {
-        sweep(chain, step, split_merge_due(step));
+        sweep(chain, step, phase, split_merge_due(step));
     }
     llik_burnin.push_back(get_llik());
     prior_burnin.push_back(get_prior());
@@ -389,17 +407,21 @@ void MCMC::burnin(int step)
 
     if (chains.size() > 1)
     {
-        swap_chains(step, true);
-        if (num_swaps % params.temp_adapt_steps == 0 and
-            step > params.pre_adapt_steps and params.adapt_temp)
+        const bool record_barriers = step > params.pre_adapt_steps;
+        swap_chains(record_barriers ? SwapMode::AdaptBurnin
+                                    : SwapMode::PreAdapt);
+        if (record_barriers and params.adapt_temp and
+            num_swaps % params.temp_adapt_steps == 0)
         {
             adapt_temp();
         }
     }
 }
 
-void MCMC::swap_chains(int step, bool burnin)
+void MCMC::swap_chains(SwapMode mode)
 {
+    const bool record_barriers = (mode == SwapMode::AdaptBurnin);
+    const bool record_acceptances = (mode == SwapMode::Sampling);
     for (size_t i = even_swap; i < chains.size() - 1; i += 2)
     {
         auto &chain_a = chains[swap_indices[i]];
@@ -415,7 +437,7 @@ void MCMC::swap_chains(int step, bool burnin)
 
         float acceptanceRate = std::min(1.0f, (float)std::exp(acceptanceRatio));
 
-        if (burnin and step > params.pre_adapt_steps)
+        if (record_barriers)
         {
             swap_barriers[i] += 1.0 - acceptanceRate;
         }
@@ -429,7 +451,7 @@ void MCMC::swap_chains(int step, bool burnin)
             chain_a.set_temp(temp_b);
             chain_b.set_temp(temp_a);
 
-            if (!burnin)
+            if (record_acceptances)
             {
                 swap_acceptances[i]++;
             }
@@ -437,7 +459,7 @@ void MCMC::swap_chains(int step, bool burnin)
     }
     swap_store.push_back(swap_indices[0]);
 
-    if (burnin and step > params.pre_adapt_steps)
+    if (record_barriers)
     {
         num_swaps++;
     }
@@ -518,7 +540,8 @@ void MCMC::sample(int step)
 #pragma omp parallel for
     for (auto &chain : chains)
     {
-        sweep(chain, params.burnin + step, split_merge_due(step));
+        sweep(chain, params.burnin + step, SweepPhase::Sampling,
+              split_merge_due(step));
     }
 
     if (params.thin == 0 or step % params.thin == 0)
@@ -628,7 +651,7 @@ void MCMC::sample(int step)
     prior_sample.push_back(get_prior());
     posterior_sample.push_back(get_posterior());
 
-    swap_chains(step, false);
+    swap_chains(SwapMode::Sampling);
 }
 
 std::vector<int> MCMC::live_clone_ids(Chain const &chain,
