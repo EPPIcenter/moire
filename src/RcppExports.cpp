@@ -454,6 +454,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// mcmc_samplers
+Rcpp::DataFrame mcmc_samplers(Rcpp::List args);
+RcppExport SEXP _moire_mcmc_samplers(SEXP argsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_samplers(args));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
@@ -487,6 +498,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_start_profiler", (DL_FUNC) &_moire_start_profiler, 1},
     {"_moire_stop_profiler", (DL_FUNC) &_moire_stop_profiler, 0},
     {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 9},
+    {"_moire_mcmc_samplers", (DL_FUNC) &_moire_mcmc_samplers, 1},
     {NULL, NULL, 0}
 };
 

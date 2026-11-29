@@ -355,13 +355,15 @@ Matches `plasmotrack/doc/store-layout.md`:
 
 ### `acceptance` & `swaps` (Blocks, per Window)
 
-- **`acceptance`**: `window` (int64), `phase` (string), `sampler` (string,
+- **`acceptance`**: `window` (int64), `phase` (string), `tempered_chain`
+  (int64, 0-based construction order `0 .. pt_chains - 1`), `sampler` (string,
   matching `structure/samplers.parquet`), `accepted` (int64), `proposed`
   (int64, nullable for moves that track acceptances without separate proposal
-  counts). Counts are summed over every sweep of the Window on temperature
-  slot 0, aggregated across samples/loci/alleles (per-sample acceptance detail
-  is not stored per Window). For `export_parquet(fit)` stores, `acceptance`
-  holds one cumulative summary row per sampler across the exported phase.
+  counts). Each row holds the change in that tempered chain's cumulative
+  counters over the Window, aggregated across samples/loci/alleles (per-sample
+  acceptance detail is not stored per Window). For `export_parquet(fit)`
+  stores, `acceptance` holds one cumulative summary row per sampler and
+  tempered chain across the exported phase.
 - **`swaps`** (`pt_chains > 1`): `window` (int64), `phase` (string),
   `temperature_pair` (int64, `k` = slots `k` and `k + 1`), `accepted` (int64),
   `attempted` (int64), `barrier` (double, mean rejection probability in the

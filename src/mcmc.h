@@ -13,6 +13,8 @@
 #include <numeric>
 #include <progress.hpp>
 
+class WindowBuffer;
+
 class MCMC
 {
    private:
@@ -123,6 +125,10 @@ class MCMC
     std::vector<float> temp_gradient{};
     size_t num_swaps = 0;
     bool even_swap = true;
+
+    // Non-owning window-buffer sink (set by MCMCDriver when sink == Window).
+    WindowBuffer *window_buffer_ = nullptr;
+    void set_window_buffer(WindowBuffer *buf) { window_buffer_ = buf; }
 
     /// Phase of the sampler driving a sweep: clone formation holds related
     /// groups while shared clones form; burn-in runs every layer and adapts

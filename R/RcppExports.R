@@ -125,3 +125,7 @@ transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi,
     .Call(`_moire_transmission_probe`, latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut, founders, mismatch_rate)
 }
 
+mcmc_samplers <- function(args) {
+    .Call(`_moire_mcmc_samplers`, args)
+}
+

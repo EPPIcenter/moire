@@ -3,6 +3,7 @@
 #include "mcmc_utils.h"
 #include "monotone_interpolator.h"
 #include "seed.h"
+#include "window_buffer.h"
 
 #include <Rcpp.h>
 
@@ -396,14 +397,38 @@ MCMC::SweepPhase MCMC::phase_for_step(int step) const
 void MCMC::burnin(int step)
 {
     const SweepPhase phase = phase_for_burnin_step(step);
+    const bool cold_held_before = window_buffer_ != nullptr &&
+                                  params.clone_families &&
+                                  chains[swap_indices[0]].families_held();
 #pragma omp parallel for
     for (auto &chain : chains)
     {
         sweep(chain, step, phase, split_merge_due(step));
     }
-    llik_burnin.push_back(get_llik());
-    prior_burnin.push_back(get_prior());
-    posterior_burnin.push_back(get_posterior());
+    if (window_buffer_ != nullptr)
+    {
+        const int iteration = step + 1;
+        window_buffer_->set_current_iteration(iteration);
+        const Chain &cold = chains[swap_indices[0]];
+        if (cold_held_before && !cold.families_held())
+        {
+            window_buffer_->emit_clone_formation_ended(iteration, cold);
+        }
+        if (!std::isfinite(cold.llik) || !std::isfinite(cold.prior))
+        {
+            window_buffer_->emit_non_finite_value(iteration, cold);
+        }
+        if (params.thin == 0 || step % params.thin == 0)
+        {
+            window_buffer_->record_sweep(*this, iteration, false);
+        }
+    }
+    else
+    {
+        llik_burnin.push_back(get_llik());
+        prior_burnin.push_back(get_prior());
+        posterior_burnin.push_back(get_posterior());
+    }
 
     if (chains.size() > 1)
     {
@@ -443,9 +468,10 @@ void MCMC::swap_chains(SwapMode mode)
         }
 
         float u = swap_sampler.sample_log_mh_acceptance();
+        const bool accepted = (acceptanceRatio > 0 || u < acceptanceRatio) and
+                              !std::isnan(acceptanceRatio);
 
-        if ((acceptanceRatio > 0 || u < acceptanceRatio) and
-            !std::isnan(acceptanceRatio))
+        if (accepted)
         {
             std::swap(swap_indices[i], swap_indices[i + 1]);
             chain_a.set_temp(temp_b);
@@ -456,8 +482,17 @@ void MCMC::swap_chains(SwapMode mode)
                 swap_acceptances[i]++;
             }
         }
+        if (window_buffer_ != nullptr)
+        {
+            window_buffer_->record_swap(
+                i, accepted, record_barriers,
+                1.0 - static_cast<double>(acceptanceRate));
+        }
     }
-    swap_store.push_back(swap_indices[0]);
+    if (window_buffer_ == nullptr)
+    {
+        swap_store.push_back(swap_indices[0]);
+    }
 
     if (record_barriers)
     {
@@ -530,18 +565,71 @@ void MCMC::adapt_temp()
         chains[swap_indices[i]].set_temp(new_temp_gradient[i]);
     }
 
+    const bool changed = (new_temp_gradient != temp_gradient);
+    std::vector<double> mean_barriers;
+    if (window_buffer_ != nullptr && changed)
+    {
+        const double denom =
+            (num_swaps >= 2) ? static_cast<double>(num_swaps / 2) : 1.0;
+        mean_barriers.resize(swap_barriers.size());
+        for (size_t i = 0; i < swap_barriers.size(); ++i)
+        {
+            mean_barriers[i] = static_cast<double>(swap_barriers[i]) / denom;
+        }
+    }
+
     temp_gradient = new_temp_gradient;
     num_swaps = 0;
     std::fill(swap_barriers.begin(), swap_barriers.end(), 0);
+
+    if (window_buffer_ != nullptr && changed)
+    {
+        window_buffer_->emit_temperatures_adapted(temp_gradient, mean_barriers);
+    }
 }
 
 void MCMC::sample(int step)
 {
+    const bool cold_held_before = window_buffer_ != nullptr &&
+                                  params.clone_families &&
+                                  chains[swap_indices[0]].families_held();
+    const bool label_not_frozen_before =
+        window_buffer_ != nullptr && params.num_populations > 1 &&
+        !params.fixed_labels && params.label_gibbs_auto &&
+        chains[swap_indices[0]].label_schedule_.stage !=
+            Chain::LabelSchedule::Stage::Frozen;
+
 #pragma omp parallel for
     for (auto &chain : chains)
     {
         sweep(chain, params.burnin + step, SweepPhase::Sampling,
               split_merge_due(step));
+    }
+
+    if (window_buffer_ != nullptr)
+    {
+        const int iteration = params.burnin + step + 1;
+        window_buffer_->set_current_iteration(iteration);
+        const Chain &cold = chains[swap_indices[0]];
+        if (cold_held_before && !cold.families_held())
+        {
+            window_buffer_->emit_clone_formation_ended(iteration, cold);
+        }
+        if (label_not_frozen_before &&
+            cold.label_schedule_.stage == Chain::LabelSchedule::Stage::Frozen)
+        {
+            window_buffer_->emit_label_schedule_frozen(iteration, cold);
+        }
+        if (!std::isfinite(cold.llik) || !std::isfinite(cold.prior))
+        {
+            window_buffer_->emit_non_finite_value(iteration, cold);
+        }
+        if (params.thin == 0 || step % params.thin == 0)
+        {
+            window_buffer_->record_sweep(*this, iteration, true);
+        }
+        swap_chains(SwapMode::Sampling);
+        return;
     }
 
     if (params.thin == 0 or step % params.thin == 0)

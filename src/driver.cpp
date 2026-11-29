@@ -72,7 +72,12 @@ MCMCDriver::SinkMode parse_sink_arg(const std::string &sink)
     {
         return MCMCDriver::SinkMode::Accumulate;
     }
-    Rcpp::stop("Unsupported sink '%s'; expected \"accumulate\"", sink.c_str());
+    if (sink == "window")
+    {
+        return MCMCDriver::SinkMode::Window;
+    }
+    Rcpp::stop("Unsupported sink '%s'; expected \"accumulate\" or \"window\"",
+               sink.c_str());
 }
 
 MCMCDriver &require_driver(SEXP driver_sexp)
@@ -110,6 +115,12 @@ MCMCDriver::MCMCDriver(const Rcpp::List &args, int window_size, SinkMode sink)
       samples_target_(params_.samples),
       start_time_(std::chrono::steady_clock::now())
 {
+    if (sink_ == SinkMode::Window && !mcmc_->initialization_failed)
+    {
+        window_buffer_ =
+            std::make_unique<WindowBuffer>(params_, genotyping_data_);
+        mcmc_->set_window_buffer(window_buffer_.get());
+    }
 }
 
 MCMCDriver::MCMCDriver(Parameters params, GenotypingData genotyping_data,
@@ -123,6 +134,12 @@ MCMCDriver::MCMCDriver(Parameters params, GenotypingData genotyping_data,
       samples_target_(params_.samples),
       start_time_(std::chrono::steady_clock::now())
 {
+    if (sink_ == SinkMode::Window && !mcmc_->initialization_failed)
+    {
+        window_buffer_ =
+            std::make_unique<WindowBuffer>(params_, genotyping_data_);
+        mcmc_->set_window_buffer(window_buffer_.get());
+    }
 }
 
 Rcpp::List MCMCDriver::initialization_failure_list() const
@@ -187,6 +204,15 @@ MCMCDriver::StepReport MCMCDriver::step(const SweepCallback &on_sweep)
     int sweeps_in_window = 0;
     bool hit_max_runtime = false;
 
+    if (window_buffer_ != nullptr)
+    {
+        window_buffer_->begin_window(*mcmc_);
+        if (!burn_in_ended_ && params_.burnin == 0)
+        {
+            window_buffer_->emit_burn_in_ended(*mcmc_, 0);
+        }
+    }
+
     if (in_burnin)
     {
         const int target = next_window_target(burnin_done_, params_.burnin);
@@ -234,6 +260,15 @@ MCMCDriver::StepReport MCMCDriver::step(const SweepCallback &on_sweep)
     if (burn_in_just_ended)
     {
         burn_in_ended_ = true;
+        if (window_buffer_ != nullptr && params_.burnin > 0)
+        {
+            window_buffer_->emit_burn_in_ended(*mcmc_, burnin_done_);
+        }
+    }
+
+    if (window_buffer_ != nullptr && sweeps_in_window > 0)
+    {
+        window_buffer_->finish_window(*mcmc_);
     }
 
     StepReport report;
@@ -273,6 +308,14 @@ MCMCDriver::StepReport MCMCDriver::step(const SweepCallback &on_sweep)
 Rcpp::List MCMCDriver::step_r()
 {
     const StepReport report = step();
+    Rcpp::List tables = Rcpp::List::create();
+    Rcpp::List events = Rcpp::List::create();
+    if (window_buffer_ != nullptr)
+    {
+        tables = window_buffer_->take_tables();
+        events = window_buffer_->take_events();
+        window_buffer_->clear();
+    }
     return Rcpp::List::create(
         Rcpp::Named("window") = report.window,
         Rcpp::Named("phase") = report.phase,
@@ -283,8 +326,8 @@ Rcpp::List MCMCDriver::step_r()
         Rcpp::Named("done") = report.done,
         Rcpp::Named("burn_in_ended") = report.burn_in_ended,
         Rcpp::Named("seconds") = report.seconds,
-        Rcpp::Named("tables") = Rcpp::List::create(),
-        Rcpp::Named("events") = Rcpp::List::create());
+        Rcpp::Named("tables") = tables,
+        Rcpp::Named("events") = events);
 }
 
 Rcpp::List MCMCDriver::result() const
