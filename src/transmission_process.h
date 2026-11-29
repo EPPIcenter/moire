@@ -112,6 +112,9 @@ class TransmissionProcess
                          double mismatch_rate, std::vector<double> &row,
                          double &offset);
 
+    /// Empty history-dependent spanning-tree, coverage, and weight memos.
+    void clear_memos();
+
   private:
     /// f_F(d) for d = 1..top into founder_f_[d - 1], summed in linear
     /// space. Returns false, and the caller takes founder_log_factors,

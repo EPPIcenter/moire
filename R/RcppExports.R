@@ -45,6 +45,18 @@ mh_reject_probe <- function(args, seed, log_ratio) {
     .Call(`_moire_mh_reject_probe`, args, seed, log_ratio)
 }
 
+checkpoint_trace_probe <- function(args, sweeps, checkpoint_every, resume_at = 0L) {
+    .Call(`_moire_checkpoint_trace_probe`, args, sweeps, checkpoint_every, resume_at)
+}
+
+checkpoint_canonicalize_probe <- function(args, sweeps) {
+    .Call(`_moire_checkpoint_canonicalize_probe`, args, sweeps)
+}
+
+checkpoint_load_probe <- function(args, state, use_load_mode = TRUE) {
+    .Call(`_moire_checkpoint_load_probe`, args, state, use_load_mode)
+}
+
 sampler_reset_probe <- function(seed, n_before, n_after) {
     .Call(`_moire_sampler_reset_probe`, seed, n_before, n_after)
 }

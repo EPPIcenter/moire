@@ -34,6 +34,15 @@ TransmissionProcess::TransmissionProcess(int max_coi, bool point_mass_shortcut)
     pow_total_.assign(max_coi + 1, 0.0);
 }
 
+void TransmissionProcess::clear_memos()
+{
+    spanning_memo_.slots.clear();
+    coverage_key_.clear();
+    coverage_cache_.clear();
+    coverage_used_ = 0;
+    weights_law_ = LineageLaw{0, -1, 0.0};
+}
+
 std::vector<double> const &TransmissionProcess::spanning_of(int top)
 {
     // FNV-1a over the bits of the renormalised frequencies, its high bits

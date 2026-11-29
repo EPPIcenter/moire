@@ -10,6 +10,7 @@
 
 #include <Rcpp.h>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <progress.hpp>
 
@@ -179,6 +180,19 @@ class MCMC
     int get_hot_chain();
 
     MCMC(GenotypingData genotyping_data, Parameters params);
+
+    /// Tag for constructing an ensemble whose chains will be overwritten by
+    /// load_state(): constructs every Chain once so non-state constants and
+    /// scratch buffers are initialized, skipping initialization retries and
+    /// the initialization_failed early return.
+    struct LoadMode {};
+    MCMC(GenotypingData genotyping_data, Parameters params, LoadMode);
+    static std::unique_ptr<MCMC> for_load(GenotypingData genotyping_data,
+                                          Parameters params);
+
+    Rcpp::List save_state() const;
+    void load_state(Rcpp::List state);
+    void canonicalize();
 };
 
 #endif  // MCMC_H_

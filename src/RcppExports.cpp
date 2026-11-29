@@ -193,6 +193,45 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// checkpoint_trace_probe
+Rcpp::List checkpoint_trace_probe(Rcpp::List args, int sweeps, int checkpoint_every, int resume_at);
+RcppExport SEXP _moire_checkpoint_trace_probe(SEXP argsSEXP, SEXP sweepsSEXP, SEXP checkpoint_everySEXP, SEXP resume_atSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    Rcpp::traits::input_parameter< int >::type checkpoint_every(checkpoint_everySEXP);
+    Rcpp::traits::input_parameter< int >::type resume_at(resume_atSEXP);
+    rcpp_result_gen = Rcpp::wrap(checkpoint_trace_probe(args, sweeps, checkpoint_every, resume_at));
+    return rcpp_result_gen;
+END_RCPP
+}
+// checkpoint_canonicalize_probe
+Rcpp::List checkpoint_canonicalize_probe(Rcpp::List args, int sweeps);
+RcppExport SEXP _moire_checkpoint_canonicalize_probe(SEXP argsSEXP, SEXP sweepsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    rcpp_result_gen = Rcpp::wrap(checkpoint_canonicalize_probe(args, sweeps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// checkpoint_load_probe
+Rcpp::List checkpoint_load_probe(Rcpp::List args, Rcpp::List state, bool use_load_mode);
+RcppExport SEXP _moire_checkpoint_load_probe(SEXP argsSEXP, SEXP stateSEXP, SEXP use_load_modeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type state(stateSEXP);
+    Rcpp::traits::input_parameter< bool >::type use_load_mode(use_load_modeSEXP);
+    rcpp_result_gen = Rcpp::wrap(checkpoint_load_probe(args, state, use_load_mode));
+    return rcpp_result_gen;
+END_RCPP
+}
 // sampler_reset_probe
 Rcpp::List sampler_reset_probe(int seed, int n_before, int n_after);
 RcppExport SEXP _moire_sampler_reset_probe(SEXP seedSEXP, SEXP n_beforeSEXP, SEXP n_afterSEXP) {
@@ -467,6 +506,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_origin_log_mass_probe", (DL_FUNC) &_moire_origin_log_mass_probe, 3},
     {"_moire_log_product_probe", (DL_FUNC) &_moire_log_product_probe, 1},
     {"_moire_mh_reject_probe", (DL_FUNC) &_moire_mh_reject_probe, 3},
+    {"_moire_checkpoint_trace_probe", (DL_FUNC) &_moire_checkpoint_trace_probe, 4},
+    {"_moire_checkpoint_canonicalize_probe", (DL_FUNC) &_moire_checkpoint_canonicalize_probe, 2},
+    {"_moire_checkpoint_load_probe", (DL_FUNC) &_moire_checkpoint_load_probe, 3},
     {"_moire_sampler_reset_probe", (DL_FUNC) &_moire_sampler_reset_probe, 3},
     {"_moire_sampler_engine_state_probe", (DL_FUNC) &_moire_sampler_engine_state_probe, 2},
     {"_moire_sampler_set_engine_state_probe", (DL_FUNC) &_moire_sampler_set_engine_state_probe, 1},
