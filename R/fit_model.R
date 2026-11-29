@@ -30,6 +30,7 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     descent_share = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$descent_share),
     outcross = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$descent_share) &&
       isTRUE(mcmc_args$outcross),
+    parent_sides = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$parent_sides),
     free_origin = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$free_origin),
     fixed_site_freqs = !is.null(mcmc_args$site_freqs),
     site_field = isTRUE(mcmc_args$site_field),
@@ -90,13 +91,13 @@ fit_model <- function(mcmc_results) {
 population_fields <- function(model) {
   fields <- c(
     population_weights = "per_step",
-    population_drift = "per_population",
+    if (!isTRUE(model$site_field)) c(population_drift = "per_population"),
     allele_freqs = "tables"
   )
-  if (model$population_coi) {
+  if (isTRUE(model$population_coi)) {
     fields <- c(fields, lam_coi = "per_population", mean_coi = "per_population")
   }
-  if (model$within_host == "co_transmission") {
+  if (identical(model$within_host, "co_transmission")) {
     fields <- c(fields, co_transmission_fraction = "per_population")
   }
   fields

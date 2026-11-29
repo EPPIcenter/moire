@@ -42,6 +42,7 @@ test_that("co-family is the share of steps at which two samples carry clones of 
   families <- list(c(1L, 1L, 2L), c(1L, 1L), c(2L, 1L, 1L))
   chain <- clone_chain(carried)
   chain$clone_family <- families
+  chain$group_drift <- rep(0.8, 3)
   fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
   pairs <- moire::summarize_shared_clones(fit)$pairs
   expect_identical(pairs$sample_2, c("S2", "S3", "S4", "S3", "S4", "S4"))
@@ -139,8 +140,9 @@ family_ids <- list(c(1, 2), c(2, 1), c(1, 2), c(3, 1, 2), c(2, 3, 1))
 permuted_clone_ids <- list(1:4, c(4, 3, 2, 1), c(2, 4, 1, 3), c(3, 1, 4, 2), c(1, 3, 2, 4))
 
 family_fit <- function(...) {
-  fake_fit(list(chain_of_clones(family_steps, 7, ...)),
-           clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
+  chain <- chain_of_clones(family_steps, 7, ...)
+  chain$group_drift <- rep(0.8, length(family_steps))
+  fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
 }
 
 test_that("families of two or more clones are counted per step", {
@@ -204,6 +206,7 @@ test_that("posterior groups hold co-family samples, with the share of their stra
   # A monoclonal group holds all of its carriers' strains.
   chain <- chain_of_clones(family_steps, 7)
   chain$coi[5:7] <- lapply(5:7, function(i) rep(1L, 5))
+  chain$group_drift <- rep(0.8, length(family_steps))
   mono <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 0L)
   expect_equal(moire::summarize_shared_clones(mono)$groups$group_share[2], 1)
 
@@ -218,9 +221,13 @@ test_that("with several populations, posterior families take their carriers' pop
   # Samples 1-4 (family 1's carriers) lean to population 1, samples 5-7 to
   # population 2.
   chain <- chain_of_clones(family_steps, 7)
+  chain$group_drift <- rep(0.8, 5)
   lean <- function(i) if (i <= 4) c(0.9, 0.1) else c(0.2, 0.8)
   chain$population_labels <- lapply(1:7, function(i) rep(if (i <= 4) 1L else 2L, 5))
   chain$population_membership <- lapply(1:7, function(i) rep(list(lean(i)), 5))
+  chain$population_weights <- rep(list(c(0.5, 0.5)), 5)
+  chain$population_drift <- lapply(1:2, function(k) rep(0.1, 5))
+  chain$allele_freqs <- lapply(1:2, function(k) rep(list(rep(list(c(1 / 3, 1 / 3, 1 / 3)), 5)), 2))
   chain$posterior_sample <- rep(0, 5)
   fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
                   group_parents = 0L, num_populations = 2L)
@@ -246,10 +253,14 @@ related_fit <- function(labels = related_labels) {
   together <- list(clone(c(1, 7), c(1, 1), 1L), clone(c(2, 8), c(1, 1), 1L),
                    clone(c(5, 9), c(1, 1), 2L), clone(c(6, 10), c(1, 1), 2L))
   chain <- chain_of_clones(list(together, together, apart, apart), 14)
+  chain$group_drift <- rep(0.8, 4)
   chain$population_labels <- lapply(seq_len(14), function(i) labels[, i])
   chain$population_membership <- lapply(seq_len(14), function(i) {
     lapply(labels[, i], function(k) replace(numeric(3), k, 1))
   })
+  chain$population_weights <- rep(list(rep(1 / 3, 3)), 4)
+  chain$population_drift <- lapply(1:3, function(k) rep(0.1, 4))
+  chain$allele_freqs <- lapply(1:3, function(k) rep(list(rep(list(c(1 / 3, 1 / 3, 1 / 3)), 4)), 2))
   chain$posterior_sample <- rep(0, 4)
   fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
            group_parents = 0L, num_populations = 3L)
@@ -313,7 +324,7 @@ descent_fit <- function() {
   chain <- chain_of_clones(list(group, group), 5)
   chain$clone_descent_share <- list(c(0.98, 0.98, 0.98), c(0.98, 0.98, 0.5))
   fake_fit(list(unrelated_parents(chain)), clone_sharing = TRUE, clone_families = TRUE,
-           group_parents = 2L)
+           group_parents = 2L, parent_sides = FALSE)
 }
 
 test_that("pairs report their shared descent, and are related at min_shared_descent or more", {
@@ -356,7 +367,7 @@ test_that("a group's recorded parent likeness sets its members' shared descent",
   chain <- chain_of_clones(list(step, step), 6)
   chain$clone_parent_likeness <- list(c(1, 1, 1, 0, 0), c(1, 1, 1, 0.5, 0.5))
   fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
-                  group_parents = 2L, descent_share = FALSE)
+                  group_parents = 2L, descent_share = FALSE, parent_sides = FALSE)
   pairs <- moire::summarize_shared_clones(fit)$pairs
   expect_equal(pair_row(pairs, 1, 3)$post_shared_descent, 0.98^2, tolerance = 1e-6)
   expect_equal(pair_row(pairs, 3, 4)$post_shared_descent, 0.98^2, tolerance = 1e-6)
@@ -367,7 +378,8 @@ test_that("a group's recorded parent likeness sets its members' shared descent",
   expect_equal(pair_row(pairs, 1, 5)$post_shared_descent, 0)
 
   # Three parents: one parent's allele a third of the time, no likeness.
-  law <- list(families = TRUE, parents = 3L, member_share = 0.98)
+  law <- list(families = TRUE, parents = 3L, descent_share = FALSE,
+              outcross = FALSE, parent_sides = FALSE, member_share = 0.98)
   expect_equal(moire:::step_shared_descent(chain, 1, 6, law)[5, 6], 0.98^2 / 3)
 })
 
@@ -380,7 +392,8 @@ test_that("two samples of one outcross share a half, and a quarter with the grou
   chain <- unrelated_parents(chain_of_clones(list(group, group), 6))
   chain$clone_descent_share <- list(c(0.98, 0.98, 0.49, 0.49), c(0.98, 0.98, 0.5, 0.5))
   chain$clone_outcross <- list(c(0L, 0L, 1L, 1L), c(0L, 0L, 0L, 0L))
-  law <- list(families = TRUE, parents = 2L, member_share = 0.98)
+  law <- list(families = TRUE, parents = 2L, descent_share = TRUE,
+              outcross = TRUE, parent_sides = FALSE, member_share = 0.98)
   crossed <- moire:::step_shared_descent(chain, 1, 6, law)
   alone <- moire:::step_shared_descent(chain, 2, 6, law)
   # The outcross's two clones: its side or its outsider.
@@ -408,7 +421,8 @@ test_that("two samples of one outcross share a half, and a quarter with the grou
 
   # In the pairs: related within the outcross, distant relatives of the
   # members.
-  fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L)
+  fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
+                  group_parents = 2L, outcross = TRUE, parent_sides = FALSE)
   pairs <- moire::summarize_shared_clones(fit)$pairs
   expect_equal(pair_row(pairs, 2, 3)$post_related, 1)
   expect_equal(pair_row(pairs, 1, 2)$post_related, 0)
@@ -419,7 +433,8 @@ test_that("shared descent reads each clone's side", {
   # One group of six clones, each in its own sample: members 1 (side 1)
   # and 2 (*), member 3 (side 2), and partial members at share a half, 4
   # and 5 at side 1 and 6 at side 2 (model.tex, eq:side-share).
-  law <- list(families = TRUE, parents = 2L, member_share = 0.98)
+  law <- list(families = TRUE, parents = 2L, descent_share = TRUE,
+              outcross = FALSE, parent_sides = TRUE, member_share = 0.98)
   group <- lapply(1:6, function(i) clone(i, c(1, 1), 1L))
   chain <- chain_of_clones(list(group), 6)
   h <- 0.2
@@ -440,9 +455,11 @@ test_that("shared descent reads each clone's side", {
   # A member at * against a half sibling.
   expect_equal(out[2, 6], 0.98 * 0.5 * (1 + h) / 2)
   expect_equal(out, t(out))
-  # Without sides recorded every clone is at *.
+  # Without sides every clone is at *.
   chain$clone_side <- NULL
-  star <- moire:::step_shared_descent(chain, 1, 6, law)
+  star <- moire:::step_shared_descent(
+    chain, 1, 6, utils::modifyList(law, list(parent_sides = FALSE))
+  )
   expect_equal(star[4, 6], 0.25 * (1 + h) / 2)
   # A sample's largest pair counts: sample 1 also carries clone 6 here,
   # at the side of sample 3's member.
@@ -457,7 +474,7 @@ test_that("without descent shares a group's pairs are related as before", {
   group <- list(clone(c(1, 2), c(1, 1), 1L), clone(3, c(1, 1), 1L))
   parents <- fake_fit(list(unrelated_parents(chain_of_clones(list(group, group), 4))),
                       clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
-                      descent_share = FALSE)
+                      descent_share = FALSE, parent_sides = FALSE)
   pairs <- moire::summarize_shared_clones(parents)$pairs
   expect_identical(pairs$post_related, pairs$post_co_family)
   expect_equal(pair_row(pairs, 1, 3)$post_shared_descent, 0.98^2 / 2)
@@ -469,6 +486,28 @@ test_that("without descent shares a group's pairs are related as before", {
   expect_equal(pair_row(pairs, 1, 3)$post_shared_descent, 0.35)
   expect_equal(pair_row(pairs, 1, 3)$post_related, 0.5)
   expect_equal(pair_row(pairs, 1, 2)$post_related, 1)
+})
+
+test_that("shared descent reads resolved parent_mismatch_rate from sampler_args and branches on fit_model() flags", {
+  group <- list(clone(c(1, 2), c(1, 1), 1L), clone(3, c(1, 1), 1L))
+  chain <- unrelated_parents(chain_of_clones(list(group, group), 4))
+  fit <- fake_fit(list(chain), clone_sharing = TRUE, clone_families = TRUE,
+                  group_parents = 2L, descent_share = FALSE, parent_sides = FALSE,
+                  parent_mismatch_rate = 0.1)
+  # Passed args differs from resolved sampler_args; shared descent uses sampler_args.
+  fit$args$parent_mismatch_rate <- 0.4
+  pairs <- moire::summarize_shared_clones(fit)$pairs
+  expect_equal(pair_row(pairs, 1, 3)$post_shared_descent, 0.9^2 / 2)
+
+  # step_shared_descent() follows law flags, not presence of stray chain fields.
+  chain$clone_side <- list(c(1L, 2L), c(1L, 2L))
+  chain$clone_descent_share <- list(c(0.5, 0.5), c(0.5, 0.5))
+  chain$clone_outcross <- list(c(1L, 1L), c(1L, 1L))
+  law <- moire:::kin_law(fit)
+  expect_false(law$descent_share)
+  expect_false(law$outcross)
+  expect_false(law$parent_sides)
+  expect_equal(moire:::step_shared_descent(chain, 1, 4, law)[1, 3], 0.9^2 / 2)
 })
 
 test_that("posterior clones keep a sample that carries two clones in both", {

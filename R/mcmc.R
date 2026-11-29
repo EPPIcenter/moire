@@ -896,20 +896,7 @@ run_mcmc <-
           loci = mcmc_args$loci
         )
       }
-      # Mean of the COI prior, Poisson(lambda) on 1..max_coi (model
-      # review, G2); per population with population_coi.
-      support <- seq_len(mcmc_args$max_coi)
-      ztp_mean <- function(lam) {
-        vapply(lam, function(l) {
-          w <- stats::dpois(support, l)
-          sum(support * w) / sum(w)
-        }, numeric(1))
-      }
-      chain$mean_coi <- if (mcmc_args$population_coi) {
-        lapply(chain$lam_coi, ztp_mean)
-      } else {
-        ztp_mean(chain$lam_coi)
-      }
+      chain$mean_coi <- coi_prior_mean(chain$lam_coi, mcmc_args$max_coi)
       chain
     }
     run_chain <- function(i) {
@@ -932,3 +919,16 @@ run_mcmc <-
     run_completed <- TRUE
     res
   }
+
+# Mean of the COI prior, Poisson(lambda) on 1..max_coi (model review, G2).
+# Accepts a numeric vector of rates or a per-population list of them.
+coi_prior_mean <- function(lam, max_coi) {
+  if (is.list(lam)) {
+    return(lapply(lam, coi_prior_mean, max_coi = max_coi))
+  }
+  support <- seq_len(max_coi)
+  vapply(lam, function(l) {
+    w <- stats::dpois(support, l)
+    sum(support * w) / sum(w)
+  }, numeric(1))
+}
