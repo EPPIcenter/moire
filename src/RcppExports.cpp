@@ -264,6 +264,41 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// mcmc_driver_new
+Rcpp::List mcmc_driver_new(Rcpp::List args, SEXP window, std::string sink);
+RcppExport SEXP _moire_mcmc_driver_new(SEXP argsSEXP, SEXP windowSEXP, SEXP sinkSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type window(windowSEXP);
+    Rcpp::traits::input_parameter< std::string >::type sink(sinkSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_new(args, window, sink));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_driver_step
+Rcpp::List mcmc_driver_step(SEXP driver);
+RcppExport SEXP _moire_mcmc_driver_step(SEXP driverSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type driver(driverSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_step(driver));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_driver_result
+Rcpp::List mcmc_driver_result(SEXP driver);
+RcppExport SEXP _moire_mcmc_driver_result(SEXP driverSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type driver(driverSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_result(driver));
+    return rcpp_result_gen;
+END_RCPP
+}
 // input_sha256
 std::string input_sha256(Rcpp::List args);
 RcppExport SEXP _moire_input_sha256(SEXP argsSEXP) {
@@ -438,6 +473,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_mcmc_finalize_twice_probe", (DL_FUNC) &_moire_mcmc_finalize_twice_probe, 1},
     {"_moire_genotyping_data_generation_probe", (DL_FUNC) &_moire_genotyping_data_generation_probe, 2},
     {"_moire_sha256_probe", (DL_FUNC) &_moire_sha256_probe, 2},
+    {"_moire_mcmc_driver_new", (DL_FUNC) &_moire_mcmc_driver_new, 3},
+    {"_moire_mcmc_driver_step", (DL_FUNC) &_moire_mcmc_driver_step, 1},
+    {"_moire_mcmc_driver_result", (DL_FUNC) &_moire_mcmc_driver_result, 1},
     {"_moire_input_sha256", (DL_FUNC) &_moire_input_sha256, 1},
     {"_moire_kin_neighbours_probe", (DL_FUNC) &_moire_kin_neighbours_probe, 2},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},

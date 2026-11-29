@@ -1,12 +1,14 @@
 
 #include "main.h"
 
+#include "driver.h"
 #include "genotyping_data.h"
 #include "mcmc_progress_bar.h"
 #include "mcmc_utils.h"
 #include "parameters.h"
 
 #include <progress.hpp>
+#include <utility>
 
 namespace
 {
@@ -55,70 +57,48 @@ Rcpp::List run_mcmc(Rcpp::List args)
         UtilFunctions::print("Populations:", params.num_populations);
     }
 
-    enum events {
-        START_COMPUTATION
+    MCMCDriver driver(std::move(params), std::move(genotyping_data), 0,
+                      MCMCDriver::SinkMode::Accumulate);
+    if (driver.initialization_failed())
+    {
+        return driver.initialization_failure_list();
+    }
+
+    const Parameters &p = driver.params();
+    MCMCProgressBar pb(p.burnin, p.samples, p.use_message);
+    Progress progress(p.burnin + p.samples, p.verbose, pb);
+    pb.set_llik(driver.mcmc().get_llik());
+
+    const auto on_sweep = [&](bool is_sampling, int phase_step_done) {
+        if (p.verbose && p.simple_verbose && (phase_step_done % 100) == 0)
+        {
+            if (is_sampling)
+            {
+                UtilFunctions::print("Chain ", p.chain_number, ":",
+                                     phase_step_done, "/",
+                                     p.burnin + p.samples, "completed");
+            }
+            else
+            {
+                UtilFunctions::print("Chain", p.chain_number, ":",
+                                     phase_step_done, "/",
+                                     p.burnin + p.samples, "completed");
+            }
+        }
+        else if (!p.simple_verbose)
+        {
+            pb.set_llik(driver.mcmc().get_posterior());
+            pb.set_hot_chain(driver.mcmc().get_hot_chain());
+            progress.increment();
+        }
     };
-    
-    Timer<events, std::chrono::minutes> timer;
 
-    MCMC mcmc(genotyping_data, params);
-    if (mcmc.initialization_failed)
+    while (!driver.is_done())
     {
-        Rcpp::List failure = Rcpp::List::create(
-            Rcpp::Named("initialization_failed") = true,
-            Rcpp::Named("diagnostics") =
-                mcmc.initialization_diagnostics.to_list());
-        return failure;
+        driver.step(on_sweep);
     }
 
-    MCMCProgressBar pb(params.burnin, params.samples, params.use_message);
-    Progress p(params.burnin + params.samples, params.verbose, pb);
-    pb.set_llik(mcmc.get_llik());
-
-    int step = 0;
-    timer.record_event(events::START_COMPUTATION);
-    while (step < params.burnin && timer.time_since_event(events::START_COMPUTATION).count() < params.max_runtime)
-    {
-        Rcpp::checkUserInterrupt();
-        mcmc.burnin(step);
-        ++step;
-        if (params.verbose && params.simple_verbose && (step % 100) == 0)
-        {
-            UtilFunctions::print("Chain", params.chain_number, ":", step, "/",
-                                 params.burnin + params.samples, "completed");
-        }
-        else if (!params.simple_verbose)
-        {
-            pb.set_llik(mcmc.get_posterior());
-            pb.set_hot_chain(mcmc.get_hot_chain());
-            p.increment();
-        }
-    }
-
-    step = 0;
-    while (step < params.samples && timer.time_since_event(events::START_COMPUTATION).count() < params.max_runtime)
-    {
-        Rcpp::checkUserInterrupt();
-        mcmc.sample(step);
-        ++step;
-        if (params.verbose && params.simple_verbose && (step % 100) == 0)
-        {
-            UtilFunctions::print("Chain ", params.chain_number, ":", step, "/",
-                                 params.burnin + params.samples, "completed");
-        }
-        else if (!params.simple_verbose)
-        {
-            pb.set_llik(mcmc.get_posterior());
-            pb.set_hot_chain(mcmc.get_hot_chain());
-            p.increment();
-        }
-    }
-
-    bool max_runtime_reached = timer.time_since_event(events::START_COMPUTATION).count() >= params.max_runtime && step < params.samples;
-
-    mcmc.finalize();
-    float runtime = timer.time_since_event(events::START_COMPUTATION).count();
-    return build_mcmc_result(mcmc, max_runtime_reached, runtime);
+    return driver.result();
 }
 
 Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
