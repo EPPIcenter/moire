@@ -1,8 +1,8 @@
 // Sides (parent law, second version, (b)): with two parents each clone of a
 // related group is at side * (a parent chosen afresh at each locus), or at
 // side 1 or 2 (that parent at every locus); every clone of one outcross at
-// its block's side. See Chain::clone_side for the state and its prior, and
-// UrnFounderLaw::collapsed_log_mass for the law. Here: the prior's terms,
+// its block's side. See Chain::CloneMeta::side for the state and its prior,
+// and UrnFounderLaw::collapsed_log_mass for the law. Here: the prior's terms,
 // the draws that moves making members take, the Gibbs step on each unit's
 // side and the updates of the two rates.
 
@@ -44,7 +44,7 @@ int Chain::count_member_sides(std::vector<int> const &clones, int except,
             continue;
         }
         ++members;
-        ++held[clone_side[c]];
+        ++held[side_index(clones_[c].side)];
     }
     return members;
 }
@@ -53,14 +53,14 @@ std::vector<int> Chain::side_units() const
 {
     std::vector<int> units;
     std::vector<char> seen;
-    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
     {
         if (!in_family(c))
         {
             continue;
         }
-        const int s = outcross_active() ? clone_outcross[c] : 0;
-        if (s > 0)
+        const int s = outcross_of(c);
+        if (s != no_outcross)
         {
             if (static_cast<int>(seen.size()) <= s)
             {
@@ -94,21 +94,22 @@ double Chain::side_log_prior_sum() const
                                   params.partial_side_beta);
     for (const int u : side_units())
     {
-        res += side_member(u) ? member_side_log_prior(clone_side[u])
-                              : partial_side_log_prior(clone_side[u]);
+        const int side = side_index(clones_[u].side);
+        res += side_member(u) ? member_side_log_prior(side) : partial_side_log_prior(side);
     }
     // Each family's members: no side twice, and the normaliser.
-    std::vector<std::array<int, 3>> held(family_clones.size(), {0, 0, 0});
-    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    std::vector<std::array<int, num_parent_sides>> held(families_.size(), {0, 0, 0});
+    for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
     {
         if (side_member(c))
         {
-            ++held[clone_family[c]][clone_side[c]];
+            ++held[clones_[c].family][side_index(clones_[c].side)];
         }
     }
     for (auto const &h : held)
     {
-        if (h[1] > 1 or h[2] > 1)
+        if (h[side_index(ParentSide::Parent1)] > 1 or
+            h[side_index(ParentSide::Parent2)] > 1)
         {
             return -std::numeric_limits<double>::infinity();
         }
@@ -123,17 +124,18 @@ double Chain::draw_member_side(int clone, std::vector<int> const &members)
     {
         return 0.0;
     }
-    std::array<int, 3> held{};
+    std::array<int, num_parent_sides> held{};
     count_member_sides(members, clone, held);
-    clone_log_weights_.resize(3);
-    for (int s = 0; s < 3; ++s)
+    clone_log_weights_.resize(num_parent_sides);
+    for (int s = 0; s < num_parent_sides; ++s)
     {
         clone_log_weights_[s] =
-            s != 0 and held[s] > 0
+            s != side_index(ParentSide::Any) and held[s] > 0
                 ? -std::numeric_limits<float>::infinity()
                 : static_cast<float>(member_side_log_prior(s));
     }
-    clone_side[clone] = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
+    clones_[clone].side =
+        parent_side(sampler.sample_categorical_log(clone_log_weights_, clone_probs_));
     return member_side_log_density(clone, members);
 }
 
@@ -143,17 +145,17 @@ double Chain::member_side_log_density(int clone, std::vector<int> const &members
     {
         return 0.0;
     }
-    std::array<int, 3> held{};
+    std::array<int, num_parent_sides> held{};
     count_member_sides(members, clone, held);
     double free = 0.0;
-    for (int s = 0; s < 3; ++s)
+    for (int s = 0; s < num_parent_sides; ++s)
     {
-        if (s == 0 or held[s] == 0)
+        if (s == side_index(ParentSide::Any) or held[s] == 0)
         {
             free += std::exp(member_side_log_prior(s));
         }
     }
-    return member_side_log_prior(clone_side[clone]) - std::log(free);
+    return member_side_log_prior(side_index(clones_[clone].side)) - std::log(free);
 }
 
 double Chain::draw_member_sides(std::vector<int> const &members)
@@ -165,7 +167,7 @@ double Chain::draw_member_sides(std::vector<int> const &members)
     const int n = static_cast<int>(members.size());
     for (const int c : members)
     {
-        clone_side[c] = 0;
+        clones_[c].side = ParentSide::Any;
     }
     if (n == 0)
     {
@@ -174,8 +176,8 @@ double Chain::draw_member_sides(std::vector<int> const &members)
     // The configuration by its weight (none; one at side 1; one at side 2;
     // one at each), then its members uniformly: each assignment so drawn
     // has its prior product over Z_n.
-    const double log_star = member_side_log_prior(0);
-    const double log_side = member_side_log_prior(1);
+    const double log_star = member_side_log_prior(side_index(ParentSide::Any));
+    const double log_side = member_side_log_prior(side_index(ParentSide::Parent1));
     clone_log_weights_.assign(
         {static_cast<float>(n * log_star),
          static_cast<float>(std::log(static_cast<double>(n)) + log_side + (n - 1) * log_star),
@@ -184,17 +186,18 @@ double Chain::draw_member_sides(std::vector<int> const &members)
                                      2.0 * log_side + (n - 2) * log_star)
                 : -std::numeric_limits<float>::infinity()});
     const int config = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
-    if (config == 1 or config == 2)
+    if (config == side_index(ParentSide::Parent1) or
+        config == side_index(ParentSide::Parent2))
     {
-        clone_side[members[sampler.sample_random_int(0, n - 1)]] = config;
+        clones_[members[sampler.sample_random_int(0, n - 1)]].side = parent_side(config);
     }
     else if (config == 3)
     {
         const int first = sampler.sample_random_int(0, n - 1);
         int second = sampler.sample_random_int(0, n - 2);
         second += second >= first;
-        clone_side[members[first]] = 1;
-        clone_side[members[second]] = 2;
+        clones_[members[first]].side = ParentSide::Parent1;
+        clones_[members[second]].side = ParentSide::Parent2;
     }
     return member_sides_log_density(members);
 }
@@ -205,14 +208,16 @@ double Chain::member_sides_log_density(std::vector<int> const &members) const
     {
         return 0.0;
     }
-    std::array<int, 3> held{0, 0, 0};
+    std::array<int, num_parent_sides> held{0, 0, 0};
     double res = 0.0;
     for (const int c : members)
     {
-        ++held[clone_side[c]];
-        res += member_side_log_prior(clone_side[c]);
+        const int side = side_index(clones_[c].side);
+        ++held[side];
+        res += member_side_log_prior(side);
     }
-    if (held[1] > 1 or held[2] > 1)
+    if (held[side_index(ParentSide::Parent1)] > 1 or
+        held[side_index(ParentSide::Parent2)] > 1)
     {
         return -std::numeric_limits<double>::infinity();
     }
@@ -229,9 +234,9 @@ void Chain::update_clone_sides(int iteration)
     collect_family_members();
     std::vector<int> unit;
     std::vector<int> units;
-    std::array<double, 3> weights{};
-    std::array<int, 3> held{};
-    for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
+    std::array<double, num_parent_sides> weights{};
+    std::array<int, num_parent_sides> held{};
+    for (int g = 0; g < static_cast<int>(families_.size()); ++g)
     {
         auto const &members = family_members_[g];
         if (members.empty())
@@ -243,27 +248,27 @@ void Chain::update_clone_sides(int iteration)
         units.clear();
         for (const int c : members)
         {
-            const int s = outcross_active() ? clone_outcross[c] : 0;
-            if (s == 0 or std::none_of(units.begin(), units.end(),
-                                       [&](int u) { return clone_outcross[u] == s; }))
+            const int s = outcross_of(c);
+            if (s == no_outcross or std::none_of(units.begin(), units.end(),
+                                                 [&](int u) { return clones_[u].outcross == s; }))
             {
                 units.push_back(c);
             }
         }
         sampler.shuffle_vec(units);
-        const int k = family_population_[g];
+        const int k = families_[g].population;
         // Alone, its founders do not read the side: the prior.
-        const bool read = family_clones[g] >= 2;
+        const bool read = families_[g].clones >= 2;
         for (const int c : units)
         {
-            const int s = outcross_active() ? clone_outcross[c] : 0;
+            const int s = outcross_of(c);
             unit.assign(1, c);
-            if (s > 0)
+            if (s != no_outcross)
             {
                 unit.clear();
                 for (const int d : members)
                 {
-                    if (clone_outcross[d] == s)
+                    if (clones_[d].outcross == s)
                     {
                         unit.push_back(d);
                     }
@@ -274,9 +279,9 @@ void Chain::update_clone_sides(int iteration)
             {
                 count_member_sides(members, c, held);
             }
-            for (int side = 0; side < 3; ++side)
+            for (int side = 0; side < num_parent_sides; ++side)
             {
-                if (member and side != 0 and held[side] > 0)
+                if (member and side != side_index(ParentSide::Any) and held[side] > 0)
                 {
                     weights[side] = -std::numeric_limits<double>::infinity();
                     continue;
@@ -289,7 +294,7 @@ void Chain::update_clone_sides(int iteration)
                 }
                 for (const int d : unit)
                 {
-                    clone_side[d] = side;
+                    clones_[d].side = parent_side(side);
                 }
                 for (int l = 0; l < num_loci; ++l)
                 {
@@ -303,10 +308,11 @@ void Chain::update_clone_sides(int iteration)
             {
                 clone_log_weights_.push_back(static_cast<float>(w - high));
             }
-            const int side = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
+            const ParentSide side =
+                parent_side(sampler.sample_categorical_log(clone_log_weights_, clone_probs_));
             for (const int d : unit)
             {
-                clone_side[d] = side;
+                clones_[d].side = side;
             }
         }
     }
@@ -347,17 +353,17 @@ void Chain::update_side_rates(int iteration)
     int partial_star = 0;
     int sided = 0;
     int star = 0;
-    std::vector<int> members(family_clones.size(), 0);
+    std::vector<int> members(families_.size(), 0);
     for (const int u : side_units())
     {
         if (side_member(u))
         {
-            ++(clone_side[u] != 0 ? sided : star);
-            ++members[clone_family[u]];
+            ++(clones_[u].has_side() ? sided : star);
+            ++members[clones_[u].family];
         }
         else
         {
-            ++(clone_side[u] != 0 ? partial_sided : partial_star);
+            ++(clones_[u].has_side() ? partial_sided : partial_star);
         }
     }
     partial_side_rate = sampler.sample_beta(params.partial_side_alpha + partial_sided,
@@ -542,14 +548,15 @@ double Chain::draw_lone_side(int clone)
     {
         return 0.0;
     }
-    const bool member = !descent_active() or clone_descent[clone] == 0;
-    clone_log_weights_.resize(3);
-    for (int s = 0; s < 3; ++s)
+    const bool member = !clone_is_partial(clone);
+    clone_log_weights_.resize(num_parent_sides);
+    for (int s = 0; s < num_parent_sides; ++s)
     {
         clone_log_weights_[s] = static_cast<float>(member ? member_side_log_prior(s)
                                                           : partial_side_log_prior(s));
     }
-    clone_side[clone] = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
+    clones_[clone].side =
+        parent_side(sampler.sample_categorical_log(clone_log_weights_, clone_probs_));
     return lone_side_log_density(clone);
 }
 
@@ -559,7 +566,7 @@ double Chain::lone_side_log_density(int clone) const
     {
         return 0.0;
     }
-    const bool member = !descent_active() or clone_descent[clone] == 0;
-    return member ? member_side_log_prior(clone_side[clone])
-                  : partial_side_log_prior(clone_side[clone]);
+    const bool member = !clone_is_partial(clone);
+    const int side = side_index(clones_[clone].side);
+    return member ? member_side_log_prior(side) : partial_side_log_prior(side);
 }

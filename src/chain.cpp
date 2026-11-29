@@ -2727,11 +2727,11 @@ float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
         std::vector<int> families;
         for (const int c : units.clones[unit])
         {
-            if (clone_family[c] >= 0 and
-                std::find(families.begin(), families.end(), clone_family[c]) ==
-                    families.end())
+            const int f = clones_[c].family;
+            if (f != no_family and
+                std::find(families.begin(), families.end(), f) == families.end())
             {
-                families.push_back(clone_family[c]);
+                families.push_back(f);
             }
         }
         std::vector<int> members;
@@ -2740,7 +2740,7 @@ float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
             members.clear();
             for (const int c : units.clones[unit])
             {
-                if (clone_family[c] == f)
+                if (clones_[c].family == f)
                 {
                     members.push_back(c);
                 }
@@ -2756,7 +2756,7 @@ float Chain::unit_founder_log_prior(AllocationUnits const &units, int unit,
     // carried once.
     for (const int c : units.clones[unit])
     {
-        if (params.clone_families and clone_family[c] >= 0)
+        if (in_family(c))
         {
             continue;
         }
@@ -4676,7 +4676,13 @@ void Chain::initialize_likelihood()
         // clone's population is its origin, part of the state.
         if (params.free_origin)
         {
-            clone_population.resize(clone_founders.size(), 0);
+            for (auto &meta : clones_)
+            {
+                if (meta.population == no_population)
+                {
+                    meta.population = 0;
+                }
+            }
         }
         else
         {
@@ -4684,12 +4690,13 @@ void Chain::initialize_likelihood()
         }
         if (two_origins())
         {
-            clone_outsider.resize(clone_founders.size(), 0);
-        }
-        // Every side at *, which no family's members can collide at.
-        if (sides_active())
-        {
-            clone_side.resize(clone_founders.size(), 0);
+            for (auto &meta : clones_)
+            {
+                if (meta.outsider == no_population)
+                {
+                    meta.outsider = 0;
+                }
+            }
         }
         count_family_clones();
         for (int ii = 0; ii < num_samples; ++ii)

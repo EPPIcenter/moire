@@ -84,16 +84,16 @@ void Chain::update_outcross_exchange(int iteration)
 std::vector<int> Chain::outcross_absorbable() const
 {
     std::vector<int> res;
-    for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
+    for (int g = 0; g < static_cast<int>(families_.size()); ++g)
     {
-        if (family_clones[g] < 2)
+        if (families_[g].clones < 2)
         {
             continue;
         }
         bool members = true;
         for (const int c : family_members_[g])
         {
-            members = members and clone_descent[c] == 0;
+            members = members and !clones_[c].is_partial();
         }
         if (members)
         {
@@ -106,17 +106,17 @@ std::vector<int> Chain::outcross_absorbable() const
 std::vector<std::pair<int, int>> Chain::outcross_releasable() const
 {
     std::vector<std::pair<int, int>> res;
-    for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
+    for (int g = 0; g < static_cast<int>(families_.size()); ++g)
     {
-        if (family_clones[g] == 0)
+        if (!families_[g].is_live())
         {
             continue;
         }
         auto const &members = family_members_[g];
         for (std::size_t i = 0; i < members.size(); ++i)
         {
-            const int block = clone_outcross[members[i]];
-            if (block <= 0)
+            const int block = clones_[members[i]].outcross;
+            if (block == no_outcross)
             {
                 continue;
             }
@@ -126,13 +126,13 @@ std::vector<std::pair<int, int>> Chain::outcross_releasable() const
             bool first = true;
             for (std::size_t j = 0; j < members.size(); ++j)
             {
-                if (clone_outcross[members[j]] == block)
+                if (clones_[members[j]].outcross == block)
                 {
                     first = first and j >= i;
                     ++size;
                 }
             }
-            if (first and size < family_clones[g])
+            if (first and size < families_[g].clones)
             {
                 res.emplace_back(block, g);
             }
@@ -156,28 +156,26 @@ double Chain::outcross_absorb_log_weights(int family, std::vector<int> const &me
     // With sides, the outcross at side *; the absorb draws its side given
     // A (outcross_side_log_weights).
     const int block = free_outcross_id();
-    const int home = family_population_[family];
-    outcross_saved_outsiders_.clear();
-    outcross_saved_sides_.clear();
+    const int home = families_[family].population;
+    outcross_saved_clones_.clear();
     for (const int c : members)
     {
-        clone_descent[c] = 1;
-        clone_outcross[c] = block;
+        outcross_saved_clones_.push_back(clones_[c]);
+        clones_[c].descent = 1;
+        clones_[c].outcross = block;
         if (two_origins())
         {
-            outcross_saved_outsiders_.push_back(clone_outsider[c]);
-            clone_outsider[c] = home;
+            clones_[c].outsider = home;
         }
         if (sides_active())
         {
-            outcross_saved_sides_.push_back(clone_side[c]);
-            clone_side[c] = 0;
+            clones_[c].side = ParentSide::Any;
         }
     }
-    for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
+    for (int g = 0; g < static_cast<int>(families_.size()); ++g)
     {
-        if (g == family or family_clones[g] == 0 or
-            (!params.free_origin and family_population_[g] != home))
+        if (g == family or !families_[g].is_live() or
+            (!params.free_origin and families_[g].population != home))
         {
             continue;
         }
@@ -186,14 +184,14 @@ double Chain::outcross_absorb_log_weights(int family, std::vector<int> const &me
         outcross_joined_.resize(own.size() + members.size());
         std::merge(own.begin(), own.end(), members.begin(), members.end(),
                    outcross_joined_.begin());
-        const int kg = family_population_[g];
+        const int kg = families_[g].population;
         double w = 0.0;
         for (int l = 0; l < num_loci; ++l)
         {
             w += family_locus_log_mass(g, p[kg][l], outcross_joined_, -1, l, nullptr) -
                  family_founder_term(g, l);
         }
-        const int n_g = family_clones[g];
+        const int n_g = families_[g].clones;
         const int partial = count_partial(own);
         w += std::lgamma(static_cast<double>(n_g + n_b)) -
              std::lgamma(static_cast<double>(n_g)) + std::lgamma(theta + partial) -
@@ -203,16 +201,7 @@ double Chain::outcross_absorb_log_weights(int family, std::vector<int> const &me
     }
     for (std::size_t i = 0; i < members.size(); ++i)
     {
-        clone_descent[members[i]] = 0;
-        clone_outcross[members[i]] = 0;
-        if (two_origins())
-        {
-            clone_outsider[members[i]] = outcross_saved_outsiders_[i];
-        }
-        if (sides_active())
-        {
-            clone_side[members[i]] = outcross_saved_sides_[i];
-        }
+        clones_[members[i]] = outcross_saved_clones_[i];
     }
     if (outcross_weights_.empty())
     {
@@ -229,23 +218,17 @@ double Chain::outcross_outsider_log_weights(int target, std::vector<int> const &
     outcross_joined_.resize(own.size() + members.size());
     std::merge(own.begin(), own.end(), members.begin(), members.end(),
                outcross_joined_.begin());
-    const int origin = family_population_[target];
+    const int origin = families_[target].population;
     const int block = free_outcross_id();
-    outcross_saved_outsiders_.clear();
-    std::vector<int> saved_descent;
-    std::vector<int> saved_outcross;
-    outcross_saved_sides_.clear();
+    outcross_saved_clones_.clear();
     for (const int c : members)
     {
-        saved_descent.push_back(clone_descent[c]);
-        saved_outcross.push_back(clone_outcross[c]);
-        outcross_saved_outsiders_.push_back(clone_outsider[c]);
-        clone_descent[c] = 1;
-        clone_outcross[c] = block;
+        outcross_saved_clones_.push_back(clones_[c]);
+        clones_[c].descent = 1;
+        clones_[c].outcross = block;
         if (sides_active())
         {
-            outcross_saved_sides_.push_back(clone_side[c]);
-            clone_side[c] = 0;
+            clones_[c].side = ParentSide::Any;
         }
     }
     outsider_weights_.resize(sites);
@@ -253,7 +236,7 @@ double Chain::outcross_outsider_log_weights(int target, std::vector<int> const &
     {
         for (const int c : members)
         {
-            clone_outsider[c] = e;
+            clones_[c].outsider = e;
         }
         double w = outsider_log_prior(e, origin);
         for (int l = 0; l < num_loci; ++l)
@@ -264,13 +247,7 @@ double Chain::outcross_outsider_log_weights(int target, std::vector<int> const &
     }
     for (std::size_t i = 0; i < members.size(); ++i)
     {
-        clone_descent[members[i]] = saved_descent[i];
-        clone_outcross[members[i]] = saved_outcross[i];
-        clone_outsider[members[i]] = outcross_saved_outsiders_[i];
-        if (sides_active())
-        {
-            clone_side[members[i]] = outcross_saved_sides_[i];
-        }
+        clones_[members[i]] = outcross_saved_clones_[i];
     }
     return UtilFunctions::logSumExp(outsider_weights_.begin(), outsider_weights_.end());
 }
@@ -283,29 +260,24 @@ double Chain::outcross_side_log_weights(int target, std::vector<int> const &memb
     outcross_joined_.resize(own.size() + members.size());
     std::merge(own.begin(), own.end(), members.begin(), members.end(),
                outcross_joined_.begin());
-    const int origin = family_population_[target];
+    const int origin = families_[target].population;
     const int block = free_outcross_id();
-    struct Saved
-    {
-        int descent, outcross, outsider, side;
-    };
-    std::vector<Saved> saved;
+    outcross_saved_clones_.clear();
     for (const int c : members)
     {
-        saved.push_back({clone_descent[c], clone_outcross[c],
-                         two_origins() ? clone_outsider[c] : 0, clone_side[c]});
-        clone_descent[c] = 1;
-        clone_outcross[c] = block;
+        outcross_saved_clones_.push_back(clones_[c]);
+        clones_[c].descent = 1;
+        clones_[c].outcross = block;
         if (two_origins())
         {
-            clone_outsider[c] = outsider;
+            clones_[c].outsider = outsider;
         }
     }
-    for (int side = 0; side < 3; ++side)
+    for (int side = 0; side < num_parent_sides; ++side)
     {
         for (const int c : members)
         {
-            clone_side[c] = side;
+            clones_[c].side = parent_side(side);
         }
         double w = partial_side_log_prior(side);
         for (int l = 0; l < num_loci; ++l)
@@ -316,14 +288,7 @@ double Chain::outcross_side_log_weights(int target, std::vector<int> const &memb
     }
     for (std::size_t i = 0; i < members.size(); ++i)
     {
-        const int c = members[i];
-        clone_descent[c] = saved[i].descent;
-        clone_outcross[c] = saved[i].outcross;
-        if (two_origins())
-        {
-            clone_outsider[c] = saved[i].outsider;
-        }
-        clone_side[c] = saved[i].side;
+        clones_[members[i]] = outcross_saved_clones_[i];
     }
     return UtilFunctions::logSumExp(outcross_side_weights_.begin(),
                                     outcross_side_weights_.end());
@@ -380,12 +345,12 @@ void Chain::outcross_absorb()
     if (params.free_origin)
     {
         const double total = outcross_origin_log_mass(b, members);
-        log_reverse += origin_weights_[family_population_[b]] - total;
+        log_reverse += origin_weights_[families_[b].population] - total;
     }
     // With two origins, the outcross's outsider origin from its
     // conditional given A; the reverse draws each of B's members' from its
     // prior given B's origin.
-    int outsider = -1;
+    int outsider = no_population;
     if (two_origins())
     {
         const double total = outcross_outsider_log_weights(a, members);
@@ -394,13 +359,13 @@ void Chain::outcross_absorb()
         log_forward += outsider_weights_[outsider] - total;
         for (const int c : members)
         {
-            log_reverse += outsider_log_prior(clone_outsider[c], family_population_[b]);
+            log_reverse += outsider_log_prior(clones_[c].outsider, families_[b].population);
         }
     }
     // With sides, the outcross's side from its conditional given A and its
     // outsider origin; the reverse draws B's members' sides from their
     // prior.
-    int side = 0;
+    ParentSide side = ParentSide::Any;
     if (sides_active())
     {
         log_reverse += member_sides_log_density(members);
@@ -412,8 +377,9 @@ void Chain::outcross_absorb()
         {
             clone_log_weights_.push_back(static_cast<float>(w - high));
         }
-        side = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
-        log_forward += outcross_side_weights_[side] - total;
+        const int picked = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
+        side = parent_side(picked);
+        log_forward += outcross_side_weights_[picked] - total;
     }
     ++outcross_absorb_attempt;
     KinSave saved = begin_kin_proposal({});
@@ -423,16 +389,16 @@ void Chain::outcross_absorb()
     for (const int c : members)
     {
         leave_family(c);
-        clone_descent[c] = sampler.sample_random_int(1, descent_levels());
-        clone_outcross[c] = block;
-        clone_population[c] = family_population_[a];
-        if (outsider >= 0)
+        clones_[c].descent = sampler.sample_random_int(1, descent_levels());
+        clones_[c].outcross = block;
+        clones_[c].population = families_[a].population;
+        if (outsider != no_population)
         {
-            clone_outsider[c] = outsider;
+            clones_[c].outsider = outsider;
         }
         if (sides_active())
         {
-            clone_side[c] = side;
+            clones_[c].side = side;
         }
         join_family(c, a);
     }
@@ -460,13 +426,13 @@ void Chain::outcross_release()
     std::vector<int> members;
     for (const int c : family_members_[a])
     {
-        if (clone_outcross[c] == block)
+        if (clones_[c].outcross == block)
         {
             members.push_back(c);
         }
     }
     const int n_b = static_cast<int>(members.size());
-    const int outsider = two_origins() ? clone_outsider[members[0]] : -1;
+    const int outsider = two_origins() ? clones_[members[0]].outsider : no_population;
     const int side = side_of(members[0]);
     ++outcross_release_attempt;
     KinSave saved = begin_kin_proposal({});
@@ -474,8 +440,8 @@ void Chain::outcross_release()
     for (const int c : members)
     {
         leave_family(c);
-        clone_descent[c] = 0;
-        clone_outcross[c] = 0;
+        clones_[c].descent = full_member_descent;
+        clones_[c].outcross = no_outcross;
     }
     const int b = free_family_id();
     // B's parent likeness and its members' sides from their prior, which
@@ -489,7 +455,7 @@ void Chain::outcross_release()
         log_forward += origin_weights_[origin] - total;
         for (const int c : members)
         {
-            clone_population[c] = origin;
+            clones_[c].population = origin;
         }
     }
     // With two origins, each new member's outsider origin from its prior

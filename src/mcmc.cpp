@@ -666,7 +666,7 @@ std::vector<int> MCMC::live_clone_ids(Chain const &chain,
         int rank = 1;
         for (int d = 0; d < c; ++d)
         {
-            rank += chain.clone_carriers[d] > 0;
+            rank += chain.clone_is_live(d);
         }
         out.push_back(rank);
     }
@@ -680,7 +680,7 @@ void MCMC::record_clone_founders(Chain const &chain)
     int clones = 0;
     for (std::size_t c = 0; c < chain.clone_founders.size(); ++c)
     {
-        if (chain.clone_carriers[c] == 0)
+        if (!chain.clone_is_live(static_cast<int>(c)))
         {
             continue;
         }
@@ -700,22 +700,22 @@ void MCMC::record_clone_families(Chain const &chain)
     // families are numbered 1, 2, ... at every step; a clone in no family
     // (only while families are held) is alone in a family of its own,
     // numbered after them.
-    std::vector<int> rank(chain.family_clones.size(), 0);
+    std::vector<int> rank(chain.families_.size(), 0);
     int families = 0;
-    for (std::size_t g = 0; g < chain.family_clones.size(); ++g)
+    for (std::size_t g = 0; g < chain.families_.size(); ++g)
     {
-        if (chain.family_clones[g] > 0)
+        if (chain.families_[g].is_live())
         {
             rank[g] = ++families;
         }
     }
     std::vector<int> out;
-    for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
+    for (std::size_t c = 0; c < chain.clones_.size(); ++c)
     {
-        if (chain.clone_carriers[c] > 0)
+        if (chain.clones_[c].is_live())
         {
-            const int f = chain.clone_family[c];
-            out.push_back(f >= 0 ? rank[f] : ++families);
+            const int f = chain.clones_[c].family;
+            out.push_back(f != Chain::no_family ? rank[f] : ++families);
         }
     }
     clone_family_store.push_back(std::move(out));
@@ -724,12 +724,12 @@ void MCMC::record_clone_families(Chain const &chain)
     if (chain.likeness_active())
     {
         std::vector<double> likeness;
-        for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
+        for (std::size_t c = 0; c < chain.clones_.size(); ++c)
         {
-            if (chain.clone_carriers[c] > 0)
+            if (chain.clones_[c].is_live())
             {
-                const int f = chain.clone_family[c];
-                likeness.push_back(f >= 0 ? chain.family_likeness[f] : NA_REAL);
+                const int f = chain.clones_[c].family;
+                likeness.push_back(f != Chain::no_family ? chain.families_[f].likeness : NA_REAL);
             }
         }
         clone_likeness_store.push_back(std::move(likeness));
@@ -739,12 +739,13 @@ void MCMC::record_clone_families(Chain const &chain)
     if (chain.sides_active())
     {
         std::vector<int> sides;
-        for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
+        for (std::size_t c = 0; c < chain.clones_.size(); ++c)
         {
-            if (chain.clone_carriers[c] > 0)
+            if (chain.clones_[c].is_live())
             {
-                sides.push_back(chain.clone_family[c] >= 0 ? chain.clone_side[c]
-                                                                     : 0);
+                sides.push_back(chain.clones_[c].family != Chain::no_family
+                                    ? Chain::side_index(chain.clones_[c].side)
+                                    : Chain::side_index(Chain::ParentSide::Any));
             }
         }
         clone_side_store.push_back(std::move(sides));
@@ -764,27 +765,28 @@ void MCMC::record_clone_families(Chain const &chain)
         std::vector<int> crosses;
         std::vector<int> cross_rank;
         int num_crosses = 0;
-        for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
+        for (std::size_t c = 0; c < chain.clones_.size(); ++c)
         {
-            if (chain.clone_carriers[c] == 0)
+            if (!chain.clones_[c].is_live())
             {
                 continue;
             }
-            const int s = params.outcross ? chain.clone_outcross[c] : 0;
-            shares.push_back(s > 0 ? outcross_share
-                                   : chain.descent_share_of(static_cast<int>(c)));
-            partial.push_back(chain.clone_descent[c] != 0 ? 1 : 0);
+            const int s = chain.outcross_of(static_cast<int>(c));
+            shares.push_back(s != Chain::no_outcross
+                                 ? outcross_share
+                                 : chain.descent_share_of(static_cast<int>(c)));
+            partial.push_back(chain.clones_[c].is_partial() ? 1 : 0);
             if (params.outcross)
             {
-                if (s > 0 and static_cast<int>(cross_rank.size()) <= s)
+                if (s != Chain::no_outcross and static_cast<int>(cross_rank.size()) <= s)
                 {
                     cross_rank.resize(s + 1, 0);
                 }
-                if (s > 0 and cross_rank[s] == 0)
+                if (s != Chain::no_outcross and cross_rank[s] == 0)
                 {
                     cross_rank[s] = ++num_crosses;
                 }
-                crosses.push_back(s > 0 ? cross_rank[s] : 0);
+                crosses.push_back(s != Chain::no_outcross ? cross_rank[s] : 0);
             }
         }
         clone_descent_store.push_back(std::move(shares));
@@ -801,11 +803,11 @@ void MCMC::record_clone_families(Chain const &chain)
     {
         std::vector<int> origin;
         std::vector<int> outsider;
-        for (std::size_t c = 0; c < chain.clone_family.size(); ++c)
+        for (std::size_t c = 0; c < chain.clones_.size(); ++c)
         {
-            if (chain.clone_carriers[c] > 0)
+            if (chain.clones_[c].is_live())
             {
-                origin.push_back(chain.clone_population[c] + 1);
+                origin.push_back(chain.clones_[c].population + 1);
                 outsider.push_back(chain.outsider_of(static_cast<int>(c)) + 1);
             }
         }

@@ -51,16 +51,16 @@ void Chain::draw_status(int clone, int family)
     if (sides_active())
     {
         side_level_log_sum(side_terms_, descent_fresh_, 0.0);
-        int level = 0;
-        clone_side[clone] = draw_side_level(side_terms_, descent_fresh_, 0.0, level);
+        int level = full_member_descent;
+        clones_[clone].side = parent_side(draw_side_level(side_terms_, descent_fresh_, 0.0, level));
         if (descent_active())
         {
-            clone_descent[clone] = level;
+            clones_[clone].descent = level;
         }
         return;
     }
     descent_level_weights(member_log, descent_part_, descent_fresh_, 0.0);
-    clone_descent[clone] = draw_descent_level();
+    clones_[clone].descent = draw_descent_level();
 }
 
 void Chain::update_group_status(int iteration)
@@ -88,7 +88,7 @@ void Chain::update_group_status(int iteration)
 
         std::vector<int> order;
         std::vector<int> old_descent;
-        std::vector<int> old_side;
+        std::vector<ParentSide> old_side;
         for (int g = 0; g < static_cast<int>(family_members_.size()); ++g)
         {
             auto &members = family_members_[g];
@@ -116,8 +116,8 @@ void Chain::update_group_status(int iteration)
             old_side.clear();
             for (const int c : order)
             {
-                old_descent.push_back(descent_active() ? clone_descent[c] : 0);
-                old_side.push_back(sides_active() ? clone_side[c] : 0);
+                old_descent.push_back(descent_active() ? clones_[c].descent : full_member_descent);
+                old_side.push_back(sides_active() ? clones_[c].side : ParentSide::Any);
             }
             ++group_status_attempt;
 
@@ -153,8 +153,8 @@ void Chain::update_group_status(int iteration)
             for (std::size_t i = 0; i < order.size(); ++i)
             {
                 same = same and
-                       (!descent_active() or clone_descent[order[i]] == old_descent[i]) and
-                       (!sides_active() or clone_side[order[i]] == old_side[i]);
+                       (!descent_active() or clones_[order[i]].descent == old_descent[i]) and
+                       (!sides_active() or clones_[order[i]].side == old_side[i]);
             }
             if (same or !mh_reject(log_ratio))
             {
@@ -167,11 +167,11 @@ void Chain::update_group_status(int iteration)
                 {
                     if (descent_active())
                     {
-                        clone_descent[order[i]] = old_descent[i];
+                        clones_[order[i]].descent = old_descent[i];
                     }
                     if (sides_active())
                     {
-                        clone_side[order[i]] = old_side[i];
+                        clones_[order[i]].side = old_side[i];
                     }
                 }
             }

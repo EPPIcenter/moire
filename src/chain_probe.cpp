@@ -171,7 +171,7 @@ class ChainProbe
         {
             for (const int k : c.carried_clones[i])
             {
-                if (c.clone_population[k] != c.z[i])
+                if (c.clones_[k].population != c.z[i])
                 {
                     return false;
                 }
@@ -183,19 +183,20 @@ class ChainProbe
     /// Whether every clone family's clones share one population.
     bool families_share_population() const
     {
-        std::vector<int> population(c.family_clones.size(), -1);
-        for (std::size_t k = 0; k < c.clone_family.size(); ++k)
+        std::vector<int> population(c.families_.size(), Chain::no_population);
+        for (std::size_t k = 0; k < c.clones_.size(); ++k)
         {
-            if (c.clone_family[k] < 0)
+            const int g = c.clones_[k].family;
+            if (g == Chain::no_family)
             {
                 continue;
             }
-            int &pop = population[c.clone_family[k]];
-            if (pop >= 0 and pop != c.clone_population[k])
+            int &pop = population[g];
+            if (pop != Chain::no_population and pop != c.clones_[k].population)
             {
                 return false;
             }
-            pop = c.clone_population[k];
+            pop = c.clones_[k].population;
         }
         return true;
     }
@@ -398,8 +399,13 @@ class ChainProbe
                  r.founder_prior_new);
             e.add_fresh("clone_hyper_prior",
                         diff(c.clone_hyper_prior_, r.clone_hyper_prior_));
-            e.add_fresh("clone_carriers",
-                        mismatch(c.clone_carriers == r.clone_carriers));
+            bool carriers_ok = c.clones_.size() == c.clone_founders.size() and
+                               c.clones_.size() == r.clones_.size();
+            for (std::size_t k = 0; carriers_ok and k < c.clones_.size(); ++k)
+            {
+                carriers_ok = c.clones_[k].carriers == r.clones_[k].carriers;
+            }
+            e.add_fresh("clone_carriers", mismatch(carriers_ok));
             e.add_fresh("clone_population",
                         mismatch(c.params.free_origin ? families_share_population()
                                                       : carriers_share_labels()));
@@ -422,22 +428,27 @@ class ChainProbe
             // Every clone in the family process is in a family and no other
             // clone is, or no clone at all while families are held, and the
             // family counts are the recount.
-            bool families_ok = c.clone_family.size() == c.clone_carriers.size();
-            for (std::size_t k = 0; families_ok and k < c.clone_family.size(); ++k)
+            bool families_ok = c.clones_.size() == c.clone_founders.size();
+            for (std::size_t k = 0; families_ok and k < c.clones_.size(); ++k)
             {
                 const bool in_one = c.families_active() and
                                     c.clone_joins_families(static_cast<int>(k));
                 families_ok = in_one
-                                  ? c.clone_family[k] >= 0 and
-                                        c.clone_family[k] <
-                                            static_cast<int>(c.family_clones.size())
-                                  : c.clone_family[k] == -1;
+                                  ? c.clones_[k].family >= 0 and
+                                        c.clones_[k].family <
+                                            static_cast<int>(c.families_.size())
+                                  : c.clones_[k].family == Chain::no_family;
+            }
+            bool family_counts_ok =
+                families_ok and c.families_.size() == r.families_.size();
+            for (std::size_t g = 0; family_counts_ok and g < c.families_.size(); ++g)
+            {
+                family_counts_ok = c.families_[g].clones == r.families_[g].clones;
             }
             e.add_fresh("clone_family", mismatch(families_ok));
             e.add_fresh("family_population",
                         mismatch(families_ok and families_share_population()));
-            e.add_fresh("family_clones",
-                        mismatch(families_ok and c.family_clones == r.family_clones));
+            e.add_fresh("family_clones", mismatch(family_counts_ok));
             // The group tables live only inside the group-label move, and the
             // family predictive cache only inside a FamilyPredictiveScope.
             e.add_fresh("group_tables", mismatch(!c.urn_law.held));
@@ -591,34 +602,38 @@ class ChainProbe
     }
 
     /// Whether the outsider origins hold their invariants
-    /// (Chain::clone_outsider): with two origins one per clone id, a site,
-    /// shared by the clones of each outcross; none otherwise.
+    /// (Chain::CloneMeta::outsider): with two origins a site per live clone,
+    /// shared by the clones of each outcross; no_population otherwise.
     bool outsiders_ok() const
     {
+        const int num_clones = static_cast<int>(c.clones_.size());
         if (!c.two_origins())
         {
-            return c.clone_outsider.empty();
-        }
-        const int num_clones = static_cast<int>(c.clone_carriers.size());
-        if (static_cast<int>(c.clone_outsider.size()) != num_clones)
-        {
-            return false;
+            for (int k = 0; k < num_clones; ++k)
+            {
+                if (c.clones_[k].outsider != Chain::no_population)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
         const int sites = static_cast<int>(c.p.size());
         for (int k = 0; k < num_clones; ++k)
         {
-            if (c.clone_carriers[k] == 0)
+            if (!c.clones_[k].is_live())
             {
                 continue;
             }
-            if (c.clone_outsider[k] < 0 or c.clone_outsider[k] >= sites)
+            if (c.clones_[k].outsider < 0 or c.clones_[k].outsider >= sites)
             {
                 return false;
             }
-            const int s = c.outcross_active() ? c.clone_outcross[k] : 0;
-            for (int d = 0; s > 0 and d < num_clones; ++d)
+            const int s = c.outcross_of(k);
+            for (int d = 0; s != Chain::no_outcross and d < num_clones; ++d)
             {
-                if (c.clone_outcross[d] == s and c.clone_outsider[d] != c.clone_outsider[k])
+                if (c.clones_[d].outcross == s and
+                    c.clones_[d].outsider != c.clones_[k].outsider)
                 {
                     return false;
                 }
@@ -627,41 +642,44 @@ class ChainProbe
         return true;
     }
 
-    /// Whether the sides hold their invariants (Chain::clone_side): with
-    /// sides one per clone id, each 0, 1 or 2, shared by the clones of each
-    /// outcross, and no two members of a family at one side; none
-    /// otherwise.
+    /// Whether the sides hold their invariants (Chain::CloneMeta::side): with
+    /// sides each 0, 1 or 2, shared by the clones of each outcross, and no
+    /// two members of a family at one side; ParentSide::Any otherwise.
     bool sides_ok() const
     {
+        const int num_clones = static_cast<int>(c.clones_.size());
         if (!c.sides_active())
         {
-            return c.clone_side.empty();
-        }
-        const int num_clones = static_cast<int>(c.clone_carriers.size());
-        if (static_cast<int>(c.clone_side.size()) != num_clones)
-        {
-            return false;
+            for (int k = 0; k < num_clones; ++k)
+            {
+                if (c.clones_[k].side != Chain::ParentSide::Any)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
         std::map<std::pair<int, int>, int> held;
         for (int k = 0; k < num_clones; ++k)
         {
-            const int side = c.clone_side[k];
-            if (side < 0 or side > 2)
+            const int side = Chain::side_index(c.clones_[k].side);
+            if (side < 0 or side >= Chain::num_parent_sides)
             {
                 return false;
             }
-            if (c.clone_carriers[k] == 0 or !c.in_family(k))
+            if (!c.clones_[k].is_live() or !c.in_family(k))
             {
                 continue;
             }
-            if (c.side_member(k) and side != 0 and ++held[{c.clone_family[k], side}] > 1)
+            if (c.side_member(k) and side != Chain::side_index(Chain::ParentSide::Any) and
+                ++held[{c.clones_[k].family, side}] > 1)
             {
                 return false;
             }
-            const int s = c.outcross_active() ? c.clone_outcross[k] : 0;
-            for (int d = 0; s > 0 and d < num_clones; ++d)
+            const int s = c.outcross_of(k);
+            for (int d = 0; s != Chain::no_outcross and d < num_clones; ++d)
             {
-                if (c.clone_outcross[d] == s and c.clone_side[d] != side)
+                if (c.clones_[d].outcross == s and c.clones_[d].side != c.clones_[k].side)
                 {
                     return false;
                 }
@@ -671,22 +689,18 @@ class ChainProbe
     }
 
     /// Whether the parent likenesses hold their invariants
-    /// (Chain::family_likeness): with two parents one per family id, each
-    /// family with a clone's inside (0, 1), or one of the probes' points.
+    /// (Chain::FamilyMeta::likeness): with two parents each live family's
+    /// inside (0, 1), or one of the probes' points.
     bool likeness_ok() const
     {
         if (!c.likeness_active())
         {
             return true;
         }
-        if (c.family_likeness.size() != c.family_clones.size())
+        for (auto const &fam : c.families_)
         {
-            return false;
-        }
-        for (std::size_t g = 0; g < c.family_clones.size(); ++g)
-        {
-            const double h = c.family_likeness[g];
-            if (c.family_clones[g] > 0 and
+            const double h = fam.likeness;
+            if (fam.is_live() and
                 !(h > 0.0 and h < 1.0 and std::isfinite(c.likeness_log_prior(h))))
             {
                 return false;
@@ -695,38 +709,35 @@ class ChainProbe
         return true;
     }
 
-    /// Whether the outcrosses hold their invariants (Chain::clone_outcross):
-    /// a positive id held by two or more clones, all partial members of
-    /// one family, and 0 for every other clone.
+    /// Whether the outcrosses hold their invariants
+    /// (Chain::CloneMeta::outcross): a positive id held by two or more
+    /// clones, all partial members of one family, and no_outcross for every
+    /// other clone.
     bool outcross_ok() const
     {
-        const int num_clones = static_cast<int>(c.clone_family.size());
-        if (static_cast<int>(c.clone_outcross.size()) != num_clones)
-        {
-            return false;
-        }
+        const int num_clones = static_cast<int>(c.clones_.size());
         for (int k = 0; k < num_clones; ++k)
         {
-            const int s = c.clone_outcross[k];
-            if (s < 0)
+            const int s = c.clones_[k].outcross;
+            if (s < Chain::no_outcross)
             {
                 return false;
             }
-            if (s == 0)
+            if (s == Chain::no_outcross)
             {
                 continue;
             }
-            if (!c.in_family(k) or c.clone_descent[k] == 0)
+            if (!c.in_family(k) or !c.clones_[k].is_partial())
             {
                 return false;
             }
             int held = 0;
             for (int d = 0; d < num_clones; ++d)
             {
-                if (c.clone_outcross[d] == s)
+                if (c.clones_[d].outcross == s)
                 {
                     ++held;
-                    if (!c.in_family(d) or c.clone_family[d] != c.clone_family[k])
+                    if (!c.in_family(d) or c.clones_[d].family != c.clones_[k].family)
                     {
                         return false;
                     }
@@ -743,9 +754,10 @@ class ChainProbe
     int outcrosses() const
     {
         std::vector<int> ids;
-        for (const int s : c.clone_outcross)
+        for (auto const &meta : c.clones_)
         {
-            if (s > 0 and std::find(ids.begin(), ids.end(), s) == ids.end())
+            const int s = meta.outcross;
+            if (s != Chain::no_outcross and std::find(ids.begin(), ids.end(), s) == ids.end())
             {
                 ids.push_back(s);
             }
@@ -756,9 +768,9 @@ class ChainProbe
     int outcross_clones() const
     {
         int res = 0;
-        for (const int s : c.clone_outcross)
+        for (auto const &meta : c.clones_)
         {
-            res += s > 0;
+            res += meta.in_outcross();
         }
         return res;
     }
@@ -767,7 +779,7 @@ class ChainProbe
     int shared_clones() const
     {
         int res = 0;
-        for (std::size_t k = 0; k < c.clone_carriers.size(); ++k)
+        for (std::size_t k = 0; k < c.clones_.size(); ++k)
         {
             res += c.clone_is_shared(static_cast<int>(k));
         }
@@ -776,7 +788,7 @@ class ChainProbe
     int clones_in_families() const
     {
         int res = 0;
-        for (std::size_t k = 0; k < c.clone_family.size(); ++k)
+        for (std::size_t k = 0; k < c.clones_.size(); ++k)
         {
             res += c.in_family(static_cast<int>(k));
         }
@@ -865,15 +877,13 @@ class ChainProbe
         }
         c.carried_clones.assign(c.z.size(), {});
         c.clone_founders.assign(num_clones, {});
-        // With free origins a clone's population is its origin, state that
-        // initialize_likelihood keeps.
-        c.clone_population.assign(num_clones, 0);
-        // Every clone a member unless `descent` gives its level, and in no
-        // outcross unless `outcross` gives its id (positive ids as
-        // arbitrary as clone ids).
-        c.clone_descent.assign(c.descent_active() ? num_clones : 0, 0);
-        c.clone_outcross.assign(c.outcross_active() ? num_clones : 0, 0);
-        c.clone_outsider.assign(c.two_origins() ? num_clones : 0, 0);
+        c.clones_.assign(num_clones, Chain::CloneMeta{});
+        for (auto &meta : c.clones_)
+        {
+            // With free origins a clone's population is its origin, state that
+            // initialize_likelihood keeps.
+            meta.population = 0;
+        }
         // With shuffled ids, each outcross under a random id of 1 to twice
         // their number, so that ids leave gaps.
         std::map<int, int> outcross_id;
@@ -897,18 +907,20 @@ class ChainProbe
         }
         for (int b = 0; b < num_clones; ++b)
         {
+            auto &meta = c.clones_[id[b]];
             c.clone_founders[id[b]] = founders[b];
             if (c.descent_active() and !descent.empty())
             {
-                c.clone_descent[id[b]] = descent[b];
+                meta.descent = descent[b];
             }
             if (c.outcross_active() and !outcross.empty())
             {
-                c.clone_outcross[id[b]] = outcross[b] > 0 ? outcross_id.at(outcross[b]) : 0;
+                meta.outcross = outcross[b] > 0 ? outcross_id.at(outcross[b])
+                                                : Chain::no_outcross;
             }
             if (!origin.empty())
             {
-                c.clone_population[id[b]] = origin[b];
+                meta.population = origin[b];
             }
             // With two origins each clone's outsider origin: at its origin
             // unless `outsider` gives it, and from its prior where
@@ -916,9 +928,8 @@ class ChainProbe
             // the outsider origins the law does not read).
             if (c.two_origins())
             {
-                c.clone_outsider[id[b]] =
-                    outsider.empty() ? c.clone_population[id[b]] : outsider[b];
-                if (c.clone_outsider[id[b]] < 0)
+                meta.outsider = outsider.empty() ? meta.population : outsider[b];
+                if (meta.outsider == Chain::no_population)
                 {
                     c.draw_outsider(id[b]);
                 }
@@ -942,12 +953,12 @@ class ChainProbe
                 c.sampler.shuffle_vec(family_id);
             }
             // With families held a state has none.
-            c.clone_family.assign(num_clones, -1);
-            c.family_clones.assign(num_families, 0);
+            c.families_.assign(num_families,
+                               Chain::FamilyMeta{0, Chain::no_population, c.likeness_prior_mean()});
             for (int b = 0; b < num_clones and !family.empty(); ++b)
             {
-                c.clone_family[id[b]] =
-                    family[b] < 0 ? -1 : family_id[family[b]];
+                c.clones_[id[b]].family =
+                    family[b] < 0 ? Chain::no_family : family_id[family[b]];
             }
             // With two parents each family's parent likeness: the point
             // `likeness` gives a clone of it (CloneStateEnumeration), or
@@ -955,7 +966,6 @@ class ChainProbe
             // simulator's draw), else from its prior.
             if (c.likeness_active())
             {
-                c.family_likeness.assign(num_families, c.likeness_prior_mean());
                 std::vector<char> set(num_families, 0);
                 for (int b = 0; b < num_clones and !family.empty(); ++b)
                 {
@@ -966,11 +976,11 @@ class ChainProbe
                     }
                     if (!likeness.empty() and likeness[b] >= 0)
                     {
-                        c.family_likeness[family_id[f]] = c.likeness_points_[likeness[b]];
+                        c.families_[family_id[f]].likeness = c.likeness_points_[likeness[b]];
                     }
                     else if (!likeness_values.empty())
                     {
-                        c.family_likeness[family_id[f]] = likeness_values[f];
+                        c.families_[family_id[f]].likeness = likeness_values[f];
                     }
                     else
                     {
@@ -984,7 +994,6 @@ class ChainProbe
             // out, the law not reading it) and otherwise *.
             if (c.sides_active())
             {
-                c.clone_side.assign(num_clones, 0);
                 std::vector<int> size(num_families, 0);
                 for (int b = 0; b < num_clones and !family.empty(); ++b)
                 {
@@ -994,7 +1003,7 @@ class ChainProbe
                 {
                     if (!side.empty() and side[b] >= 0)
                     {
-                        c.clone_side[id[b]] = side[b];
+                        c.clones_[id[b]].side = Chain::parent_side(side[b]);
                     }
                     else if (!family.empty() and family[b] >= 0 and size[family[b]] == 1)
                     {
@@ -1170,12 +1179,12 @@ class ChainProbe
         int clones = 0;
         int filled = 0;
         int at_first = 0;
-        for (std::size_t k = 0; k < c.clone_carriers.size(); ++k)
+        for (std::size_t k = 0; k < c.clones_.size(); ++k)
         {
-            if (c.clone_carriers[k] > 0)
+            if (c.clones_[k].is_live())
             {
                 ++clones;
-                filled += c.clone_carriers[k];
+                filled += c.clones_[k].carriers;
                 at_first += static_cast<int>(
                     std::count(c.clone_founders[k].begin(), c.clone_founders[k].end(), 0));
             }
@@ -1188,41 +1197,41 @@ class ChainProbe
         // the families' count times its moments.
         double likeness_sum = 0.0;
         double likeness_square_sum = 0.0;
-        for (std::size_t g = 0; g < c.family_clones.size(); ++g)
+        for (auto const &fam : c.families_)
         {
-            const int n_g = c.family_clones[g];
+            const int n_g = fam.clones;
             if (n_g >= 2)
             {
                 ++families_2plus;
                 in_families_2plus += n_g;
                 if (c.likeness_active())
                 {
-                    likeness_sum += c.family_likeness[g];
-                    likeness_square_sum += c.family_likeness[g] * c.family_likeness[g];
+                    likeness_sum += fam.likeness;
+                    likeness_square_sum += fam.likeness * fam.likeness;
                 }
             }
         }
         // Clones carried once in families of two or more, as
         // co_family_exact.R counts them.
         int once_in_families_2plus = 0;
-        for (std::size_t k = 0; families and k < c.clone_family.size(); ++k)
+        for (std::size_t k = 0; families and k < c.clones_.size(); ++k)
         {
             once_in_families_2plus +=
-                c.clone_carriers[k] == 1 and c.in_family(static_cast<int>(k)) and
-                c.family_clones[c.clone_family[k]] >= 2;
+                c.clones_[k].carriers == 1 and c.in_family(static_cast<int>(k)) and
+                c.families_[c.clones_[k].family].clones >= 2;
         }
         // Pairs of shared clones of one family whose founders differ at
         // one locus or none: the pieces of one clone a family can hold.
         int near_duplicates = 0;
-        for (std::size_t a = 0; families and a < c.clone_family.size(); ++a)
+        for (std::size_t a = 0; families and a < c.clones_.size(); ++a)
         {
             if (!c.in_family(static_cast<int>(a)))
             {
                 continue;
             }
-            for (std::size_t b = a + 1; b < c.clone_family.size(); ++b)
+            for (std::size_t b = a + 1; b < c.clones_.size(); ++b)
             {
-                if (c.clone_family[b] != c.clone_family[a])
+                if (c.clones_[b].family != c.clones_[a].family)
                 {
                     continue;
                 }
@@ -1268,22 +1277,22 @@ class ChainProbe
         int partial = 0;
         int partial_2plus = 0;
         double partial_share = 0.0;
-        for (std::size_t k = 0; c.descent_active() and k < c.clone_family.size(); ++k)
+        for (std::size_t k = 0; c.descent_active() and k < c.clones_.size(); ++k)
         {
-            if (c.in_family(static_cast<int>(k)) and c.clone_descent[k] != 0)
+            if (c.in_family(static_cast<int>(k)) and c.clones_[k].is_partial())
             {
                 ++partial;
                 partial_share += c.descent_share_of(static_cast<int>(k));
-                partial_2plus += c.family_clones[c.clone_family[k]] >= 2;
+                partial_2plus += c.families_[c.clones_[k].family].clones >= 2;
             }
         }
         // With two origins, the clones whose outsider origin is their
         // group's origin.
         int outsider_local_clones = 0;
-        for (std::size_t k = 0; c.two_origins() and k < c.clone_carriers.size(); ++k)
+        for (std::size_t k = 0; c.two_origins() and k < c.clones_.size(); ++k)
         {
             outsider_local_clones +=
-                c.clone_carriers[k] > 0 and c.clone_outsider[k] == c.clone_population[k];
+                c.clones_[k].is_live() and c.clones_[k].outsider == c.clones_[k].population;
         }
         // With sides, in families of two or more clones, where the law reads
         // them: the members at a side and the families with a member at
@@ -1301,21 +1310,22 @@ class ChainProbe
         if (c.sides_active() and c.families_active())
         {
             const double zeta = c.member_side_rate;
-            std::vector<std::array<int, 3>> held(c.family_clones.size(), {0, 0, 0});
+            std::vector<std::array<int, Chain::num_parent_sides>> held(c.families_.size(),
+                                                                       {0, 0, 0});
             for (const int u : c.side_units())
             {
-                const int g = c.clone_family[u];
-                if (c.family_clones[g] < 2)
+                const int g = c.clones_[u].family;
+                if (c.families_[g].clones < 2)
                 {
                     continue;
                 }
                 if (c.side_member(u))
                 {
-                    ++held[g][c.clone_side[u]];
+                    ++held[g][Chain::side_index(c.clones_[u].side)];
                 }
                 else
                 {
-                    partial_sided += c.clone_side[u] != 0;
+                    partial_sided += c.clones_[u].has_side();
                     partial_sided_mean += c.partial_side_rate;
                 }
             }
@@ -1945,9 +1955,9 @@ class ChainProbe::CloneStateEnumeration
     State chain_state() const
     {
         State s;
-        for (std::size_t k = 0; k < c.clone_carriers.size(); ++k)
+        for (std::size_t k = 0; k < c.clones_.size(); ++k)
         {
-            if (c.clone_carriers[k] == 0)
+            if (!c.clones_[k].is_live())
             {
                 continue;
             }
@@ -1965,45 +1975,49 @@ class ChainProbe::CloneStateEnumeration
             s.founders.push_back(c.clone_founders[k]);
             if (c.families_active())
             {
-                s.family.push_back(c.clone_family[k]);
+                s.family.push_back(c.clones_[k].family);
             }
             if (c.params.free_origin)
             {
-                s.origin.push_back(c.clone_population[k]);
+                s.origin.push_back(c.clones_[k].population);
             }
             if (c.descent_active())
             {
-                s.descent.push_back(c.in_family(static_cast<int>(k)) ? c.clone_descent[k]
-                                                                      : 0);
+                s.descent.push_back(c.in_family(static_cast<int>(k))
+                                        ? c.clones_[k].descent
+                                        : Chain::full_member_descent);
             }
             // The id as the chain holds it: key_of reads the blocks.
             if (c.outcross_active())
             {
-                s.outcross.push_back(c.clone_outcross[k]);
+                s.outcross.push_back(c.clones_[k].outcross);
             }
             if (c.two_origins())
             {
                 const bool read = c.families_active() and
-                                  c.in_family(static_cast<int>(k)) and c.clone_descent[k] != 0;
-                s.outsider.push_back(read ? c.clone_outsider[k] : -1);
+                                  c.in_family(static_cast<int>(k)) and
+                                  c.clones_[k].is_partial();
+                s.outsider.push_back(read ? c.clones_[k].outsider : Chain::no_population);
             }
             if (c.likeness_active() and c.families_active())
             {
-                const int g = c.clone_family[k];
+                const int g = c.clones_[k].family;
                 int index = -1;
-                if (g >= 0 and c.family_clones[g] >= 2)
+                if (g != Chain::no_family and c.families_[g].clones >= 2)
                 {
                     auto const &points = c.likeness_points_;
                     index = static_cast<int>(
-                        std::find(points.begin(), points.end(), c.family_likeness[g]) -
+                        std::find(points.begin(), points.end(), c.families_[g].likeness) -
                         points.begin());
                 }
                 s.likeness.push_back(index);
             }
             if (c.sides_active() and c.families_active())
             {
-                const int g = c.clone_family[k];
-                s.side.push_back(g >= 0 and c.family_clones[g] >= 2 ? c.clone_side[k] : -1);
+                const int g = c.clones_[k].family;
+                s.side.push_back(g != Chain::no_family and c.families_[g].clones >= 2
+                                     ? Chain::side_index(c.clones_[k].side)
+                                     : -1);
             }
         }
         return s;
@@ -2016,17 +2030,17 @@ class ChainProbe::CloneStateEnumeration
     static double unread_log_prior(Chain const &c)
     {
         double res = 0.0;
-        for (std::size_t g = 0; c.likeness_active() and g < c.family_clones.size(); ++g)
+        for (std::size_t g = 0; c.likeness_active() and g < c.families_.size(); ++g)
         {
-            if (c.family_clones[g] == 1)
+            if (c.families_[g].clones == 1)
             {
-                res += c.likeness_log_prior(c.family_likeness[g]);
+                res += c.likeness_log_prior(c.families_[g].likeness);
             }
         }
         // The side of a family of one's clone.
-        for (int k = 0; c.sides_active() and k < static_cast<int>(c.clone_family.size()); ++k)
+        for (int k = 0; c.sides_active() and k < static_cast<int>(c.clones_.size()); ++k)
         {
-            if (c.in_family(k) and c.family_clones[c.clone_family[k]] == 1)
+            if (c.in_family(k) and c.families_[c.clones_[k].family].clones == 1)
             {
                 res += c.lone_side_log_density(k);
             }
@@ -2037,9 +2051,9 @@ class ChainProbe::CloneStateEnumeration
         }
         for (const int u : c.outsider_units())
         {
-            if (!(c.families_active() and c.in_family(u) and c.clone_descent[u] != 0))
+            if (!(c.families_active() and c.in_family(u) and c.clones_[u].is_partial()))
             {
-                res += c.outsider_log_prior(c.clone_outsider[u], c.clone_population[u]);
+                res += c.outsider_log_prior(c.clones_[u].outsider, c.clones_[u].population);
             }
         }
         return res;
@@ -3331,10 +3345,15 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
         c.carried_clones[i].assign(held.begin(), held.end());
     }
     c.clone_founders.assign(num_clones, std::vector<int>(num_loci, 0));
+    c.clones_.assign(num_clones, Chain::CloneMeta{});
     if (params.clone_families)
     {
-        c.clone_family.assign(family.begin(), family.end());
-        c.family_clones.assign(*std::max_element(family.begin(), family.end()) + 1, 0);
+        for (int q = 0; q < num_clones; ++q)
+        {
+            c.clones_[q].family = family[q];
+        }
+        c.families_.assign(*std::max_element(family.begin(), family.end()) + 1,
+                           Chain::FamilyMeta{0, Chain::no_population, c.likeness_prior_mean()});
     }
     c.initialize_likelihood();
     const auto groups = c.find_clone_groups();
@@ -3415,10 +3434,10 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
     const bool urn = params.clone_families;
     std::vector<double> cumulative(prob.size());
     std::partial_sum(prob.begin(), prob.end(), cumulative.begin());
-    int watched = -1;
-    for (int f = 0; urn and f < static_cast<int>(c.family_clones.size()); ++f)
+    int watched = Chain::no_family;
+    for (int f = 0; urn and f < static_cast<int>(c.families_.size()); ++f)
     {
-        if (c.family_clones[f] >= 2)
+        if (c.families_[f].clones >= 2)
         {
             watched = f;
             break;
@@ -3445,7 +3464,7 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
             c.index_samples_by_population();
             c.initialize_likelihood();
             c.update_group_tables(d);
-            if (watched >= 0)
+            if (watched != Chain::no_family)
             {
                 const int k = population_of[q];
                 const double theta = (1.0 - c.urn_law.drift) / c.urn_law.drift;
@@ -3456,7 +3475,7 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
                 int n_first = 0;
                 for (int b = 0; b < num_clones; ++b)
                 {
-                    if (c.clone_family[b] == watched)
+                    if (c.clones_[b].family == watched)
                     {
                         ++n;
                         n_first += c.clone_founders[b][0] == 0;

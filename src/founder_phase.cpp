@@ -40,11 +40,11 @@ double Chain::phase_log_weight(int first, int second, int locus,
         {
             res += lone_founder_term(c, locus);
         }
-        else if (k == 0 or !in_family(first) or clone_family[c] != clone_family[first])
+        else if (k == 0 or !in_family(first) or clones_[c].family != clones_[first].family)
         {
-            const int f = clone_family[c];
+            const int f = clones_[c].family;
             auto const &members = family_members_[f];
-            res += family_locus_log_mass(f, p[clone_population[members[0]]][locus], members,
+            res += family_locus_log_mass(f, p[clones_[members[0]].population][locus], members,
                                          -1, locus, nullptr);
         }
     }
@@ -109,7 +109,7 @@ void Chain::update_founder_phase(int iteration)
             // Two clones in no group, of one table and this sample alone:
             // the exchange changes no term.
             if (!in_family(first) and !in_family(second) and
-                clone_population[first] == clone_population[second] and
+                clones_[first].population == clones_[second].population and
                 holders[first].size() == 1 and holders[second].size() == 1)
             {
                 continue;

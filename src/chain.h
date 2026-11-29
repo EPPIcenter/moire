@@ -489,13 +489,99 @@ class Chain
     // Shared clones (ADR-0014), in clone_sharing.cpp. Everything here is
     // empty or zero unless params.clone_sharing, and nothing draws from the
     // sampler then.
-    void initialize_clones();
+   public:
+    // Named sentinels for per-clone and per-family metadata.
+    static constexpr int no_family = -1;
+    static constexpr int no_population = -1;
+    static constexpr int full_member_descent = 0;
+    static constexpr int no_outcross = 0;
+    static constexpr int empty_slot_choice = -1;
+    static constexpr int new_family_option = -1;
+    static constexpr int no_block_option = -1;
+
+    /// Which of a related group's two parents a clone takes its parents'
+    /// alleles from: Any (*) chooses afresh at each locus; Parent1 and
+    /// Parent2 hold that parent at every locus.
+    enum class ParentSide : int
+    {
+        Any = 0,
+        Parent1 = 1,
+        Parent2 = 2,
+    };
+    static constexpr int num_parent_sides = 3;
+    static constexpr int side_index(ParentSide side)
+    {
+        return static_cast<int>(side);
+    }
+    static constexpr ParentSide parent_side(int side)
+    {
+        return static_cast<ParentSide>(side);
+    }
+
+    /// Scalar metadata for one clone id (indexed identically to
+    /// clone_founders): keeps carriers, population/origin, related-group
+    /// membership, descent level, outcross block, parent side and outsider
+    /// origin in lockstep across allocation, save and restore.
+    struct CloneMeta
+    {
+        int carriers{0};
+        int population{no_population};
+        int family{no_family};
+        int descent{full_member_descent};
+        int outcross{no_outcross};
+        ParentSide side{ParentSide::Any};
+        int outsider{no_population};
+
+        bool is_live() const { return carriers > 0; }
+        bool is_shared() const { return carriers > 1; }
+        bool is_partial() const { return descent != full_member_descent; }
+        bool in_outcross() const { return outcross != no_outcross; }
+        bool has_side() const { return side != ParentSide::Any; }
+    };
+
+    /// Scalar metadata for one related group (family) id: keeps member count,
+    /// population/origin and parent likeness in lockstep.
+    struct FamilyMeta
+    {
+        int clones{0};
+        int population{no_population};
+        double likeness{0.5};
+
+        bool is_live() const { return clones > 0; }
+    };
+
+    /// Whether a clone id has at least one carrier.
+    bool clone_is_live(int clone) const { return clones_[clone].is_live(); }
     /// Whether a clone has two or more carriers.
-    bool clone_is_shared(int clone) const { return clone_carriers[clone] > 1; }
+    bool clone_is_shared(int clone) const { return clones_[clone].is_shared(); }
     /// Whether a clone is in the family process once families have started
     /// (in_family): any clone with a carrier, so that a related group can
     /// hold relatives that share no clone (ADR-0016).
-    bool clone_joins_families(int clone) const { return clone_carriers[clone] > 0; }
+    bool clone_joins_families(int clone) const { return clones_[clone].is_live(); }
+    /// Whether a clone is a partial member (descent shares active and level > 0).
+    bool clone_is_partial(int clone) const
+    {
+        return descent_active() and clones_[clone].is_partial();
+    }
+    /// Whether a clone belongs to an outcross block of two or more.
+    bool clone_in_outcross(int clone) const
+    {
+        return outcross_active() and clones_[clone].in_outcross();
+    }
+    /// Whether a clone is pinned to parent 1 or parent 2 (not side *).
+    bool clone_has_side(int clone) const
+    {
+        return sides_active() and clones_[clone].has_side();
+    }
+    /// Whether clone c is in a family: in the family process
+    /// (clone_joins_families), with families active.
+    bool in_family(int clone) const
+    {
+        return params.clone_families and clones_[clone].family != no_family;
+    }
+
+   private:
+    void initialize_clones();
     /// Number of shared clones sample i carries; 0 without clone sharing.
     int carried_count(int sample) const
     {
@@ -576,7 +662,7 @@ class Chain
     /// gamma, from the carrier counts.
     void calculate_clone_hyper_prior();
     /// With families, the partition's prior (family_partition_log_prior)
-    /// and the priors on F and xi, from family_clones.
+    /// and the priors on F and xi, from families_.
     double family_hyper_log_prior() const;
     /// The group concentration at n clones in the family process,
     /// delta(n) = (n - 1)(1 - xi) / xi: a clone joins another's family with
@@ -592,7 +678,7 @@ class Chain
     /// goes through this, since delta changes with n.
     double family_partition_log_prior(int n, int families, double xi) const;
     /// Filled slots (carriers summed over clones) and shared clones with a
-    /// carrier, from clone_carriers: the counts the Ewens term and the
+    /// carrier, from clones_: the counts the Ewens term and the
     /// clone concentration update read.
     struct FilledSlots
     {
@@ -600,7 +686,7 @@ class Chain
         int clones{0};
     };
     FilledSlots count_filled_slots() const;
-    /// Recount clone_carriers from carried_clones.
+    /// Recount clones_[c].carriers from carried_clones.
     void count_clone_carriers();
     /// Start from the clones and families given in params.initial_clones
     /// and initial_families: one clone per clone label (or per sample with
@@ -608,7 +694,7 @@ class Chain
     /// latent genotypes most frequent in the clone's table, and families as
     /// labelled. Draws nothing.
     void start_given_clones();
-    /// Set clone_population from the carriers' labels (-1 for a free id).
+    /// Set clones_[c].population from the carriers' labels (no_population for a free id).
     void index_clone_populations();
     using CloneGroup = ::CloneGroup;
     std::vector<CloneGroup> find_clone_groups() const;
@@ -666,12 +752,6 @@ class Chain
     bool families_active() const
     {
         return params.clone_families and !families_held_;
-    }
-    /// Whether clone c is in a family: in the family process
-    /// (clone_joins_families), with families active.
-    bool in_family(int clone) const
-    {
-        return params.clone_families and clone_family[clone] >= 0;
     }
     bool families_held_{false};
     /// The sweep at which families started, from which F's step adapts.
@@ -812,10 +892,9 @@ class Chain
     /// peak, exponentiated, [locus][allele], and the peaks.
     std::vector<std::vector<double>> place_weights_{};
     std::vector<double> place_peak_{};
-    /// The population of each family id, from its clones' (-1 for a free
+    /// The population of each family id, from its clones' (no_population for a free
     /// id); join_family sets it for the family a clone joins.
     void index_family_populations();
-    std::vector<int> family_population_{};
     FamilyGroupLayout family_group_layout(CloneGroup const &group) const;
     /// A family group's classes at one locus: each part's clone classes,
     /// then the founder law's classes of its families.
@@ -839,7 +918,7 @@ class Chain
     std::vector<FamilyGroupClasses> family_group_classes_{};
     std::vector<FamilyGroupScore> family_group_scores_{};
     std::vector<std::vector<std::vector<int>>> family_group_held_{};
-    /// The clones of each family id, from clone_family, into family_members_.
+    /// The clones of each family id, from clones_, into family_members_.
     void collect_family_members();
     std::vector<std::vector<int>> family_members_{};
     /// A family id with no clones, appending one if every id has clones.
@@ -847,14 +926,14 @@ class Chain
     /// Clone c leaves its family, or joins family g.
     void leave_family(int clone);
     void join_family(int clone, int family);
-    /// Recount family_clones from clone_family, putting clones carried by
-    /// no sample, and every clone while families are held, in no family
-    /// (-1).
+    /// Recount families_[g].clones from clones_, putting clones carried by
+    /// no sample, and every clone while families are held, in no_family.
     void count_family_clones();
-    /// The family Gibbs step's options for one clone (-1 for a new family),
-    /// and with outcrosses each option's block: -1 for its level summed
-    /// out (a member or a partial member alone in its block), otherwise a
-    /// partial member of the family whose block the clone joins.
+    /// The family Gibbs step's options for one clone (new_family_option for a
+    /// new family), and with outcrosses each option's block: no_block_option
+    /// for its level summed out (a member or a partial member alone in its
+    /// block), otherwise a partial member of the family whose block the clone
+    /// joins.
     std::vector<int> family_options_{};
     std::vector<int> family_option_block_{};
     /// The slot move's new clone, which enters the family
@@ -909,16 +988,8 @@ class Chain
     {
         std::vector<std::vector<int>> carried_clones;
         std::vector<std::vector<int>> clone_founders;
-        std::vector<int> clone_carriers;
-        std::vector<int> clone_population;
-        std::vector<int> clone_family;
-        std::vector<int> family_clones;
-        std::vector<int> family_population;
-        std::vector<int> clone_descent;
-        std::vector<int> clone_outcross;
-        std::vector<int> clone_outsider;
-        std::vector<double> family_likeness;
-        std::vector<int> clone_side;
+        std::vector<CloneMeta> clones;
+        std::vector<FamilyMeta> families;
     };
     CloneState save_clone_state() const;
     void restore_clone_state(CloneState state);
@@ -955,7 +1026,7 @@ class Chain
                                    std::vector<int> const &others,
                                    std::vector<int> &labels, bool draw);
     /// The family and founders of a clone outside the family process
-    /// (clone_family -1), from their joint conditional given every other
+    /// (family == no_family), from their joint conditional given every other
     /// clone and `tx`, its carriers' summed tempered transmission terms
     /// ([locus][allele]): over the families of population k and a new one,
     /// or in none while families are held. Draws them and joins
@@ -1128,10 +1199,11 @@ class Chain
     // their number.
     std::vector<std::vector<int>> carried_clones{};
     // Founder allele of each clone id at each locus, [clone][locus], and
-    // its number of carriers; an id with none is free and its founders
-    // are stale.
+    // its scalar metadata (carriers, population/origin, family, descent
+    // level, outcross block, side and outsider origin); an id with zero
+    // carriers is free and its founders are stale.
     std::vector<std::vector<int>> clone_founders{};
-    std::vector<int> clone_carriers{};
+    std::vector<CloneMeta> clones_{};
     // Clone fill rate rho, clone concentration gamma, founder mismatch
     // rate eta, and the logit-scale step and acceptances of eta's move.
     float clone_fill_rate{0.0f};
@@ -1216,8 +1288,6 @@ class Chain
     /// out under each population's table, then its founders drawn under
     /// the chosen one. K > 1 only.
     void update_clone_groups(int iteration);
-    // The population of each clone id: its carriers' label, -1 when free.
-    std::vector<int> clone_population{};
     // Left by update_clone_groups for the label-kernel probe: the groups,
     // and each one's conditional over populations (empty when it had too
     // many founder classes to sum and stayed put).
@@ -1241,23 +1311,23 @@ class Chain
     void update_founder_mismatch(int iteration);
 
     // Related groups (ADR-0016), which the code calls families; empty unless
-    // params.clone_families. The family of each clone id (-1 for a free id,
-    // or any clone while families are held) and the number of clones in
-    // each family id. A family's founders are summed out,
-    // so they are not state: founder_prior_new holds, per locus, the sum
-    // over families of family_locus_log_mass.
-    std::vector<int> clone_family{};
-    std::vector<int> family_clones{};
+    // params.clone_families. Each clone's family id lives in clones_[c].family
+    // (no_family for a free id, or any clone while families are held), and
+    // each family id's clone count, population/origin and parent likeness live
+    // in families_. A family's founders are summed out, so they are not state:
+    // founder_prior_new holds, per locus, the sum over families of
+    // family_locus_log_mass.
+    std::vector<FamilyMeta> families_{};
     // Descent shares (ADR-0017, step 6; params.descent_share): each clone
-    // id's level, 0 for a member (share 1 - parent_mismatch_rate, what
-    // every clone of a group has without the option) or j for a partial
-    // member at share j / (levels + 1). A clone's level counts in the prior
-    // while it is in a family (in_family): a member with chance
-    // 1 - partial_member_rate, each grid level with partial_member_rate
-    // over the grid's size. A clone is born a member; the family Gibbs
-    // step and the slot move's new clone draw the level with the family.
-    // The kin moves and the clone split-merge make and remove members only.
-    std::vector<int> clone_descent{};
+    // id's level in clones_[c].descent, full_member_descent (0) for a member
+    // (share 1 - parent_mismatch_rate, what every clone of a group has without
+    // the option) or j for a partial member at share j / (levels + 1). A
+    // clone's level counts in the prior while it is in a family (in_family): a
+    // member with chance 1 - partial_member_rate, each grid level with
+    // partial_member_rate over the grid's size. A clone is born a member; the
+    // family Gibbs step and the slot move's new clone draw the level with the
+    // family. The kin moves and the clone split-merge make and remove members
+    // only.
     float partial_member_rate{0.0f};
     int descent_levels() const { return params.descent_levels; }
     double descent_grid_share(int level) const
@@ -1268,8 +1338,9 @@ class Chain
     /// The descent share of `clone`.
     double descent_share_of(int clone) const
     {
-        const int level = descent_active() ? clone_descent[clone] : 0;
-        return level == 0 ? 1.0 - urn_law.mismatch : descent_grid_share(level);
+        const int level = descent_active() ? clones_[clone].descent : full_member_descent;
+        return level == full_member_descent ? 1.0 - urn_law.mismatch
+                                            : descent_grid_share(level);
     }
     /// log of the prior of descent level `level` for a clone in a family.
     double descent_log_prior(int level) const
@@ -1282,7 +1353,7 @@ class Chain
                          std::log(static_cast<double>(partial_member_rate) /
                                   descent_levels())};
         }
-        return memo.logs[level != 0];
+        return memo.logs[level != full_member_descent];
     }
     /// Logs of a function of one rate, kept while the rate holds the value
     /// they were taken at. The slot move and the family step read the
@@ -1299,30 +1370,32 @@ class Chain
     // Outcrosses (ADR-0017, step 8; params.outcross): within a family its
     // partial members are partitioned into blocks, a Chinese restaurant
     // process at outcross_concentration given which clones are partial.
-    // Each clone id's block: 0 for a member, a partial member alone in its
-    // block, a clone in no family and a free id; otherwise the positive id
-    // of its outcross, a block of two or more. So a positive id is held by
-    // two or more clones, every one in one family (in_family) and partial
-    // (clone_descent != 0), and ids are distinct across all outcrosses
-    // (free_outcross_id). A clone in an outcross keeps its level, which the
-    // law does not read until it is alone in its block again. Only the
-    // family Gibbs step forms or changes an outcross: the slot move leaves
-    // alone a slot whose clone, carried there only, is in one, and the kin
-    // moves and the clone split-merge make and remove members only.
-    std::vector<int> clone_outcross{};
+    // Each clone id's block lives in clones_[c].outcross: no_outcross (0) for
+    // a member, a partial member alone in its block, a clone in no family and
+    // a free id; otherwise the positive id of its outcross, a block of two or
+    // more. So a positive id is held by two or more clones, every one in one
+    // family (in_family) and partial (clone_is_partial), and ids are distinct
+    // across all outcrosses (free_outcross_id). A clone in an outcross keeps
+    // its level, which the law does not read until it is alone in its block
+    // again. Only the family Gibbs step forms or changes an outcross: the slot
+    // move leaves alone a slot whose clone, carried there only, is in one, and
+    // the kin moves and the clone split-merge make and remove members only.
     bool outcross_active() const { return params.outcross; }
+    int outcross_of(int clone) const
+    {
+        return outcross_active() ? clones_[clone].outcross : no_outcross;
+    }
     // Outsider origins (parent law, second version, (a)): with
-    // two_origins(), each clone id's outsider origin o', the site of the
-    // alleles it does not take from its group's parents, beside its
-    // group's origin o (clone_population). A partial member alone in its
-    // block draws its other alleles from p[o'], an outcross's outsider is
-    // a draw from p[o'], and a member's or a clone's in no group o' enters
-    // its prior alone. Every clone of one outcross holds one o'. Its
+    // two_origins(), each clone id's outsider origin o' in clones_[c].outsider,
+    // the site of the alleles it does not take from its group's parents,
+    // beside its group's origin o (clones_[c].population). A partial member
+    // alone in its block draws its other alleles from p[o'], an outcross's
+    // outsider is a draw from p[o'], and a member's or a clone's in no group
+    // o' enters its prior alone. Every clone of one outcross holds one o'. Its
     // prior: o with chance psi (outsider_local_rate), otherwise uniform
     // over the other sites, once for each clone with a carrier outside an
-    // outcross and once for each outcross (outsider_log_prior_sum). Empty
-    // without two_origins(), where o' is o (outsider_of).
-    std::vector<int> clone_outsider{};
+    // outcross and once for each outcross (outsider_log_prior_sum). Stays at
+    // no_population without two_origins(), where o' is o (outsider_of).
     float outsider_local_rate{0.0f};
     bool two_origins() const
     {
@@ -1330,7 +1403,7 @@ class Chain
     }
     int outsider_of(int clone) const
     {
-        return two_origins() ? clone_outsider[clone] : clone_population[clone];
+        return two_origins() ? clones_[clone].outsider : clones_[clone].population;
     }
     /// log pi(o' = outsider | o = origin, psi).
     double outsider_log_prior(int outsider, int origin) const
@@ -1360,7 +1433,7 @@ class Chain
     double outsider_log_prior_of(int clone) const
     {
         return two_origins()
-                   ? outsider_log_prior(clone_outsider[clone], clone_population[clone])
+                   ? outsider_log_prior(clones_[clone].outsider, clones_[clone].population)
                    : 0.0;
     }
     /// Draw clone's o' from its prior given its origin; returns its log
@@ -1374,9 +1447,9 @@ class Chain
     /// psi from its Beta conditional given the units with o' = o.
     void update_outsider_local_rate(int iteration);
     // Parent likeness (parent law, second version, (c)): with two parents
-    // (likeness_active()), each family id's h, the chance that its two
-    // parents are one genome at a locus, independently across loci: its
-    // founders' law at a locus is h alike + (1 - h) apart
+    // (likeness_active()), each family id's h in families_[g].likeness, the
+    // chance that its two parents are one genome at a locus, independently
+    // across loci: its founders' law at a locus is h alike + (1 - h) apart
     // (UrnFounderLaw::collapsed_log_mass). Every family with a clone holds
     // one, with the prior Beta(parent_likeness_alpha, parent_likeness_beta)
     // in the target (family_hyper_log_prior); a family of one clone's
@@ -1385,9 +1458,8 @@ class Chain
     // a family draws its h from the prior (draw_likeness), and a
     // Metropolis-Hastings move puts that density in its proposal and a
     // removed family's (likeness_log_prior_of) in its reverse; an h is
-    // changed otherwise only by update_parent_likeness. Sized as
-    // family_clones; the value of a family id without clones is not read.
-    std::vector<double> family_likeness{};
+    // changed otherwise only by update_parent_likeness. The value of a family
+    // id without clones is not read.
     bool likeness_active() const
     {
         return params.clone_families and params.group_parents == 2;
@@ -1395,14 +1467,14 @@ class Chain
     /// The h family's law takes: 0 without likeness_active().
     double likeness_of(int family) const
     {
-        return likeness_active() ? family_likeness[family] : 0.0;
+        return likeness_active() ? families_[family].likeness : 0.0;
     }
     /// log of h's prior density at `h`.
     double likeness_log_prior(double h) const;
     /// log of family's h's prior density (0 without likeness_active()).
     double likeness_log_prior_of(int family) const
     {
-        return likeness_active() ? likeness_log_prior(family_likeness[family]) : 0.0;
+        return likeness_active() ? likeness_log_prior(families_[family].likeness) : 0.0;
     }
     /// Draw family's h from its prior; returns its log density (0 without
     /// likeness_active()), which a move that makes the family puts in its
@@ -1414,8 +1486,6 @@ class Chain
         return params.parent_likeness_alpha /
                (params.parent_likeness_alpha + params.parent_likeness_beta);
     }
-    /// Size family_likeness as family_clones, a new id at the prior mean.
-    void size_family_likeness();
     /// Each family's h given its founders: for a family of two or more
     /// clones, the founders' log mass at each locus under the two readings
     /// (UrnFounderLaw::readings), then rounds of data augmentation, which
@@ -1435,8 +1505,9 @@ class Chain
     std::vector<double> likeness_points_{};
     std::vector<double> likeness_point_log_prior_{};
     // Sides (parent law, second version, (b)): with sides_active() (two
-    // parents and params.parent_sides), each clone id's side, 0 for * (a
-    // parent chosen afresh at each locus) or m in {1, 2} for parent m at
+    // parents and params.parent_sides), each clone id's side in
+    // clones_[c].side: ParentSide::Any (0, *) for a parent chosen afresh at
+    // each locus, or ParentSide::Parent1 / Parent2 (1 / 2) for that parent at
     // every locus, which the law reads for every clone of a family of two
     // or more (UrnFounderLaw::collapsed_log_mass). Every clone of one
     // outcross holds one side, the block's. The prior counts each unit once
@@ -1452,23 +1523,26 @@ class Chain
     // member or an outcross may share a side with a member or with one
     // another (half siblings; a parent and its offspring by an outsider). A
     // family of one's founders do not read its side, which there follows
-    // the prior; a clone in no family has no side (0). Empty without
-    // sides_active(), where every side is *.
-    std::vector<int> clone_side{};
+    // the prior; a clone in no family has side Any. Stays at ParentSide::Any
+    // without sides_active(), where every side is *.
     float member_side_rate{0.0f};
     float partial_side_rate{0.0f};
     bool sides_active() const { return likeness_active() and params.parent_sides; }
-    /// The side clone's law takes: 0 without sides_active().
-    int side_of(int clone) const { return sides_active() ? clone_side[clone] : 0; }
+    /// The side index clone's law takes: 0 (Any) without sides_active().
+    int side_of(int clone) const
+    {
+        return sides_active() ? side_index(clones_[clone].side)
+                              : side_index(ParentSide::Any);
+    }
     /// log of a member's side prior: zeta / 2 at a side, 1 - zeta at *.
     double member_side_log_prior(int side) const
     {
-        return side_prior_logs(member_side_logs_, member_side_rate)[side != 0];
+        return side_prior_logs(member_side_logs_, member_side_rate)[side != side_index(ParentSide::Any)];
     }
     /// log of a partial member's or an outcross's side prior.
     double partial_side_log_prior(int side) const
     {
-        return side_prior_logs(partial_side_logs_, partial_side_rate)[side != 0];
+        return side_prior_logs(partial_side_logs_, partial_side_rate)[side != side_index(ParentSide::Any)];
     }
     static std::array<double, 2> const &side_prior_logs(RateLogs<2> &memo, float rate)
     {
@@ -1504,10 +1578,10 @@ class Chain
     mutable float side_norm_rate_{std::numeric_limits<float>::quiet_NaN()};
     mutable std::vector<double> side_norms_{};
     /// Whether `clone` counts as a member for the sides' prior: in a
-    /// family at level 0.
+    /// family at full-member descent level.
     bool side_member(int clone) const
     {
-        return in_family(clone) and (!descent_active() or clone_descent[clone] == 0);
+        return in_family(clone) and !clone_is_partial(clone);
     }
     /// The members of `clones` (side_member) but `except`, and how many of
     /// them hold each side, into `held` (index 1 and 2).
@@ -1525,7 +1599,7 @@ class Chain
     double member_side_join_log_prior(int side, int members,
                                       std::array<int, 3> const &held) const
     {
-        if (side != 0 and held[side] > 0)
+        if (side != side_index(ParentSide::Any) and held[side] > 0)
         {
             return -std::numeric_limits<double>::infinity();
         }
@@ -1575,7 +1649,7 @@ class Chain
         const double theta = params.outcross_concentration;
         return std::log(size > 0 ? static_cast<double>(size) : theta) - std::log(theta + n);
     }
-    /// The partial members of `members` (clone_descent != 0).
+    /// The partial members of `members` (CloneMeta::is_partial).
     int count_partial(std::vector<int> const &members) const;
     /// log of the founders' mass at `locus` of `members`, the clones of
     /// `family`, with `clone` (in no family) joined to the block of `with`,
@@ -1601,9 +1675,9 @@ class Chain
     double clone_fresh(int clone, std::vector<float> const &table, int locus,
                        int allele) const
     {
-        if (two_origins() and clone_descent[clone] != 0)
+        if (two_origins() and clones_[clone].is_partial())
         {
-            return descent_fresh(p[clone_outsider[clone]][locus], allele);
+            return descent_fresh(p[clones_[clone].outsider][locus], allele);
         }
         return descent_fresh(table, allele);
     }
@@ -1778,7 +1852,7 @@ class Chain
     /// each family, given its clones' founders with the parents summed
     /// out, and of each clone in no family (while families are held), from
     /// the sites, uniformly a priori. Every clone of a family takes its
-    /// origin as its clone_population.
+    /// origin as its CloneMeta::population.
     void update_clone_origins(int iteration);
     /// With free_origin: log of (1 / D) times the sum over the D sites of
     /// one new origin's mass, exp(by_site[d]), into origin_weights_
@@ -1969,19 +2043,11 @@ class Chain
     /// change and the clones it claims.
     struct KinSave
     {
-        std::vector<int> clone_carriers;
-        std::vector<int> clone_population;
-        std::vector<int> clone_family;
-        std::vector<int> family_clones;
-        std::vector<int> family_population;
+        std::vector<CloneMeta> clones;
+        std::vector<FamilyMeta> families;
         std::vector<std::pair<int, std::vector<int>>> carried;   // by sample
         std::vector<std::pair<int, std::vector<int>>> founders;  // by clone
         std::size_t num_clones;
-        std::vector<int> clone_descent;
-        std::vector<int> clone_outcross;
-        std::vector<int> clone_outsider;
-        std::vector<double> family_likeness;
-        std::vector<int> clone_side;
     };
     /// Start an attempt that changes the clones of `samples`: saves the
     /// state and clears kin_founder_change_.
@@ -2079,9 +2145,8 @@ class Chain
     /// origin, which it weighs with the outcross at side *.
     double outcross_side_log_weights(int target, std::vector<int> const &members,
                                      int outsider);
-    std::array<double, 3> outcross_side_weights_{};
-    std::vector<int> outcross_saved_sides_{};
-    std::vector<int> outcross_saved_outsiders_{};
+    std::array<double, num_parent_sides> outcross_side_weights_{};
+    std::vector<CloneMeta> outcross_saved_clones_{};
 
    public:
     bool force_accept_{false};

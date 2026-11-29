@@ -142,7 +142,7 @@ std::vector<int> Chain::kin_neighbour_clones(int i, int k) const
     std::vector<int> res;
     for (const int c : carried_clones[k])
     {
-        if (params.free_origin or clone_population[c] == z[i])
+        if (params.free_origin or clones_[c].population == z[i])
         {
             res.push_back(c);
         }
@@ -155,9 +155,10 @@ std::vector<int> Chain::kin_neighbour_families(int k) const
     std::vector<int> res;
     for (const int c : carried_clones[k])
     {
-        if (in_family(c) and std::find(res.begin(), res.end(), clone_family[c]) == res.end())
+        if (in_family(c) and
+            std::find(res.begin(), res.end(), clones_[c].family) == res.end())
         {
-            res.push_back(clone_family[c]);
+            res.push_back(clones_[c].family);
         }
     }
     return res;
@@ -260,21 +261,21 @@ void Chain::forget_shifted_tables(FieldSave const &save)
         {
             origin_tables_.refill_site(p, t.site);
         }
-        for (int g = 0; g < static_cast<int>(family_clones.size()); ++g)
+        for (int g = 0; g < static_cast<int>(families_.size()); ++g)
         {
-            if (family_clones[g] > 0 and family_population_[g] == t.site)
+            if (families_[g].is_live() and families_[g].population == t.site)
             {
                 forget_family_predictive(g);
             }
         }
         // With two origins, a family whose partial member draws its other
         // alleles from the site's table, at another origin.
-        for (int c = 0; two_origins() and c < static_cast<int>(clone_family.size()); ++c)
+        for (int c = 0; two_origins() and c < static_cast<int>(clones_.size()); ++c)
         {
-            if (in_family(c) and clone_descent[c] != 0 and clone_outsider[c] == t.site and
-                family_population_[clone_family[c]] != t.site)
+            if (in_family(c) and clones_[c].is_partial() and clones_[c].outsider == t.site and
+                families_[clones_[c].family].population != t.site)
             {
-                forget_family_predictive(clone_family[c]);
+                forget_family_predictive(clones_[c].family);
             }
         }
     }
@@ -338,9 +339,7 @@ std::vector<int> Chain::kin_affected(std::vector<int> sites) const
 
 Chain::KinSave Chain::begin_kin_proposal(std::vector<int> const &samples)
 {
-    KinSave save{clone_carriers, clone_population, clone_family, family_clones,
-                 family_population_, {}, {}, clone_founders.size(), clone_descent,
-                 clone_outcross, clone_outsider, family_likeness, clone_side};
+    KinSave save{clones_, families_, {}, {}, clone_founders.size()};
     for (const int s : samples)
     {
         save.carried.emplace_back(s, carried_clones[s]);
@@ -370,25 +369,17 @@ void Chain::restore_kin_state(KinSave save)
     {
         clone_founders[c] = std::move(founders);
     }
-    clone_carriers = std::move(save.clone_carriers);
-    clone_population = std::move(save.clone_population);
-    clone_family = std::move(save.clone_family);
-    family_clones = std::move(save.family_clones);
-    family_population_ = std::move(save.family_population);
-    clone_descent = std::move(save.clone_descent);
-    clone_outcross = std::move(save.clone_outcross);
-    clone_outsider = std::move(save.clone_outsider);
-    family_likeness = std::move(save.family_likeness);
-    clone_side = std::move(save.clone_side);
+    clones_ = std::move(save.clones);
+    families_ = std::move(save.families);
     forget_changed_families();
 }
 
 void Chain::kin_family_founder_change(int family, double sign)
 {
     std::vector<int> members;
-    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
     {
-        if (in_family(c) and clone_family[c] == family)
+        if (in_family(c) and clones_[c].family == family)
         {
             members.push_back(c);
         }
@@ -397,7 +388,7 @@ void Chain::kin_family_founder_change(int family, double sign)
     {
         return;
     }
-    const int k = clone_population[members[0]];
+    const int k = clones_[members[0]].population;
     for (int l = 0; l < static_cast<int>(genotyping_data.num_loci); ++l)
     {
         kin_founder_change_[l] +=
@@ -409,7 +400,7 @@ void Chain::kin_clone_founder_change(int clone, double sign)
 {
     if (in_family(clone))
     {
-        kin_family_founder_change(clone_family[clone], sign);
+        kin_family_founder_change(clones_[clone].family, sign);
         return;
     }
     for (int l = 0; l < static_cast<int>(genotyping_data.num_loci); ++l)
@@ -522,10 +513,10 @@ void Chain::kin_carrier_attempt()
     const int num_samples = static_cast<int>(genotyping_data.num_samples);
     const int i = sampler.sample_random_int(0, num_samples - 1);
     std::vector<int> candidates;
-    for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
+    for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
     {
-        const int others = clone_carriers[c] - (carries(i, c) ? 1 : 0);
-        if (others >= 1 and (params.free_origin or clone_population[c] == z[i]))
+        const int others = clones_[c].carriers - (carries(i, c) ? 1 : 0);
+        if (others >= 1 and (params.free_origin or clones_[c].population == z[i]))
         {
             candidates.push_back(c);
         }
@@ -567,12 +558,12 @@ void Chain::kin_carrier_attempt()
     if (leave)
     {
         held.erase(std::find(held.begin(), held.end(), c));
-        --clone_carriers[c];
+        --clones_[c].carriers;
     }
     else
     {
         held.push_back(c);
-        ++clone_carriers[c];
+        ++clones_[c].carriers;
     }
     std::vector<KinShift> shifts;
     add_kin_shift(shifts, c, z[i], leave ? delta : -delta);
@@ -598,14 +589,14 @@ double Chain::kin_member_founders(int sample, int family, int clone, bool draw)
 {
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     std::vector<int> members;
-    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
     {
-        if (c != clone and in_family(c) and clone_family[c] == family)
+        if (c != clone and in_family(c) and clones_[c].family == family)
         {
             members.push_back(c);
         }
     }
-    const int k = family_population_[family];
+    const int k = families_[family].population;
     const CarrierRows rows = carrier_rows(sample, clone);
     std::vector<double> pred;
     std::vector<double> terms;
@@ -617,8 +608,9 @@ double Chain::kin_member_founders(int sample, int family, int clone, bool draw)
     for (int l = 0; l < num_loci; ++l)
     {
         family_locus_log_mass(family, p[k][l], members, -1, l, &pred,
-                              side != 0 ? &family_side_scratch_ : nullptr);
-        if (side != 0)
+                              side != side_index(ParentSide::Any) ? &family_side_scratch_
+                                                                  : nullptr);
+        if (side != side_index(ParentSide::Any))
         {
             pred.swap(family_side_scratch_[side - 1]);
         }
@@ -645,8 +637,8 @@ std::vector<int> Chain::kin_alone_in(int sample, int family) const
     {
         // Members only: the birth makes a member, so a partial member is
         // not one it could have made.
-        if (clone_carriers[c] == 1 and in_family(c) and clone_family[c] == family and
-            (!descent_active() or clone_descent[c] == 0))
+        if (clones_[c].carriers == 1 and in_family(c) and clones_[c].family == family and
+            !clone_is_partial(c))
         {
             res.push_back(c);
         }
@@ -659,13 +651,13 @@ void Chain::kin_member_attempt()
     const int num_samples = static_cast<int>(genotyping_data.num_samples);
     const int i = sampler.sample_random_int(0, num_samples - 1);
     std::vector<int> families;
-    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
     {
-        if (!in_family(c) or (clone_carriers[c] == 1 and carries(i, c)))
+        if (!in_family(c) or (clones_[c].carriers == 1 and carries(i, c)))
         {
             continue;
         }
-        const int g = clone_family[c];
+        const int g = clones_[c].family;
         if (std::find(families.begin(), families.end(), g) == families.end())
         {
             families.push_back(g);
@@ -675,7 +667,7 @@ void Chain::kin_member_attempt()
     {
         return;
     }
-    int f = -1;
+    int f = no_family;
     if (!kin_neighbours_.empty() and !kin_neighbours_[i].empty() and
         sampler.sample_unif() < 0.5)
     {
@@ -694,7 +686,7 @@ void Chain::kin_member_attempt()
     {
         f = families[sampler.sample_random_int(0, static_cast<int>(families.size()) - 1)];
     }
-    if (!params.free_origin and family_population_[f] != z[i])
+    if (!params.free_origin and families_[f].population != z[i])
     {
         return;
     }
@@ -711,12 +703,12 @@ void Chain::kin_member_attempt()
         ++kin_attempt[kin_kind_member];
         KinSave saved = begin_kin_proposal({i});
         kin_family_founder_change(f, -1.0);
-        const int c = kin_claim_clone(saved, family_population_[f]);
+        const int c = kin_claim_clone(saved, families_[f].population);
         // Drawn in the state without it: its carrier's row leaves it out.
         // With two origins, its outsider origin from its prior.
         const double log_q = kin_member_founders(i, f, c, true) + draw_outsider(c);
         carried_clones[i].push_back(c);
-        clone_carriers[c] = 1;
+        clones_[c].carriers = 1;
         join_family(c, f);
         kin_family_founder_change(f, 1.0);
         const double log_pick =
@@ -747,7 +739,7 @@ void Chain::kin_member_attempt()
     add_kin_shift(shifts, c, z[i], delta);
     auto &held = carried_clones[i];
     held.erase(std::find(held.begin(), held.end(), c));
-    clone_carriers[c] = 0;
+    clones_[c].carriers = 0;
     leave_family(c);
     kin_family_founder_change(f, 1.0);
     if (!shift_site_field(shifts, field))
@@ -850,18 +842,18 @@ int Chain::kin_draw_partner(int i)
 std::vector<int> Chain::kin_pair_clones() const
 {
     std::vector<int> res;
-    for (int c = 0; c < static_cast<int>(clone_carriers.size()); ++c)
+    for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
     {
-        if (clone_carriers[c] != 2)
+        if (clones_[c].carriers != 2)
         {
             continue;
         }
-        if (in_family(c) and family_clones[clone_family[c]] != 1)
+        if (in_family(c) and families_[clones_[c].family].clones != 1)
         {
             continue;
         }
         // A member, as the birth makes it.
-        if (descent_active() and clone_descent[c] != 0)
+        if (clone_is_partial(c))
         {
             continue;
         }
@@ -896,17 +888,17 @@ double Chain::kin_pair_founders(int i, int j, int clone, bool draw)
         if (draw)
         {
             origin = draw_origin();
-            clone_population[clone] = origin;
+            clones_[clone].population = origin;
         }
         else
         {
-            origin = clone_population[clone];
+            origin = clones_[clone].population;
         }
         log_q += origin_weights_[origin] - total;
     }
     else if (draw)
     {
-        clone_population[clone] = origin;
+        clones_[clone].population = origin;
     }
     auto const &logs = kin_log_table(origin);
     for (int l = 0; l < num_loci; ++l)
@@ -951,7 +943,7 @@ void Chain::kin_pair_attempt()
         log_q += draw_outsider(c);
         carried_clones[i].push_back(c);
         carried_clones[j].push_back(c);
-        clone_carriers[c] = 2;
+        clones_[c].carriers = 2;
         if (families_active())
         {
             // A group of its own, its parent likeness and the clone's side
@@ -999,12 +991,12 @@ void Chain::kin_pair_attempt()
         auto &held = carried_clones[s];
         held.erase(std::find(held.begin(), held.end(), c));
     }
-    clone_carriers[c] = 0;
+    clones_[c].carriers = 0;
     // The birth's density takes the parent likeness of its group of one.
     double log_q = 0.0;
     if (in_family(c))
     {
-        log_q += likeness_log_prior_of(clone_family[c]) + lone_side_log_density(c);
+        log_q += likeness_log_prior_of(clones_[c].family) + lone_side_log_density(c);
         leave_family(c);
     }
     if (!shift_site_field(shifts, field) or !std::isfinite(log_pair))
@@ -1032,7 +1024,7 @@ void Chain::kin_pair_attempt()
 std::vector<int> Chain::kin_sib_families() const
 {
     // The carrier of each clone carried once.
-    std::vector<int> owner(clone_carriers.size(), -1);
+    std::vector<int> owner(clones_.size(), -1);
     for (int s = 0; s < static_cast<int>(carried_clones.size()); ++s)
     {
         for (const int c : carried_clones[s])
@@ -1040,19 +1032,19 @@ std::vector<int> Chain::kin_sib_families() const
             owner[c] = s;
         }
     }
-    std::vector<int> count(family_clones.size(), 0);
-    std::vector<int> first(family_clones.size(), -1);
-    std::vector<char> ok(family_clones.size(), 1);
-    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    std::vector<int> count(families_.size(), 0);
+    std::vector<int> first(families_.size(), -1);
+    std::vector<char> ok(families_.size(), 1);
+    for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
     {
         if (!in_family(c))
         {
             continue;
         }
-        const int g = clone_family[c];
+        const int g = clones_[c].family;
         ++count[g];
         // Two members, as the birth makes them.
-        if (clone_carriers[c] != 1 or (descent_active() and clone_descent[c] != 0))
+        if (clones_[c].carriers != 1 or clone_is_partial(c))
         {
             ok[g] = 0;
         }
@@ -1097,14 +1089,14 @@ double Chain::kin_sib_founders(int i, int j, int ci, int cj, int family, bool dr
         }
         else
         {
-            origin = clone_population[ci];
+            origin = clones_[ci].population;
         }
         log_q += origin_weights_[origin] - total;
     }
     if (draw)
     {
-        clone_population[ci] = origin;
-        clone_population[cj] = origin;
+        clones_[ci].population = origin;
+        clones_[cj].population = origin;
     }
     std::vector<double> pred;
     std::vector<int> one(1);
@@ -1126,7 +1118,8 @@ double Chain::kin_sib_founders(int i, int j, int ci, int cj, int family, bool dr
             const double first = family_law().locus_log_mass(
                 family, l, table, one, &pred, nullptr, nullptr, nullptr, likeness_of(family),
                 sides_active() ? &one_side : nullptr, sides_active() ? &by_side : nullptr);
-            auto const &second = second_side == 0 ? pred : by_side[second_side - 1];
+            auto const &second =
+                second_side == side_index(ParentSide::Any) ? pred : by_side[second_side - 1];
             for (int y = 0; y < k; ++y)
             {
                 terms[x * k + y] = first + std::log(second[y]) + a[l][x] + b[l][y];
@@ -1171,9 +1164,9 @@ void Chain::kin_sib_attempt()
         const double log_pair = kin_pair_log_prob(i, j);
         KinSave saved = begin_kin_proposal({i, j});
         const int ci = kin_claim_clone(saved, z[i]);
-        clone_carriers[ci] = 1;  // so that the second claim takes another id
+        clones_[ci].carriers = 1;  // so that the second claim takes another id
         const int cj = kin_claim_clone(saved, z[i]);
-        clone_carriers[cj] = 1;
+        clones_[cj].carriers = 1;
         const int f = free_family_id();
         // The group's parent likeness and its members' sides from their
         // prior, then the founders given them.
@@ -1205,9 +1198,9 @@ void Chain::kin_sib_attempt()
     const double log_pick = -std::log(static_cast<double>(groups.size()));
     int ci = -1;
     int cj = -1;
-    for (int c = 0; c < static_cast<int>(clone_family.size()); ++c)
+    for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
     {
-        if (in_family(c) and clone_family[c] == f)
+        if (in_family(c) and clones_[c].family == f)
         {
             (ci < 0 ? ci : cj) = c;
         }
@@ -1226,7 +1219,7 @@ void Chain::kin_sib_attempt()
     {
         auto &held = carried_clones[s];
         held.erase(std::find(held.begin(), held.end(), c));
-        clone_carriers[c] = 0;
+        clones_[c].carriers = 0;
         leave_family(c);
     }
     if (!std::isfinite(log_pair))

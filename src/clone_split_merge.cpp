@@ -62,9 +62,9 @@ void Chain::update_clone_split_merge(int iteration)
         return;
     }
     int filled = 0;
-    for (const int n_c : clone_carriers)
+    for (auto const &meta : clones_)
     {
-        filled += n_c;
+        filled += meta.carriers;
     }
     const int attempts = std::min(max_clone_split_merge_attempts, filled / 2);
     FamilyPredictiveScope predictive_scope(*this);
@@ -76,25 +76,15 @@ void Chain::update_clone_split_merge(int iteration)
 
 Chain::CloneState Chain::save_clone_state() const
 {
-    return {carried_clones, clone_founders,  clone_carriers,     clone_population,
-            clone_family,   family_clones,   family_population_, clone_descent,
-            clone_outcross, clone_outsider,  family_likeness,    clone_side};
+    return {carried_clones, clone_founders, clones_, families_};
 }
 
 void Chain::restore_clone_state(CloneState state)
 {
     carried_clones = std::move(state.carried_clones);
     clone_founders = std::move(state.clone_founders);
-    clone_carriers = std::move(state.clone_carriers);
-    clone_population = std::move(state.clone_population);
-    clone_family = std::move(state.clone_family);
-    family_clones = std::move(state.family_clones);
-    family_population_ = std::move(state.family_population);
-    clone_descent = std::move(state.clone_descent);
-    clone_outcross = std::move(state.clone_outcross);
-    clone_outsider = std::move(state.clone_outsider);
-    family_likeness = std::move(state.family_likeness);
-    clone_side = std::move(state.clone_side);
+    clones_ = std::move(state.clones);
+    families_ = std::move(state.families);
     forget_changed_families();
 }
 
@@ -147,7 +137,7 @@ int Chain::clone_anchor_category(int first, int second) const
         return same_clone;
     }
     if (in_family(first) and in_family(second) and
-        clone_family[first] == clone_family[second])
+        clones_[first].family == clones_[second].family)
     {
         return same_family;
     }
@@ -158,7 +148,7 @@ double Chain::clone_anchor_log_prob(int i, int ci, int j, int cj) const
 {
     int filled = 0;
     std::array<int, num_anchor_categories> size{};
-    const int k = clone_population[ci];
+    const int k = clones_[ci].population;
     for (int s = 0; s < static_cast<int>(carried_clones.size()); ++s)
     {
         filled += static_cast<int>(carried_clones[s].size());
@@ -168,7 +158,7 @@ double Chain::clone_anchor_log_prob(int i, int ci, int j, int cj) const
         }
         for (const int d : carried_clones[s])
         {
-            if (clone_population[d] == k)
+            if (clones_[d].population == k)
             {
                 ++size[clone_anchor_category(ci, d)];
             }
@@ -198,7 +188,7 @@ void Chain::clone_split_merge_attempt()
     std::array<std::vector<std::pair<int, int>>, num_anchor_categories> by_category;
     for (auto const &slot : slots)
     {
-        if (slot.first != i and clone_population[slot.second] == clone_population[ci])
+        if (slot.first != i and clones_[slot.second].population == clones_[ci].population)
         {
             by_category[clone_anchor_category(ci, slot.second)].push_back(slot);
         }
@@ -306,17 +296,16 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
     const bool shared = families_active() and clone_joins_families(clone);
     // The options: each family of population k by its other clones, then a
     // new family (or, outside the family process or with families held,
-    // none), id -1.
+    // none), id new_family_option.
     std::vector<int> options;
     std::vector<std::vector<int>> members;
     if (shared)
     {
-        std::vector<int> index(family_clones.size(), -1);
-        for (int d = 0; d < static_cast<int>(clone_family.size()); ++d)
+        std::vector<int> index(families_.size(), -1);
+        for (int d = 0; d < static_cast<int>(clones_.size()); ++d)
         {
-            const int g = clone_family[d];
-            if (d == clone or g < 0 or !in_family(d) or
-                clone_population[d] != k)
+            const int g = clones_[d].family;
+            if (d == clone or !in_family(d) or clones_[d].population != k)
             {
                 continue;
             }
@@ -329,7 +318,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
             members[index[g]].push_back(d);
         }
     }
-    options.push_back(-1);
+    options.push_back(new_family_option);
     members.emplace_back();
 
     // Each option's founder prior per locus (the family's predictive, or
@@ -340,9 +329,9 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
     // rest of the partition's prior ratio) drops out. Alone in the
     // process, a new family is the only option.
     int in_process = 0;
-    for (const int n_g : family_clones)
+    for (auto const &fam : families_)
     {
-        in_process += n_g;
+        in_process += fam.clones;
     }
     const double log_delta =
         in_process >= 1
@@ -364,22 +353,24 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
     // member, weighted by its prior given the family's members; a new
     // family's side is drawn from the prior after, its founders not
     // reading it. Option o at side s is index o * sides + s.
-    const int sides = sides_active() and shared ? 3 : 1;
+    const int sides = sides_active() and shared ? num_parent_sides : 1;
     std::vector<double> weight(options.size() * sides,
                                -std::numeric_limits<double>::infinity());
-    std::array<int, 3> held{};
+    std::array<int, num_parent_sides> held{};
     for (std::size_t o = 0; o < options.size(); ++o)
     {
         const int n_members =
-            sides > 1 and options[o] >= 0 ? count_member_sides(members[o], -1, held) : 0;
+            sides > 1 and options[o] != new_family_option
+                ? count_member_sides(members[o], -1, held)
+                : 0;
         for (int side = 0; side < sides; ++side)
         {
-            if (options[o] < 0 and side > 0)
+            if (options[o] == new_family_option and side > 0)
             {
                 continue;
             }
             const double side_prior =
-                sides > 1 and options[o] >= 0
+                sides > 1 and options[o] != new_family_option
                     ? member_side_join_log_prior(side, n_members, held)
                     : 0.0;
             if (!std::isfinite(side_prior))
@@ -392,7 +383,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
                 const auto &table = p[k][l];
                 auto const &row = place_weights_[l];
                 double mass = 0.0;
-                if (options[o] < 0)
+                if (options[o] == new_family_option)
                 {
                     for (std::size_t a = 0; a < table.size(); ++a)
                     {
@@ -411,8 +402,8 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
                 masses.multiply(mass);
             }
             weight[o * sides + side] =
-                (options[o] < 0 ? (shared ? log_delta : 0.0)
-                                : std::log(static_cast<double>(members[o].size()))) +
+                (options[o] == new_family_option ? (shared ? log_delta : 0.0)
+                                                 : std::log(static_cast<double>(members[o].size()))) +
                 side_prior + peaks + masses.log();
         }
     }
@@ -423,12 +414,12 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         clone_log_weights_.assign(weight.begin(), weight.end());
         chosen = sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
     }
-    else if (family >= 0)
+    else if (family != no_family)
     {
         const auto at = std::find(options.begin(), options.end(), family);
         if (at != options.end())
         {
-            chosen = (at - options.begin()) * sides + (sides > 1 ? clone_side[clone] : 0);
+            chosen = (at - options.begin()) * sides + (sides > 1 ? side_of(clone) : 0);
         }
     }
     double log_q = weight[chosen] - log_sum_exp(weight);
@@ -437,8 +428,8 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
     // A new family takes its parent likeness from the prior, and the clone
     // its side; the clone's former family, left empty, would have taken
     // them so.
-    int made = -1;
-    if (shared and options[option] < 0)
+    int made = no_family;
+    if (shared and options[option] == new_family_option)
     {
         if (draw)
         {
@@ -446,7 +437,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
             log_q += draw_likeness(made);
             log_q += draw_lone_side(clone);
         }
-        else if (family >= 0)
+        else if (family != no_family)
         {
             log_q += likeness_log_prior_of(family);
             log_q += lone_side_log_density(clone);
@@ -454,7 +445,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
     }
     else if (draw and sides > 1)
     {
-        clone_side[clone] = side;
+        clones_[clone].side = parent_side(side);
     }
     std::vector<double> terms;
     for (int l = 0; l < num_loci; ++l)
@@ -463,7 +454,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         // at the side, a new family's log table.
         const auto &table = p[k][l];
         terms.resize(table.size());
-        if (options[option] < 0)
+        if (options[option] == new_family_option)
         {
             for (std::size_t a = 0; a < table.size(); ++a)
             {
@@ -489,7 +480,7 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
     }
     if (draw and shared)
     {
-        join_family(clone, options[option] < 0 ? made : options[option]);
+        join_family(clone, options[option] == new_family_option ? made : options[option]);
     }
     return log_q;
 }
@@ -498,12 +489,12 @@ void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
 {
     // A member splits into two members, which a merge takes back; a
     // partial member is left to the family step (ADR-0017, step 6).
-    if (descent_active() and clone_descent[clone] != 0)
+    if (clone_is_partial(clone))
     {
         return;
     }
     ++clone_split_attempt;
-    const int k = clone_population[clone];
+    const int k = clones_[clone].population;
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     CloneState saved = save_clone_state();
     const std::vector<int> carriers = clone_carrier_samples(clone);
@@ -566,8 +557,8 @@ void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
     // Reverse: the merge would draw the clone's family and founders given
     // every other clone.
     // In none while families are held.
-    const int family = clone_family[clone];
-    if (family >= 0)
+    const int family = clones_[clone].family;
+    if (family != no_family)
     {
         leave_family(clone);
     }
@@ -576,11 +567,6 @@ void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
     // Apply: the second piece moves to a new clone id, then each piece
     // takes its family and founders, the first anchor's first.
     const int other = claim_clone_id(k);
-    if (clone_family[other] >= 0)
-    {
-        forget_family_predictive(clone_family[other]);
-    }
-    clone_family[other] = -1;
     for (int q = 0; q < n; ++q)
     {
         if (piece_of[q] == 1)
@@ -589,12 +575,12 @@ void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
             *std::find(held.begin(), held.end(), clone) = other;
         }
     }
-    clone_carriers[other] =
+    clones_[other].carriers =
         static_cast<int>(std::count(piece_of.begin(), piece_of.end(), 1));
-    clone_carriers[clone] = n - clone_carriers[other];
+    clones_[clone].carriers = n - clones_[other].carriers;
     log_q_ratio -= log_anchor + log_alloc;
-    log_q_ratio -= place_clone(clone, k, piece_tx[0], -1, true);
-    log_q_ratio -= place_clone(other, k, piece_tx[1], -1, true);
+    log_q_ratio -= place_clone(clone, k, piece_tx[0], no_family, true);
+    log_q_ratio -= place_clone(other, k, piece_tx[1], no_family, true);
     // The new clone's outsider origin from its prior (two origins); the
     // first keeps its own, as the merge keeps the first anchor's.
     log_q_ratio -= draw_outsider(other);
@@ -609,12 +595,12 @@ void Chain::propose_clone_split(int i, int j, int clone, double log_anchor)
 void Chain::propose_clone_merge(int i, int ci, int j, int cj, double log_anchor)
 {
     // Members only, as a split's pieces are (ADR-0017, step 6).
-    if (descent_active() and (clone_descent[ci] != 0 or clone_descent[cj] != 0))
+    if (clone_is_partial(ci) or clone_is_partial(cj))
     {
         return;
     }
     ++clone_merge_attempt;
-    const int k = clone_population[ci];
+    const int k = clones_[ci].population;
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
     const std::vector<int> first = clone_carrier_samples(ci);
     const std::vector<int> second = clone_carrier_samples(cj);
@@ -682,23 +668,23 @@ void Chain::propose_clone_merge(int i, int ci, int j, int cj, double log_anchor)
             }
         }
     }
-    const int family_i = clone_family[ci];
-    const int family_j = clone_family[cj];
-    if (family_i >= 0)
+    const int family_i = clones_[ci].family;
+    const int family_j = clones_[cj].family;
+    if (family_i != no_family)
     {
         leave_family(ci);
     }
-    if (family_j >= 0)
+    if (family_j != no_family)
     {
         leave_family(cj);
     }
     log_q_ratio += place_clone(ci, k, piece_tx[0], family_i, false);
-    if (family_i >= 0)
+    if (family_i != no_family)
     {
         join_family(ci, family_i);
     }
     log_q_ratio += place_clone(cj, k, piece_tx[1], family_j, false);
-    if (family_i >= 0)
+    if (family_i != no_family)
     {
         leave_family(ci);
     }
@@ -709,11 +695,11 @@ void Chain::propose_clone_merge(int i, int ci, int j, int cj, double log_anchor)
         auto &held = carried_clones[s];
         *std::find(held.begin(), held.end(), cj) = ci;
     }
-    clone_carriers[ci] = n;
-    clone_carriers[cj] = 0;
+    clones_[ci].carriers = n;
+    clones_[cj].carriers = 0;
     // The split would draw cj's outsider origin from its prior.
     log_q_ratio += outsider_log_prior_of(cj);
-    log_q_ratio -= log_anchor + place_clone(ci, k, tx, -1, true);
+    log_q_ratio -= log_anchor + place_clone(ci, k, tx, no_family, true);
     log_q_ratio += clone_anchor_log_prob(i, ci, j, ci);
 
     if (accept_clone_proposal(carriers, std::move(saved), log_q_ratio))
