@@ -5,8 +5,8 @@ label_kernel_probe <- function(args, sweeps, split_merge_attempts) {
     .Call(`_moire_label_kernel_probe`, args, sweeps, split_merge_attempts)
 }
 
-sweep_state_probe <- function(args, sweeps) {
-    .Call(`_moire_sweep_state_probe`, args, sweeps)
+sweep_state_probe <- function(args, sweeps, reload_every = 0L) {
+    .Call(`_moire_sweep_state_probe`, args, sweeps, reload_every)
 }
 
 geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L, skip = as.character( c()), start = NULL) {

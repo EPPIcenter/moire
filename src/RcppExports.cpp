@@ -24,14 +24,15 @@ BEGIN_RCPP
 END_RCPP
 }
 // sweep_state_probe
-Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps);
-RcppExport SEXP _moire_sweep_state_probe(SEXP argsSEXP, SEXP sweepsSEXP) {
+Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps, int reload_every);
+RcppExport SEXP _moire_sweep_state_probe(SEXP argsSEXP, SEXP sweepsSEXP, SEXP reload_everySEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
     Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
-    rcpp_result_gen = Rcpp::wrap(sweep_state_probe(args, sweeps));
+    Rcpp::traits::input_parameter< int >::type reload_every(reload_everySEXP);
+    rcpp_result_gen = Rcpp::wrap(sweep_state_probe(args, sweeps, reload_every));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -496,7 +497,7 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
-    {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 2},
+    {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 3},
     {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 9},
     {"_moire_sweep_timing_probe", (DL_FUNC) &_moire_sweep_timing_probe, 3},
     {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 17},

@@ -1551,23 +1551,27 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
         Rcpp::Named("carriers") = carriers);
 }
 
-/// Runs `sweeps` burn-in sweeps of a single chain built from run_mcmc's
-/// argument list, checking the cached state after every move (see
+/// Runs `sweeps` sweeps of a single chain built from run_mcmc's argument
+/// list, checking the cached state after every move (see
 /// ChainProbe::state_error). One row per move, with its worst errors, and
 /// the most shared clones, clones in a family and clones in an outcross it
 /// left; the outcross exchange's attempts and acceptances by direction in
-/// the attribute "outcross_exchange".
+/// the attribute "outcross_exchange". With `reload_every` > 0 the run saves
+/// its state every that many sweeps via MCMC::save_state() and loads it into
+/// a freshly constructed load-mode MCMC (MCMC::for_load()), and the state
+/// after each load is checked as the row "reload".
 // [[Rcpp::export]]
-Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
+Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
+                                  int reload_every = 0)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
-    MCMC mcmc(genotyping_data, params);
-    if (mcmc.initialization_failed)
+    auto mcmc = std::make_unique<MCMC>(genotyping_data, params);
+    if (mcmc->initialization_failed)
     {
         Rcpp::stop("initialization failed");
     }
-    ChainProbe probe(mcmc.chains[0]);
+    auto probe = std::make_unique<ChainProbe>(mcmc->chains[0]);
     std::vector<std::string> moves;
     std::vector<double> fresh;
     std::vector<double> saved;
@@ -1578,11 +1582,11 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
     std::vector<int> in_family;
     std::vector<int> in_outcross;
     const MCMC::MoveHook check = [&](const char *move) {
-        const auto e = probe.state_error();
-        const double t = probe.drift_from_fresh();
-        const int n_shared = params.clone_sharing ? probe.shared_clones() : 0;
-        const int n_in_family = probe.clones_in_families();
-        const int n_in_outcross = probe.outcross_clones();
+        const auto e = probe->state_error();
+        const double t = probe->drift_from_fresh();
+        const int n_shared = params.clone_sharing ? probe->shared_clones() : 0;
+        const int n_in_family = probe->clones_in_families();
+        const int n_in_outcross = probe->outcross_clones();
         auto at = std::find(moves.begin(), moves.end(), move);
         if (at == moves.end())
         {
@@ -1615,8 +1619,17 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
     };
     for (int s = 0; s < sweeps; ++s)
     {
-        mcmc.sweep(probe.c, s, mcmc.phase_for_step(s), mcmc.split_merge_due(s),
-                   check);
+        mcmc->sweep(probe->c, s, mcmc->phase_for_step(s),
+                    mcmc->split_merge_due(s), check);
+        if (reload_every > 0 and (s + 1) % reload_every == 0)
+        {
+            Rcpp::List state = mcmc->save_state();
+            probe.reset();
+            mcmc = MCMC::for_load(genotyping_data, params);
+            mcmc->load_state(state);
+            probe = std::make_unique<ChainProbe>(mcmc->chains[0]);
+            check("reload");
+        }
     }
     Rcpp::DataFrame res = Rcpp::DataFrame::create(
         Rcpp::Named("move") = moves, Rcpp::Named("fresh") = fresh,
@@ -1626,7 +1639,7 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps)
         Rcpp::Named("shared") = shared, Rcpp::Named("in_family") = in_family,
         Rcpp::Named("in_outcross") = in_outcross,
         Rcpp::Named("stringsAsFactors") = false);
-    Chain const &c = probe.c;
+    Chain const &c = probe->c;
     res.attr("outcross_exchange") = Rcpp::IntegerVector::create(
         Rcpp::Named("absorb_attempt") = c.outcross_absorb_attempt,
         Rcpp::Named("absorb_accept") = c.outcross_absorb_accept,
