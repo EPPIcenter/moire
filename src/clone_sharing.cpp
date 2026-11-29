@@ -1102,7 +1102,7 @@ void Chain::update_clone_slots(int iteration)
                 if (slot_families_limited_ and (held != empty_slot_choice or !weights_current))
                 {
                     const bool alone = held != empty_slot_choice and clones_[held].carriers == 1;
-                    fill_slot_families(i, alone ? held : -1);
+                    fill_slot_families(i, alone ? held : empty_slot_choice);
                     if (alone and in_family(held) and families_[clones_[held].family].clones >= 2 and
                         !slot_family_allowed_[clones_[held].family])
                     {

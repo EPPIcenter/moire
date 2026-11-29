@@ -33,7 +33,7 @@ double Chain::member_side_log_norm(int members, double zeta)
 }
 
 int Chain::count_member_sides(std::vector<int> const &clones, int except,
-                              std::array<int, 3> &held) const
+                              std::array<int, num_parent_sides> &held) const
 {
     held = {0, 0, 0};
     int members = 0;
@@ -392,7 +392,7 @@ void Chain::fill_side_priors(std::vector<int> const &members, SideTerms &terms) 
     {
         return;
     }
-    std::array<int, 3> held{};
+    std::array<int, num_parent_sides> held{};
     const int n = count_member_sides(members, -1, held);
     for (int s = 0; s < 3; ++s)
     {

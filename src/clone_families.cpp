@@ -35,6 +35,7 @@
 #include "chain.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -665,10 +666,7 @@ void Chain::reserve_family_predictives(int families)
 
 void Chain::open_family_predictives()
 {
-    if (family_predictives_open_)
-    {
-        Rcpp::stop("FamilyPredictiveScope cannot be nested");
-    }
+    assert(!family_predictives_open_);
     for (auto &filled : family_predictive_filled_)
     {
         std::fill(filled.begin(), filled.end(), 0);
@@ -1334,7 +1332,7 @@ double Chain::family_descent_terms(int clone, int family)
                 ? p[clones_[clone].outsider][l][a] / family_table_totals_[clones_[clone].outsider][l]
                 : pa;
     }
-    std::array<double, 3> member_log{};
+    std::array<double, num_parent_sides> member_log{};
     for (int side = 0; side < terms.sides; ++side)
     {
         terms.part[side].resize(num_loci);

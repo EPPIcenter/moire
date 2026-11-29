@@ -135,7 +135,7 @@ class ChainProbe
     double gibbs_membership_error()
     {
         set_label_kernel(true);
-        c.update_z(1);
+        c.update_z(1, false);
         const int num_populations = c.params.num_populations;
         std::vector<double> lw(num_populations);
         double err = 0.0;
@@ -356,7 +356,7 @@ class ChainProbe
     void run_mh_pass()
     {
         set_label_kernel(false);
-        c.update_z(1);
+        c.update_z(1, false);
     }
 
     /// Split-merge attempts, with the running totals checked after each.
@@ -3563,7 +3563,7 @@ Rcpp::List ChainProbe::group_label_draws(Rcpp::List carried,
 
 /// The exact joint of every sample's COI, its latent genotypes and the
 /// clone state on a tiny chain (see coi_slot_probe), at the chain's
-/// temperature and tempered samples.
+/// temperature.
 class ChainProbe::CoiStateEnumeration
 {
    public:

@@ -545,6 +545,7 @@ class Chain
     {
         int clones{0};
         int population{no_population};
+        // Placeholder; every live family initializes likeness from the prior.
         double likeness{0.5};
 
         bool is_live() const { return clones > 0; }
@@ -1586,7 +1587,7 @@ class Chain
     /// The members of `clones` (side_member) but `except`, and how many of
     /// them hold each side, into `held` (index 1 and 2).
     int count_member_sides(std::vector<int> const &clones, int except,
-                           std::array<int, 3> &held) const;
+                           std::array<int, num_parent_sides> &held) const;
     /// The units the sides' prior counts once each: every clone in a family
     /// outside an outcross, and every outcross at its clone of lowest id.
     std::vector<int> side_units() const;
@@ -1597,7 +1598,7 @@ class Chain
     /// hold `held` sides of `members`: zeta's factor and the normaliser's
     /// change Z_members / Z_(members + 1), or -inf at a side a member holds.
     double member_side_join_log_prior(int side, int members,
-                                      std::array<int, 3> const &held) const
+                                      std::array<int, num_parent_sides> const &held) const
     {
         if (side != side_index(ParentSide::Any) and held[side] > 0)
         {
@@ -1789,10 +1790,10 @@ class Chain
     struct SideTerms
     {
         int sides{1};
-        std::array<double, 3> member_log{};
-        std::array<std::vector<double>, 3> part{};
-        std::array<double, 3> member_prior{};
-        std::array<double, 3> partial_prior{};
+        std::array<double, num_parent_sides> member_log{};
+        std::array<std::vector<double>, num_parent_sides> part{};
+        std::array<double, num_parent_sides> member_prior{};
+        std::array<double, num_parent_sides> partial_prior{};
     };
     SideTerms side_terms_{};
     /// The side priors of one more clone of a family whose clones but it
@@ -1821,14 +1822,14 @@ class Chain
     int draw_side_outsider_level(SideTerms const &terms,
                                  std::vector<std::vector<double>> const &fresh_at,
                                  double partial_log_factor, int &side, int &level);
-    std::array<double, 3> side_weights_{};
+    std::array<double, num_parent_sides> side_weights_{};
     /// level_products over `fresh` and terms' distinct parts, each side's
     /// part's index among them into side_block_.
     void side_level_products(SideTerms const &terms, std::vector<double> const *const *fresh,
                              int num_fresh, double const *base_logs = nullptr);
     /// side_level_log_sum at fresh f of side_level_products.
     double side_level_log_sum_at(SideTerms const &terms, int f, double partial_log_factor);
-    std::array<int, 3> side_block_{};
+    std::array<int, num_parent_sides> side_block_{};
     /// A family of one's side, from the prior for its level (its founders do
     /// not read it); returns its log density (0 without sides_active()).
     double draw_lone_side(int clone);
@@ -2428,7 +2429,7 @@ class Chain
     /// `adapt_schedule` is true during burn-in (when label_gibbs_auto adapts
     /// between Gibbs and Metropolized cadences) and false during sampling
     /// (which freezes the schedule).
-    void update_z(int iteration, bool adapt_schedule = false);
+    void update_z(int iteration, bool adapt_schedule);
     /// Gibbs pass over every label against all K tables; sets membership to
     /// the conditional probabilities. With label_gibbs_auto it also
     /// accumulates, for the state it leaves, the expected number of label

@@ -210,8 +210,10 @@ require_positive <- function(value, name) {
 
 # The parts of the model, with the run_mcmc() options each one owns. A part
 # with `used` acts only when the resolved model has it: setting one of its
-# `options` away from the default while it is off warns. `resolve` checks
-# the part's options and turns them into sampler arguments.
+# `options` away from the default while it is off warns in `check_option_rules`.
+# `resolve` checks each part's scalar options unconditionally (so invalid values
+# are caught even when a part is off) and transforms active parts into sampler
+# arguments (`site_field` skips matrix/coordinate resolution when off).
 option_layers <- list(
   run = list(
     resolve = function(args, data) {
