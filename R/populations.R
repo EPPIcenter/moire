@@ -37,6 +37,12 @@ relabel_populations <- function(mcmc_results, pivot = NULL) {
   if (num_populations < 2) {
     return(mcmc_results)
   }
+  if (inherits(mcmc_results, "moire_store")) {
+    if (isTRUE(model$fixed_labels)) {
+      return(mcmc_results)
+    }
+    return(relabel_store(mcmc_results, pivot = pivot))
+  }
   if (is.null(pivot)) {
     pivot <- map_allocation(mcmc_results)
   }
@@ -210,9 +216,16 @@ hungarian <- function(cost) {
   assignment
 }
 
-# Relabel unless already done (pivot recorded).
+# Relabel unless already done (pivot recorded) or labels are fixed / K = 1.
 ensure_relabeled <- function(mcmc_results) {
-  if (population_count(mcmc_results) > 1 && is.null(mcmc_results$pivot)) {
+  model <- fit_model(mcmc_results)
+  if (model$num_populations < 2L || isTRUE(model$fixed_labels)) {
+    return(mcmc_results)
+  }
+  if (inherits(mcmc_results, "moire_store")) {
+    return(ensure_store_relabeled(mcmc_results))
+  }
+  if (is.null(mcmc_results$pivot)) {
     relabel_populations(mcmc_results)
   } else {
     mcmc_results

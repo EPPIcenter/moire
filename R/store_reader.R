@@ -49,6 +49,12 @@ open_moire_store <- function(path) {
     )
   }
 
+  rel_init <- if (identical(kind, "analysis")) {
+    init_store_relabel(norm_path, run_dirs, analysis)
+  } else {
+    list(pivot = NULL, relabel = NULL)
+  }
+
   structure(
     list(
       path = norm_path,
@@ -59,7 +65,8 @@ open_moire_store <- function(path) {
       sampler_args = if (!is.null(analysis)) analysis$sampler_args else NULL,
       seed = if (!is.null(analysis)) analysis$seed else NULL,
       chain_seeds = if (!is.null(analysis)) analysis$chain_seeds else NULL,
-      pivot = NULL
+      pivot = rel_init$pivot,
+      relabel = rel_init$relabel
     ),
     class = "moire_store"
   )
@@ -688,6 +695,9 @@ store_fit_view <- function(store, fields, model) {
     )
   }
 
+  rel_res <- apply_store_relabel(store, fields, chain_views, model)
+  chain_views <- rel_res$chains
+
   call_args <- c(list(data = data), store$analysis$call_args)
   fit_out <- new_moire_fit(
     chains = chain_views,
@@ -697,8 +707,8 @@ store_fit_view <- function(store, fields, model) {
     seed = store$analysis$seed,
     chain_seeds = store$analysis$chain_seeds
   )
-  if (!is.null(store$pivot)) {
-    fit_out$pivot <- store$pivot
+  if (!is.null(rel_res$pivot)) {
+    fit_out$pivot <- rel_res$pivot
   }
   fit_out
 }
