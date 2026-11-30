@@ -581,3 +581,8 @@ The state-only snapshot (`checkpoint.rds`, plus `checkpoint-burn-in.rds` at
 burn-in end) holding primary sampler and RNG state for exact resumption,
 excluding derived caches and recorded draws.
 _Avoid_: backup, savepoint, dump
+
+**Summary cache**:
+The tables `write_summaries()` saves under `<analysis>/summaries/`, keyed by
+the last closed Window of every Run and by the summary parameters.
+_Avoid_: summary store, results cache

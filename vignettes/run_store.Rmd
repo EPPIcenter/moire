@@ -10,6 +10,9 @@ vignette: >
 ```{r setup_options, include = FALSE}
 has_store_pkgs <- requireNamespace("nanoparquet", quietly = TRUE) &&
   requireNamespace("jsonlite", quietly = TRUE)
+has_duckdb <- has_store_pkgs &&
+  requireNamespace("duckdb", quietly = TRUE) &&
+  requireNamespace("DBI", quietly = TRUE)
 
 knitr::opts_chunk$set(
   collapse = TRUE,
@@ -33,18 +36,22 @@ zstd-compressed Parquet **Run** directory (`chain-01/`, `chain-02/`, ...)
 under one **Analysis** root. Every **Window** of sweeps commits atomically
 behind a `_closed/window-NNNNNN` marker alongside a small state-only
 **Checkpoint** (`checkpoint.rds`). Store features are optional and require
-the suggested `nanoparquet` and `jsonlite` packages:
+the suggested `nanoparquet` and `jsonlite` packages (plus optional `duckdb`
+and `DBI` for SQL-accelerated summaries):
 
 ```{r install_note, eval = FALSE}
 install.packages(c("nanoparquet", "jsonlite"))
+# Optional, for fast SQL summaries on large stores:
+install.packages(c("duckdb", "DBI"))
 ```
 
 ## Run to a store
 
-Simulate a small dataset so this vignette knits in a couple of seconds, then
-run two independent chains straight to a store directory. `window` sets how
-many sweeps go into each committed Window (it must be a positive multiple of
-`thin`, and defaults to the smallest multiple of `thin` at or above 250):
+Simulate a small dataset so this vignette knits in a few seconds, then run
+two independent chains with three **tempered chains** straight to a store
+directory. `window` sets how many sweeps go into each committed Window (it
+must be a positive multiple of `thin`, and defaults to the smallest multiple
+of `thin` at or above 250):
 
 ```{r run_to_store, eval = has_store_pkgs}
 set.seed(42)
@@ -63,7 +70,7 @@ store <- run_mcmc(
   samples_per_chain = 80,
   thin = 2,
   num_chains = 2,
-  pt_chains = 1L,
+  pt_chains = 3L,
   output_dir = store_dir,
   window = 40L,
   verbose = FALSE,
@@ -85,7 +92,7 @@ list.files(file.path(store_dir, "chain-01", "_closed"))
 Light **Trace** tables (`run_scalars`, `samples`, `populations`,
 `population_membership`, `sample_clones`, `clones`, `families`, `chains`),
 per-Window **Block** tables (`acceptance`, `swaps`), and `events` record in
-both `"burn_in"` and `"sampling"` phases. Heavy Trace tables
+both `"burn_in"` and `"sampling"` Phases. Heavy Trace tables
 (`allele_frequencies`, `ancestral_frequencies`, `clone_founders`,
 `latent_genotypes`) record in `"sampling"` only. Each Run also keeps its own
 `structure/` lookup tables (`samples.parquet`, `loci.parquet`,
@@ -97,8 +104,8 @@ both `"burn_in"` and `"sampling"` phases. Heavy Trace tables
 `open_moire_store()` opens either an Analysis root or a single `chain-XX/`
 Run directory while chains are still running. It reads only Windows whose
 `_closed/window-NNNNNN` marker is in place, so in-flight writes never appear
-as partial Windows. Printing the handle reads markers and events only and
-never runs `check_fit()`:
+as partial Windows. Printing the handle reads markers and events only via
+`summarize_runs()` and never runs `check_fit()`:
 
 ```{r open_and_summarize, eval = has_store_pkgs}
 opened <- open_moire_store(store_dir)
@@ -111,30 +118,193 @@ summarize_fit(opened)$parameters
 Every summary (`summarize_fit()`, `check_fit()`, `relabel_populations()`,
 `plot_chain_swaps()`, `calculate_med_allele_freqs()`, and every
 `summarize_*()` function) accepts a `moire_store` directly and reads only
-the tables and columns it needs from closed sampling Windows. For large
-clone-sharing runs, `summarize_shared_clones()` streams the store Window by
-Window so peak memory stays bounded by the sample-by-sample pair matrices
-rather than the number of recorded steps.
+the tables and columns it needs from closed sampling Windows. On
+clone-sharing stores, `summarize_shared_clones()`, `summarize_kin_rates()`,
+and `check_fit()`'s co-carriage check all stream Window by Window so peak
+memory stays bounded by the sample-by-sample pair matrices rather than draw
+count.
 
-Use `read_store_table()` to pull any Trace, Block, `events`, or `structure/`
-table as a plain data frame. That makes burn-in diagnostics and sampler
-events easy to inspect without loading heavy tables:
+When you summarize an Analysis mid-run, chains still in `"burn_in"` with no
+sampling draws yet are skipped automatically with a single message while the
+remaining chains keep their original Run numbers (and their own population
+relabelling permutations). If selected chains hold unequal numbers of
+sampling draws, one warning names the counts and notes that pooled summaries
+weight chains by draws while split-R-hat uses the shortest chain's length.
+If no chain has closed a sampling Window yet, posterior summaries stop with
+a message pointing to `summarize_runs()` and `summarize_burnin()`.
 
-```{r read_tables, eval = has_store_pkgs}
-burnin_scalars <- read_store_table(
+## Run, Block, and burn-in diagnostics
+
+Four diagnostic functions read markers, manifests, Blocks, events, and light
+Traces directly—working mid-run, during burn-in, and on a standalone Run
+directory without `analysis.rds`:
+
+- `summarize_runs()` reports one row per Run with status, Phase, closed
+  Window counts, sampling draws, resumes, timing, throughput
+  (`sweeps_per_second`), and non-finite event counts:
+
+```{r diag_runs, eval = has_store_pkgs}
+summarize_runs(opened)[, c(
+  "chain", "run", "status", "phase", "windows", "sampling_draws",
+  "sweeps_per_second", "non_finite"
+)]
+```
+
+- `summarize_burnin()` combines each Run's `run_scalars` Trace with per-sweep
+  `mean_sample_coi` and `mean_sample_effective_coi` from `samples`, alongside
+  every burn-in milestone event (`clone_formation_ended`,
+  `temperatures_adapted`, `label_schedule_frozen`, `burn_in_ended`). Pass
+  `phase = "all"` to continue the Trace into sampling:
+
+```{r diag_burnin, eval = has_store_pkgs}
+bi <- summarize_burnin(
   opened,
-  "run_scalars",
-  phase = "burn_in",
-  columns = c("iteration", "window", "likelihood", "prior", "lam_coi")
+  columns = c("likelihood", "prior", "lam_coi")
 )
-head(burnin_scalars)
+head(bi$trace)
+bi$milestones[, c("chain", "milestone", "iteration", "window")]
+```
 
-read_store_table(
-  opened,
+- `summarize_acceptance()` aggregates the `acceptance` Block joined to
+  `structure/samplers` (`type`, `target`) and covered `sweeps` per tempered
+  chain (`0` is the cold chain). Moves that do not record a separate proposal
+  count show `rate = NA` alongside `sweeps` so missing denominators are never
+  reported as zero. Pass `phase = "burn_in"` or `"all"`, or
+  `per_window = TRUE`, to follow adaptation across Windows:
+
+```{r diag_acceptance, eval = has_store_pkgs}
+acc <- summarize_acceptance(opened)
+head(acc[acc$chain == 1L & acc$tempered_chain == 0L, ], 8)
+```
+
+- `summarize_swaps()` reads the `swaps` Block and temperature ladder per
+  adjacent pair, and `plot_chain_swaps(opened, per_window = TRUE)` plots
+  exact `accepted / attempted` swap rates by Window with burn-in shaded:
+
+```{r diag_swaps, eval = has_store_pkgs, fig.width = 6, fig.height = 3.5}
+summarize_swaps(opened)
+plot_chain_swaps(opened, per_window = TRUE)[[1L]]
+```
+
+For lower-level inspection, `read_store_table()` pulls any Trace, Block,
+`events`, or `structure/` table directly as a plain data frame.
+
+## Faster summaries with DuckDB
+
+When the suggested `duckdb` and `DBI` packages are installed, 14 store
+summaries automatically execute in DuckDB SQL over closed Window files
+instead of loading nested chain lists through R:
+
+- **Per-sample:** `summarize_coi()`, `summarize_effective_coi()`,
+  `summarize_relatedness()`, `summarize_epsilon_pos()`,
+  `summarize_epsilon_neg()`.
+- **Frequency and diversity:** `summarize_allele_freqs()`, `summarize_he()`,
+  `summarize_ancestral_freqs()`.
+- **Population:** `summarize_population_weights()`,
+  `summarize_population_drift()`, `summarize_population_membership()`,
+  `summarize_population_assignments()`, `summarize_population_coi()`,
+  `summarize_co_transmission()`.
+
+The DuckDB path enforces the same `_closed/` reader rule, applies population
+relabelling via a join, promotes `FLOAT` columns to `DOUBLE` before
+quantiles, drops non-finite values, and computes means with ordered
+compensated summation (`FSUM(_val ORDER BY _val) / NULLIF(COUNT(_val), 0)`),
+giving results within `1e-12` relative error of R and bit-identical output
+across DuckDB thread counts.
+
+Use `options(moire.duckdb_threads = ...)` on shared hosts or cluster jobs to
+cap DuckDB's worker threads, or `options(moire.duckdb = FALSE)` to force the
+R `fit_view()` path:
+
+```{r duckdb_options, eval = has_duckdb}
+old_opts <- options(moire.duckdb_threads = 2L)
+ecoi_sql <- summarize_effective_coi(opened)
+
+options(moire.duckdb = FALSE)
+ecoi_r <- summarize_effective_coi(opened)
+options(old_opts)
+
+max(abs(ecoi_sql$post_effective_coi_mean - ecoi_r$post_effective_coi_mean))
+```
+
+## Persist a summary cache
+
+`write_summaries()` computes the sample and parameter tables
+(`summarize_fit()`), shared-clone tables (when clone sharing is active), and
+the Run, acceptance, and swap tables over a single pinned snapshot of closed
+Windows, then writes them atomically as zstd Parquet files plus
+`summaries.json` under `<analysis>/summaries/`:
+
+```{r summary_cache, eval = has_store_pkgs}
+write_summaries(opened)
+list.files(file.path(store_dir, "summaries"))
+
+cached <- read_summaries(opened)
+cached
+head(cached$fit$samples)
+```
+
+Pinning closed Windows before computing ensures that every table, any
+population relabelling, and the manifest's `through_window` cover the exact
+same snapshot even while chains continue writing. Only Analysis stores
+persist to disk (a single-Run handle or a read-only Analysis directory
+returns the `moire_summaries` object in memory with `attr(, "persisted") = FALSE`).
+`summarize_*()` functions never read the cache implicitly, so a parameter
+mismatch can never return a cached table.
+
+## Resume and extend a run
+
+Each Run saves a state-only checkpoint (`checkpoint.rds`, plus an independent
+copy `checkpoint-burn-in.rds` when burn-in ends) after every committed
+Window. Call `resume_mcmc()` to continue an interrupted run or to add more
+sampling sweeps to a finished run without repeating burn-in:
+
+```{r resume_extend, eval = has_store_pkgs}
+extended <- resume_mcmc(
+  store_dir,
+  samples_per_chain = 160,
+  verbose = FALSE
+)
+print(extended)
+
+ev <- read_store_table(
+  extended,
   "events",
   columns = c("iteration", "phase", "window", "type")
 )
+ev[ev$type == "run_resumed", ]
 ```
+
+Because new Windows have closed since the cache was written,
+`read_summaries()` detects that the cache is stale (by default
+`stale = "warn"` warns and sets `attr(, "stale") = TRUE`; `stale = "error"`
+stops). Pass `stale = "refresh"` to recompute and rewrite the cache using
+its recorded parameters:
+
+```{r refresh_cache, eval = has_store_pkgs}
+refreshed <- read_summaries(extended, stale = "refresh")
+refreshed
+```
+
+A few rules keep resumed runs trustworthy:
+
+- **Exactness on the Window grid.** Because `Chain::canonicalize()` rebuilds
+  derived caches and resets carried RNG state at every Window boundary, a
+  run killed with `SIGKILL` and resumed on the same build and `window`
+  produces draws bit-identical to an uninterrupted run. Extending a finished
+  run matches a longer uninterrupted run whenever the original
+  `samples_per_chain` is a multiple of `window`. A Window closed early off
+  the grid (by `max_runtime` or `SIGINT`) still canonicalizes before writing
+  its checkpoint and resumes cleanly from that state.
+- **Crash recovery.** Before stepping, `resume_mcmc()` deletes any `_closed/`
+  markers above the checkpoint's `last_closed_window` first, syncs `_closed/`,
+  then removes uncommitted table files and hidden `.in-flight` temporaries.
+- **Refusal checks.** `resume_mcmc()` accepts only `samples_per_chain`,
+  `verbose`, `use_message`, `num_cores`, and `max_runtime`. It refuses
+  model-option overrides, shorter `samples_per_chain`, exported stores
+  (`resumable = FALSE`), changed `input_sha256`, or a different moire
+  version, compiler, or C++ standard library, and verifies rebuilt
+  log-likelihood and log-prior against the checkpoint before stepping.
 
 ## Query with DuckDB, Arrow, or Python
 
@@ -145,15 +315,25 @@ should follow one **reader rule**:
 1. Read every `_closed/window-NNNNNN` JSON marker in integer `window` order
    (not lexicographical order).
 2. Keep only Windows whose `tables[[name]]` row count is greater than zero.
-   Tables with zero rows in a Window write no Parquet file.
+   Tables with zero rows in a Window write no Parquet file. Never pass a
+   directory glob (`samples/*.parquet`), which also matches hidden
+   `.window-NNNNNN.in-flight.parquet` files.
 3. Verify that every selected Parquet file exists before reading it, which
    catches stale directory caches on NFS or Lustre.
 4. Filter to `phase == "sampling"` for posterior summaries.
 
 ### DuckDB in R
 
-```{r duckdb_query, eval = has_store_pkgs && requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)}
-closed_table_files <- function(run_dir, table) {
+When writing custom DuckDB SQL against store files, cast `FLOAT` columns
+(such as `eps_pos`, `relatedness`, and `frequency`) to `DOUBLE` before
+computing `quantile_cont()`, drop non-finite values with `isfinite()`, and
+compute means with ordered compensated summation
+`FSUM(_val ORDER BY _val) / NULLIF(COUNT(_val), 0)`. Plain `AVG()` and
+unordered parallel `SUM()` merge partial sums in thread-completion order and
+can differ in the last bits across DuckDB thread counts:
+
+```{r duckdb_query, eval = has_duckdb}
+closed_table_files <- function(run_dir, table, phase = "sampling") {
   marker_paths <- list.files(
     file.path(run_dir, "_closed"),
     pattern = "^window-[0-9]+$",
@@ -161,23 +341,47 @@ closed_table_files <- function(run_dir, table) {
   )
   markers <- lapply(marker_paths, jsonlite::fromJSON, simplifyVector = FALSE)
   markers <- markers[order(vapply(markers, function(m) as.numeric(m$window), numeric(1)))]
-  keep <- vapply(markers, function(m) isTRUE(as.numeric(m$tables[[table]]) > 0), logical(1))
+  keep <- vapply(markers, function(m) {
+    identical(m$phase, phase) && isTRUE(as.numeric(m$tables[[table]]) > 0)
+  }, logical(1))
   ws <- vapply(markers[keep], function(m) as.integer(m$window), integer(1))
   files <- file.path(run_dir, table, sprintf("window-%06d.parquet", ws))
   stopifnot(all(file.exists(files)))
   files
 }
 
-con <- DBI::dbConnect(duckdb::duckdb())
+con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+DBI::dbExecute(con, "SET disabled_optimizers = 'common_subplan'")
 files <- closed_table_files(file.path(store_dir, "chain-01"), "samples")
-file_sql <- paste(sprintf("'%s'", files), collapse = ", ")
+file_sql <- paste(
+  vapply(files, function(f) as.character(DBI::dbQuoteString(con, f)), character(1)),
+  collapse = ", "
+)
 ecoi_duckdb <- DBI::dbGetQuery(
   con,
   sprintf(
-    "SELECT sample_idx, AVG(effective_coi) AS post_ecoi_mean
-     FROM read_parquet([%s])
-     WHERE phase = 'sampling'
-     GROUP BY sample_idx
+    "WITH _fin AS (
+       SELECT
+         CAST(sample_idx AS INTEGER) AS sample_idx,
+         CAST(effective_coi AS DOUBLE) AS _val
+       FROM read_parquet([%s])
+       WHERE isfinite(CAST(effective_coi AS DOUBLE))
+     ),
+     _agg AS (
+       SELECT
+         sample_idx,
+         FSUM(_val ORDER BY _val) / NULLIF(COUNT(_val), 0) AS post_ecoi_mean,
+         quantile_cont(_val, [0.025, 0.5, 0.975]) AS _q
+       FROM _fin
+       GROUP BY sample_idx
+     )
+     SELECT
+       sample_idx,
+       CAST(_q[1] AS DOUBLE) AS post_ecoi_lower,
+       CAST(_q[2] AS DOUBLE) AS post_ecoi_med,
+       CAST(_q[3] AS DOUBLE) AS post_ecoi_upper,
+       CAST(post_ecoi_mean AS DOUBLE) AS post_ecoi_mean
+     FROM _agg
      ORDER BY sample_idx
      LIMIT 6",
     file_sql
@@ -224,49 +428,6 @@ samples = ds.dataset([str(f) for f in files]).to_table(
     filter=ds.field("phase") == "sampling"
 )
 ```
-
-## Resume and extend a run
-
-Each Run saves a state-only checkpoint (`checkpoint.rds`, plus an independent
-copy `checkpoint-burn-in.rds` when burn-in ends) after every committed
-Window. Call `resume_mcmc()` to continue an interrupted run or to add more
-sampling sweeps to a finished run without repeating burn-in:
-
-```{r resume_extend, eval = has_store_pkgs}
-extended <- resume_mcmc(
-  store_dir,
-  samples_per_chain = 160,
-  verbose = FALSE
-)
-print(extended)
-
-ev <- read_store_table(
-  extended,
-  "events",
-  columns = c("iteration", "phase", "window", "type")
-)
-ev[ev$type == "run_resumed", ]
-```
-
-A few rules keep resumed runs trustworthy:
-
-- **Exactness on the Window grid.** Because `Chain::canonicalize()` rebuilds
-  derived caches and resets carried RNG state at every Window boundary, a
-  run killed with `SIGKILL` and resumed on the same build and `window`
-  produces draws bit-identical to an uninterrupted run. Extending a finished
-  run matches a longer uninterrupted run whenever the original
-  `samples_per_chain` is a multiple of `window`. A Window closed early off
-  the grid (by `max_runtime` or `SIGINT`) still canonicalizes before writing
-  its checkpoint and resumes cleanly from that state.
-- **Crash recovery.** Before stepping, `resume_mcmc()` deletes any `_closed/`
-  markers above the checkpoint's `last_closed_window` first, syncs `_closed/`,
-  then removes uncommitted table files and hidden `.in-flight` temporaries.
-- **Refusal checks.** `resume_mcmc()` accepts only `samples_per_chain`,
-  `verbose`, `use_message`, `num_cores`, and `max_runtime`. It refuses
-  model-option overrides, shorter `samples_per_chain`, exported stores
-  (`resumable = FALSE`), changed `input_sha256`, or a different moire
-  version, compiler, or C++ standard library, and verifies rebuilt
-  log-likelihood and log-prior against the checkpoint before stepping.
 
 ## Export an existing in-memory fit
 

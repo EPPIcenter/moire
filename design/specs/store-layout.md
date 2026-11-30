@@ -1,4 +1,4 @@
-# MOIRE Run Store Layout (Spec for ADR-0020)
+# MOIRE Run Store Layout (Spec for ADR-0020 and ADR-0021)
 
 This specification defines the on-disk directory layout, Parquet table schemas,
 atomic commit protocol, and checkpoint format for `moire` runs written with
@@ -49,6 +49,14 @@ temperature rung inside a parallel-tempered ensemble (avoid *replica*).
 ├── relabel/                          Optional persisted ECR relabelling (unlabelled K > 1 only)
 │   ├── relabel.json                  { "pivot": [...], "through_window": { "chain-01": 12, ... } }
 │   └── permutations.parquet          (chain, iteration, old_pop, new_pop)
+├── summaries/                        Optional persisted summary cache (write_summaries())
+│   ├── summaries.json                Cache manifest (parameters, through_window, table inventory)
+│   ├── fit_samples.<token>.parquet
+│   ├── fit_parameters.<token>.parquet
+│   ├── shared_clones_*.<token>.parquet  (clone_sharing; one file per table)
+│   ├── runs.<token>.parquet
+│   ├── acceptance.<token>.parquet
+│   └── swaps.<token>.parquet         (pt_chains > 1)
 ├── chain-01/                         Self-contained Run store for independent chain 1
 ├── chain-02/                         Self-contained Run store for independent chain 2
 └── ...
@@ -397,7 +405,7 @@ Window `0` containing `events` (`run_started`, `initialization_failed`,
 
 ---
 
-## 7. Manifests, Relabelling, and Checkpoints
+## 7. Manifests, Relabelling, Summary Cache, and Checkpoints
 
 ### `analysis.rds` & `analysis.json` (Analysis root)
 
@@ -422,6 +430,141 @@ Window `0` containing `events` (`run_started`, `initialization_failed`,
 - `relabel.json`: `pivot` (array of length `N`), `through_window` (map from
   chain label to last closed window included). Readers apply the permutation by
   join and warn/recompute if new windows have closed past `through_window`.
+
+### `summaries/` (Analysis root; summary cache)
+
+`write_summaries()` persists an explicit **Summary cache** under
+`<analysis>/summaries/` for multi-chain or single-chain Analysis directories
+(single-Run handles never write to disk).
+
+**Tables included:**
+- `fit_samples`, `fit_parameters` (from `summarize_fit()`).
+- `shared_clones_<name>` for each data frame returned by
+  `summarize_shared_clones()` when `clone_sharing` is active (e.g.,
+  `shared_clones_pairs`, `shared_clones_clones`, `shared_clones_counts`, and
+  when `clone_families` is active, `shared_clones_families`,
+  `shared_clones_groups`).
+- `runs` (from `summarize_runs()`).
+- `acceptance` (from `summarize_acceptance(phase = "all", by_chain = TRUE, per_window = FALSE)`).
+- `swaps` (from `summarize_swaps(phase = "all", by_chain = TRUE, per_window = FALSE)`, present when `pt_chains > 1`).
+
+**File naming and generation token:** Each non-empty table is written to
+`<table_name>.<token>.parquet` with `nanoparquet` (zstd level 3, `PLAIN` +
+`RLE`, never `DELTA_BINARY_PACKED`). `<token>` has the format
+`<YYYYMMDDTHHMMSSZ>-<pid>-<seq>`, combining the UTC timestamp, process ID, and
+a process-local monotonic integer counter so same-second writes never collide
+and `.Random.seed` is never mutated.
+
+**Parquet column-type mapping:** Every column in a cached table has one of four
+logical types recorded in `summaries.json`:
+
+| Manifest type | Parquet physical / logical type | Python (`pyarrow`) type |
+|---|---|---|
+| `"integer"` | `INT32` | `int32` |
+| `"double"` | `DOUBLE` | `float64` |
+| `"character"` | `STRING` | `string` |
+| `"logical"` | `BOOLEAN` | `bool` |
+
+**`summaries.json` manifest:**
+
+```json
+{
+  "format_version": 1,
+  "written_at": "2026-11-29T21:15:00Z",
+  "engine_version": "4.0.0",
+  "computed_with": "r",
+  "through_window": {
+    "chain-01": 15,
+    "chain-02": 15
+  },
+  "sampling_through_window": {
+    "chain-01": 15,
+    "chain-02": 15
+  },
+  "parameters": {
+    "lower_quantile": 0.025,
+    "upper_quantile": 0.975,
+    "merge_chains": true,
+    "threshold": 0.5,
+    "min_shared_descent": 0.3
+  },
+  "pivot": null,
+  "tables": {
+    "fit_samples": {
+      "file": "fit_samples.20261129T211500Z-41203-1.parquet",
+      "rows": 2585,
+      "columns": {
+        "sample_id": "character",
+        "post_effective_coi_lower": "double",
+        "post_effective_coi_med": "double",
+        "post_effective_coi_upper": "double",
+        "post_effective_coi_mean": "double"
+      }
+    },
+    "runs": {
+      "file": "runs.20261129T211500Z-41203-1.parquet",
+      "rows": 2,
+      "columns": {
+        "chain": "integer",
+        "run": "character",
+        "status": "character"
+      }
+    }
+  }
+}
+```
+
+Field definitions:
+- `format_version` (integer): currently `1`. Readers must reject unknown or
+  missing versions.
+- `written_at` (string): ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+- `engine_version` (string): `moire` package version that wrote the cache.
+- `computed_with` (string): execution backend (`"r"` for format version 1).
+- `through_window` (object): maps every Run directory name (from
+  `analysis.json` / `analysis.rds`) to its last closed Window integer of **any**
+  Phase included in the snapshot, or `null` if that Run had zero closed Windows.
+- `sampling_through_window` (object): same Run keys mapped to each Run's last
+  closed `"sampling"` Window integer, or `null` if that Run had no closed
+  sampling Windows.
+- `parameters` (object): exact summary arguments (`lower_quantile`,
+  `upper_quantile`, `merge_chains`, `threshold`, `min_shared_descent`).
+- `pivot` (array of 1-based integers or `null`): ECR relabelling pivot
+  allocation (length `N`) for unlabelled `K > 1`, else `null`.
+- `tables` (object): maps each logical table name to `{ "file", "rows", "columns" }`,
+  where `file` is the basename inside `summaries/` (or `null` when `rows == 0`),
+  `rows` is the integer row count, and `columns` is an ordered map from column
+  name to one of `"integer"`, `"double"`, `"character"`, `"logical"`.
+
+**Zero-row omission and reconstruction:** Following the store's zero-row
+omission rule, a table with `rows == 0` writes no Parquet file and records
+`"file": null`. Readers must not look for a file when `file` is `null`; instead,
+reconstruct an empty table with the exact column names and types given in
+`columns`.
+
+**Snapshot pin and atomic commit order:**
+1. Before computing any table, pin every Run to its current last closed Window
+   so all tables, any ECR relabelling, and `through_window` reflect one
+   consistent snapshot even while chains continue closing Windows.
+2. Write every non-empty table to a hidden `.in-flight` sibling inside
+   `summaries/`, `fsync` the file, rename to `<name>.<token>.parquet`, and
+   `fsync` `summaries/`.
+3. Write `summaries.json` to a hidden `.in-flight` sibling, `fsync` the file,
+   rename to `summaries.json`, and `fsync` `summaries/`.
+4. Delete any `.parquet` files in `summaries/` not listed in the committed
+   `summaries.json`, then `fsync` `summaries/`.
+
+**Reader and staleness rules:**
+- **Never glob `summaries/*.parquet`.** Always read `summaries.json` first and
+  open only the exact filenames listed under `tables`. If any non-null `file`
+  is missing (e.g., removed after a concurrent rewrite committed a newer
+  generation), fail with an error rather than mixing generations.
+- **Staleness check:** For each Run directory in the Analysis, compute its
+  current maximum integer Window across `<run>/_closed/window-*` (`null` if no
+  markers exist). The cache is **stale** if the Run names differ from
+  `through_window` or any Run's current maximum Window differs from
+  `through_window[run]`. In R, `read_summaries()` supports
+  `stale = "warn"` (default), `"error"`, or `"refresh"`. `summarize_*()`
+  functions never read `<analysis>/summaries/` implicitly.
 
 ### `manifest.json` (per Run)
 
@@ -574,35 +717,96 @@ uninterrupted run.
 
 ## 8. Reading a Store (R and Python)
 
-### R (`duckdb` / `arrow` / `nanoparquet`)
+### R (`duckdb`)
+
+Follow four rules when querying a store directly with DuckDB:
+
+1. **Build explicit file lists from `_closed/` markers—never pass a directory
+   glob** (`samples/*.parquet`), because globs match hidden
+   `.window-NNNNNN.in-flight.parquet` files. Verify `all(file.exists(fs))` and
+   skip empty file lists (`read_parquet([])` is a binder error).
+2. **Disable `common_subplan` and open with `shared_home = FALSE`** on a fresh
+   in-memory connection closed with `shutdown = TRUE`.
+3. **Promote `FLOAT` columns with `CAST(... AS DOUBLE)` before any aggregate**
+   (`quantile_cont()` on a `FLOAT` column returns `FLOAT`, losing precision),
+   and filter non-finite values with `WHERE isfinite(...)` (`quantile_cont()`
+   and `AVG()` retain `NaN`).
+4. **Use ordered compensated summation (`FSUM(_val ORDER BY _val) / NULLIF(COUNT(_val), 0)`)**
+   for means (and `1.0 - FSUM(_f * _f ORDER BY _f)` for per-draw heterozygosity)
+   and unpack `quantile_cont()` list outputs to scalar `DOUBLE` columns in SQL.
+   Unordered `AVG()` and parallel `SUM()` merge partial sums in
+   thread-completion order and can vary in the last bits across thread counts.
 
 ```r
-library(arrow)
-library(dplyr)
+library(DBI)
+library(duckdb)
 
 run <- "runs/namibia/chain-01"
 markers <- lapply(
-  list.files(file.path(run, "_closed"), pattern = "^window-", full.names = TRUE),
-  jsonlite::fromJSON
+  list.files(file.path(run, "_closed"), pattern = "^window-[0-9]+$", full.names = TRUE),
+  jsonlite::fromJSON,
+  simplifyVector = FALSE
 )
-markers <- markers[order(vapply(markers, `[[`, numeric(1), "window"))]
-closed_files <- function(table) {
-  keep <- vapply(markers, function(m) isTRUE(m$tables[[table]] > 0), logical(1))
-  ws <- vapply(markers[keep], `[[`, numeric(1), "window")
+markers <- markers[order(vapply(markers, function(m) as.numeric(m$window), numeric(1)))]
+
+closed_files <- function(table, phase = "sampling") {
+  keep <- vapply(markers, function(m) {
+    identical(m$phase, phase) && isTRUE(as.numeric(m$tables[[table]]) > 0)
+  }, logical(1))
+  ws <- vapply(markers[keep], function(m) as.integer(m$window), integer(1))
   fs <- file.path(run, table, sprintf("window-%06d.parquet", ws))
-  stopifnot(all(file.exists(fs)))  # guard against stale NFS/Lustre dir cache
+  stopifnot(all(file.exists(fs))) # guard against stale NFS/Lustre dir cache
   fs
 }
 
-# Effective COI posterior summaries without loading allele frequencies or founders
-ecoi <- open_dataset(closed_files("samples")) |>
-  filter(phase == "sampling") |>
-  group_by(sample_idx) |>
-  summarise(post_ecoi_mean = mean(effective_coi), .groups = "drop") |>
-  collect()
+files <- closed_files("samples", phase = "sampling")
+stopifnot(length(files) > 0L)
+
+con <- dbConnect(duckdb(shared_home = FALSE))
+on.exit(dbDisconnect(con, shutdown = TRUE), add = TRUE)
+dbExecute(con, "SET disabled_optimizers = 'common_subplan'")
+
+file_list_sql <- paste(
+  vapply(files, function(f) as.character(dbQuoteString(con, f)), character(1)),
+  collapse = ", "
+)
+
+# Cast FLOAT columns (e.g. eps_pos) to DOUBLE, drop non-finite rows, unpack
+# quantiles to scalar DOUBLE columns, and use ordered FSUM for thread-identical means.
+eps_pos <- dbGetQuery(
+  con,
+  sprintf(
+    "WITH _fin AS (
+       SELECT
+         CAST(sample_idx AS INTEGER) AS sample_idx,
+         CAST(eps_pos AS DOUBLE) AS _val
+       FROM read_parquet([%s])
+       WHERE isfinite(CAST(eps_pos AS DOUBLE))
+     ),
+     _agg AS (
+       SELECT
+         sample_idx,
+         FSUM(_val ORDER BY _val) / NULLIF(COUNT(_val), 0) AS post_eps_pos_mean,
+         quantile_cont(_val, [0.025, 0.5, 0.975]) AS _q
+       FROM _fin
+       GROUP BY sample_idx
+     )
+     SELECT
+       sample_idx,
+       CAST(_q[1] AS DOUBLE) AS post_eps_pos_lower,
+       CAST(_q[2] AS DOUBLE) AS post_eps_pos_med,
+       CAST(_q[3] AS DOUBLE) AS post_eps_pos_upper,
+       CAST(post_eps_pos_mean AS DOUBLE) AS post_eps_pos_mean
+     FROM _agg
+     ORDER BY sample_idx",
+    file_list_sql
+  )
+)
 ```
 
 ### Python (`pyarrow`)
+
+Reading raw closed Windows from one Run:
 
 ```python
 import json
@@ -615,9 +819,54 @@ markers = sorted(
     key=lambda m: m["window"],
 )
 files = [
-    str(run / "samples" / f"window-{m['window']:06d}.parquet")
+    run / "samples" / f"window-{m['window']:06d}.parquet"
     for m in markers
     if m.get("tables", {}).get("samples", 0) > 0
 ]
-samples = ds.dataset(files).to_table(filter=ds.field("phase") == "sampling")
+assert all(f.exists() for f in files)
+samples = ds.dataset([str(f) for f in files]).to_table(
+    filter=ds.field("phase") == "sampling"
+)
+```
+
+Loading a persisted summary cache (`<analysis>/summaries/`) with staleness
+checking and zero-row reconstruction:
+
+```python
+import json
+from pathlib import Path
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+ARROW_TYPES = {
+    "integer": pa.int32(),
+    "double": pa.float64(),
+    "character": pa.string(),
+    "logical": pa.bool_(),
+}
+
+analysis = Path("runs/namibia")
+sum_dir = analysis / "summaries"
+meta = json.loads((sum_dir / "summaries.json").read_text())
+assert meta["format_version"] == 1
+
+# Staleness check against every Run's current last closed Window (any Phase)
+current_through = {}
+for run_name in meta["through_window"]:
+    closed = [
+        json.loads(p.read_text())["window"]
+        for p in (analysis / run_name / "_closed").glob("window-*")
+    ]
+    current_through[run_name] = max(closed) if closed else None
+is_stale = current_through != meta["through_window"]
+
+tables = {}
+for name, entry in meta["tables"].items():
+    if entry["file"] is None:
+        schema = pa.schema([(c, ARROW_TYPES[t]) for c, t in entry["columns"].items()])
+        tables[name] = schema.empty_table()
+    else:
+        pq_path = sum_dir / entry["file"]
+        assert pq_path.exists(), f"Missing summary cache file: {pq_path}"
+        tables[name] = pq.read_table(pq_path)
 ```
