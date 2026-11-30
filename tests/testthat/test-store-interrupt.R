@@ -1,5 +1,5 @@
 # Tests for graceful SIGINT handling, partial/0-sweep Window flush,
-# `moire_interrupted` condition, and resume (Ticket 14).
+# `moire_interrupted` condition, and resume.
 
 capture_messages_and_condition <- function(expr) {
   msgs <- character(0)
@@ -398,15 +398,16 @@ test_that("real SIGINT sent to a callr background process flushes partial Window
   out_dir <- tempfile("moire-sigint-real-")
   on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
 
-  # Sized so Window 0 completes in < 1s and subsequent Windows run long enough
-  # that SIGINT arrives reliably mid-step inside C++.
+  # Window 0 closes burn-in quickly (20 sweeps), then Window 1 runs 200 sampling
+  # sweeps continuously in C++ with no R-side commit boundary in between so
+  # SIGINT reliably lands inside C++ even under -O2 builds.
   run_args <- list(
     data = sim,
     is_missing = sim$is_missing,
-    burnin = 80,
-    samples_per_chain = 80,
+    burnin = 20,
+    samples_per_chain = 200,
     thin = 4,
-    window = 20,
+    window = 200,
     clone_sharing = TRUE,
     clone_families = TRUE,
     group_parents = 0L,
@@ -465,7 +466,7 @@ test_that("real SIGINT sent to a callr background process flushes partial Window
   expect_true(proc$is_alive(), info = "background process still running when sending SIGINT")
 
   # Give the process a brief moment to enter Window 1's C++ step, then send SIGINT.
-  Sys.sleep(0.05)
+  Sys.sleep(0.15)
   tools::pskill(proc$get_pid(), tools::SIGINT)
   proc$wait(15000)
 
@@ -489,7 +490,7 @@ test_that("real SIGINT sent to a callr background process flushes partial Window
 
   ckpt_int <- readRDS(ckpt_path)
   expect_true(as.integer(ckpt_int$sweeps_done) >= 20L)
-  expect_true(as.integer(ckpt_int$sweeps_done) < 160L)
+  expect_true(as.integer(ckpt_int$sweeps_done) < 220L)
   expect_identical(
     as.integer(ckpt_int$sweeps_done),
     as.integer(child_res$condition$completed_sweeps)
@@ -499,11 +500,11 @@ test_that("real SIGINT sent to a callr background process flushes partial Window
   st_done <- resume_mcmc(out_dir)
   expect_s3_class(st_done, "moire_store")
   ckpt_done <- readRDS(ckpt_path)
-  expect_identical(as.integer(ckpt_done$burnin_done), 80L)
-  expect_identical(as.integer(ckpt_done$samples_done), 80L)
-  expect_identical(as.integer(ckpt_done$sweeps_done), 160L)
+  expect_identical(as.integer(ckpt_done$burnin_done), 20L)
+  expect_identical(as.integer(ckpt_done$samples_done), 200L)
+  expect_identical(as.integer(ckpt_done$sweeps_done), 220L)
 
   rs_samp <- read_store_table(st_done, "run_scalars", phase = "sampling")
-  expect_identical(nrow(rs_samp), 20L) # 80 / 4
-  expect_identical(as.integer(rs_samp$iteration), seq(81L, 157L, by = 4L))
+  expect_identical(nrow(rs_samp), 50L) # 200 / 4
+  expect_identical(as.integer(rs_samp$iteration), seq(21L, 217L, by = 4L))
 })

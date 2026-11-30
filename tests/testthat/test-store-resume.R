@@ -568,3 +568,32 @@ test_that("read-count data resumes with count_observation = TRUE and FALSE, max_
     )
   }
 })
+
+test_that("check_store_worker_results reports actual chain_indices when resuming a subset of chains", {
+  expect_error(
+    moire:::check_store_worker_results(
+      list(list(ok = TRUE), NULL),
+      chain_indices = c(2L, 4L)
+    ),
+    "Chain 4 worker exited unexpectedly"
+  )
+
+  expect_error(
+    moire:::check_store_worker_results(
+      list(list(ok = TRUE), list(ok = FALSE, message = "disk full")),
+      chain_indices = c(2L, 4L)
+    ),
+    "Chain 4 failed: disk full"
+  )
+
+  expect_error(
+    moire:::run_store_chains(
+      chain_indices = c(2L, 4L),
+      worker_fn = function(i) {
+        if (i == 4L) list(ok = FALSE, message = "subset failure") else list(ok = TRUE)
+      },
+      num_cores = 1L
+    ),
+    "Chain 4 failed: subset failure"
+  )
+})

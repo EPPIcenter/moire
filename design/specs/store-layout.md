@@ -148,10 +148,13 @@ Commit order when Window `w` closes:
    }
    ```
 3. Write the new state-only checkpoint (`saveRDS(..., compress = FALSE)`) to
-   `.checkpoint.in-flight.rds`, `fsync` the file, rename over `checkpoint.rds`,
-   and `fsync` the Run directory. If this Window closed the burn-in phase, write
-   a full independent **copy** (never a hardlink or symlink) via temp + `fsync`
-   + rename to `checkpoint-burn-in.rds`.
+   `.checkpoint.in-flight.rds` and `fsync` the file. If this Window closed the
+   burn-in phase, first write a full independent **copy** (never a hardlink or
+   symlink) via temp + `fsync` + rename + parent `fsync` to
+   `checkpoint-burn-in.rds`, then rename `.checkpoint.in-flight.rds` over
+   `checkpoint.rds` and `fsync` the Run directory (so a crash between the two
+   cannot leave a post-burn-in `checkpoint.rds` without
+   `checkpoint-burn-in.rds`).
 
 ### Crash recovery on `resume_mcmc()`
 
@@ -213,8 +216,8 @@ Written once at Run start. Not part of any Window.
 |---|---|---|
 | `samples.parquet` | `sample_idx` int32 (1-based), `sample_id` string, `site_idx` int32 (nullable), `site` string (nullable), `observed_coi` int32 | Sample ordering, fixed site assignment (when `population_labels` given), and naive COI |
 | `loci.parquet` | `locus_idx` int32 (1-based), `locus` string, `allele_idx` int32 (1-based), `allele` string | Locus and allele ordering matching `data$loci` and `data$data` |
-| `observations.parquet` | `sample_idx` int32, `locus_idx` int32, `allele_idx` int32, `present` int8 (`0`/`1`/null if missing), `reads` int32 (nullable; present when count data given) | Canonical genotyping observations needed by `summarize_*()` and `resume_mcmc()` |
-| `depth.parquet` | `sample_idx` int32, `locus_idx` int32, `depth` int32 | Per-sample, per-locus read depth (present when count/depth data given; needed by `summarize_recovered_mass()`) |
+| `observations.parquet` | `sample_idx` int32, `locus_idx` int32, `allele_idx` int32, `present` int8 (`0`/`1`), `missing` boolean, `reads` double (present when count observation is active) | Canonical genotyping observations needed by `summarize_*()` and `resume_mcmc()` |
+| `depth.parquet` | `sample_idx` int32, `locus_idx` int32, `depth` double | Per-sample, per-locus read depth (present when count observation is active; needed by `summarize_recovered_mass()`) |
 | `sites.parquet` | `site_idx` int32 (1-based), `site` string, `x` double (nullable), `y` double (nullable) | Site names and coordinates (present when `fixed_labels` or `site_field`) |
 | `samplers.parquet` | `sampler` string, `type` string, `target` string | Sampler identifiers used by `acceptance/` |
 

@@ -402,20 +402,17 @@ test_that("parent law with descent_share, outcross, free_origin, and sides at kn
                     "is_partial", "outcross_id") %in% names(cl_df)))
   expect_true(all(c("origin", "parent_likeness") %in% names(fam_df)))
 
-  # Full K>1 summaries once Ticket 09 population tables/views are present
-  if (length(moire:::schema_populations(fit$model, fit$sampler_args)) > 0L) {
-    expect_shared_clones_parity(fit, store)
-    for (mc in c(TRUE, FALSE)) {
-      expect_equal(
-        summarize_fit(store, merge_chains = mc),
-        summarize_fit(fit, merge_chains = mc),
-        tolerance = 1e-12
-      )
-    }
-    capture.output(flags_fit <- check_fit(fit, rhat_max = 1.0001, uncertain_pairs = 10))
-    capture.output(flags_store <- check_fit(store, rhat_max = 1.0001, uncertain_pairs = 10))
-    expect_equal(flags_store, flags_fit, tolerance = 1e-12)
+  expect_shared_clones_parity(fit, store)
+  for (mc in c(TRUE, FALSE)) {
+    expect_equal(
+      summarize_fit(store, merge_chains = mc),
+      summarize_fit(fit, merge_chains = mc),
+      tolerance = 1e-12
+    )
   }
+  capture.output(flags_fit <- check_fit(fit, rhat_max = 1.0001, uncertain_pairs = 10))
+  capture.output(flags_store <- check_fit(store, rhat_max = 1.0001, uncertain_pairs = 10))
+  expect_equal(flags_store, flags_fit, tolerance = 1e-12)
 
   expect_parquet_interop(out_dir)
   expect_founders_list_int32_interop(out_dir)
@@ -611,24 +608,21 @@ test_that("clone_sharing at unlabelled K = 2 exports, interoperates, and round-t
                  fit$chains[[c_idx]]$founder_mismatch_rate, tolerance = 1e-12)
   }
 
-  # Full unlabelled K = 2 summaries once Ticket 09 population tables/relabel are present
-  if ("population" %in% names(sc$samples$columns)) {
-    expect_shared_clones_parity(fit, store)
-    n_samp <- length(sim$sample_ids)
-    sites <- rep(c("X", "Y"), length.out = n_samp)
-    xy <- cbind(seq_len(n_samp) * 0.4, (seq_len(n_samp) %% 3L) * 0.8)
-    expect_kin_rates_parity(fit, store, sites = sites, coordinates = xy)
-    for (mc in c(TRUE, FALSE)) {
-      expect_equal(
-        summarize_fit(store, merge_chains = mc),
-        summarize_fit(fit, merge_chains = mc),
-        tolerance = 1e-12
-      )
-    }
-    capture.output(flags_fit <- check_fit(fit, rhat_max = 1.0001, uncertain_pairs = 10))
-    capture.output(flags_store <- check_fit(store, rhat_max = 1.0001, uncertain_pairs = 10))
-    expect_equal(flags_store, flags_fit, tolerance = 1e-12)
+  expect_shared_clones_parity(fit, store)
+  n_samp <- length(sim$sample_ids)
+  sites <- rep(c("X", "Y"), length.out = n_samp)
+  xy <- cbind(seq_len(n_samp) * 0.4, (seq_len(n_samp) %% 3L) * 0.8)
+  expect_kin_rates_parity(fit, store, sites = sites, coordinates = xy)
+  for (mc in c(TRUE, FALSE)) {
+    expect_equal(
+      summarize_fit(store, merge_chains = mc),
+      summarize_fit(fit, merge_chains = mc),
+      tolerance = 1e-12
+    )
   }
+  capture.output(flags_fit <- check_fit(fit, rhat_max = 1.0001, uncertain_pairs = 10))
+  capture.output(flags_store <- check_fit(store, rhat_max = 1.0001, uncertain_pairs = 10))
+  expect_equal(flags_store, flags_fit, tolerance = 1e-12)
 
   expect_parquet_interop(out_dir)
   expect_founders_list_int32_interop(out_dir)

@@ -245,20 +245,7 @@ option_layers <- list(
         args$output_dir <- output_dir
       }
       if (!is.null(args$window)) {
-        window <- args$window
-        if (!is.numeric(window) || length(window) != 1L || !is.finite(window) ||
-            window < 1 || window != round(window) || window > .Machine$integer.max) {
-          stop("`window` must be a single positive integer", call. = FALSE)
-        }
-        window <- as.integer(window)
-        if (window %% args$thin != 0L) {
-          stop(
-            sprintf("`window` (%d) must be a positive multiple of `thin` (%d)",
-                    window, args$thin),
-            call. = FALSE
-          )
-        }
-        args$window <- window
+        args$window <- validate_store_window(args$window, args$thin)
       } else if (!is.null(args$output_dir)) {
         args$window <- store_default_window(args$thin)
       }

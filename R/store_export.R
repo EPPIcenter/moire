@@ -581,12 +581,13 @@ export_swaps_block <- function(chain, window, burnin_done, samples_done) {
     ))
   }
   pairs <- seq.int(0L, n_pairs - 1L)
-  # Even/odd swap schedule: even_swap starts at 0 on burn-in sweep 0 and flips
-  # each sweep, so sampling sweep s (0-based) swaps pairs matching (burnin + s) %% 2.
+  # Even/odd swap schedule: MCMC::even_swap starts at true (1) on burn-in sweep
+  # 0 and flips each sweep, so sampling sweep s (0-based) swaps pairs matching
+  # (burnin_done + s + 1L) %% 2L.
   attempted <- vapply(pairs, function(k) {
     if (samples_done <= 0L) return(0)
     steps <- seq.int(0L, samples_done - 1L)
-    as.numeric(sum(((burnin_done + steps) %% 2L) == (k %% 2L)))
+    as.numeric(sum(((burnin_done + steps + 1L) %% 2L) == (k %% 2L)))
   }, numeric(1))
   barriers <- as.numeric(chain$swap_barriers)
   barriers[!is.finite(barriers)] <- NA_real_

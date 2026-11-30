@@ -1,5 +1,5 @@
 # Tests for driver Window canonicalization, in-memory checkpoints, restore,
-# run extension, and run_mcmc(window = ...) parity (Ticket 07).
+# run extension, and run_mcmc(window = ...) parity.
 
 ckpt_sim_data <- function(seed = 17L, num_samples = 18L, num_loci = 5L,
                           num_alleles = 4L, clone_families = TRUE) {

@@ -639,6 +639,19 @@ stream_population_membership <- function(mcmc_results, ids, merge_chains) {
       chain_counts[[c_key]] <- chain_counts[[c_key]] + n_b
     }
     blk <- NULL
+    if (!length(chain_sums)) {
+      df <- data.frame(
+        sample_id = rep(ids, times = k_pop),
+        population = rep(seq_len(k_pop), each = n),
+        post_prob = rep(NA_real_, n * k_pop),
+        modal = rep(NA, n * k_pop),
+        stringsAsFactors = FALSE
+      )
+      if (!merge_chains) {
+        df$chain <- rep(as.integer(g), nrow(df))
+      }
+      return(df)
+    }
     probs <- Reduce(`+`, lapply(names(chain_sums), function(c_key) {
       chain_sums[[c_key]] / chain_counts[[c_key]]
     })) / length(chain_sums)

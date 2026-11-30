@@ -408,3 +408,28 @@ test_that("export_parquet errors naming both packages when nanoparquet is absent
     .package = "base"
   )
 })
+
+test_that("validate_store_window and export_parquet reject window > .Machine$integer.max without coercion warning", {
+  expect_no_warning(
+    expect_error(
+      moire:::validate_store_window(1e12, thin = 1L),
+      "positive integer"
+    )
+  )
+
+  skip_if_not_installed("nanoparquet")
+  skip_if_not_installed("jsonlite")
+
+  sim <- store_test_data(num_samples = 4L, num_loci = 2L, num_alleles = 3L, seed = 55L)
+  fit <- run_mcmc(sim, burnin = 4, samples_per_chain = 4, verbose = FALSE, seed = 56L)
+  out_dir <- tempfile("moire-window-overflow-")
+  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+
+  expect_no_warning(
+    expect_error(
+      export_parquet(fit, out_dir, window = 1e12),
+      "positive integer"
+    )
+  )
+  expect_false(dir.exists(out_dir))
+})

@@ -409,9 +409,12 @@ run_status_summary <- function(run_dir) {
   ev <- read_run_table(run_dir, "events", columns = c("type", "payload"))
   if (nrow(ev) > 0L) {
     ended <- which(ev$type == "run_ended")
-    if (length(ended)) {
+    resumed <- which(ev$type == "run_resumed")
+    last_ended <- if (length(ended)) ended[[length(ended)]] else 0L
+    last_resumed <- if (length(resumed)) resumed[[length(resumed)]] else 0L
+    if (last_ended > last_resumed) {
       payload <- jsonlite::fromJSON(
-        ev$payload[[ended[[length(ended)]]]],
+        ev$payload[[last_ended]],
         simplifyVector = FALSE
       )
       if (!is.null(payload$status)) {

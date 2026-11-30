@@ -1,5 +1,5 @@
 # Tests for draw_blocks() and Window-by-Window streaming in
-# summarize_shared_clones() (Ticket 13).
+# summarize_shared_clones().
 
 # Helper: trace nanoparquet::read_parquet() calls during `expr` and return the
 # character vector of opened file paths together with `value`.
@@ -374,7 +374,7 @@ test_that("streamed summarize_shared_clones() opens sample_clones <= 2x without 
   expect_equal(tr_gm$value, summarize_shared_clones(fit_gm), tolerance = 1e-12)
 })
 
-test_that("streamed summarize_shared_clones() matches non-streamed fit across Ticket 10 configurations", {
+test_that("streamed summarize_shared_clones() matches non-streamed fit across clone/family configurations", {
   skip_if_not_installed("nanoparquet")
   skip_if_not_installed("jsonlite")
 
@@ -549,6 +549,71 @@ test_that("block helpers match fit results on draw_blocks() streams and handle m
                              fit_tm$args$data$loci, 0.5, FALSE, fit_tm$model),
     moire:::posterior_clones(fit_tm$chains, fit_tm$args$data$sample_ids,
                              fit_tm$args$data$loci, 0.5, FALSE, fit_tm$model),
+    tolerance = 1e-12
+  )
+})
+
+test_that("stream_population_membership handles in-progress multi-chain K > 1 store with a chain still in burn-in", {
+  skip_if_not_installed("nanoparquet")
+  skip_if_not_installed("jsonlite")
+
+  sim <- store_clone_data(num_samples = 10L, num_loci = 4L, num_alleles = 4L,
+                          clone_families = TRUE, seed = 440L)
+  dir <- tempfile("moire-stream-partial-k2-")
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+
+  run_mcmc(
+    sim,
+    is_missing = sim$is_missing,
+    num_populations = 2,
+    clone_sharing = TRUE,
+    clone_families = TRUE,
+    group_parents = 0L,
+    burnin = 10,
+    samples_per_chain = 20,
+    thin = 2,
+    window = 10,
+    num_chains = 2,
+    pt_chains = 1,
+    output_dir = dir,
+    verbose = FALSE,
+    seed = 441L
+  )
+
+  # Remove all sampling Window markers from chain-02 (leaving burn-in Window 1 only)
+  c2_markers <- moire:::closed_windows(file.path(dir, "chain-02"))
+  for (m in c2_markers) {
+    if (identical(m$phase, "sampling")) {
+      unlink(file.path(dir, "chain-02", "_closed", moire:::store_window_stem(m$window)))
+    }
+  }
+  unlink(file.path(dir, "relabel"), recursive = TRUE)
+
+  store <- open_moire_store(dir)
+  ids <- sim$sample_ids
+
+  mem <- moire:::stream_population_membership(store, ids, merge_chains = FALSE)
+  expect_identical(sort(unique(mem$chain)), c(1L, 2L))
+  mem_c1 <- mem[mem$chain == 1L, , drop = FALSE]
+  mem_c2 <- mem[mem$chain == 2L, , drop = FALSE]
+  expect_true(all(is.finite(mem_c1$post_prob)))
+  expect_true(all(is.na(mem_c2$post_prob)))
+  expect_true(all(is.na(mem_c2$modal)))
+
+  sc_multi <- summarize_shared_clones(store, merge_chains = FALSE, threshold = 0.05)
+  expect_true(nrow(sc_multi$families) > 0L)
+  expect_true(all(sc_multi$families$chain == 1L))
+  expect_true(all(is.finite(sc_multi$families$post_population)))
+  expect_true(all(sc_multi$families$population %in% c(1L, 2L)))
+
+  sc_c1 <- summarize_shared_clones(
+    open_moire_store(file.path(dir, "chain-01")),
+    merge_chains = TRUE,
+    threshold = 0.05
+  )
+  expect_equal(
+    sc_multi$families[, setdiff(names(sc_multi$families), "chain"), drop = FALSE],
+    sc_c1$families,
     tolerance = 1e-12
   )
 })
