@@ -259,13 +259,26 @@ draw_quantiles <- function(x, lower_quantile, upper_quantile) {
     mean(x))
 }
 
+# Build the post_<prefix>_lower/_med/_upper/_mean data frame from a 4-column
+# numeric matrix (columns: lower, median, upper, mean). Shared by
+# summarize_draws() and the DuckDB run-store summary path.
+assemble_post_summary <- function(mat, prefix) {
+  mat <- as.matrix(mat)
+  storage.mode(mat) <- "double"
+  if (ncol(mat) != 4L) {
+    stop("`mat` must have 4 columns (lower, med, upper, mean)", call. = FALSE)
+  }
+  out <- as.data.frame(mat, stringsAsFactors = FALSE)
+  names(out) <- paste0("post_", prefix, c("_lower", "_med", "_upper", "_mean"))
+  rownames(out) <- NULL
+  out
+}
+
 # One row per element of `draws` (a list of draw vectors), with columns
 # post_<prefix>_lower, _med, _upper and _mean.
 summarize_draws <- function(draws, prefix, lower_quantile, upper_quantile) {
   qs <- vapply(draws, draw_quantiles, numeric(4), lower_quantile, upper_quantile)
-  out <- as.data.frame(matrix(qs, ncol = 4, byrow = TRUE))
-  names(out) <- paste0("post_", prefix, c("_lower", "_med", "_upper", "_mean"))
-  out
+  assemble_post_summary(matrix(qs, ncol = 4L, byrow = TRUE), prefix)
 }
 
 # Apply `fn(chains)` to all chains pooled (merge_chains) or to each chain
