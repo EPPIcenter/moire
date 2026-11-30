@@ -301,7 +301,7 @@ sql_summarize_he <- function(store, lower_quantile, upper_quantile,
         paste0(
           "SELECT\n",
           "  %s,\n",
-          '  1.0 - SUM(_f * _f) AS "he"\n',
+          '  1.0 - FSUM(_f * _f ORDER BY _f) AS "he"\n',
           "FROM (\n",
           "  SELECT\n",
           "    %s,\n",

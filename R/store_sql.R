@@ -2,7 +2,8 @@
 # Reads only closed Window files via table_files() (enforcing the stale-file
 # guard), promotes FLOAT columns to DOUBLE before aggregation, unpacks
 # quantile_cont() to scalar DOUBLE columns, computes thread-deterministic
-# two-pass means over finite values, and applies ECR relabelling by join.
+# ordered compensated means over finite values, and applies ECR relabelling by
+# join.
 
 # True when `x` is a `moire_store`, the `moire.duckdb` option is enabled, and
 # both `duckdb` and `DBI` can be loaded.
@@ -292,10 +293,12 @@ sql_sample_populations_relation <- function(con, store, model,
 }
 
 # Build a SQL query returning scalar quantiles (`q_lo`, `q_med`, `q_hi`),
-# thread-deterministic two-pass mean (`mean_val`), and integer count of finite
-# values (`n_finite`) per `group_cols`. Non-finite values (NULL, NaN, Inf) are
-# dropped before aggregation. When `scaffold_sql` is supplied, every scaffold
-# key is retained via LEFT JOIN with NA stats and `n_finite = 0L`.
+# thread-deterministic ordered compensated mean (`mean_val`), and integer count
+# of finite values (`n_finite`) per `group_cols`. Non-finite values (NULL, NaN,
+# Inf) are dropped before aggregation. Ordering values before `FSUM()` removes
+# thread-scheduling order dependence across DuckDB thread counts. When
+# `scaffold_sql` is supplied, every scaffold key is retained via LEFT JOIN with
+# NA stats and `n_finite = 0L`.
 sql_quantile_mean_query <- function(con, src_sql, group_cols, value_col,
                                     lower_quantile, upper_quantile,
                                     scaffold_sql = NULL,
@@ -309,27 +312,25 @@ sql_quantile_mean_query <- function(con, src_sql, group_cols, value_col,
     return(sprintf(
       paste0(
         "WITH _src AS (\n%s\n),\n",
-        "_fin AS MATERIALIZED (\n",
+        "_fin AS (\n",
         "  SELECT CAST(%s AS DOUBLE) AS _val\n",
         "  FROM _src\n",
         "  WHERE isfinite(CAST(%s AS DOUBLE))\n",
         "),\n",
-        "_p1 AS (\n",
+        "_agg AS (\n",
         "  SELECT\n",
         "    COUNT(_val) AS n_finite,\n",
-        "    SUM(_val) / NULLIF(COUNT(_val), 0) AS _m0,\n",
+        "    FSUM(_val ORDER BY _val) / NULLIF(COUNT(_val), 0) AS mean_val,\n",
         "    quantile_cont(_val, [%s, 0.5, %s]) AS _q\n",
         "  FROM _fin\n",
         ")\n",
         "SELECT\n",
-        "  CAST(ANY_VALUE(_p1._q[1]) AS DOUBLE) AS q_lo,\n",
-        "  CAST(ANY_VALUE(_p1._q[2]) AS DOUBLE) AS q_med,\n",
-        "  CAST(ANY_VALUE(_p1._q[3]) AS DOUBLE) AS q_hi,\n",
-        "  CAST(ANY_VALUE(_p1._m0) + SUM(_fin._val - _p1._m0) / ",
-        "NULLIF(ANY_VALUE(_p1.n_finite), 0) AS DOUBLE) AS mean_val,\n",
-        "  CAST(ANY_VALUE(_p1.n_finite) AS INTEGER) AS n_finite\n",
-        "FROM _p1\n",
-        "LEFT JOIN _fin ON TRUE"
+        "  CAST(_q[1] AS DOUBLE) AS q_lo,\n",
+        "  CAST(_q[2] AS DOUBLE) AS q_med,\n",
+        "  CAST(_q[3] AS DOUBLE) AS q_hi,\n",
+        "  CAST(mean_val AS DOUBLE) AS mean_val,\n",
+        "  CAST(n_finite AS INTEGER) AS n_finite\n",
+        "FROM _agg"
       ),
       src_sql, q_val, q_val, lo_lit, hi_lit
     ))
@@ -337,9 +338,6 @@ sql_quantile_mean_query <- function(con, src_sql, group_cols, value_col,
 
   q_groups <- vapply(group_cols, sql_quote_ident, character(1), con = con)
   grp_list <- paste(q_groups, collapse = ", ")
-  fin_grp_list <- paste(sprintf("_fin.%s", q_groups), collapse = ", ")
-  fin_p1_on <- paste(sprintf("_fin.%s = _p1.%s", q_groups, q_groups),
-                     collapse = " AND ")
 
   order_clause <- if (length(order_cols)) {
     q_ord <- vapply(order_cols, sql_quote_ident, character(1), con = con)
@@ -352,16 +350,16 @@ sql_quantile_mean_query <- function(con, src_sql, group_cols, value_col,
   core <- sprintf(
     paste0(
       "WITH _src AS (\n%s\n),\n",
-      "_fin AS MATERIALIZED (\n",
+      "_fin AS (\n",
       "  SELECT %s, CAST(%s AS DOUBLE) AS _val\n",
       "  FROM _src\n",
       "  WHERE isfinite(CAST(%s AS DOUBLE))\n",
       "),\n",
-      "_p1 AS (\n",
+      "_agg AS (\n",
       "  SELECT\n",
       "    %s,\n",
       "    COUNT(_val) AS n_finite,\n",
-      "    SUM(_val) / NULLIF(COUNT(_val), 0) AS _m0,\n",
+      "    FSUM(_val ORDER BY _val) / NULLIF(COUNT(_val), 0) AS mean_val,\n",
       "    quantile_cont(_val, [%s, 0.5, %s]) AS _q\n",
       "  FROM _fin\n",
       "  GROUP BY %s\n",
@@ -369,21 +367,17 @@ sql_quantile_mean_query <- function(con, src_sql, group_cols, value_col,
       "_p2 AS (\n",
       "  SELECT\n",
       "    %s,\n",
-      "    CAST(ANY_VALUE(_p1._q[1]) AS DOUBLE) AS q_lo,\n",
-      "    CAST(ANY_VALUE(_p1._q[2]) AS DOUBLE) AS q_med,\n",
-      "    CAST(ANY_VALUE(_p1._q[3]) AS DOUBLE) AS q_hi,\n",
-      "    CAST(ANY_VALUE(_p1._m0) + SUM(_fin._val - _p1._m0) / ",
-      "NULLIF(ANY_VALUE(_p1.n_finite), 0) AS DOUBLE) AS mean_val,\n",
-      "    CAST(ANY_VALUE(_p1.n_finite) AS INTEGER) AS n_finite\n",
-      "  FROM _fin\n",
-      "  INNER JOIN _p1\n",
-      "    ON %s\n",
-      "  GROUP BY %s\n",
+      "    CAST(_q[1] AS DOUBLE) AS q_lo,\n",
+      "    CAST(_q[2] AS DOUBLE) AS q_med,\n",
+      "    CAST(_q[3] AS DOUBLE) AS q_hi,\n",
+      "    CAST(mean_val AS DOUBLE) AS mean_val,\n",
+      "    CAST(n_finite AS INTEGER) AS n_finite\n",
+      "  FROM _agg\n",
       ")"
     ),
     src_sql, grp_list, q_val, q_val,
     grp_list, lo_lit, hi_lit, grp_list,
-    fin_grp_list, fin_p1_on, fin_grp_list
+    grp_list
   )
 
   if (is.null(scaffold_sql)) {
@@ -420,8 +414,9 @@ sql_quantile_mean_query <- function(con, src_sql, group_cols, value_col,
   )
 }
 
-# Build a SQL query returning a thread-deterministic two-pass mean (`mean_val`)
-# and integer finite count (`n_finite`) per `group_cols` without quantiles.
+# Build a SQL query returning a thread-deterministic ordered compensated mean
+# (`mean_val`) and integer finite count (`n_finite`) per `group_cols` without
+# quantiles.
 sql_two_pass_mean_query <- function(con, src_sql, group_cols, value_col,
                                     scaffold_sql = NULL,
                                     order_cols = group_cols) {
@@ -431,23 +426,15 @@ sql_two_pass_mean_query <- function(con, src_sql, group_cols, value_col,
     return(sprintf(
       paste0(
         "WITH _src AS (\n%s\n),\n",
-        "_fin AS MATERIALIZED (\n",
+        "_fin AS (\n",
         "  SELECT CAST(%s AS DOUBLE) AS _val\n",
         "  FROM _src\n",
         "  WHERE isfinite(CAST(%s AS DOUBLE))\n",
-        "),\n",
-        "_p1 AS (\n",
-        "  SELECT\n",
-        "    COUNT(_val) AS n_finite,\n",
-        "    SUM(_val) / NULLIF(COUNT(_val), 0) AS _m0\n",
-        "  FROM _fin\n",
         ")\n",
         "SELECT\n",
-        "  CAST(ANY_VALUE(_p1._m0) + SUM(_fin._val - _p1._m0) / ",
-        "NULLIF(ANY_VALUE(_p1.n_finite), 0) AS DOUBLE) AS mean_val,\n",
-        "  CAST(ANY_VALUE(_p1.n_finite) AS INTEGER) AS n_finite\n",
-        "FROM _p1\n",
-        "LEFT JOIN _fin ON TRUE"
+        "  CAST(FSUM(_val ORDER BY _val) / NULLIF(COUNT(_val), 0) AS DOUBLE) AS mean_val,\n",
+        "  CAST(COUNT(_val) AS INTEGER) AS n_finite\n",
+        "FROM _fin"
       ),
       src_sql, q_val, q_val
     ))
@@ -455,9 +442,6 @@ sql_two_pass_mean_query <- function(con, src_sql, group_cols, value_col,
 
   q_groups <- vapply(group_cols, sql_quote_ident, character(1), con = con)
   grp_list <- paste(q_groups, collapse = ", ")
-  fin_grp_list <- paste(sprintf("_fin.%s", q_groups), collapse = ", ")
-  fin_p1_on <- paste(sprintf("_fin.%s = _p1.%s", q_groups, q_groups),
-                     collapse = " AND ")
 
   order_clause <- if (length(order_cols)) {
     q_ord <- vapply(order_cols, sql_quote_ident, character(1), con = con)
@@ -470,34 +454,22 @@ sql_two_pass_mean_query <- function(con, src_sql, group_cols, value_col,
   core <- sprintf(
     paste0(
       "WITH _src AS (\n%s\n),\n",
-      "_fin AS MATERIALIZED (\n",
+      "_fin AS (\n",
       "  SELECT %s, CAST(%s AS DOUBLE) AS _val\n",
       "  FROM _src\n",
       "  WHERE isfinite(CAST(%s AS DOUBLE))\n",
       "),\n",
-      "_p1 AS (\n",
-      "  SELECT\n",
-      "    %s,\n",
-      "    COUNT(_val) AS n_finite,\n",
-      "    SUM(_val) / NULLIF(COUNT(_val), 0) AS _m0\n",
-      "  FROM _fin\n",
-      "  GROUP BY %s\n",
-      "),\n",
       "_p2 AS (\n",
       "  SELECT\n",
       "    %s,\n",
-      "    CAST(ANY_VALUE(_p1._m0) + SUM(_fin._val - _p1._m0) / ",
-      "NULLIF(ANY_VALUE(_p1.n_finite), 0) AS DOUBLE) AS mean_val,\n",
-      "    CAST(ANY_VALUE(_p1.n_finite) AS INTEGER) AS n_finite\n",
+      "    CAST(FSUM(_val ORDER BY _val) / NULLIF(COUNT(_val), 0) AS DOUBLE) AS mean_val,\n",
+      "    CAST(COUNT(_val) AS INTEGER) AS n_finite\n",
       "  FROM _fin\n",
-      "  INNER JOIN _p1\n",
-      "    ON %s\n",
       "  GROUP BY %s\n",
       ")"
     ),
     src_sql, grp_list, q_val, q_val,
-    grp_list, grp_list,
-    fin_grp_list, fin_p1_on, fin_grp_list
+    grp_list, grp_list
   )
 
   if (is.null(scaffold_sql)) {
