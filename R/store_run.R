@@ -235,6 +235,26 @@ emit_store_window_progress <- function(chain_number, step, run_scalars,
   invisible(line)
 }
 
+stop_moire_interrupted <- function(path, chain_number = NULL,
+                                   completed_sweeps = NULL, window = NULL) {
+  msg <- sprintf(
+    "MCMC run interrupted by SIGINT; closed Window and saved Checkpoint. Resume with resume_mcmc(\"%s\").",
+    path
+  )
+  err <- structure(
+    list(
+      message = msg,
+      call = NULL,
+      path = path,
+      chain_number = if (is.null(chain_number)) NULL else as.integer(chain_number),
+      completed_sweeps = if (is.null(completed_sweeps)) NULL else as.integer(completed_sweeps),
+      window = if (is.null(window)) NULL else as.integer(window)
+    ),
+    class = c("moire_interrupted", "error", "condition")
+  )
+  stop(err)
+}
+
 # Reusable per-chain step loop for live runs (`run_mcmc(output_dir = ...)`) and
 # resumed runs (`resume_mcmc()`). Steps `driver` one Window at a time, converts
 # buffers through `schema`, commits the Window atomically, writes the state-only
@@ -244,7 +264,8 @@ run_store_chain_loop <- function(driver, run_dir, chain_number, model,
                                  sampler_args, schema,
                                  initial_events = list(),
                                  verbose = FALSE, use_message = FALSE,
-                                 start_time = Sys.time()) {
+                                 start_time = Sys.time(),
+                                 resume_path = dirname(run_dir)) {
   pending_leading <- initial_events
   last_status <- "completed"
   last_window <- NA_integer_
@@ -256,6 +277,7 @@ run_store_chain_loop <- function(driver, run_dir, chain_number, model,
     win <- as.integer(step$window)
     last_window <- win
     last_status <- as.character(step$status)
+    was_interrupted <- identical(last_status, "interrupted")
 
     tables <- convert_window_tables(
       step_tables = step$tables,
@@ -282,16 +304,26 @@ run_store_chain_loop <- function(driver, run_dir, chain_number, model,
       pending_leading <- list()
     }
 
-    trailing <- list(
-      list(
+    trailing <- list()
+    if (was_interrupted) {
+      trailing[[length(trailing) + 1L]] <- list(
         iteration = step$last_iteration,
-        type = "window_closed",
+        type = "interrupted",
         payload = list(
-          first_iteration = as.integer(step$first_iteration),
-          last_iteration = as.integer(step$last_iteration),
-          recorded_rows = recorded_rows,
-          seconds = as.numeric(step$seconds)
+          signal = "SIGINT",
+          completed_sweeps = as.integer(step$last_iteration)
         )
+      )
+    }
+
+    trailing[[length(trailing) + 1L]] <- list(
+      iteration = step$last_iteration,
+      type = "window_closed",
+      payload = list(
+        first_iteration = as.integer(step$first_iteration),
+        last_iteration = as.integer(step$last_iteration),
+        recorded_rows = recorded_rows,
+        seconds = as.numeric(step$seconds)
       )
     )
 
@@ -348,6 +380,15 @@ run_store_chain_loop <- function(driver, run_dir, chain_number, model,
         step = step,
         run_scalars = tables$run_scalars,
         use_message = use_message
+      )
+    }
+
+    if (was_interrupted) {
+      stop_moire_interrupted(
+        path = resume_path,
+        chain_number = chain_number,
+        completed_sweeps = step$last_iteration,
+        window = win
       )
     }
 
@@ -607,7 +648,8 @@ run_mcmc_store <- function(resolved, start_time) {
       initial_events = list(run_started),
       verbose = isTRUE(mcmc_args$verbose),
       use_message = isTRUE(mcmc_args$use_message),
-      start_time = chain_start
+      start_time = chain_start,
+      resume_path = output_dir
     )
   }
 

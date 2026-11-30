@@ -44,9 +44,10 @@ class MCMCDriver
 
     MCMCDriver(const Rcpp::List &args, int window_size, SinkMode sink);
     MCMCDriver(Parameters params, GenotypingData genotyping_data,
-               int window_size, SinkMode sink);
+               int window_size, SinkMode sink, int interrupt_after = -1);
 
     static int parse_window_arg(SEXP window);
+    static int parse_interrupt_after_arg(const Rcpp::List &args);
     static std::unique_ptr<MCMCDriver> restore(const Rcpp::List &args,
                                                const Rcpp::List &checkpoint,
                                                int window_size, SinkMode sink);
@@ -78,8 +79,9 @@ class MCMCDriver
     struct LoadMode {};
     MCMCDriver(Parameters params, GenotypingData genotyping_data,
                int window_size, SinkMode sink, std::string input_sha256,
-               std::string run_id, LoadMode);
+               std::string run_id, int interrupt_after, LoadMode);
 
+    void check_interrupt() const;
     bool max_runtime_exceeded() const;
     int next_window_target(int phase_done, int phase_target) const;
 
@@ -97,6 +99,8 @@ class MCMCDriver
     int samples_done_ = 0;
     int samples_target_ = 0;
     int next_window_ = 0;
+    int interrupt_after_ = -1;
+    int driver_sweeps_done_ = 0;
     bool burn_in_ended_ = false;
     bool max_runtime_reached_ = false;
     bool done_ = false;

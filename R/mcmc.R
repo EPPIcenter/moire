@@ -691,6 +691,28 @@
 #' and a classification (consistent failure cause or hard starting set). Inspect with
 #' `tryCatch(run_mcmc(...), error = function(e) e$diagnostics)`.
 #'
+#' @section Interrupts and Slurm:
+#' When `output_dir` is set, the sampler checks for `SIGINT` (Ctrl-C or a
+#' Slurm warning signal) once per sweep outside OpenMP regions. On `SIGINT` it
+#' canonicalizes caches, closes the Window in flight (or writes an events-only
+#' Window if no sweeps completed in the new Window), commits the Window marker
+#' and Checkpoint, records `interrupted` and `run_ended(status = "interrupted")`
+#' events, and signals a classed error (`moire_interrupted`) naming
+#' [resume_mcmc()]. Without `output_dir`, `SIGINT` aborts immediately with the
+#' seed reproduction message and writes no files.
+#'
+#' An interrupt that arrives while R is writing Parquet, marker, or Checkpoint
+#' files is not caught; atomic temp-file writes and [resume_mcmc()]'s crash
+#' recovery leave the last committed Checkpoint intact and discard the partial
+#' Window.
+#'
+#' On Slurm, run one process per chain (or a job array where each task writes
+#' its own chain store, e.g. `chain-01/`, `chain-02/`, ...), request `SIGINT`
+#' ahead of wall time with `#SBATCH --signal=INT@120`, launch R with
+#' `exec Rscript` so the signal reaches R directly rather than the shell, and
+#' requeue with [resume_mcmc()] when the store already exists. See
+#' `data-raw/store_checks/slurm_store_example.sh` for a complete template.
+#'
 #' @section Error rate priors:
 #' The genotyping error rates are close to unidentified: a dropped allele
 #' leaves no trace, so across a 180-fold range of true false-negative rates
@@ -916,7 +938,13 @@ run_mcmc <-
     }, add = TRUE)
 
     if (use_store) {
-      res <- run_mcmc_store(resolved, start_time)
+      res <- tryCatch(
+        run_mcmc_store(resolved, start_time),
+        moire_interrupted = function(e) {
+          run_completed <<- TRUE
+          stop(e)
+        }
+      )
       run_completed <- TRUE
       return(res)
     }

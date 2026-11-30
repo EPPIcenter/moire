@@ -289,6 +289,46 @@ int MCMCDriver::parse_window_arg(SEXP window)
     }
 }
 
+int MCMCDriver::parse_interrupt_after_arg(const Rcpp::List &args)
+{
+    if (!args.containsElementNamed("interrupt_after"))
+    {
+        return -1;
+    }
+    SEXP raw = args["interrupt_after"];
+    if (Rf_isNull(raw))
+    {
+        return -1;
+    }
+    if (Rf_length(raw) == 1)
+    {
+        switch (TYPEOF(raw))
+        {
+            case LGLSXP:
+                if (LOGICAL(raw)[0] == NA_LOGICAL)
+                {
+                    return -1;
+                }
+                break;
+            case INTSXP:
+                if (INTEGER(raw)[0] == NA_INTEGER)
+                {
+                    return -1;
+                }
+                break;
+            case REALSXP:
+                if (ISNA(REAL(raw)[0]))
+                {
+                    return -1;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    return parse_nonneg_int_arg(raw, "interrupt_after");
+}
+
 MCMCDriver::MCMCDriver(const Rcpp::List &args, int window_size, SinkMode sink)
     : params_(args),
       genotyping_data_(args),
@@ -299,6 +339,7 @@ MCMCDriver::MCMCDriver(const Rcpp::List &args, int window_size, SinkMode sink)
       run_id_(read_optional_run_id(args)),
       mcmc_(std::make_unique<MCMC>(genotyping_data_, params_)),
       samples_target_(params_.samples),
+      interrupt_after_(parse_interrupt_after_arg(args)),
       start_time_(std::chrono::steady_clock::now())
 {
     if (sink_ == SinkMode::Window && !mcmc_->initialization_failed)
@@ -310,7 +351,7 @@ MCMCDriver::MCMCDriver(const Rcpp::List &args, int window_size, SinkMode sink)
 }
 
 MCMCDriver::MCMCDriver(Parameters params, GenotypingData genotyping_data,
-                       int window_size, SinkMode sink)
+                       int window_size, SinkMode sink, int interrupt_after)
     : params_(std::move(params)),
       genotyping_data_(std::move(genotyping_data)),
       data_generation_(GenotypingData::generation()),
@@ -318,6 +359,7 @@ MCMCDriver::MCMCDriver(Parameters params, GenotypingData genotyping_data,
       sink_(sink),
       mcmc_(std::make_unique<MCMC>(genotyping_data_, params_)),
       samples_target_(params_.samples),
+      interrupt_after_(interrupt_after),
       start_time_(std::chrono::steady_clock::now())
 {
     if (sink_ == SinkMode::Window && !mcmc_->initialization_failed)
@@ -330,7 +372,7 @@ MCMCDriver::MCMCDriver(Parameters params, GenotypingData genotyping_data,
 
 MCMCDriver::MCMCDriver(Parameters params, GenotypingData genotyping_data,
                        int window_size, SinkMode sink, std::string input_sha256,
-                       std::string run_id, LoadMode)
+                       std::string run_id, int interrupt_after, LoadMode)
     : params_(std::move(params)),
       genotyping_data_(std::move(genotyping_data)),
       data_generation_(GenotypingData::generation()),
@@ -340,6 +382,7 @@ MCMCDriver::MCMCDriver(Parameters params, GenotypingData genotyping_data,
       run_id_(std::move(run_id)),
       mcmc_(MCMC::for_load(genotyping_data_, params_)),
       samples_target_(params_.samples),
+      interrupt_after_(interrupt_after),
       start_time_(std::chrono::steady_clock::now())
 {
     if (sink_ == SinkMode::Window)
@@ -514,9 +557,10 @@ std::unique_ptr<MCMCDriver> MCMCDriver::restore(const Rcpp::List &args,
         run_id = read_optional_run_id(args);
     }
 
+    const int interrupt_after = parse_interrupt_after_arg(args);
     std::unique_ptr<MCMCDriver> driver(new MCMCDriver(
         std::move(params), std::move(genotyping_data), window_size, sink,
-        actual_sha, std::move(run_id), LoadMode{}));
+        actual_sha, std::move(run_id), interrupt_after, LoadMode{}));
 
     driver->mcmc_->load_state(state);
 
@@ -579,6 +623,15 @@ float MCMCDriver::elapsed_minutes() const
             .count());
 }
 
+void MCMCDriver::check_interrupt() const
+{
+    if (interrupt_after_ >= 0 && driver_sweeps_done_ >= interrupt_after_)
+    {
+        throw Rcpp::internal::InterruptedException();
+    }
+    Rcpp::checkUserInterrupt();
+}
+
 bool MCMCDriver::max_runtime_exceeded() const
 {
     const auto elapsed = std::chrono::duration_cast<std::chrono::minutes>(
@@ -614,6 +667,7 @@ MCMCDriver::StepReport MCMCDriver::step(const SweepCallback &on_sweep)
     const bool in_burnin = (burnin_done_ < params_.burnin);
     int sweeps_in_window = 0;
     bool hit_max_runtime = false;
+    bool hit_interrupt = false;
 
     if (window_buffer_ != nullptr)
     {
@@ -624,45 +678,66 @@ MCMCDriver::StepReport MCMCDriver::step(const SweepCallback &on_sweep)
         }
     }
 
-    if (in_burnin)
-    {
-        const int target = next_window_target(burnin_done_, params_.burnin);
-        while (burnin_done_ < target)
+    auto run_sweeps = [&]() {
+        if (in_burnin)
         {
-            if (max_runtime_exceeded())
+            const int target = next_window_target(burnin_done_, params_.burnin);
+            while (burnin_done_ < target)
             {
-                hit_max_runtime = true;
-                break;
+                if (max_runtime_exceeded())
+                {
+                    hit_max_runtime = true;
+                    break;
+                }
+                check_interrupt();
+                mcmc_->burnin(burnin_done_);
+                ++burnin_done_;
+                ++driver_sweeps_done_;
+                ++sweeps_in_window;
+                if (on_sweep)
+                {
+                    on_sweep(false, burnin_done_);
+                }
             }
-            Rcpp::checkUserInterrupt();
-            mcmc_->burnin(burnin_done_);
-            ++burnin_done_;
-            ++sweeps_in_window;
-            if (on_sweep)
+        }
+        else
+        {
+            const int target =
+                next_window_target(samples_done_, samples_target_);
+            while (samples_done_ < target)
             {
-                on_sweep(false, burnin_done_);
+                if (max_runtime_exceeded())
+                {
+                    hit_max_runtime = true;
+                    break;
+                }
+                check_interrupt();
+                mcmc_->sample(samples_done_);
+                ++samples_done_;
+                ++driver_sweeps_done_;
+                ++sweeps_in_window;
+                if (on_sweep)
+                {
+                    on_sweep(true, samples_done_);
+                }
             }
+        }
+    };
+
+    if (sink_ == SinkMode::Window)
+    {
+        try
+        {
+            run_sweeps();
+        }
+        catch (const Rcpp::internal::InterruptedException &)
+        {
+            hit_interrupt = true;
         }
     }
     else
     {
-        const int target = next_window_target(samples_done_, samples_target_);
-        while (samples_done_ < target)
-        {
-            if (max_runtime_exceeded())
-            {
-                hit_max_runtime = true;
-                break;
-            }
-            Rcpp::checkUserInterrupt();
-            mcmc_->sample(samples_done_);
-            ++samples_done_;
-            ++sweeps_in_window;
-            if (on_sweep)
-            {
-                on_sweep(true, samples_done_);
-            }
-        }
+        run_sweeps();
     }
 
     const int end_total = burnin_done_ + samples_done_;
@@ -700,7 +775,13 @@ MCMCDriver::StepReport MCMCDriver::step(const SweepCallback &on_sweep)
     report.sweeps = sweeps_in_window;
     report.burn_in_ended = burn_in_just_ended;
 
-    if (hit_max_runtime)
+    if (hit_interrupt)
+    {
+        done_ = true;
+        report.status = "interrupted";
+        report.done = true;
+    }
+    else if (hit_max_runtime)
     {
         max_runtime_reached_ = true;
         done_ = true;

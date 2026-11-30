@@ -76,6 +76,10 @@ chain_args <- function(resolved, i) {
   args$seed <- resolved$chain_seeds[[i]]
   args$simple_verbose <- args$num_chains > 1
   args$samples <- round(args$samples_per_chain)
+  interrupt_after <- getOption("moire.interrupt_after")
+  if (!is.null(interrupt_after)) {
+    args$interrupt_after <- interrupt_after
+  }
   args
 }
 

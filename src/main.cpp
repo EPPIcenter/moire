@@ -62,9 +62,11 @@ Rcpp::List run_mcmc(Rcpp::List args)
     {
         window_size = MCMCDriver::parse_window_arg(args["window"]);
     }
+    const int interrupt_after = MCMCDriver::parse_interrupt_after_arg(args);
 
     MCMCDriver driver(std::move(params), std::move(genotyping_data),
-                      window_size, MCMCDriver::SinkMode::Accumulate);
+                      window_size, MCMCDriver::SinkMode::Accumulate,
+                      interrupt_after);
     if (driver.initialization_failed())
     {
         return driver.initialization_failure_list();

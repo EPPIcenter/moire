@@ -928,6 +928,30 @@ and a classification (consistent failure cause or hard starting set). Inspect wi
 \code{tryCatch(run_mcmc(...), error = function(e) e$diagnostics)}.
 }
 
+\section{Interrupts and Slurm}{
+
+When \code{output_dir} is set, the sampler checks for \code{SIGINT} (Ctrl-C or a
+Slurm warning signal) once per sweep outside OpenMP regions. On \code{SIGINT} it
+canonicalizes caches, closes the Window in flight (or writes an events-only
+Window if no sweeps completed in the new Window), commits the Window marker
+and Checkpoint, records \code{interrupted} and \code{run_ended(status = "interrupted")}
+events, and signals a classed error (\code{moire_interrupted}) naming
+\code{\link[=resume_mcmc]{resume_mcmc()}}. Without \code{output_dir}, \code{SIGINT} aborts immediately with the
+seed reproduction message and writes no files.
+
+An interrupt that arrives while R is writing Parquet, marker, or Checkpoint
+files is not caught; atomic temp-file writes and \code{\link[=resume_mcmc]{resume_mcmc()}}'s crash
+recovery leave the last committed Checkpoint intact and discard the partial
+Window.
+
+On Slurm, run one process per chain (or a job array where each task writes
+its own chain store, e.g. \verb{chain-01/}, \verb{chain-02/}, ...), request \code{SIGINT}
+ahead of wall time with \verb{#SBATCH --signal=INT@120}, launch R with
+\verb{exec Rscript} so the signal reaches R directly rather than the shell, and
+requeue with \code{\link[=resume_mcmc]{resume_mcmc()}} when the store already exists. See
+\code{data-raw/store_checks/slurm_store_example.sh} for a complete template.
+}
+
 \section{Error rate priors}{
 
 The genotyping error rates are close to unidentified: a dropped allele

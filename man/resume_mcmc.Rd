@@ -62,5 +62,26 @@ and have no uncommitted artifacts are left untouched.
 On the Window grid (same build and \code{window}), resuming after a hard kill
 produces draws identical to an uninterrupted run, and extending a completed
 run whose original \code{samples_per_chain} was a multiple of \code{window} matches a
-run asked for the longer length from the start.
+run asked for the longer length from the start. A Window closed early off
+the grid by \code{max_runtime} or \code{SIGINT} canonicalizes unconditionally before
+writing its Checkpoint and resumes validly from that state.
 }
+\section{Interrupts and Slurm}{
+
+During \code{resume_mcmc()}, \code{SIGINT} is checked once per sweep outside OpenMP
+regions. When caught, the sampler canonicalizes caches, closes the Window
+in flight (or writes an events-only Window at 0 sweeps), commits the marker
+and Checkpoint, writes \code{interrupted} and \code{run_ended(status = "interrupted")}
+events, and signals a classed \code{moire_interrupted} error naming
+\code{resume_mcmc(path)}. An interrupt arriving while R is writing files is not
+caught; atomic commits and \code{resume_mcmc()}'s crash recovery discard the
+uncommitted Window and continue from the last committed Checkpoint.
+
+For Slurm preemption or wall-time handoff, run one process per chain (or a
+job array writing per-chain stores such as \verb{chain-01/}, \verb{chain-02/}, ...),
+request \verb{#SBATCH --signal=INT@<seconds>} (for example \verb{INT@120}), start R
+via \verb{exec Rscript} so \code{SIGINT} reaches R directly, and requeue calling
+\code{resume_mcmc()} once the store exists. See
+\code{data-raw/store_checks/slurm_store_example.sh}.
+}
+

@@ -115,6 +115,10 @@ resume_chain_args <- function(analysis, run_dir, manifest, chain_number,
   cargs$num_cores <- as.integer(num_cores)
   cargs$max_runtime <- as.numeric(max_runtime)
   cargs$run_id <- manifest$run_id
+  interrupt_after <- getOption("moire.interrupt_after")
+  if (!is.null(interrupt_after)) {
+    cargs$interrupt_after <- interrupt_after
+  }
   cargs
 }
 
@@ -428,7 +432,26 @@ preflight_resume_runs <- function(analysis_dir, analysis, target_samples,
 #' On the Window grid (same build and `window`), resuming after a hard kill
 #' produces draws identical to an uninterrupted run, and extending a completed
 #' run whose original `samples_per_chain` was a multiple of `window` matches a
-#' run asked for the longer length from the start.
+#' run asked for the longer length from the start. A Window closed early off
+#' the grid by `max_runtime` or `SIGINT` canonicalizes unconditionally before
+#' writing its Checkpoint and resumes validly from that state.
+#'
+#' @section Interrupts and Slurm:
+#' During `resume_mcmc()`, `SIGINT` is checked once per sweep outside OpenMP
+#' regions. When caught, the sampler canonicalizes caches, closes the Window
+#' in flight (or writes an events-only Window at 0 sweeps), commits the marker
+#' and Checkpoint, writes `interrupted` and `run_ended(status = "interrupted")`
+#' events, and signals a classed `moire_interrupted` error naming
+#' `resume_mcmc(path)`. An interrupt arriving while R is writing files is not
+#' caught; atomic commits and `resume_mcmc()`'s crash recovery discard the
+#' uncommitted Window and continue from the last committed Checkpoint.
+#'
+#' For Slurm preemption or wall-time handoff, run one process per chain (or a
+#' job array writing per-chain stores such as `chain-01/`, `chain-02/`, ...),
+#' request `#SBATCH --signal=INT@<seconds>` (for example `INT@120`), start R
+#' via `exec Rscript` so `SIGINT` reaches R directly, and requeue calling
+#' `resume_mcmc()` once the store exists. See
+#' `data-raw/store_checks/slurm_store_example.sh`.
 #'
 #' @export
 #'
@@ -601,16 +624,23 @@ resume_mcmc <- function(path,
         initial_events = list(run_resumed),
         verbose = verbose_eff,
         use_message = use_message_eff,
-        start_time = chain_start
+        start_time = chain_start,
+        resume_path = analysis_dir
       )
     }
 
-    run_store_chains(
-      chain_indices = active_indices,
-      worker_fn = resume_chain_worker,
-      num_cores = num_cores_eff,
-      sample_ids = plans[[1L]]$cargs$sample_ids,
-      loci = plans[[1L]]$cargs$loci
+    tryCatch(
+      run_store_chains(
+        chain_indices = active_indices,
+        worker_fn = resume_chain_worker,
+        num_cores = num_cores_eff,
+        sample_ids = plans[[1L]]$cargs$sample_ids,
+        loci = plans[[1L]]$cargs$loci
+      ),
+      moire_interrupted = function(e) {
+        run_completed <<- TRUE
+        stop(e)
+      }
     )
     run_completed <- TRUE
   }
