@@ -102,6 +102,16 @@ open_moire_store <- function(path) {
 # List closed-Window commit markers for one Run directory in integer Window
 # order (never lexicographical). Ignores hidden `.in-flight` files.
 closed_windows <- function(run_dir) {
+  max_win <- NULL
+  if (length(store_window_pin_env) > 0L) {
+    norm_dir <- normalizePath(run_dir, winslash = "/", mustWork = FALSE)
+    if (exists(norm_dir, envir = store_window_pin_env, inherits = FALSE)) {
+      max_win <- get(norm_dir, envir = store_window_pin_env, inherits = FALSE)
+      if (max_win < 0L) {
+        return(list())
+      }
+    }
+  }
   closed_dir <- file.path(run_dir, "_closed")
   if (!dir.exists(closed_dir)) {
     return(list())
@@ -113,6 +123,12 @@ closed_windows <- function(run_dir) {
   markers <- lapply(files, function(f) {
     jsonlite::fromJSON(f, simplifyVector = FALSE)
   })
+  if (!is.null(max_win)) {
+    markers <- Filter(function(m) as.numeric(m$window) <= max_win, markers)
+    if (!length(markers)) {
+      return(list())
+    }
+  }
   ord <- order(vapply(markers, function(m) as.numeric(m$window), numeric(1)))
   markers[ord]
 }
