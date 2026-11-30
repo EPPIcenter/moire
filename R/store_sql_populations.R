@@ -47,14 +47,16 @@ sql_occupied_population_relation <- function(con, store, model, value_col,
   if (k_pop == 1L) {
     return(sql_table_relation(
       con, store, "populations",
-      columns = c("population", value_col)
+      columns = c("population", value_col),
+      require_files = TRUE
     ))
   }
 
   if (fixed) {
     pop_sql <- sql_table_relation(
       con, store, "populations",
-      columns = c("population", value_col)
+      columns = c("population", value_col),
+      require_files = TRUE
     )
     struct_sql <- sql_structure_relation(
       con, store, "samples",
@@ -78,7 +80,8 @@ sql_occupied_population_relation <- function(con, store, model, value_col,
     con, store, "populations",
     columns = c("iteration", "population", value_col),
     relabel_table = perm_tbl,
-    relabel_col = "population"
+    relabel_col = "population",
+    require_files = TRUE
   )
   samp_pop_sql <- sql_sample_populations_relation(
     con, store, model,
@@ -103,7 +106,9 @@ sql_occupied_population_relation <- function(con, store, model, value_col,
 sql_run_scalar_summary <- function(con, store, column, prefix,
                                    lower_quantile, upper_quantile,
                                    chains, merge_chains) {
-  rs_sql <- sql_table_relation(con, store, "run_scalars", columns = column)
+  rs_sql <- sql_table_relation(
+    con, store, "run_scalars", columns = column, require_files = TRUE
+  )
   if (merge_chains) {
     query <- sql_quantile_mean_query(
       con, rs_sql, character(0), column,
@@ -251,13 +256,14 @@ sql_summarize_population_membership <- function(store, merge_chains) {
       con, store, "population_membership",
       columns = c("iteration", "sample_idx", "population", "prob"),
       relabel_table = perm_tbl,
-      relabel_col = "population"
+      relabel_col = "population",
+      require_files = TRUE
     )
     group_cols <- c("chain", "population", "sample_idx")
     scaf_sql <- sql_membership_scaffold(chains, k_pop, n_samples)
-    # Two-pass mean per (chain, population, sample_idx) avoids single-pass
-    # avg() thread drift before equal-weight chain averaging in R.
-    query <- sql_two_pass_mean_query(
+    # Ordered compensated mean per (chain, population, sample_idx) avoids
+    # parallel sum-order drift before equal-weight chain averaging in R.
+    query <- sql_ordered_mean_query(
       con, memb_sql, group_cols, "prob",
       scaffold_sql = scaf_sql,
       order_cols = group_cols
@@ -339,7 +345,8 @@ sql_summarize_population_weights <- function(store, lower_quantile,
       con, store, "populations",
       columns = c("iteration", "population", "weight"),
       relabel_table = perm_tbl,
-      relabel_col = "population"
+      relabel_col = "population",
+      require_files = TRUE
     )
     w_query <- sql_quantile_mean_query(
       con, pop_sql, group_cols, "weight",

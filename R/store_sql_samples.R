@@ -64,7 +64,8 @@ sql_summarize_sample_column <- function(store, column, prefix,
     chains <- store_selected_chains(store)
     src_sql <- sql_table_relation(
       con, store, "samples",
-      columns = c("sample_idx", column)
+      columns = c("sample_idx", column),
+      require_files = TRUE
     )
     group_cols <- if (merge_chains) "sample_idx" else c("chain", "sample_idx")
     scaffold_sql <- sql_sample_scaffold(chains, n_samples, merge_chains)
@@ -156,7 +157,8 @@ sql_summarize_coi <- function(store, lower_quantile, upper_quantile,
 
     src_sql <- sql_table_relation(
       con, store, "samples",
-      columns = c("sample_idx", "coi")
+      columns = c("sample_idx", "coi"),
+      require_files = TRUE
     )
     group_cols <- if (merge_chains) "sample_idx" else c("chain", "sample_idx")
     scaffold_sql <- sql_sample_scaffold(chains, n_samples, merge_chains)
@@ -219,7 +221,8 @@ sql_summarize_relatedness <- function(store, model, lower_quantile,
     if (identical(within_host, "independent_strains")) {
       raw_sql <- sql_table_relation(
         con, store, "samples",
-        columns = c("sample_idx", "coi")
+        columns = c("sample_idx", "coi"),
+        require_files = TRUE
       )
       src_sql <- sprintf(
         paste0(
@@ -232,7 +235,8 @@ sql_summarize_relatedness <- function(store, model, lower_quantile,
     } else if (identical(within_host, "co_transmission")) {
       raw_sql <- sql_table_relation(
         con, store, "samples",
-        columns = c("sample_idx", "coi", "co_transmitting", "relatedness")
+        columns = c("sample_idx", "coi", "co_transmitting", "relatedness"),
+        require_files = TRUE
       )
       src_sql <- sprintf(
         paste0(
@@ -245,7 +249,8 @@ sql_summarize_relatedness <- function(store, model, lower_quantile,
     } else {
       raw_sql <- sql_table_relation(
         con, store, "samples",
-        columns = c("sample_idx", "coi", "relatedness")
+        columns = c("sample_idx", "coi", "relatedness"),
+        require_files = TRUE
       )
       src_sql <- sprintf(
         paste0(

@@ -284,6 +284,28 @@ read_store_table <- function(x, table, phase = NULL, windows = NULL,
   out
 }
 
+# Return the first Run directory that holds `structure/` (preferring the first
+# selected draw chain when draw chains are resolved, else the first Run with a
+# `structure/` directory, falling back to `run_dirs[[1L]]`).
+store_structure_run_dir <- function(store) {
+  run_dirs <- store$run_dirs
+  if (!length(run_dirs)) {
+    stop("Store has no Run directories", call. = FALSE)
+  }
+  if (!is.null(store$draw_chains) && length(store$draw_chains$chains)) {
+    cand <- run_dirs[[store$draw_chains$chains[[1L]]]]
+    if (dir.exists(file.path(cand, "structure"))) {
+      return(cand)
+    }
+  }
+  for (d in run_dirs) {
+    if (dir.exists(file.path(d, "structure"))) {
+      return(d)
+    }
+  }
+  run_dirs[[1L]]
+}
+
 # Rebuild `args$data` (`data`, `sample_ids`, `loci`, `is_missing`, and when
 # present `read_counts`, `depth`) from `<run>/structure/`.
 store_data <- function(x) {
@@ -294,7 +316,7 @@ store_data <- function(x) {
   if (!inherits(x, "moire_store")) {
     stop("`x` must be a `moire_store` or a path to one", call. = FALSE)
   }
-  run_dir <- x$run_dirs[[1]]
+  run_dir <- store_structure_run_dir(x)
   struct_dir <- file.path(run_dir, "structure")
 
   samples_df <- as.data.frame(

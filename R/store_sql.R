@@ -92,7 +92,7 @@ sql_chains_cte <- function(chains) {
 
 sql_structure_file <- function(store, name) {
   sub_name <- if (endsWith(name, ".parquet")) name else paste0(name, ".parquet")
-  pq <- file.path(store$run_dirs[[1L]], "structure", sub_name)
+  pq <- file.path(store_structure_run_dir(store), "structure", sub_name)
   if (!file.exists(pq)) {
     stop("Structure table file is missing: ", pq, call. = FALSE)
   }
@@ -146,13 +146,15 @@ sql_schema_float_columns <- function(store, table) {
 # Build a SQL relation over closed Window files of `table` across the selected
 # chains, adding Run number as `"chain"`, casting FLOAT columns to DOUBLE, and
 # optionally joining registered relabelling permutations on `relabel_col`.
-# Returns NULL if no selected chain has closed files for `table`.
+# Returns NULL if no selected chain has closed files for `table` unless
+# `require_files = TRUE`, in which case it errors naming the missing table.
 sql_table_relation <- function(con, store, table, columns,
                                phase = "sampling",
                                chains = NULL,
                                cast_double = NULL,
                                relabel_table = NULL,
-                               relabel_col = "population") {
+                               relabel_col = "population",
+                               require_files = FALSE) {
   if (is.null(chains)) {
     chains <- store_selected_chains(store)
   }
@@ -194,6 +196,15 @@ sql_table_relation <- function(con, store, table, columns,
     )
   }
   if (!length(chain_sqls)) {
+    if (isTRUE(require_files)) {
+      stop(
+        sprintf(
+          "Store has no closed '%s' files for phase '%s' across selected chains",
+          table, paste(phase, collapse = ", ")
+        ),
+        call. = FALSE
+      )
+    }
     return(NULL)
   }
 
@@ -250,14 +261,16 @@ sql_sample_populations_relation <- function(con, store, model,
       columns = unique(c(base_cols, "population")),
       phase = phase,
       relabel_table = relabel_table,
-      relabel_col = "population"
+      relabel_col = "population",
+      require_files = TRUE
     ))
   }
 
   samp_sql <- sql_table_relation(
     con, store, "samples",
     columns = base_cols,
-    phase = phase
+    phase = phase,
+    require_files = TRUE
   )
   if (is.null(samp_sql)) {
     return(NULL)
@@ -417,9 +430,9 @@ sql_quantile_mean_query <- function(con, src_sql, group_cols, value_col,
 # Build a SQL query returning a thread-deterministic ordered compensated mean
 # (`mean_val`) and integer finite count (`n_finite`) per `group_cols` without
 # quantiles.
-sql_two_pass_mean_query <- function(con, src_sql, group_cols, value_col,
-                                    scaffold_sql = NULL,
-                                    order_cols = group_cols) {
+sql_ordered_mean_query <- function(con, src_sql, group_cols, value_col,
+                                   scaffold_sql = NULL,
+                                   order_cols = group_cols) {
   q_val <- sql_quote_ident(con, value_col)
 
   if (!length(group_cols)) {

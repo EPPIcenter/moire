@@ -786,7 +786,7 @@ compute_store_relabel <- function(store, model, pivot = NULL) {
   k_pop <- as.integer(model$num_populations)
   n_chains <- length(store$run_dirs)
   samp_struct <- read_run_table(
-    store$run_dirs[[1]], "structure/samples",
+    store_structure_run_dir(store), "structure/samples",
     columns = "sample_idx"
   )
   n_samples <- nrow(samp_struct)

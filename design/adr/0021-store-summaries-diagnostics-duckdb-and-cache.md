@@ -117,7 +117,7 @@ events, and light Traces directly (rejecting `moire_fit` with a pointer to
   order to the previous Window, `burn_in_ended` temperatures, then
   `sampler_args$pt_chains`), `accepted`, `attempted`, `rate`, and adaptation
   `barrier`. Returns a typed 0-row data frame when `pt_chains = 1`.
-- **`plot_chain_swaps(x, per_window = FALSE)` (`R/plotting.R`, `R/store_blocks.R`):**
+- **`plot_chain_swaps(x, per_window = FALSE)` (`R/utils.R`, `R/store_blocks.R`):**
   On a store, uses exact `sum(accepted) / sum(attempted)` over closed sampling
   Windows (matching finished fits identically while staying accurate mid-run).
   `per_window = TRUE` (store only) plots per-Window swap rate per temperature

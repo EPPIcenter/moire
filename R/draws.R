@@ -228,7 +228,7 @@ chain_block_n_steps <- function(blk, fields, model) {
 fit_sample_ids <- function(x) {
   if (inherits(x, "moire_store")) {
     require_store_packages()
-    df <- read_run_table(x$run_dirs[[1]], "structure/samples",
+    df <- read_run_table(store_structure_run_dir(x), "structure/samples",
                          columns = c("sample_idx", "sample_id"))
     df <- df[order(df$sample_idx), , drop = FALSE]
     return(as.character(df$sample_id))
@@ -239,7 +239,7 @@ fit_sample_ids <- function(x) {
 fit_loci <- function(x) {
   if (inherits(x, "moire_store")) {
     require_store_packages()
-    df <- read_run_table(x$run_dirs[[1]], "structure/loci",
+    df <- read_run_table(store_structure_run_dir(x), "structure/loci",
                          columns = c("locus_idx", "locus"))
     df <- df[order(df$locus_idx), , drop = FALSE]
     return(as.character(df$locus[!duplicated(df$locus_idx)]))

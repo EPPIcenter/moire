@@ -210,7 +210,7 @@ test_that("summarize_acceptance matches hand sums across all phase, by_chain, an
   expect_equal(af_rows$rate, af_rows$accepted / af_rows$proposed, tolerance = 1e-12)
 })
 
-test_that("summarize_acceptance handles empty phase, zero-sweep Windows (H2), standalone Runs, and moire_fit errors", {
+test_that("summarize_acceptance handles empty phase, zero-sweep Windows, standalone Runs, and moire_fit errors", {
   skip_if_not_installed("nanoparquet")
   skip_if_not_installed("jsonlite")
 
@@ -269,7 +269,7 @@ test_that("summarize_acceptance handles empty phase, zero-sweep Windows (H2), st
   rownames(full_c1) <- NULL
   expect_equal(solo_acc, full_c1, tolerance = 1e-12)
 
-  # H2: Zero-sweep Window (first_iteration == prev_last && last_iteration == prev_last)
+  # Zero-sweep Window (first_iteration == prev_last && last_iteration == prev_last)
   # and init-failure Window (last_iteration == 0) contribute 0 sweeps, not 1.
   h2_dir <- tempfile("moire-blocks-h2-")
   dir.create(h2_dir, recursive = TRUE)
@@ -458,7 +458,7 @@ test_that("summarize_swaps matches hand sums, chains temperatures, burn_in_ended
   }
 })
 
-test_that("summarize_swaps handles pt_chains = 1, empty phases, H3 empty chains/ fallbacks, and moire_fit errors", {
+test_that("summarize_swaps handles pt_chains = 1, empty phases, empty chains/ fallbacks, and moire_fit errors", {
   skip_if_not_installed("nanoparquet")
   skip_if_not_installed("jsonlite")
 
@@ -505,7 +505,7 @@ test_that("summarize_swaps handles pt_chains = 1, empty phases, H3 empty chains/
       "accepted", "attempted", "rate", "barrier")
   )
 
-  # H3: Exported store has empty chains/ -> falls back to burn_in_ended$temperatures
+  # Exported store has empty chains/ -> falls back to burn_in_ended$temperatures
   expect_identical(nrow(read_store_table(fx$store_pt3_exp, "chains")), 0L)
   exp_sw <- summarize_swaps(fx$store_pt3_exp, phase = "sampling", by_chain = TRUE)
   expect_true(nrow(exp_sw) > 0L)
@@ -518,7 +518,7 @@ test_that("summarize_swaps handles pt_chains = 1, empty phases, H3 empty chains/
     expect_equal(sub$next_temperature, bi_temps[seq_len(nrow(sub)) + 1L], tolerance = 1e-12)
   }
 
-  # H3: 0-recorded_rows Window with empty chains/ falls back to previous Window's temperatures,
+  # 0-recorded_rows Window with empty chains/ falls back to previous Window's temperatures,
   # and attempted == 0 gives rate = NA_real_ (not NaN)
   h3_dir <- tempfile("moire-blocks-h3-")
   dir.create(h3_dir, recursive = TRUE)
@@ -552,7 +552,7 @@ test_that("summarize_swaps handles pt_chains = 1, empty phases, H3 empty chains/
   expect_true(all(is.na(w6$rate)))
   expect_false(any(is.nan(w6$rate)))
 
-  # H3: Fallback to sampler_args$pt_chains when chains/ and burn_in_ended are absent,
+  # Fallback to sampler_args$pt_chains when chains/ and burn_in_ended are absent,
   # and to NA_real_ on a standalone Run with no analysis.rds
   h3_fb_dir <- tempfile("moire-blocks-h3-fb-")
   dir.create(h3_fb_dir, recursive = TRUE)

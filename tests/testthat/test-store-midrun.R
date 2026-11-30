@@ -498,3 +498,46 @@ test_that("store handle re-checks newly closed Windows on fresh top-level calls 
   expect_length(fit_coi$warnings, 0L)
   expect_identical(sort(unique(fit_coi$value$chain)), c(1L, 2L))
 })
+
+test_that("mid-run summaries read structure/ from the first available Run when chain-01 is not yet created", {
+  skip_if_not_installed("nanoparquet")
+  skip_if_not_installed("jsonlite")
+
+  dir <- copy_store_dir(midrun_k2_dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  unlink(file.path(dir, "chain-01"), recursive = TRUE)
+  unlink(file.path(dir, "relabel"), recursive = TRUE)
+
+  store <- open_moire_store(dir)
+  ref_c2 <- open_moire_store(file.path(dir, "chain-02"))
+
+  for (use_duck in c(FALSE, TRUE)) {
+    if (use_duck && !(requireNamespace("duckdb", quietly = TRUE) &&
+                      requireNamespace("DBI", quietly = TRUE))) {
+      next
+    }
+    local_store_sql(use_duck)
+
+    coi_res <- capture_conditions(summarize_coi(store, merge_chains = FALSE))
+    expect_single_skip_message(coi_res, "chain-01")
+    expect_identical(unique(coi_res$value$chain), 2L)
+    expect_equal(coi_res$value$post_coi_mean, summarize_coi(ref_c2)$post_coi_mean,
+                 tolerance = 1e-12)
+
+    ecoi_res <- capture_conditions(summarize_effective_coi(store, merge_chains = FALSE))
+    expect_single_skip_message(ecoi_res, "chain-01")
+    expect_identical(unique(ecoi_res$value$chain), 2L)
+
+    af_res <- capture_conditions(summarize_allele_freqs(store, merge_chains = FALSE))
+    expect_single_skip_message(af_res, "chain-01")
+    expect_identical(unique(af_res$value$chain), 2L)
+
+    w_res <- capture_conditions(summarize_population_weights(store, merge_chains = FALSE))
+    expect_single_skip_message(w_res, "chain-01")
+    expect_identical(unique(w_res$value$chain), 2L)
+
+    fit_res <- capture_conditions(summarize_fit(store, merge_chains = FALSE))
+    expect_single_skip_message(fit_res, "chain-01")
+    expect_identical(unique(fit_res$value$samples$chain), 2L)
+  }
+})

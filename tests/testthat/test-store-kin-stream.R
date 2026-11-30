@@ -343,7 +343,10 @@ test_that("streamed summarize_kin_rates() handles 1-step partial Windows, 1-bin 
   store_mid <- open_moire_store(dir_mid)
   store_c2 <- open_moire_store(file.path(dir_mid, "chain-02"))
 
-  res_split <- summarize_kin_rates(store_mid, sites = sites, merge_chains = FALSE)
+  expect_message(
+    res_split <- summarize_kin_rates(store_mid, sites = sites, merge_chains = FALSE),
+    "Skipping chain-01"
+  )
   res_c2 <- summarize_kin_rates(store_c2, sites = sites, merge_chains = TRUE)
   expect_identical(unique(res_split$chain), 2L)
   expect_identical(attr(res_split, "dropped_pairs"), attr(res_c2, "dropped_pairs"))
@@ -352,8 +355,12 @@ test_that("streamed summarize_kin_rates() handles 1-step partial Windows, 1-bin 
     res_c2[, names(res_c2), drop = FALSE],
     tolerance = 1e-12
   )
+  expect_message(
+    res_merged <- summarize_kin_rates(store_mid, sites = sites, merge_chains = TRUE),
+    "Skipping chain-01"
+  )
   expect_equal(
-    summarize_kin_rates(store_mid, sites = sites, merge_chains = TRUE),
+    res_merged,
     res_c2,
     tolerance = 1e-12
   )

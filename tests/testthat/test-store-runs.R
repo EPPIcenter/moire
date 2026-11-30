@@ -131,7 +131,7 @@ test_that("summarize_runs returns all spec columns and matches raw tables on a c
   expect_error(summarize_runs(123), "moire_store")
 })
 
-test_that("summarize_runs reports all status cases, zero-sweep Windows (H2), empty Runs, and missing manifest.json", {
+test_that("summarize_runs reports all status cases, zero-sweep Windows, empty Runs, and missing manifest.json", {
   skip_if_not_installed("nanoparquet")
   skip_if_not_installed("jsonlite")
 
@@ -191,7 +191,7 @@ test_that("summarize_runs reports all status cases, zero-sweep Windows (H2), emp
   expect_identical(r_int$last_window, 1L)
   expect_identical(r_int$last_iteration, 8L)
   expect_identical(r_int$sampling_draws, 0L)
-  # H2: Window 0 = 8 sweeps, Window 1 (8..8) = 0 sweeps -> total 8 sweeps, NOT 9
+  # Window 0 = 8 sweeps, Window 1 (8..8) = 0 sweeps -> total 8 sweeps, NOT 9
   if (r_int$seconds > 0) {
     expect_equal(r_int$sweeps_per_second, 8 / r_int$seconds, tolerance = 1e-12)
   }

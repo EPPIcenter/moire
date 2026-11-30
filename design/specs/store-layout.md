@@ -440,10 +440,11 @@ Window `0` containing `events` (`run_started`, `initialization_failed`,
 **Tables included:**
 - `fit_samples`, `fit_parameters` (from `summarize_fit()`).
 - `shared_clones_<name>` for each data frame returned by
-  `summarize_shared_clones()` when `clone_sharing` is active (e.g.,
-  `shared_clones_pairs`, `shared_clones_clones`, `shared_clones_counts`, and
-  when `clone_families` is active, `shared_clones_families`,
-  `shared_clones_groups`).
+  `summarize_shared_clones()` when `clone_sharing` is active
+  (`shared_clones_pairs`, `shared_clones_steps`, `shared_clones_clones`,
+  `shared_clones_carriers`, `shared_clones_founders`, and when
+  `clone_families` is active, `shared_clones_families`,
+  `shared_clones_groups`, `shared_clones_group_carriers`).
 - `runs` (from `summarize_runs()`).
 - `acceptance` (from `summarize_acceptance(phase = "all", by_chain = TRUE, per_window = FALSE)`).
 - `swaps` (from `summarize_swaps(phase = "all", by_chain = TRUE, per_window = FALSE)`, present when `pt_chains > 1`).

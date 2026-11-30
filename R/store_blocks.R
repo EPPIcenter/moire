@@ -1,55 +1,11 @@
 # Block diagnostics over MOIRE Parquet run stores:
 # summarize_acceptance(), summarize_swaps(), and store-backed plot_chain_swaps().
 
-as_block_store <- function(x, fn_name) {
-  if (inherits(x, "moire_fit")) {
-    stop(
-      sprintf("%s() reads a run store; write one with export_parquet(fit, dir)", fn_name),
-      call. = FALSE
-    )
-  }
-  require_store_packages()
-  if (is.character(x)) {
-    x <- open_moire_store(x)
-  }
-  if (!inherits(x, "moire_store")) {
-    stop("`x` must be a `moire_store` or a path to one", call. = FALSE)
-  }
-  x
-}
-
 validate_block_flag <- function(val, name) {
   if (!is.logical(val) || length(val) != 1L || is.na(val)) {
     stop(sprintf("`%s` must be a single logical value", name), call. = FALSE)
   }
   val
-}
-
-# Per-Window swept iterations across ordered commit markers of one Run.
-# Zero-sweep Windows (initialization failure with last_iteration == 0, or
-# an early close before any sweep with first_iteration == prev_last &&
-# last_iteration == prev_last) contribute 0 rather than 1.
-marker_window_sweeps <- function(markers) {
-  n <- length(markers)
-  if (n == 0L) {
-    return(numeric(0))
-  }
-  sweeps <- numeric(n)
-  prev_last <- 0
-  for (i in seq_len(n)) {
-    first_iter <- as.numeric(markers[[i]]$first_iteration)
-    last_iter <- as.numeric(markers[[i]]$last_iteration)
-    if (is.na(last_iter) || last_iter == 0 ||
-        (!is.na(first_iter) && first_iter == prev_last && last_iter == prev_last)) {
-      sweeps[[i]] <- 0
-    } else {
-      sweeps[[i]] <- last_iter - first_iter + 1
-    }
-    if (!is.na(last_iter)) {
-      prev_last <- last_iter
-    }
-  }
-  sweeps
 }
 
 compute_block_rate <- function(accepted, denom) {
@@ -126,7 +82,7 @@ summarize_acceptance <- function(x,
                                  phase = c("sampling", "burn_in", "all"),
                                  by_chain = TRUE,
                                  per_window = FALSE) {
-  store <- as_block_store(x, "summarize_acceptance")
+  store <- resolve_store_diagnostic_input(x, "summarize_acceptance")
   phase <- match.arg(phase)
   by_chain <- validate_block_flag(by_chain, "by_chain")
   per_window <- validate_block_flag(per_window, "per_window")
@@ -454,7 +410,7 @@ summarize_swaps <- function(x,
                             phase = c("sampling", "burn_in", "all"),
                             by_chain = TRUE,
                             per_window = FALSE) {
-  store <- as_block_store(x, "summarize_swaps")
+  store <- resolve_store_diagnostic_input(x, "summarize_swaps")
   phase <- match.arg(phase)
   by_chain <- validate_block_flag(by_chain, "by_chain")
   per_window <- validate_block_flag(per_window, "per_window")
