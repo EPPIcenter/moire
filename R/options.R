@@ -63,9 +63,10 @@ resolve_mcmc_args <- function(data, ...) {
 }
 
 # The sampler arguments a fit records (`fit$sampler_args`): the run's, less
-# the data, which the fit holds in `fit$args$data`.
+# the data (held in `fit$args$data`) and `output_dir` (so moving a store leaves
+# no stale machine path in `analysis.rds`).
 recorded_sampler_args <- function(args) {
-  args[setdiff(names(args), c("data", "read_counts", "sample_ids", "loci"))]
+  args[setdiff(names(args), c("data", "read_counts", "sample_ids", "loci", "output_dir"))]
 }
 
 # The sampler arguments of independent chain `i` of a resolved run.
@@ -75,6 +76,10 @@ chain_args <- function(resolved, i) {
   args$seed <- resolved$chain_seeds[[i]]
   args$simple_verbose <- args$num_chains > 1
   args$samples <- round(args$samples_per_chain)
+  interrupt_after <- getOption("moire.interrupt_after")
+  if (!is.null(interrupt_after)) {
+    args$interrupt_after <- interrupt_after
+  }
   args
 }
 
@@ -223,6 +228,26 @@ option_layers <- list(
       }
       if (args$max_coi < 1) {
         stop("Max COI must be greater than 1")
+      }
+      thin <- args$thin
+      if (!is.numeric(thin) || length(thin) != 1L || !is.finite(thin) ||
+          thin < 1 || thin != round(thin) || thin > .Machine$integer.max) {
+        stop("`thin` must be a single positive integer", call. = FALSE)
+      }
+      args$thin <- as.integer(thin)
+      if (!is.null(args$output_dir)) {
+        output_dir <- args$output_dir
+        if (!is.character(output_dir) || length(output_dir) != 1L ||
+            is.na(output_dir) || !nzchar(output_dir)) {
+          stop("`output_dir` must be a single non-empty directory path",
+               call. = FALSE)
+        }
+        args$output_dir <- output_dir
+      }
+      if (!is.null(args$window)) {
+        args$window <- validate_store_window(args$window, args$thin)
+      } else if (!is.null(args$output_dir)) {
+        args$window <- store_default_window(args$thin)
       }
       if (length(args$pt_chains) == 1) {
         args$pt_chains <- seq(1, 0, length.out = args$pt_chains)**args$pt_grad

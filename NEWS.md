@@ -36,6 +36,84 @@
 
 ## New Features
 
+* Windowed Parquet run store, crash recovery, and run extension (ADR-0020).
+  Pass `output_dir` (and optional `window`, defaulting to the smallest
+  multiple of `thin` at or above 250 sweeps) to `run_mcmc()` to write each
+  independent chain to its own self-contained Run directory (`chain-01/`,
+  ...) under an Analysis root, committing one Window of zstd-compressed
+  Parquet files at a time behind `_closed/window-NNNNNN` markers alongside
+  a state-only checkpoint (`checkpoint.rds`, plus `checkpoint-burn-in.rds`
+  when burn-in ends). `run_mcmc(output_dir = ...)` returns a lightweight
+  `moire_store` handle; without `output_dir`, `run_mcmc()` still returns an
+  in-memory `moire_fit` and requires no Parquet or JSON packages. Store
+  features require the suggested `nanoparquet` and `jsonlite` packages.
+
+  * `open_moire_store()` opens an Analysis or single Run directory, including
+    while chains are still running, reading closed Windows only. Every
+    summary (`summarize_fit()`, `check_fit()`, `relabel_populations()`,
+    `plot_chain_swaps()`, `calculate_med_allele_freqs()`, and every
+    `summarize_*()` function) accepts a `moire_store` directly.
+  * `read_store_table()` reads any Trace, Block, `events`, or `structure/`
+    table as a data frame, including burn-in traces (`phase = "burn_in"`)
+    and per-Window `acceptance` and `swaps` counts. DuckDB, Arrow, and Python
+    (`pyarrow`) can query the same Parquet files using the `_closed/` marker
+    rule.
+  * `resume_mcmc()` recovers interrupted runs from their last committed
+    checkpoint and extends `samples_per_chain` on finished runs without
+    repeating burn-in. On the Window grid (same build and `window`), resumed
+    draws are bit-identical to an uninterrupted run. It refuses mismatched
+    builds, changed input data, non-resumable exported stores, shorter
+    `samples_per_chain`, and model-option overrides.
+  * `export_parquet()` converts an existing in-memory `moire_fit` to the
+    same store layout (marked non-resumable) for cross-language sharing.
+  * `summarize_shared_clones()` streams stores Window by Window so memory
+    stays bounded by the sample-by-sample pair matrices rather than draw
+    count.
+  * On Slurm (`#SBATCH --signal=INT@<seconds>` with `exec Rscript`) or on
+    Ctrl-C, `run_mcmc(output_dir = ...)` and `resume_mcmc()` catch `SIGINT`
+    at sweep boundaries, close the Window in flight, commit a resumable
+    checkpoint and `interrupted` event, and exit with a classed
+    `moire_interrupted` condition. See `vignette("run_store")`.
+
+* Store-native summaries, mid-run handling, Run diagnostics, optional DuckDB
+  path, and summary cache (ADR-0021):
+
+  * **Streaming and mid-run chain handling:** `summarize_kin_rates()` and
+    `check_fit()`'s co-carriage check now stream clone-sharing stores Window
+    by Window without loading every chain's `carried_clones` into memory.
+    Store summaries now skip Runs still in burn-in with a single message
+    (keeping each remaining Run's `chain` number and relabelling
+    permutations), warn once when selected Runs hold unequal sampling draw
+    counts, and error with a pointer to `summarize_runs()` and
+    `summarize_burnin()` when no Run has sampling draws yet.
+  * **Run, Block, and burn-in diagnostics:** Added `summarize_runs()` (which
+    also drives `print.moire_store()`), `summarize_acceptance()`,
+    `summarize_swaps()`, and `summarize_burnin()` (returning burn-in `trace`
+    with per-sweep mean sample COI/effective COI and `milestones`). All four
+    work mid-run and on standalone Run directories without `analysis.rds`.
+    `plot_chain_swaps()` now computes exact `accepted / attempted` swap rates
+    from store `swaps` Blocks and adds `per_window = TRUE` to plot per-Window
+    swap rates with burn-in Windows shaded.
+  * **Optional DuckDB SQL path:** When suggested packages `duckdb` and `DBI`
+    are installed, 14 store summaries (`summarize_coi()`,
+    `summarize_effective_coi()`, `summarize_relatedness()`,
+    `summarize_epsilon_pos()`, `summarize_epsilon_neg()`,
+    `summarize_allele_freqs()`, `summarize_he()`, `summarize_ancestral_freqs()`,
+    `summarize_population_weights()`, `summarize_population_drift()`,
+    `summarize_population_membership()`, `summarize_population_assignments()`,
+    `summarize_population_coi()`, and `summarize_co_transmission()`) run in
+    DuckDB SQL over closed Window files with ECR relabelling applied by join,
+    matching the `fit_view()` path within relative `1e-12` and giving
+    bit-identical results across thread counts via ordered compensated
+    summation (`FSUM(... ORDER BY ...)`). Control with
+    `options(moire.duckdb = FALSE)` and `options(moire.duckdb_threads = ...)`.
+  * **Summary cache:** Added `write_summaries()` and
+    `read_summaries(stale = c("warn", "error", "refresh"))` (with
+    `print.moire_summaries()`) to persist `summarize_fit()`,
+    `summarize_shared_clones()`, `summarize_runs()`, `summarize_acceptance()`,
+    and `summarize_swaps()` atomically under `<analysis>/summaries/` from a
+    single pinned snapshot of closed Windows.
+
 * `run_mcmc(population_labels = )` takes one site label per sample (a
   village or health facility) and makes each site a population whose
   labels never change: no label move or split-merge runs, and

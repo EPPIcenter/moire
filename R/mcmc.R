@@ -510,6 +510,21 @@
 #'  its square. The default, Beta(1, 1), says nothing about how many
 #'  clones have sampled relatives and lets the data
 #'  decide. Only used with `clone_families = TRUE`.
+#' @param output_dir Path to a new or empty directory where a live Parquet run
+#'  store (an Analysis containing `chain-01/`, ...) will be written, or `NULL`
+#'  (default) to keep draws in memory. Requires the suggested `nanoparquet` and
+#'  `jsonlite` packages. Each Window is committed atomically with a state-only
+#'  checkpoint (`checkpoint.rds`, plus `checkpoint-burn-in.rds` when burn-in
+#'  ends); `output_dir` is refused if it is non-empty, and is omitted from
+#'  `analysis.rds` so a store can be moved without leaving a stale path. When
+#'  set, `run_mcmc()` returns a `moire_store` handle from [open_moire_store()].
+#' @param window Positive integer multiple of `thin`, or `NULL` (default).
+#'  Number of sweeps per Window. With `output_dir`, `NULL` defaults to the
+#'  smallest multiple of `thin` at or above 250 (`ceiling(250 / thin) * thin`).
+#'  Without `output_dir`, `NULL` runs without Window canonicalization; passing
+#'  an explicit `window` canonicalizes caches and carried RNG state at every
+#'  Window boundary so the in-memory run matches a store run with the same
+#'  `seed` and `window`.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and
@@ -676,6 +691,28 @@
 #' and a classification (consistent failure cause or hard starting set). Inspect with
 #' `tryCatch(run_mcmc(...), error = function(e) e$diagnostics)`.
 #'
+#' @section Interrupts and Slurm:
+#' When `output_dir` is set, the sampler checks for `SIGINT` (Ctrl-C or a
+#' Slurm warning signal) once per sweep outside OpenMP regions. On `SIGINT` it
+#' canonicalizes caches, closes the Window in flight (or writes an events-only
+#' Window if no sweeps completed in the new Window), commits the Window marker
+#' and Checkpoint, records `interrupted` and `run_ended(status = "interrupted")`
+#' events, and signals a classed error (`moire_interrupted`) naming
+#' [resume_mcmc()]. Without `output_dir`, `SIGINT` aborts immediately with the
+#' seed reproduction message and writes no files.
+#'
+#' An interrupt that arrives while R is writing Parquet, marker, or Checkpoint
+#' files is not caught; atomic temp-file writes and [resume_mcmc()]'s crash
+#' recovery leave the last committed Checkpoint intact and discard the partial
+#' Window.
+#'
+#' On Slurm, run one process per chain (or a job array where each task writes
+#' its own chain store, e.g. `chain-01/`, `chain-02/`, ...), request `SIGINT`
+#' ahead of wall time with `#SBATCH --signal=INT@120`, launch R with
+#' `exec Rscript` so the signal reaches R directly rather than the shell, and
+#' requeue with [resume_mcmc()] when the store already exists. See
+#' `data-raw/store_checks/slurm_store_example.sh` for a complete template.
+#'
 #' @section Error rate priors:
 #' The genotyping error rates are close to unidentified: a dropped allele
 #' leaves no trace, so across a 180-fold range of true false-negative rates
@@ -733,6 +770,10 @@
 #' The returned list has class `moire_fit`. Printing it runs [check_fit()]
 #' and then prints how many samples, loci, chains, and retained draws the
 #' run has. [summarize_fit()] is the sample table and the parameter table.
+#' When `output_dir` is supplied, `run_mcmc()` instead returns a `moire_store`
+#' handle opened on `output_dir` (see [open_moire_store()]), which can be
+#' passed directly to [summarize_fit()], [check_fit()], and every
+#' `summarize_*()` function.
 #'
 #' @examples
 #' sim <- simulate_data(
@@ -856,7 +897,9 @@ run_mcmc <-
            kin_table_moves = TRUE,
            kin_table_shift = 0,
            kin_neighbours = 0L,
-           slot_group_limit = 20L) {
+           slot_group_limit = 20L,
+           output_dir = NULL,
+           window = NULL) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")
@@ -872,6 +915,12 @@ run_mcmc <-
     mcmc_args <- resolved$args
     seed <- mcmc_args$seed
     num_chains <- mcmc_args$num_chains
+    use_store <- !is.null(mcmc_args$output_dir)
+
+    if (use_store) {
+      require_store_packages()
+      check_empty_output_dir(mcmc_args$output_dir)
+    }
 
     # Registered here, after every argument check, so that it fires only
     # for a run that started and did not finish -- an initialization
@@ -888,6 +937,18 @@ run_mcmc <-
       }
     }, add = TRUE)
 
+    if (use_store) {
+      res <- tryCatch(
+        run_mcmc_store(resolved, start_time),
+        moire_interrupted = function(e) {
+          run_completed <<- TRUE
+          stop(e)
+        }
+      )
+      run_completed <- TRUE
+      return(res)
+    }
+
     handle_chain_result <- function(chain) {
       if (isTRUE(chain$initialization_failed)) {
         stop_initialization_failure(
@@ -896,20 +957,7 @@ run_mcmc <-
           loci = mcmc_args$loci
         )
       }
-      # Mean of the COI prior, Poisson(lambda) on 1..max_coi (model
-      # review, G2); per population with population_coi.
-      support <- seq_len(mcmc_args$max_coi)
-      ztp_mean <- function(lam) {
-        vapply(lam, function(l) {
-          w <- stats::dpois(support, l)
-          sum(support * w) / sum(w)
-        }, numeric(1))
-      }
-      chain$mean_coi <- if (mcmc_args$population_coi) {
-        lapply(chain$lam_coi, ztp_mean)
-      } else {
-        ztp_mean(chain$lam_coi)
-      }
+      chain$mean_coi <- coi_prior_mean(chain$lam_coi, mcmc_args$max_coi)
       chain
     }
     run_chain <- function(i) {
@@ -932,3 +980,16 @@ run_mcmc <-
     run_completed <- TRUE
     res
   }
+
+# Mean of the COI prior, Poisson(lambda) on 1..max_coi (model review, G2).
+# Accepts a numeric vector of rates or a per-population list of them.
+coi_prior_mean <- function(lam, max_coi) {
+  if (is.list(lam)) {
+    return(lapply(lam, coi_prior_mean, max_coi = max_coi))
+  }
+  support <- seq_len(max_coi)
+  vapply(lam, function(l) {
+    w <- stats::dpois(support, l)
+    sum(support * w) / sum(w)
+  }, numeric(1))
+}

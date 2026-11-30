@@ -24,20 +24,21 @@ BEGIN_RCPP
 END_RCPP
 }
 // sweep_state_probe
-Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps);
-RcppExport SEXP _moire_sweep_state_probe(SEXP argsSEXP, SEXP sweepsSEXP) {
+Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps, int reload_every);
+RcppExport SEXP _moire_sweep_state_probe(SEXP argsSEXP, SEXP sweepsSEXP, SEXP reload_everySEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
     Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
-    rcpp_result_gen = Rcpp::wrap(sweep_state_probe(args, sweeps));
+    Rcpp::traits::input_parameter< int >::type reload_every(reload_everySEXP);
+    rcpp_result_gen = Rcpp::wrap(sweep_state_probe(args, sweeps, reload_every));
     return rcpp_result_gen;
 END_RCPP
 }
 // geweke_probe
-Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, bool keep_data, int continue_sweeps, int continue_thin, Rcpp::CharacterVector skip, Rcpp::Nullable<Rcpp::List> start);
-RcppExport SEXP _moire_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP keep_dataSEXP, SEXP continue_sweepsSEXP, SEXP continue_thinSEXP, SEXP skipSEXP, SEXP startSEXP) {
+Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, bool keep_data, int continue_sweeps, int continue_thin, Rcpp::CharacterVector skip, Rcpp::Nullable<Rcpp::List> start, int reload_every);
+RcppExport SEXP _moire_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP keep_dataSEXP, SEXP continue_sweepsSEXP, SEXP continue_thinSEXP, SEXP skipSEXP, SEXP startSEXP, SEXP reload_everySEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -50,7 +51,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type continue_thin(continue_thinSEXP);
     Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type skip(skipSEXP);
     Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type start(startSEXP);
-    rcpp_result_gen = Rcpp::wrap(geweke_probe(args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin, skip, start));
+    Rcpp::traits::input_parameter< int >::type reload_every(reload_everySEXP);
+    rcpp_result_gen = Rcpp::wrap(geweke_probe(args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin, skip, start, reload_every));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -190,6 +192,208 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
     Rcpp::traits::input_parameter< double >::type log_ratio(log_ratioSEXP);
     rcpp_result_gen = Rcpp::wrap(mh_reject_probe(args, seed, log_ratio));
+    return rcpp_result_gen;
+END_RCPP
+}
+// checkpoint_trace_probe
+Rcpp::List checkpoint_trace_probe(Rcpp::List args, int sweeps, int checkpoint_every, int resume_at);
+RcppExport SEXP _moire_checkpoint_trace_probe(SEXP argsSEXP, SEXP sweepsSEXP, SEXP checkpoint_everySEXP, SEXP resume_atSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    Rcpp::traits::input_parameter< int >::type checkpoint_every(checkpoint_everySEXP);
+    Rcpp::traits::input_parameter< int >::type resume_at(resume_atSEXP);
+    rcpp_result_gen = Rcpp::wrap(checkpoint_trace_probe(args, sweeps, checkpoint_every, resume_at));
+    return rcpp_result_gen;
+END_RCPP
+}
+// checkpoint_canonicalize_probe
+Rcpp::List checkpoint_canonicalize_probe(Rcpp::List args, int sweeps);
+RcppExport SEXP _moire_checkpoint_canonicalize_probe(SEXP argsSEXP, SEXP sweepsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    rcpp_result_gen = Rcpp::wrap(checkpoint_canonicalize_probe(args, sweeps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// checkpoint_load_probe
+Rcpp::List checkpoint_load_probe(Rcpp::List args, Rcpp::List state, bool use_load_mode);
+RcppExport SEXP _moire_checkpoint_load_probe(SEXP argsSEXP, SEXP stateSEXP, SEXP use_load_modeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type state(stateSEXP);
+    Rcpp::traits::input_parameter< bool >::type use_load_mode(use_load_modeSEXP);
+    rcpp_result_gen = Rcpp::wrap(checkpoint_load_probe(args, state, use_load_mode));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sampler_reset_probe
+Rcpp::List sampler_reset_probe(int seed, int n_before, int n_after);
+RcppExport SEXP _moire_sampler_reset_probe(SEXP seedSEXP, SEXP n_beforeSEXP, SEXP n_afterSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    Rcpp::traits::input_parameter< int >::type n_before(n_beforeSEXP);
+    Rcpp::traits::input_parameter< int >::type n_after(n_afterSEXP);
+    rcpp_result_gen = Rcpp::wrap(sampler_reset_probe(seed, n_before, n_after));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sampler_engine_state_probe
+Rcpp::List sampler_engine_state_probe(int seed, int n_draws);
+RcppExport SEXP _moire_sampler_engine_state_probe(SEXP seedSEXP, SEXP n_drawsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    Rcpp::traits::input_parameter< int >::type n_draws(n_drawsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sampler_engine_state_probe(seed, n_draws));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sampler_set_engine_state_probe
+std::string sampler_set_engine_state_probe(std::string state);
+RcppExport SEXP _moire_sampler_set_engine_state_probe(SEXP stateSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::string >::type state(stateSEXP);
+    rcpp_result_gen = Rcpp::wrap(sampler_set_engine_state_probe(state));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_finalize_twice_probe
+Rcpp::List mcmc_finalize_twice_probe(Rcpp::List args);
+RcppExport SEXP _moire_mcmc_finalize_twice_probe(SEXP argsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_finalize_twice_probe(args));
+    return rcpp_result_gen;
+END_RCPP
+}
+// genotyping_data_generation_probe
+Rcpp::List genotyping_data_generation_probe(Rcpp::Nullable<Rcpp::List> args, int copies);
+RcppExport SEXP _moire_genotyping_data_generation_probe(SEXP argsSEXP, SEXP copiesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type copies(copiesSEXP);
+    rcpp_result_gen = Rcpp::wrap(genotyping_data_generation_probe(args, copies));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sha256_probe
+std::string sha256_probe(Rcpp::RawVector bytes, int chunk_size);
+RcppExport SEXP _moire_sha256_probe(SEXP bytesSEXP, SEXP chunk_sizeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::RawVector >::type bytes(bytesSEXP);
+    Rcpp::traits::input_parameter< int >::type chunk_size(chunk_sizeSEXP);
+    rcpp_result_gen = Rcpp::wrap(sha256_probe(bytes, chunk_size));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_driver_new
+Rcpp::List mcmc_driver_new(Rcpp::List args, SEXP window, std::string sink);
+RcppExport SEXP _moire_mcmc_driver_new(SEXP argsSEXP, SEXP windowSEXP, SEXP sinkSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type window(windowSEXP);
+    Rcpp::traits::input_parameter< std::string >::type sink(sinkSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_new(args, window, sink));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_driver_step
+Rcpp::List mcmc_driver_step(SEXP driver);
+RcppExport SEXP _moire_mcmc_driver_step(SEXP driverSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type driver(driverSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_step(driver));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_driver_checkpoint
+Rcpp::List mcmc_driver_checkpoint(SEXP driver);
+RcppExport SEXP _moire_mcmc_driver_checkpoint(SEXP driverSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type driver(driverSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_checkpoint(driver));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_driver_restore
+Rcpp::List mcmc_driver_restore(Rcpp::List args, Rcpp::List checkpoint, SEXP window, std::string sink);
+RcppExport SEXP _moire_mcmc_driver_restore(SEXP argsSEXP, SEXP checkpointSEXP, SEXP windowSEXP, SEXP sinkSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type checkpoint(checkpointSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type window(windowSEXP);
+    Rcpp::traits::input_parameter< std::string >::type sink(sinkSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_restore(args, checkpoint, window, sink));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mcmc_driver_extend
+void mcmc_driver_extend(SEXP driver, SEXP samples);
+RcppExport SEXP _moire_mcmc_driver_extend(SEXP driverSEXP, SEXP samplesSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type driver(driverSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type samples(samplesSEXP);
+    mcmc_driver_extend(driver, samples);
+    return R_NilValue;
+END_RCPP
+}
+// mcmc_driver_result
+Rcpp::List mcmc_driver_result(SEXP driver);
+RcppExport SEXP _moire_mcmc_driver_result(SEXP driverSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type driver(driverSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_driver_result(driver));
+    return rcpp_result_gen;
+END_RCPP
+}
+// fsync_path
+void fsync_path(std::string path);
+RcppExport SEXP _moire_fsync_path(SEXP pathSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::string >::type path(pathSEXP);
+    fsync_path(path);
+    return R_NilValue;
+END_RCPP
+}
+// input_sha256
+std::string input_sha256(Rcpp::List args);
+RcppExport SEXP _moire_input_sha256(SEXP argsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    rcpp_result_gen = Rcpp::wrap(input_sha256(args));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -337,11 +541,22 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// mcmc_samplers
+Rcpp::DataFrame mcmc_samplers(Rcpp::List args);
+RcppExport SEXP _moire_mcmc_samplers(SEXP argsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    rcpp_result_gen = Rcpp::wrap(mcmc_samplers(args));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
-    {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 2},
-    {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 9},
+    {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 3},
+    {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 10},
     {"_moire_sweep_timing_probe", (DL_FUNC) &_moire_sweep_timing_probe, 3},
     {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 17},
     {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 10},
@@ -350,6 +565,23 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_origin_log_mass_probe", (DL_FUNC) &_moire_origin_log_mass_probe, 3},
     {"_moire_log_product_probe", (DL_FUNC) &_moire_log_product_probe, 1},
     {"_moire_mh_reject_probe", (DL_FUNC) &_moire_mh_reject_probe, 3},
+    {"_moire_checkpoint_trace_probe", (DL_FUNC) &_moire_checkpoint_trace_probe, 4},
+    {"_moire_checkpoint_canonicalize_probe", (DL_FUNC) &_moire_checkpoint_canonicalize_probe, 2},
+    {"_moire_checkpoint_load_probe", (DL_FUNC) &_moire_checkpoint_load_probe, 3},
+    {"_moire_sampler_reset_probe", (DL_FUNC) &_moire_sampler_reset_probe, 3},
+    {"_moire_sampler_engine_state_probe", (DL_FUNC) &_moire_sampler_engine_state_probe, 2},
+    {"_moire_sampler_set_engine_state_probe", (DL_FUNC) &_moire_sampler_set_engine_state_probe, 1},
+    {"_moire_mcmc_finalize_twice_probe", (DL_FUNC) &_moire_mcmc_finalize_twice_probe, 1},
+    {"_moire_genotyping_data_generation_probe", (DL_FUNC) &_moire_genotyping_data_generation_probe, 2},
+    {"_moire_sha256_probe", (DL_FUNC) &_moire_sha256_probe, 2},
+    {"_moire_mcmc_driver_new", (DL_FUNC) &_moire_mcmc_driver_new, 3},
+    {"_moire_mcmc_driver_step", (DL_FUNC) &_moire_mcmc_driver_step, 1},
+    {"_moire_mcmc_driver_checkpoint", (DL_FUNC) &_moire_mcmc_driver_checkpoint, 1},
+    {"_moire_mcmc_driver_restore", (DL_FUNC) &_moire_mcmc_driver_restore, 4},
+    {"_moire_mcmc_driver_extend", (DL_FUNC) &_moire_mcmc_driver_extend, 2},
+    {"_moire_mcmc_driver_result", (DL_FUNC) &_moire_mcmc_driver_result, 1},
+    {"_moire_fsync_path", (DL_FUNC) &_moire_fsync_path, 1},
+    {"_moire_input_sha256", (DL_FUNC) &_moire_input_sha256, 1},
     {"_moire_kin_neighbours_probe", (DL_FUNC) &_moire_kin_neighbours_probe, 2},
     {"_moire_lineage_law", (DL_FUNC) &_moire_lineage_law, 2},
     {"_moire_run_mcmc", (DL_FUNC) &_moire_run_mcmc, 1},
@@ -360,6 +592,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_start_profiler", (DL_FUNC) &_moire_start_profiler, 1},
     {"_moire_stop_profiler", (DL_FUNC) &_moire_stop_profiler, 0},
     {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 9},
+    {"_moire_mcmc_samplers", (DL_FUNC) &_moire_mcmc_samplers, 1},
     {NULL, NULL, 0}
 };
 

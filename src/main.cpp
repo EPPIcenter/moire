@@ -1,12 +1,14 @@
 
 #include "main.h"
 
+#include "driver.h"
 #include "genotyping_data.h"
 #include "mcmc_progress_bar.h"
 #include "mcmc_utils.h"
 #include "parameters.h"
 
 #include <progress.hpp>
+#include <utility>
 
 namespace
 {
@@ -55,69 +57,62 @@ Rcpp::List run_mcmc(Rcpp::List args)
         UtilFunctions::print("Populations:", params.num_populations);
     }
 
-    enum events {
-        START_COMPUTATION
+    int window_size = 0;
+    if (args.containsElementNamed("window"))
+    {
+        window_size = MCMCDriver::parse_window_arg(args["window"]);
+    }
+    const int interrupt_after = MCMCDriver::parse_interrupt_after_arg(args);
+
+    MCMCDriver driver(std::move(params), std::move(genotyping_data),
+                      window_size, MCMCDriver::SinkMode::Accumulate,
+                      interrupt_after);
+    if (driver.initialization_failed())
+    {
+        return driver.initialization_failure_list();
+    }
+
+    const Parameters &p = driver.params();
+    MCMCProgressBar pb(p.burnin, p.samples, p.use_message);
+    Progress progress(p.burnin + p.samples, p.verbose, pb);
+    pb.set_llik(driver.mcmc().get_llik());
+
+    const auto on_sweep = [&](bool is_sampling, int phase_step_done) {
+        if (p.verbose && p.simple_verbose && (phase_step_done % 100) == 0)
+        {
+            if (is_sampling)
+            {
+                UtilFunctions::print("Chain ", p.chain_number, ":",
+                                     phase_step_done, "/",
+                                     p.burnin + p.samples, "completed");
+            }
+            else
+            {
+                UtilFunctions::print("Chain", p.chain_number, ":",
+                                     phase_step_done, "/",
+                                     p.burnin + p.samples, "completed");
+            }
+        }
+        else if (!p.simple_verbose)
+        {
+            pb.set_llik(driver.mcmc().get_posterior());
+            pb.set_hot_chain(driver.mcmc().get_hot_chain());
+            progress.increment();
+        }
     };
-    
-    Timer<events, std::chrono::minutes> timer;
 
-    MCMC mcmc(genotyping_data, params);
-    if (mcmc.initialization_failed)
+    while (!driver.is_done())
     {
-        Rcpp::List failure = Rcpp::List::create(
-            Rcpp::Named("initialization_failed") = true,
-            Rcpp::Named("diagnostics") =
-                mcmc.initialization_diagnostics.to_list());
-        return failure;
+        driver.step(on_sweep);
     }
 
-    MCMCProgressBar pb(params.burnin, params.samples, params.use_message);
-    Progress p(params.burnin + params.samples, params.verbose, pb);
-    pb.set_llik(mcmc.get_llik());
+    return driver.result();
+}
 
-    int step = 0;
-    timer.record_event(events::START_COMPUTATION);
-    while (step < params.burnin && timer.time_since_event(events::START_COMPUTATION).count() < params.max_runtime)
-    {
-        Rcpp::checkUserInterrupt();
-        mcmc.burnin(step);
-        ++step;
-        if (params.verbose && params.simple_verbose && (step % 100) == 0)
-        {
-            UtilFunctions::print("Chain", params.chain_number, ":", step, "/",
-                                 params.burnin + params.samples, "completed");
-        }
-        else if (!params.simple_verbose)
-        {
-            pb.set_llik(mcmc.get_posterior());
-            pb.set_hot_chain(mcmc.get_hot_chain());
-            p.increment();
-        }
-    }
-
-    step = 0;
-    while (step < params.samples && timer.time_since_event(events::START_COMPUTATION).count() < params.max_runtime)
-    {
-        Rcpp::checkUserInterrupt();
-        mcmc.sample(step);
-        ++step;
-        if (params.verbose && params.simple_verbose && (step % 100) == 0)
-        {
-            UtilFunctions::print("Chain ", params.chain_number, ":", step, "/",
-                                 params.burnin + params.samples, "completed");
-        }
-        else if (!params.simple_verbose)
-        {
-            pb.set_llik(mcmc.get_posterior());
-            pb.set_hot_chain(mcmc.get_hot_chain());
-            p.increment();
-        }
-    }
-
-    bool max_runtime_reached = timer.time_since_event(events::START_COMPUTATION).count() >= params.max_runtime && step < params.samples;
-
-    mcmc.finalize();
-    float runtime = timer.time_since_event(events::START_COMPUTATION).count();
+Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
+                             float runtime)
+{
+    const Parameters &params = mcmc.params;
 
     Rcpp::List acceptance_rates;
     Rcpp::List sampling_variances;
@@ -326,9 +321,14 @@ Rcpp::List run_mcmc(Rcpp::List args)
     res.add("population_drift_mean", mcmc.drift_mean_store);
     res.add("population_drift_concentration", mcmc.drift_conc_store);
     res.add("observed_coi", mcmc.genotyping_data.observed_coi);
+    std::vector<float> swap_barriers = mcmc.swap_barriers;
+    for (size_t i = 0; i < swap_barriers.size(); ++i)
+    {
+        swap_barriers[i] /= (mcmc.num_swaps / 2);
+    }
     res.add("swap_store", mcmc.swap_store);
     res.add("swap_acceptances", mcmc.swap_acceptances);
-    res.add("swap_barriers", mcmc.swap_barriers);
+    res.add("swap_barriers", swap_barriers);
     res.add("temp_gradient", mcmc.temp_gradient);
     res.add("acceptance_rates", acceptance_rates);
     res.add("sampling_variances", sampling_variances);

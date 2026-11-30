@@ -104,7 +104,9 @@ run_mcmc(
   kin_table_moves = TRUE,
   kin_table_shift = 0,
   kin_neighbours = 0L,
-  slot_group_limit = 20L
+  slot_group_limit = 20L,
+  output_dir = NULL,
+  window = NULL
 )
 }
 \arguments{
@@ -695,6 +697,23 @@ group. The default, 20, cut the Namibia sweep about sixfold (59 to 10
 seconds, paper configuration) and gave 1.5 to 3 times the effective
 draws per CPU second of 0 on the Namibia data for the clone-sharing and
 group summaries (\code{data-raw/profiling/paper_config_ess.R}).}
+
+\item{output_dir}{Path to a new or empty directory where a live Parquet run
+store (an Analysis containing \verb{chain-01/}, ...) will be written, or \code{NULL}
+(default) to keep draws in memory. Requires the suggested \code{nanoparquet} and
+\code{jsonlite} packages. Each Window is committed atomically with a state-only
+checkpoint (\code{checkpoint.rds}, plus \code{checkpoint-burn-in.rds} when burn-in
+ends); \code{output_dir} is refused if it is non-empty, and is omitted from
+\code{analysis.rds} so a store can be moved without leaving a stale path. When
+set, \code{run_mcmc()} returns a \code{moire_store} handle from \code{\link[=open_moire_store]{open_moire_store()}}.}
+
+\item{window}{Positive integer multiple of \code{thin}, or \code{NULL} (default).
+Number of sweeps per Window. With \code{output_dir}, \code{NULL} defaults to the
+smallest multiple of \code{thin} at or above 250 (\code{ceiling(250 / thin) * thin}).
+Without \code{output_dir}, \code{NULL} runs without Window canonicalization; passing
+an explicit \code{window} canonicalizes caches and carried RNG state at every
+Window boundary so the in-memory run matches a store run with the same
+\code{seed} and \code{window}.}
 }
 \value{
 List with elements:
@@ -724,6 +743,10 @@ and the Gibbs label pass cadence chosen.}
 The returned list has class \code{moire_fit}. Printing it runs \code{\link[=check_fit]{check_fit()}}
 and then prints how many samples, loci, chains, and retained draws the
 run has. \code{\link[=summarize_fit]{summarize_fit()}} is the sample table and the parameter table.
+When \code{output_dir} is supplied, \code{run_mcmc()} instead returns a \code{moire_store}
+handle opened on \code{output_dir} (see \code{\link[=open_moire_store]{open_moire_store()}}), which can be
+passed directly to \code{\link[=summarize_fit]{summarize_fit()}}, \code{\link[=check_fit]{check_fit()}}, and every
+\verb{summarize_*()} function.
 }
 \description{
 Options marked "Ignored when" or "Only used with" act in one part of the
@@ -903,6 +926,30 @@ If every initialization retry yields a non-finite genotyping log-likelihood,
 and whose \verb{$diagnostics} field has per-locus and per-sample failure counts
 and a classification (consistent failure cause or hard starting set). Inspect with
 \code{tryCatch(run_mcmc(...), error = function(e) e$diagnostics)}.
+}
+
+\section{Interrupts and Slurm}{
+
+When \code{output_dir} is set, the sampler checks for \code{SIGINT} (Ctrl-C or a
+Slurm warning signal) once per sweep outside OpenMP regions. On \code{SIGINT} it
+canonicalizes caches, closes the Window in flight (or writes an events-only
+Window if no sweeps completed in the new Window), commits the Window marker
+and Checkpoint, records \code{interrupted} and \code{run_ended(status = "interrupted")}
+events, and signals a classed error (\code{moire_interrupted}) naming
+\code{\link[=resume_mcmc]{resume_mcmc()}}. Without \code{output_dir}, \code{SIGINT} aborts immediately with the
+seed reproduction message and writes no files.
+
+An interrupt that arrives while R is writing Parquet, marker, or Checkpoint
+files is not caught; atomic temp-file writes and \code{\link[=resume_mcmc]{resume_mcmc()}}'s crash
+recovery leave the last committed Checkpoint intact and discard the partial
+Window.
+
+On Slurm, run one process per chain (or a job array where each task writes
+its own chain store, e.g. \verb{chain-01/}, \verb{chain-02/}, ...), request \code{SIGINT}
+ahead of wall time with \verb{#SBATCH --signal=INT@120}, launch R with
+\verb{exec Rscript} so the signal reaches R directly rather than the shell, and
+requeue with \code{\link[=resume_mcmc]{resume_mcmc()}} when the store already exists. See
+\code{data-raw/store_checks/slurm_store_example.sh} for a complete template.
 }
 
 \section{Error rate priors}{

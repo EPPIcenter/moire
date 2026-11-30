@@ -30,10 +30,14 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     descent_share = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$descent_share),
     outcross = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$descent_share) &&
       isTRUE(mcmc_args$outcross),
+    parent_sides = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$parent_sides),
     free_origin = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$free_origin),
     fixed_site_freqs = !is.null(mcmc_args$site_freqs),
     site_field = isTRUE(mcmc_args$site_field),
-    thin = max(1L, as.integer(mcmc_args$thin)),
+    thin = {
+      t <- suppressWarnings(as.integer(mcmc_args$thin))
+      if (length(t) == 1L && !is.na(t) && t >= 1L) t else 1L
+    },
     label_gibbs_interval = if (isTRUE(mcmc_args$fixed_labels)) {
       NA_integer_
     } else {
@@ -67,10 +71,21 @@ gibbs_interval_used <- function(chains) {
   as.integer(schedule[[1]][["gibbs_interval"]])
 }
 
-# The model of a fit. A fit is read only through the fields the current
-# version writes; anything else is refused here rather than half-read.
+# The model of a fit or store. A fit is read only through the fields the
+# current version writes; anything else is refused here rather than half-read.
 #' @noRd
 fit_model <- function(mcmc_results) {
+  if (inherits(mcmc_results, "moire_store")) {
+    if (is.null(mcmc_results$analysis) || is.null(mcmc_results$analysis$model)) {
+      stop(
+        "cannot read model from a standalone Run store without `analysis.rds`",
+        call. = FALSE
+      )
+    }
+    model <- mcmc_results$analysis$model
+    model$label_gibbs_interval <- store_label_gibbs_interval(mcmc_results, model)
+    return(model)
+  }
   if (!inherits(mcmc_results, "moire_fit") || is.null(mcmc_results$model)) {
     stop(
       "not a fit from this version of moire's run_mcmc(); fits saved by ",
@@ -90,13 +105,13 @@ fit_model <- function(mcmc_results) {
 population_fields <- function(model) {
   fields <- c(
     population_weights = "per_step",
-    population_drift = "per_population",
+    if (!isTRUE(model$site_field)) c(population_drift = "per_population"),
     allele_freqs = "tables"
   )
-  if (model$population_coi) {
+  if (isTRUE(model$population_coi)) {
     fields <- c(fields, lam_coi = "per_population", mean_coi = "per_population")
   }
-  if (model$within_host == "co_transmission") {
+  if (identical(model$within_host, "co_transmission")) {
     fields <- c(fields, co_transmission_fraction = "per_population")
   }
   fields

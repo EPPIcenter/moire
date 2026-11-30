@@ -447,3 +447,44 @@ test_that("unused options for inactive layers still warn without erroring", {
   expect_true(r3$model$site_field)
   expect_false(r3$model$clone_families)
 })
+
+test_that("thin and window are validated in option_layers$run$resolve", {
+  data <- options_data()
+
+  # Default: thin = 1L, window = NULL (no Window canonicalization).
+  r_def <- resolve(data)
+  expect_identical(r_def$args$thin, 1L)
+  expect_null(r_def$args$window)
+
+  # Valid positive integer thin and positive multiple window.
+  r_ok <- resolve(data, thin = 2, window = 6)
+  expect_identical(r_ok$args$thin, 2L)
+  expect_identical(r_ok$args$window, 6L)
+
+  # Invalid thin values error naming thin.
+  for (bad_thin in list(0, -1, 1.5, NA, Inf, "2", "abc", c(1, 2), NULL)) {
+    expect_no_warning(expect_error(
+      resolve(data, thin = bad_thin),
+      "`thin` must be a single positive integer"
+    ))
+  }
+
+  # Invalid window values error naming window.
+  for (bad_win in list(0, -4, 2.5, NA, Inf, "6", c(4, 8))) {
+    expect_no_warning(expect_error(
+      resolve(data, window = bad_win),
+      "`window` must be a single positive integer"
+    ))
+  }
+
+  # window not a multiple of thin errors naming both window and thin.
+  expect_error(
+    resolve(data, window = 5, thin = 2),
+    "`window`.*`thin`"
+  )
+  expect_error(
+    moire::run_mcmc(data, window = 5, thin = 2, burnin = 4, samples_per_chain = 4,
+                    verbose = FALSE, seed = 1L),
+    "`window`.*`thin`"
+  )
+})

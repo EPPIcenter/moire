@@ -101,11 +101,13 @@ summarize_kin_rates <- function(mcmc_results, coordinates = NULL,
                                 site_pairs = FALSE, pair_covariates = NULL,
                                 lower_quantile = .025, upper_quantile = .975,
                                 merge_chains = TRUE, min_shared_descent = 0.3) {
-  if (!fit_model(mcmc_results)$clone_sharing) {
+  model <- fit_model(mcmc_results)
+  if (!model$clone_sharing) {
     stop("these results were not fit with `clone_sharing = TRUE`; ",
          "kin rates need shared clones", call. = FALSE)
   }
-  ids <- mcmc_results$args$data$sample_ids
+  groups <- draw_blocks(mcmc_results, shared_descent_fields(model), merge_chains)
+  ids <- fit_sample_ids(mcmc_results)
   n <- length(ids)
   upper <- sample_pairs(n)
   covariates <- pair_covariate_table(ids, upper, coordinates, distance_breaks,
@@ -127,28 +129,77 @@ summarize_kin_rates <- function(mcmc_results, coordinates = NULL,
   bins <- pair_bins(covariates)
   pair_index <- (upper[keep, 2] - 1L) * n + upper[keep, 1]
   pairs_in_bin <- tabulate(bins$bin, nrow(bins$rows))
+  n_bins <- length(pairs_in_bin)
 
-  by_family <- fit_model(mcmc_results)$clone_families
+  by_family <- isTRUE(model$clone_families)
   populations <- population_route(mcmc_results)
   require_shared_descent(min_shared_descent)
   law <- kin_law(mcmc_results)
-  out <- per_chain(mcmc_results, function(chains) {
-    related <- related_at_step(chains, n, by_family, populations, law,
-                               min_shared_descent)
-    steps <- chain_steps(chains)
-    rates <- vapply(seq_len(nrow(steps)), function(s) {
-      r <- steps[s, 1]
-      hit <- related(chains[[r]], steps[s, 2], r)[pair_index]
-      tabulate(bins$bin[hit], length(pairs_in_bin)) / pairs_in_bin
-    }, numeric(length(pairs_in_bin)))
-    rates <- matrix(rates, nrow = length(pairs_in_bin))
-    cbind(
+
+  group_parts <- lapply(groups, function(blocks) {
+    if (!length(blocks)) {
+      return(NULL)
+    }
+    rate_parts <- list()
+    chain_id <- NA_integer_
+    for (load_block in blocks) {
+      blk <- NULL
+      blk <- load_block()
+      n_b <- block_n_steps(blk)
+      if (is.na(chain_id)) {
+        chain_id <- as.integer(attr(blk, "chain"))
+      }
+      if (n_b > 0L) {
+        labels <- if (populations) label_matrix(blk) else NULL
+        blk_rates <- vapply(seq_len(n_b), function(t) {
+          hit <- step_related(
+            blk, t, n, by_family,
+            labels = labels, law = law, min_shared_descent = min_shared_descent
+          )[pair_index]
+          tabulate(bins$bin[hit], n_bins) / pairs_in_bin
+        }, numeric(n_bins))
+        rate_parts[[length(rate_parts) + 1L]] <- matrix(
+          blk_rates, nrow = n_bins, ncol = n_b
+        )
+        labels <- NULL
+      }
+      is_win <- !is.na(attr(blk, "window"))
+      blk <- NULL
+      if (is_win && length(blocks) > 1L) gc(FALSE)
+    }
+    blk <- NULL
+    if (!length(rate_parts)) {
+      return(NULL)
+    }
+    rates <- do.call(cbind, rate_parts)
+    df <- cbind(
       bins$rows,
       pairs = pairs_in_bin,
-      summarize_draws(lapply(seq_len(nrow(rates)), function(b) rates[b, ]),
+      summarize_draws(lapply(seq_len(n_bins), function(b) rates[b, ]),
                       "kin_rate", lower_quantile, upper_quantile)
     )
-  }, merge_chains)
+    if (!merge_chains) {
+      df$chain <- rep(chain_id, nrow(df))
+    }
+    df
+  })
+  group_parts <- Filter(Negate(is.null), group_parts)
+  out <- if (length(group_parts)) {
+    do.call(rbind, group_parts)
+  } else {
+    empty <- cbind(
+      bins$rows[0L, , drop = FALSE],
+      pairs = integer(0),
+      post_kin_rate_lower = numeric(0),
+      post_kin_rate_med = numeric(0),
+      post_kin_rate_upper = numeric(0),
+      post_kin_rate_mean = numeric(0)
+    )
+    if (!merge_chains) {
+      empty$chain <- integer(0)
+    }
+    empty
+  }
   rownames(out) <- NULL
   attr(out, "dropped_pairs") <- dropped
   out

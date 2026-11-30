@@ -23,8 +23,17 @@ reference:
 - title: MCMC
 - contents:
   - run_mcmc
+  - resume_mcmc
   - summarize_fit
   - check_fit
+- title: Run store
+- contents:
+  - open_moire_store
+  - read_store_table
+  - export_parquet
+  - write_summaries
+  - read_summaries
+  - print.moire_store
 - title : Simulate
 - contents:
   - starts_with("simulate_")
@@ -58,6 +67,7 @@ articles:
   - co_transmission
   - count_data
   - count_observation
+  - run_store
 - title: Applications
   contents:
   - namibia

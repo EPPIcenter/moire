@@ -5,12 +5,12 @@ label_kernel_probe <- function(args, sweeps, split_merge_attempts) {
     .Call(`_moire_label_kernel_probe`, args, sweeps, split_merge_attempts)
 }
 
-sweep_state_probe <- function(args, sweeps) {
-    .Call(`_moire_sweep_state_probe`, args, sweeps)
+sweep_state_probe <- function(args, sweeps, reload_every = 0L) {
+    .Call(`_moire_sweep_state_probe`, args, sweeps, reload_every)
 }
 
-geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L, skip = as.character( c()), start = NULL) {
-    .Call(`_moire_geweke_probe`, args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin, skip, start)
+geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L, skip = as.character( c()), start = NULL, reload_every = 0L) {
+    .Call(`_moire_geweke_probe`, args, burn, sweeps, thin, keep_data, continue_sweeps, continue_thin, skip, start, reload_every)
 }
 
 sweep_timing_probe <- function(args, warmup, sweeps) {
@@ -43,6 +43,74 @@ log_product_probe <- function(factors) {
 
 mh_reject_probe <- function(args, seed, log_ratio) {
     .Call(`_moire_mh_reject_probe`, args, seed, log_ratio)
+}
+
+checkpoint_trace_probe <- function(args, sweeps, checkpoint_every, resume_at = 0L) {
+    .Call(`_moire_checkpoint_trace_probe`, args, sweeps, checkpoint_every, resume_at)
+}
+
+checkpoint_canonicalize_probe <- function(args, sweeps) {
+    .Call(`_moire_checkpoint_canonicalize_probe`, args, sweeps)
+}
+
+checkpoint_load_probe <- function(args, state, use_load_mode = TRUE) {
+    .Call(`_moire_checkpoint_load_probe`, args, state, use_load_mode)
+}
+
+sampler_reset_probe <- function(seed, n_before, n_after) {
+    .Call(`_moire_sampler_reset_probe`, seed, n_before, n_after)
+}
+
+sampler_engine_state_probe <- function(seed, n_draws) {
+    .Call(`_moire_sampler_engine_state_probe`, seed, n_draws)
+}
+
+sampler_set_engine_state_probe <- function(state) {
+    .Call(`_moire_sampler_set_engine_state_probe`, state)
+}
+
+mcmc_finalize_twice_probe <- function(args) {
+    .Call(`_moire_mcmc_finalize_twice_probe`, args)
+}
+
+genotyping_data_generation_probe <- function(args = NULL, copies = 0L) {
+    .Call(`_moire_genotyping_data_generation_probe`, args, copies)
+}
+
+sha256_probe <- function(bytes, chunk_size = 0L) {
+    .Call(`_moire_sha256_probe`, bytes, chunk_size)
+}
+
+mcmc_driver_new <- function(args, window = NULL, sink = "accumulate") {
+    .Call(`_moire_mcmc_driver_new`, args, window, sink)
+}
+
+mcmc_driver_step <- function(driver) {
+    .Call(`_moire_mcmc_driver_step`, driver)
+}
+
+mcmc_driver_checkpoint <- function(driver) {
+    .Call(`_moire_mcmc_driver_checkpoint`, driver)
+}
+
+mcmc_driver_restore <- function(args, checkpoint, window = NULL, sink = "accumulate") {
+    .Call(`_moire_mcmc_driver_restore`, args, checkpoint, window, sink)
+}
+
+mcmc_driver_extend <- function(driver, samples) {
+    invisible(.Call(`_moire_mcmc_driver_extend`, driver, samples))
+}
+
+mcmc_driver_result <- function(driver) {
+    .Call(`_moire_mcmc_driver_result`, driver)
+}
+
+fsync_path <- function(path) {
+    invisible(.Call(`_moire_fsync_path`, path))
+}
+
+input_sha256 <- function(args) {
+    .Call(`_moire_input_sha256`, args)
 }
 
 kin_neighbours_probe <- function(args, k) {
@@ -83,5 +151,9 @@ stop_profiler <- function() {
 
 transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE, founders = integerVector(), mismatch_rate = 0.0) {
     .Call(`_moire_transmission_probe`, latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut, founders, mismatch_rate)
+}
+
+mcmc_samplers <- function(args) {
+    .Call(`_moire_mcmc_samplers`, args)
 }
 

@@ -106,3 +106,37 @@ test_that("combinations the sampler cannot run are errors", {
     "`clone_families = TRUE` needs `clone_sharing = TRUE`"
   )
 })
+
+test_that("fit_model()$parent_sides matches sampler_args$parent_sides", {
+  data <- model_sim()
+  with_sides <- model_fit(data, clone_families = TRUE, group_parents = 2L)
+  expect_true(moire:::fit_model(with_sides)$parent_sides)
+  expect_identical(moire:::fit_model(with_sides)$parent_sides,
+                   with_sides$sampler_args$parent_sides)
+
+  without_sides <- model_fit(data, clone_families = TRUE, group_parents = 2L,
+                             parent_sides = FALSE)
+  expect_false(moire:::fit_model(without_sides)$parent_sides)
+  expect_identical(moire:::fit_model(without_sides)$parent_sides,
+                   without_sides$sampler_args$parent_sides)
+
+  plain <- model_fit(data)
+  expect_false(moire:::fit_model(plain)$parent_sides)
+  expect_identical(moire:::fit_model(plain)$parent_sides,
+                   plain$sampler_args$parent_sides)
+})
+
+test_that("coi_prior_mean() matches run_mcmc()'s mean_coi for scalar and per-population lam_coi", {
+  data <- model_sim()
+  scalar_fit <- model_fit(data, max_coi = 12)
+  expect_identical(
+    moire:::coi_prior_mean(scalar_fit$chains[[1]]$lam_coi, scalar_fit$sampler_args$max_coi),
+    scalar_fit$chains[[1]]$mean_coi
+  )
+
+  pop_fit <- model_fit(data, num_populations = 2, population_coi = TRUE, max_coi = 12)
+  expect_identical(
+    moire:::coi_prior_mean(pop_fit$chains[[1]]$lam_coi, pop_fit$sampler_args$max_coi),
+    pop_fit$chains[[1]]$mean_coi
+  )
+})

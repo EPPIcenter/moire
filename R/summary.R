@@ -33,6 +33,7 @@ calculate_med_allele_freqs <- function(mcmc_results, merge_chains = TRUE) {
 # with one entry per population.
 by_population <- function(mcmc_results, fn) {
   mcmc_results <- ensure_relabeled(mcmc_results)
+  mcmc_results <- fit_view(mcmc_results, "allele_freqs")
   pops <- lapply(mcmc_results$chains, `[[`, "allele_freqs")
   num_populations <- length(pops[[1]])
   res <- lapply(seq_len(num_populations), function(k) {
@@ -221,6 +222,12 @@ calculate_he <- function(allele_freqs) {
 #' head(coi_summary)
 summarize_coi <- function(mcmc_results, lower_quantile = .025,
                           upper_quantile = .975, naive_offset = 2, merge_chains = TRUE) {
+  fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_coi(mcmc_results, lower_quantile, upper_quantile,
+                             naive_offset, merge_chains))
+  }
+  mcmc_results <- fit_view(mcmc_results, "coi")
   naive_coi <- calculate_naive_coi(mcmc_results$args$data$data)
   offset_naive_coi <- calculate_naive_coi_offset(
     mcmc_results$args$data$data, naive_offset
@@ -259,6 +266,12 @@ summarize_coi <- function(mcmc_results, lower_quantile = .025,
 #' eps_neg_summary <- summarize_epsilon_neg(mcmc_results)
 #' head(eps_neg_summary)
 summarize_epsilon_neg <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
+  fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_epsilon_neg(mcmc_results, lower_quantile,
+                                     upper_quantile, merge_chains))
+  }
+  mcmc_results <- fit_view(mcmc_results, "eps_neg")
   summarize_sample_draws(mcmc_results, "eps_neg", function(chain, s) chain$eps_neg[[s]],
                          lower_quantile, upper_quantile, merge_chains)
 }
@@ -286,6 +299,12 @@ summarize_epsilon_neg <- function(mcmc_results, lower_quantile = .025, upper_qua
 #' eps_pos_summary <- summarize_epsilon_pos(mcmc_results)
 #' head(eps_pos_summary)
 summarize_epsilon_pos <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
+  fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_epsilon_pos(mcmc_results, lower_quantile,
+                                     upper_quantile, merge_chains))
+  }
+  mcmc_results <- fit_view(mcmc_results, "eps_pos")
   summarize_sample_draws(mcmc_results, "eps_pos", function(chain, s) chain$eps_pos[[s]],
                          lower_quantile, upper_quantile, merge_chains)
 }
@@ -364,6 +383,11 @@ summarize_allele_freq_fn_impl <- function(mcmc_results, fn,
 summarize_he <- function(mcmc_results,
                          lower_quantile = .025,
                          upper_quantile = .975, merge_chains = TRUE) {
+  fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_he(mcmc_results, lower_quantile, upper_quantile,
+                            merge_chains))
+  }
   res <- summarize_allele_freq_fn(
     mcmc_results,
     fn = calculate_he,
@@ -412,6 +436,11 @@ summarize_allele_freqs <- function(mcmc_results,
                                    lower_quantile = .025,
                                    upper_quantile = .975,
                                    merge_chains = TRUE) {
+  fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_allele_freqs(mcmc_results, lower_quantile,
+                                      upper_quantile, merge_chains))
+  }
   by_population(mcmc_results, function(sub) {
     summarize_allele_freqs_impl(
       sub,
@@ -476,11 +505,27 @@ summarize_allele_freqs_impl <- function(mcmc_results,
 #' head(relatedness_summary)
 summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
   model <- fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_relatedness(mcmc_results, model, lower_quantile,
+                                     upper_quantile, merge_chains))
+  }
+  fields <- c("coi", "relatedness",
+              if (model$within_host == "co_transmission") "co_transmitting")
+  mcmc_results <- fit_view(mcmc_results, fields)
   summarize_sample_draws(
     mcmc_results, "relatedness",
     function(chain, s) multi_strain_relatedness(chain, s, model),
     lower_quantile, upper_quantile, merge_chains
   )
+}
+
+# Chain fields read by sample_effective_coi().
+effective_coi_fields <- function(model) {
+  if (model$within_host == "co_transmission") {
+    c("coi", "co_transmitting", "co_transmission_duplication")
+  } else {
+    c("coi", "relatedness")
+  }
 }
 
 # A sample's relatedness draws, NA where it had one strain and relatedness is
@@ -532,6 +577,11 @@ sample_effective_coi <- function(chain, sample, model) {
 #' head(effective_coi_summary)
 summarize_effective_coi <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
   model <- fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_effective_coi(mcmc_results, lower_quantile,
+                                       upper_quantile, merge_chains))
+  }
+  mcmc_results <- fit_view(mcmc_results, effective_coi_fields(model))
   summarize_sample_draws(
     mcmc_results, "effective_coi",
     function(chain, s) sample_effective_coi(chain, s, model),
@@ -581,6 +631,9 @@ summarize_recovered_mass <- function(mcmc_results, lower_quantile = .025,
   if (model$observation != "counts") {
     stop("these results were not fit with the count observation model")
   }
+  fields <- c("within_host_evenness", "coi",
+              if (model$within_host == "co_transmission") "co_transmitting")
+  mcmc_results <- fit_view(mcmc_results, fields)
   data <- mcmc_results$args$data
   depth <- data$depth
   if (is.null(depth)) {

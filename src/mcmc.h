@@ -10,8 +10,11 @@
 
 #include <Rcpp.h>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <progress.hpp>
+
+class WindowBuffer;
 
 class MCMC
 {
@@ -124,6 +127,10 @@ class MCMC
     size_t num_swaps = 0;
     bool even_swap = true;
 
+    // Non-owning window-buffer sink (set by MCMCDriver when sink == Window).
+    WindowBuffer *window_buffer_ = nullptr;
+    void set_window_buffer(WindowBuffer *buf) { window_buffer_ = buf; }
+
     /// Phase of the sampler driving a sweep: clone formation holds related
     /// groups while shared clones form; burn-in runs every layer and adapts
     /// the label schedule; sampling freezes the label schedule.
@@ -171,7 +178,7 @@ class MCMC
     SweepPhase phase_for_step(int step) const;
     // void add_chain(float temp);
     void swap_chains(SwapMode mode);
-    void finalize();
+    void finalize() const;
     void adapt_temp();
     float get_llik();
     float get_prior();
@@ -179,6 +186,19 @@ class MCMC
     int get_hot_chain();
 
     MCMC(GenotypingData genotyping_data, Parameters params);
+
+    /// Tag for constructing an ensemble whose chains will be overwritten by
+    /// load_state(): constructs every Chain once so non-state constants and
+    /// scratch buffers are initialized, skipping initialization retries and
+    /// the initialization_failed early return.
+    struct LoadMode {};
+    MCMC(GenotypingData genotyping_data, Parameters params, LoadMode);
+    static std::unique_ptr<MCMC> for_load(GenotypingData genotyping_data,
+                                          Parameters params);
+
+    Rcpp::List save_state() const;
+    void load_state(Rcpp::List state);
+    void canonicalize();
 };
 
 #endif  // MCMC_H_

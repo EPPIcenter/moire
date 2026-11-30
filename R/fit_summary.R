@@ -45,6 +45,11 @@
 summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
                            upper_quantile = 0.975, merge_chains = TRUE) {
   mcmc_results <- align_fit(mcmc_results)
+  model <- fit_model(mcmc_results)
+  mcmc_results <- fit_view(
+    mcmc_results,
+    c(sample_table_fields(model), fit_series_fields(model))
+  )
   list(
     samples = sample_table(mcmc_results, lower_quantile, upper_quantile, merge_chains),
     parameters = parameter_table(
@@ -135,11 +140,18 @@ check_fit <- function(mcmc_results, ess_min = 50, rhat_max = 1.01,
     stop("`max_coi_share` must be a single number in [0, 1)")
   }
   mcmc_results <- align_fit(mcmc_results)
+  mcmc_results <- resolve_store_draw_chains(mcmc_results)
+  model <- fit_model(mcmc_results)
+  view <- fit_view(mcmc_results, check_fit_fields(model))
   flags <- rbind(
-    sample_flags(mcmc_results, ess_min, rhat_max),
-    coi_cap_flags(mcmc_results, max_coi_share),
-    parameter_flags(mcmc_results, ess_min, rhat_max, prior_mass,
-                    min_occupancy, lower_quantile, upper_quantile),
+    sample_flags(view, ess_min, rhat_max),
+    coi_cap_flags(view, max_coi_share),
+    parameter_flags(view, ess_min, rhat_max, prior_mass,
+                    min_occupancy, lower_quantile, upper_quantile)
+  )
+  rm(view)
+  flags <- rbind(
+    flags,
     co_carriage_flags(mcmc_results, rhat_max, uncertain_pairs)
   )
   rownames(flags) <- NULL
@@ -157,10 +169,11 @@ check_fit <- function(mcmc_results, ess_min = 50, rhat_max = 1.01,
 #' @export
 print.moire_fit <- function(x, ...) {
   check_fit(x)
-  n_samples <- length(x$args$data$sample_ids)
-  n_loci <- length(x$args$data$loci)
-  n_chains <- length(x$chains)
-  n_draws <- length(recorded_posterior(x$chains[[1]], fit_model(x)$thin))
+  view <- fit_view(x, "posterior_recorded")
+  n_samples <- length(view$args$data$sample_ids)
+  n_loci <- length(view$args$data$loci)
+  n_chains <- length(view$chains)
+  n_draws <- length(view$chains[[1]]$posterior_recorded)
   plural <- function(n, word, many = paste0(word, "s")) {
     paste0(n, " ", if (n == 1) word else many)
   }
@@ -179,6 +192,51 @@ align_fit <- function(mcmc_results) {
     mcmc_results <- ensure_relabeled(mcmc_results)
   }
   mcmc_results
+}
+
+sample_table_fields <- function(model) {
+  c(
+    effective_coi_fields(model),
+    "relatedness",
+    if (identical(model$observation, "counts")) "within_host_evenness",
+    if (model$num_populations > 1L) "population_membership"
+  )
+}
+
+fit_series_fields <- function(model) {
+  k_pop <- model$num_populations
+  site_field <- isTRUE(model$site_field)
+  fixed_labels <- isTRUE(model$fixed_labels)
+  co_tx <- identical(model$within_host, "co_transmission")
+  parents <- if (is.null(model$group_parents)) 0L else as.integer(model$group_parents)
+  need_labels <- isTRUE(model$population_coi) ||
+    (k_pop > 1L && !site_field) ||
+    (k_pop > 1L && !fixed_labels) ||
+    (co_tx && k_pop > 1L)
+  c(
+    "mean_coi",
+    if (need_labels) "population_labels",
+    if (k_pop > 1L && !site_field) "population_drift",
+    if (site_field) {
+      c("site_field_variance", "site_field_length", "site_field_nugget")
+    },
+    if (isTRUE(model$learned_drift_prior)) {
+      c("population_drift_mean", "population_drift_concentration")
+    },
+    if (k_pop > 1L && !fixed_labels) "population_weights",
+    if (co_tx) c("co_transmission_fraction", "co_transmission_duplication"),
+    if (isTRUE(model$clone_sharing)) {
+      c("clone_fill_rate", "clone_concentration", "founder_mismatch_rate")
+    },
+    if (isTRUE(model$clone_families) && parents == 0L) "group_drift"
+  )
+}
+
+check_fit_fields <- function(model) {
+  c(
+    effective_coi_fields(model),
+    fit_series_fields(model)
+  )
 }
 
 check_fit_args <- function(ess_min, rhat_max, prior_mass, min_occupancy,
@@ -340,7 +398,7 @@ sample_flags <- function(mcmc_results, ess_min, rhat_max) {
 # none of the second.
 coi_cap_flags <- function(mcmc_results, max_coi_share) {
   ids <- mcmc_results$args$data$sample_ids
-  max_coi <- mcmc_results$args$max_coi
+  max_coi <- mcmc_results$sampler_args$max_coi
   co_transmission <- fit_model(mcmc_results)$within_host == "co_transmission"
   capped <- function(chain, s) {
     bound <- chain$coi[[s]]
@@ -364,33 +422,82 @@ coi_cap_flags <- function(mcmc_results, max_coi_share) {
 
 # The co-carriage of the `uncertain_pairs` pairs nearest one half, flagged
 # when its carriage indicator's split-R-hat across chains exceeds
-# `rhat_max`. Ties keep the pairs' order.
+# `rhat_max`. Ties keep the pairs' order. Streams `carried_clones` in two
+# passes over draw blocks so a Run store never loads every chain at once.
 co_carriage_flags <- function(mcmc_results, rhat_max, uncertain_pairs) {
-  chains <- mcmc_results$chains
-  if (!fit_model(mcmc_results)$clone_sharing || length(chains) < 2L ||
-      uncertain_pairs == 0) {
+  if (!isTRUE(fit_model(mcmc_results)$clone_sharing) || uncertain_pairs == 0) {
     return(empty_flags())
   }
-  ids <- mcmc_results$args$data$sample_ids
+  groups <- draw_blocks(mcmc_results, "carried_clones", merge_chains = FALSE)
+  if (length(groups) < 2L) {
+    return(empty_flags())
+  }
+  ids <- fit_sample_ids(mcmc_results)
   n <- length(ids)
-  pooled <- co_carriage_matrix(chains, n)
-  upper <- which(upper.tri(pooled), arr.ind = TRUE)
-  upper <- upper[order(upper[, 1], upper[, 2]), , drop = FALSE]
+  if (n < 2L) {
+    return(empty_flags())
+  }
+
+  # Pass 1: pooled co-carriage across every selected chain.
+  pooled <- co_carriage_matrix(unlist(groups, recursive = FALSE), n)
+  upper <- sample_pairs(n)
   share <- pooled[upper]
   checked <- order(abs(share - 0.5))[seq_len(min(uncertain_pairs, nrow(upper)))]
+  n_checked <- length(checked)
+  pair_i <- upper[checked, 1L]
+  pair_j <- upper[checked, 2L]
+
+  # Pass 2: stream each chain once for the checked pairs' carriage indicators.
+  n_chains <- length(groups)
+  carriage <- lapply(seq_len(n_checked), function(...) vector("list", n_chains))
+  for (g in seq_len(n_chains)) {
+    blocks <- as_block_stream(groups[[g]])
+    n_blocks <- length(blocks)
+    chain_parts <- lapply(seq_len(n_checked), function(...) vector("list", n_blocks))
+    for (b in seq_len(n_blocks)) {
+      blk <- NULL
+      cc <- NULL
+      ci <- NULL
+      cj <- NULL
+      blk <- blocks[[b]]()
+      n_b <- block_n_steps(blk)
+      if (n_b > 0L) {
+        cc <- blk$carried_clones
+        for (p in seq_len(n_checked)) {
+          ci <- cc[[pair_i[[p]]]]
+          cj <- cc[[pair_j[[p]]]]
+          chain_parts[[p]][[b]] <- as.numeric(vapply(
+            seq_len(n_b),
+            function(t) {
+              a <- ci[[t]]
+              b_cl <- cj[[t]]
+              length(a) > 0L && length(b_cl) > 0L && any(a %in% b_cl)
+            },
+            logical(1)
+          ))
+        }
+      }
+      is_win <- !is.na(attr(blk, "window"))
+      cc <- NULL
+      ci <- NULL
+      cj <- NULL
+      blk <- NULL
+      if (is_win && n_blocks > 1L) gc(FALSE)
+    }
+    for (p in seq_len(n_checked)) {
+      vals <- unlist(chain_parts[[p]], use.names = FALSE)
+      carriage[[p]][[g]] <- if (is.null(vals)) numeric(0) else vals
+    }
+  }
+
   rows <- empty_flags()
-  for (k in checked) {
-    i <- upper[k, 1]
-    j <- upper[k, 2]
-    carriage <- lapply(chains, function(chain) {
-      as.numeric(mapply(function(a, b) length(intersect(a, b)) > 0L,
-                        chain$carried_clones[[i]], chain$carried_clones[[j]]))
-    })
-    rhat <- split_rhat(carriage)
+  for (p in seq_len(n_checked)) {
+    k <- checked[[p]]
+    rhat <- split_rhat(carriage[[p]])
     if (!is.na(rhat) && rhat > rhat_max) {
-      rows <- rbind(rows, flag_row(ids[[i]], "co_carriage", NA_integer_, sprintf(
+      rows <- rbind(rows, flag_row(ids[[pair_i[[p]]]], "co_carriage", NA_integer_, sprintf(
         "co-carriage with %s (%.3g): split-R-hat %.3f exceeds rhat_max %g",
-        ids[[j]], share[[k]], rhat, rhat_max
+        ids[[pair_j[[p]]]], share[[k]], rhat, rhat_max
       )))
     }
   }
@@ -544,6 +651,7 @@ parameter_table <- function(mcmc_results, lower_quantile, upper_quantile, merge_
     })
     return(do.call(rbind, rows))
   }
+  chain_ids <- fit_chain_ids(mcmc_results)
   rows <- lapply(seq_along(mcmc_results$chains), function(i) {
     chain_rows <- lapply(series, function(s) {
       occupied <- s$occupied
@@ -553,7 +661,7 @@ parameter_table <- function(mcmc_results, lower_quantile, upper_quantile, merge_
       parameter_row(s, s$chains[i], occupied, lower_quantile, upper_quantile)
     })
     out <- do.call(rbind, chain_rows)
-    out$chain <- i
+    out$chain <- chain_ids[[i]]
     out
   })
   do.call(rbind, rows)

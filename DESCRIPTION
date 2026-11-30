@@ -47,7 +47,13 @@ Suggests:
     rmarkdown,
     forcats,
     testthat (>= 3.0.0),
-    parallelly
+    parallelly,
+    nanoparquet,
+    jsonlite,
+    DBI,
+    duckdb,
+    arrow,
+    callr
 VignetteBuilder: knitr
 Depends: 
     R (>= 4.1.0)
