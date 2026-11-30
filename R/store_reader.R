@@ -393,9 +393,8 @@ store_label_gibbs_interval <- function(store, model) {
 
 # Inspect one Run's status from markers and events only (never runs check_fit).
 run_status_summary <- function(run_dir) {
-  markers <- closed_windows(run_dir)
-  n_win <- length(markers)
-  if (n_win == 0L) {
+  row <- summarize_one_run(run_dir)
+  if (row$windows == 0L) {
     return(list(
       n_windows = 0L,
       last_window = NA_integer_,
@@ -404,85 +403,13 @@ run_status_summary <- function(run_dir) {
       status = "empty"
     ))
   }
-  last_m <- markers[[n_win]]
-  status <- "in_progress"
-  ev <- read_run_table(run_dir, "events", columns = c("type", "payload"))
-  if (nrow(ev) > 0L) {
-    ended <- which(ev$type == "run_ended")
-    resumed <- which(ev$type == "run_resumed")
-    last_ended <- if (length(ended)) ended[[length(ended)]] else 0L
-    last_resumed <- if (length(resumed)) resumed[[length(resumed)]] else 0L
-    if (last_ended > last_resumed) {
-      payload <- jsonlite::fromJSON(
-        ev$payload[[last_ended]],
-        simplifyVector = FALSE
-      )
-      if (!is.null(payload$status)) {
-        status <- as.character(payload$status)
-      }
-    }
-  }
   list(
-    n_windows = n_win,
-    last_window = as.integer(last_m$window),
-    phase = as.character(last_m$phase),
-    last_iteration = as.integer(last_m$last_iteration),
-    status = status
+    n_windows = row$windows,
+    last_window = row$last_window,
+    phase = row$phase,
+    last_iteration = row$last_iteration,
+    status = row$status
   )
-}
-
-#' Print a MOIRE run store
-#'
-#' Displays each chain's phase, closed Window count, last iteration, and status
-#' by reading commit markers and events only (never runs [check_fit()]).
-#'
-#' @param x A `moire_store` returned by [open_moire_store()].
-#' @param ... Ignored.
-#' @return `x`, invisibly.
-#' @export
-#'
-#' @examples
-#' if (requireNamespace("nanoparquet", quietly = TRUE) &&
-#'     requireNamespace("jsonlite", quietly = TRUE)) {
-#'   sim <- simulate_data(
-#'     coi_rate = 2,
-#'     num_samples = 8,
-#'     epsilon_pos = 0.01,
-#'     epsilon_neg = 0.1,
-#'     locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
-#'   )
-#'   out_dir <- tempfile("moire_print_")
-#'   store <- run_mcmc(
-#'     sim,
-#'     burnin = 20,
-#'     samples_per_chain = 20,
-#'     pt_chains = 1L,
-#'     output_dir = out_dir,
-#'     window = 10L,
-#'     verbose = FALSE,
-#'     seed = 1
-#'   )
-#'   print(store)
-#'   unlink(out_dir, recursive = TRUE)
-#' }
-print.moire_store <- function(x, ...) {
-  resumable_str <- if (is.null(x$analysis)) {
-    "standalone"
-  } else if (isTRUE(x$analysis$resumable)) {
-    "resumable"
-  } else {
-    "exported"
-  }
-  cat(sprintf("MOIRE run store (%s, %s): %s\n", x$kind, resumable_str, x$path))
-  for (nm in names(x$run_dirs)) {
-    st <- run_status_summary(x$run_dirs[[nm]])
-    last_str <- if (is.na(st$last_window)) "none" else as.character(st$last_window)
-    cat(sprintf(
-      "  %s: %s | phase=%s | windows=%d (last=%s) | iteration=%d\n",
-      nm, st$status, st$phase, st$n_windows, last_str, st$last_iteration
-    ))
-  }
-  invisible(x)
 }
 
 decode_label_schedule <- function(payload, n_pt) {
