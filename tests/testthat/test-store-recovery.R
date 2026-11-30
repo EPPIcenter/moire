@@ -321,3 +321,47 @@ test_that("resume_mcmc removes uncommitted markers, fsyncs _closed, then removes
   expect_true(max(idx_tables) < min(idx_inflight))
 })
 
+test_that("run_status_summary reports in_progress after run_resumed when no later run_ended is closed", {
+  skip_if_not_installed("nanoparquet")
+  skip_if_not_installed("jsonlite")
+
+  sim <- store_test_data(num_samples = 6L, num_loci = 3L, num_alleles = 4L, seed = 1220L)
+  dir <- tempfile("moire-status-resumed-")
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+
+  # Initial run finishes with run_ended status = "completed" in Window 2
+  run_mcmc(
+    sim,
+    is_missing = sim$is_missing,
+    burnin = 8,
+    samples_per_chain = 8,
+    thin = 2,
+    window = 8,
+    output_dir = dir,
+    verbose = FALSE,
+    seed = 1221L
+  )
+  run_dir <- file.path(dir, "chain-01")
+  expect_identical(moire:::run_status_summary(run_dir)$status, "completed")
+
+  # Extend by two more Windows: Window 2 carries run_resumed, Window 3 carries run_ended
+  resume_mcmc(dir, samples_per_chain = 24)
+  st_after <- moire:::run_status_summary(run_dir)
+  expect_identical(st_after$status, "completed")
+  expect_identical(st_after$last_window, 3L)
+
+  # Drop the final Window's commit marker to simulate a SIGKILL after Window 2 closed
+  # (so events contain: Window 1 run_ended("completed"), Window 2 run_resumed)
+  unlink(file.path(run_dir, "_closed", moire:::store_window_stem(st_after$last_window)))
+  expect_identical(moire:::run_status_summary(run_dir)$status, "in_progress")
+
+  printed <- paste(capture.output(print(open_moire_store(dir))), collapse = "\n")
+  expect_match(printed, "in_progress")
+  expect_false(grepl("completed", printed))
+
+  # Extending by one more Window (both run_resumed and run_ended in the same Window)
+  # restores "completed"
+  resume_mcmc(dir, samples_per_chain = 32)
+  expect_identical(moire:::run_status_summary(run_dir)$status, "completed")
+})
+

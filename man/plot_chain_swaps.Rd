@@ -4,23 +4,58 @@
 \alias{plot_chain_swaps}
 \title{Plot chain swap acceptance rates}
 \usage{
-plot_chain_swaps(mcmc_results)
+plot_chain_swaps(mcmc_results, per_window = FALSE)
 }
 \arguments{
-\item{mcmc_results}{list of results from \code{run_mcmc}}
+\item{mcmc_results}{A \code{moire_fit} returned by \code{\link[=run_mcmc]{run_mcmc()}} or a
+\code{moire_store} returned by \code{\link[=open_moire_store]{open_moire_store()}}.}
+
+\item{per_window}{Logical; if \code{TRUE} (store only), plot swap acceptance rate
+by Window for each temperature pair with burn-in Windows shaded. Defaults
+to \code{FALSE}.}
 }
 \value{
-list of ggplot objects, one per chain
+A list of ggplot objects, one per chain.
 }
 \description{
 Plot chain swap acceptance rates
 }
 \details{
 Plot the swap acceptance rates for each chain.
-The x-axis is the temperature, and the y-axis is the swap acceptance rate.
-The dashed lines indicate the temperatures used for parallel tempering.
+When \code{per_window = FALSE} (the default), the x-axis is the midpoint
+temperature of each adjacent pair, the y-axis is the swap acceptance rate,
+and dashed vertical lines indicate the temperatures used for parallel
+tempering. On a \code{moire_store}, swap rates use exact attempted swap counts
+from closed sampling Windows.
+
+When \code{per_window = TRUE} (store only), each plot shows swap acceptance rate
+by Window with one line per temperature pair and burn-in Windows shaded.
 }
 \examples{
 plots <- plot_chain_swaps(mcmc_results)
 plots[[1]]
+
+if (requireNamespace("nanoparquet", quietly = TRUE) &&
+    requireNamespace("jsonlite", quietly = TRUE)) {
+  sim <- simulate_data(
+    coi_rate = 2,
+    num_samples = 8,
+    epsilon_pos = 0.01,
+    epsilon_neg = 0.1,
+    locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
+  )
+  out_dir <- tempfile("moire_swaps_plot_")
+  store <- run_mcmc(
+    sim,
+    burnin = 20,
+    samples_per_chain = 20,
+    pt_chains = 3L,
+    output_dir = out_dir,
+    window = 10L,
+    verbose = FALSE,
+    seed = 1
+  )
+  plot_chain_swaps(store, per_window = TRUE)[[1]]
+  unlink(out_dir, recursive = TRUE)
+}
 }

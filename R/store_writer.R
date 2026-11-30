@@ -38,7 +38,7 @@ validate_store_window <- function(window, thin) {
     return(store_default_window(thin))
   }
   if (!is.numeric(window) || length(window) != 1L || !is.finite(window) ||
-      window < 1 || window != round(window)) {
+      window < 1 || window != round(window) || window > .Machine$integer.max) {
     stop("`window` must be a single positive integer", call. = FALSE)
   }
   window <- as.integer(window)

@@ -73,6 +73,7 @@ fit_view <- function(x, fields) {
     )
   }
   if (inherits(x, "moire_store")) {
+    x <- resolve_store_draw_chains(x)
     return(store_fit_view(x, fields, model))
   }
   need_posterior <- "posterior_recorded" %in% fields
@@ -129,6 +130,7 @@ draw_blocks <- function(x, fields, merge_chains = TRUE) {
     )
   }
   if (inherits(x, "moire_store")) {
+    x <- resolve_store_draw_chains(x)
     return(store_draw_blocks(x, fields, model, merge_chains))
   }
   need_posterior <- "posterior_recorded" %in% fields
@@ -226,7 +228,7 @@ chain_block_n_steps <- function(blk, fields, model) {
 fit_sample_ids <- function(x) {
   if (inherits(x, "moire_store")) {
     require_store_packages()
-    df <- read_run_table(x$run_dirs[[1]], "structure/samples",
+    df <- read_run_table(store_structure_run_dir(x), "structure/samples",
                          columns = c("sample_idx", "sample_id"))
     df <- df[order(df$sample_idx), , drop = FALSE]
     return(as.character(df$sample_id))
@@ -237,7 +239,7 @@ fit_sample_ids <- function(x) {
 fit_loci <- function(x) {
   if (inherits(x, "moire_store")) {
     require_store_packages()
-    df <- read_run_table(x$run_dirs[[1]], "structure/loci",
+    df <- read_run_table(store_structure_run_dir(x), "structure/loci",
                          columns = c("locus_idx", "locus"))
     df <- df[order(df$locus_idx), , drop = FALSE]
     return(as.character(df$locus[!duplicated(df$locus_idx)]))
@@ -257,13 +259,26 @@ draw_quantiles <- function(x, lower_quantile, upper_quantile) {
     mean(x))
 }
 
+# Build the post_<prefix>_lower/_med/_upper/_mean data frame from a 4-column
+# numeric matrix (columns: lower, median, upper, mean). Shared by
+# summarize_draws() and the DuckDB run-store summary path.
+assemble_post_summary <- function(mat, prefix) {
+  mat <- as.matrix(mat)
+  storage.mode(mat) <- "double"
+  if (ncol(mat) != 4L) {
+    stop("`mat` must have 4 columns (lower, med, upper, mean)", call. = FALSE)
+  }
+  out <- as.data.frame(mat, stringsAsFactors = FALSE)
+  names(out) <- paste0("post_", prefix, c("_lower", "_med", "_upper", "_mean"))
+  rownames(out) <- NULL
+  out
+}
+
 # One row per element of `draws` (a list of draw vectors), with columns
 # post_<prefix>_lower, _med, _upper and _mean.
 summarize_draws <- function(draws, prefix, lower_quantile, upper_quantile) {
   qs <- vapply(draws, draw_quantiles, numeric(4), lower_quantile, upper_quantile)
-  out <- as.data.frame(matrix(qs, ncol = 4, byrow = TRUE))
-  names(out) <- paste0("post_", prefix, c("_lower", "_med", "_upper", "_mean"))
-  out
+  assemble_post_summary(matrix(qs, ncol = 4L, byrow = TRUE), prefix)
 }
 
 # Apply `fn(chains)` to all chains pooled (merge_chains) or to each chain
@@ -272,9 +287,10 @@ per_chain <- function(mcmc_results, fn, merge_chains) {
   if (merge_chains) {
     return(fn(mcmc_results$chains))
   }
+  chain_ids <- fit_chain_ids(mcmc_results)
   do.call(rbind, lapply(seq_along(mcmc_results$chains), function(i) {
     out <- fn(mcmc_results$chains[i])
-    out$chain <- i
+    out$chain <- chain_ids[[i]]
     out
   }))
 }

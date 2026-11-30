@@ -211,3 +211,59 @@ test_that("open_moire_store supports a single Run inside or outside an Analysis"
   expect_output(print(solo), "chain-01")
   expect_error(summarize_coi(solo), "analysis\\.rds")
 })
+
+test_that("export_parquet swaps attempted counts match live run_mcmc even/odd parity for pt_chains = 3 and odd samples", {
+  skip_if_not_installed("nanoparquet")
+  skip_if_not_installed("jsonlite")
+
+  sim <- store_test_data(num_samples = 6L, num_loci = 3L, num_alleles = 4L, seed = 61L)
+
+  cases <- list(
+    list(burnin = 0L, samples = 1L, window = 1L, seed = 62L),
+    list(burnin = 10L, samples = 11L, window = 5L, seed = 63L),
+    list(burnin = 11L, samples = 9L, window = 3L, seed = 64L)
+  )
+
+  for (tc in cases) {
+    fit <- run_mcmc(
+      sim,
+      is_missing = sim$is_missing,
+      burnin = tc$burnin,
+      samples_per_chain = tc$samples,
+      thin = 1,
+      num_chains = 1,
+      pt_chains = 3,
+      verbose = FALSE,
+      seed = tc$seed
+    )
+    export_dir <- tempfile("moire-swap-export-")
+    live_dir <- tempfile("moire-swap-live-")
+    on.exit(unlink(c(export_dir, live_dir), recursive = TRUE), add = TRUE)
+
+    st_exp <- export_parquet(fit, export_dir, window = tc$window)
+    st_live <- run_mcmc(
+      sim,
+      is_missing = sim$is_missing,
+      burnin = tc$burnin,
+      samples_per_chain = tc$samples,
+      thin = 1,
+      window = tc$window,
+      num_chains = 1,
+      pt_chains = 3,
+      output_dir = live_dir,
+      verbose = FALSE,
+      seed = tc$seed
+    )
+
+    sw_exp <- read_store_table(st_exp, "swaps", phase = "sampling")
+    sw_live <- read_store_table(st_live, "swaps", phase = "sampling")
+
+    exp_att <- tapply(sw_exp$attempted, sw_exp$temperature_pair, sum)
+    live_att <- tapply(sw_live$attempted, sw_live$temperature_pair, sum)
+    exp_acc <- tapply(sw_exp$accepted, sw_exp$temperature_pair, sum)
+
+    expect_equal(exp_att, live_att, info = sprintf("burnin=%d samples=%d", tc$burnin, tc$samples))
+    expect_true(all(exp_acc <= exp_att),
+                info = sprintf("accepted <= attempted failed for burnin=%d samples=%d", tc$burnin, tc$samples))
+  }
+})

@@ -496,7 +496,7 @@ in store tables accessible via `read_store_table()`:
    Add the column buffer to the matching table struct, record it in the same
    phase rule (light Trace in both `burn_in` and `sampling`, heavy Trace in
    `sampling` only), clear it on flush, and return it under its exact Parquet
-   column name in `WindowBuffer::to_list()`.
+   column name in `WindowBuffer::take_tables()`.
 3. **Checkpoint classification (`src/checkpoint.cpp`, `src/chain.cpp`).**
    Every new member of `Chain`, `MCMC`, or `Sampler` (and their nested
    structs) must be classified in the inventory comment in `src/checkpoint.cpp`

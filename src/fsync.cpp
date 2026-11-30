@@ -23,6 +23,16 @@ void fsync_path(std::string path)
     }
 
 #ifdef _WIN32
+    // Windows CRT _stat() returns ENOENT on non-root directories with a
+    // trailing path separator.
+    while (path.size() > 1 && (path.back() == '/' || path.back() == '\\'))
+    {
+        if (path.size() == 3 && path[1] == ':')
+        {
+            break;
+        }
+        path.pop_back();
+    }
     struct _stat st;
     if (::_stat(path.c_str(), &st) != 0)
     {

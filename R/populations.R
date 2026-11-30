@@ -262,6 +262,9 @@ ensure_relabeled <- function(mcmc_results) {
 summarize_population_membership <- function(mcmc_results, merge_chains = TRUE) {
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_population_membership(mcmc_results, merge_chains))
+  }
   mcmc_results <- fit_view(mcmc_results, "population_membership")
   sample_ids <- mcmc_results$args$data$sample_ids
   num_populations <- population_count(mcmc_results)
@@ -313,6 +316,10 @@ summarize_population_weights <- function(mcmc_results, lower_quantile = .025,
                                          upper_quantile = .975, merge_chains = TRUE) {
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_population_weights(mcmc_results, lower_quantile,
+                                            upper_quantile, merge_chains))
+  }
   mcmc_results <- fit_view(mcmc_results, c("population_weights", "population_labels"))
   num_populations <- population_count(mcmc_results)
   per_chain(mcmc_results, function(chains) {
@@ -347,6 +354,10 @@ summarize_population_drift <- function(mcmc_results, lower_quantile = .025,
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
   model <- fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_population_drift(mcmc_results, model, lower_quantile,
+                                          upper_quantile, merge_chains))
+  }
   fields <- c(
     "population_drift", "population_labels",
     if (isTRUE(model$learned_drift_prior)) {
@@ -441,6 +452,10 @@ summarize_co_transmission <- function(mcmc_results, lower_quantile = .025,
   if (num_populations > 1) {
     mcmc_results <- ensure_relabeled(mcmc_results)
   }
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_co_transmission(mcmc_results, model, lower_quantile,
+                                         upper_quantile, merge_chains))
+  }
   fields <- c(
     "co_transmission_fraction", "co_transmission_duplication",
     if (num_populations > 1L) "population_labels"
@@ -495,6 +510,10 @@ summarize_population_coi <- function(mcmc_results, lower_quantile = .025,
                                      upper_quantile = .975, merge_chains = TRUE) {
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_population_coi(mcmc_results, lower_quantile,
+                                        upper_quantile, merge_chains))
+  }
   mcmc_results <- fit_view(mcmc_results, c("population_labels", "coi"))
   num_populations <- population_count(mcmc_results)
   per_chain(mcmc_results, function(chains) {
@@ -534,6 +553,10 @@ summarize_ancestral_freqs <- function(mcmc_results, lower_quantile = .025,
   check_populations(mcmc_results)
   if (!fit_model(mcmc_results)$sampled_ancestor) {
     stop("no ancestral table was sampled; run with `sample_ancestral = TRUE`")
+  }
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_ancestral_freqs(mcmc_results, lower_quantile,
+                                         upper_quantile, merge_chains))
   }
   mcmc_results <- fit_view(mcmc_results, "ancestral_freqs")
   mcmc_results$chains <- lapply(mcmc_results$chains, function(chain) {

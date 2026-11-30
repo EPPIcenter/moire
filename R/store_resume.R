@@ -604,6 +604,10 @@ resume_mcmc <- function(path,
 
   active_indices <- which(vapply(plans, function(p) isTRUE(p$needs_step), logical(1)))
   if (length(active_indices) > 0L) {
+    if (length(active_indices) > 1L && num_cores_eff > 1L) {
+      # Reclaim preflight MCMCDriver external pointers before mclapply() forks.
+      gc(FALSE)
+    }
     run_completed <- FALSE
     on.exit({
       if (!run_completed) {

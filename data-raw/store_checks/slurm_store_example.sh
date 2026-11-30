@@ -3,9 +3,12 @@
 # SIGINT flushing and automatic resume_mcmc() requeueing.
 #
 # Key requirements for reliable signal delivery on Slurm:
-#   1. Run one R process per independent chain (here as a job array, writing
-#      chain-01/, chain-02/, ... under $OUT_ROOT). Avoid multi-process
-#      `num_cores > 1` forks inside a single Slurm task when relying on SIGINT.
+#   1. Run one R process per independent chain (here as a job array, where each
+#      task creates its own single-chain Analysis directory at
+#      $OUT_ROOT/run-01/, $OUT_ROOT/run-02/, ..., opened individually via
+#      open_moire_store(); $OUT_ROOT itself is only a parent directory). Avoid
+#      multi-process `num_cores > 1` forks inside a single Slurm task when
+#      relying on SIGINT.
 #   2. Request `#SBATCH --signal=INT@<seconds>` with enough lead time to finish
 #      the current sweep and flush one Window + Checkpoint (typically 120-300s).
 #   3. Launch R with `exec Rscript` so bash does not trap or swallow SIGINT.
@@ -33,15 +36,15 @@ set -euo pipefail
 : "${DATA_RDS:?Set DATA_RDS to the path of the saved input data .rds}"
 : "${OUT_ROOT:?Set OUT_ROOT to the output directory root}"
 
-CHAIN_ID=$(printf "chain-%02d" "${SLURM_ARRAY_TASK_ID}")
-CHAIN_OUT="${OUT_ROOT}/${CHAIN_ID}"
+RUN_ID=$(printf "run-%02d" "${SLURM_ARRAY_TASK_ID}")
+RUN_OUT="${OUT_ROOT}/${RUN_ID}"
 BASE_SEED="${BASE_SEED:-1000}"
 PT_THREADS="${SLURM_CPUS_PER_TASK:-1}"
 
 mkdir -p "${OUT_ROOT}" logs
 
 # Replace the shell process with Rscript so Slurm's SIGINT reaches R directly.
-exec Rscript - "${DATA_RDS}" "${CHAIN_OUT}" "${SLURM_ARRAY_TASK_ID}" "${BASE_SEED}" "${PT_THREADS}" <<'EOF'
+exec Rscript - "${DATA_RDS}" "${RUN_OUT}" "${SLURM_ARRAY_TASK_ID}" "${BASE_SEED}" "${PT_THREADS}" <<'EOF'
 args <- commandArgs(trailingOnly = TRUE)
 data_rds   <- args[[1L]]
 out_dir    <- args[[2L]]

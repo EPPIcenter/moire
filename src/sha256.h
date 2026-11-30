@@ -26,6 +26,10 @@ class Sha256
 
     void update(const void *data, std::size_t len)
     {
+        if (len == 0)
+        {
+            return;
+        }
         const auto *bytes = static_cast<const std::uint8_t *>(data);
         total_bytes_ += static_cast<std::uint64_t>(len);
 

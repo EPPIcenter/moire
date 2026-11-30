@@ -476,12 +476,15 @@ write_init_failure_window <- function(run_dir, chain_seed, model, sampler_args,
 # Inspect structured worker results returned across `mclapply()` or sequential
 # execution and re-signal `moire_initialization_failure`, `moire_interrupted`,
 # or any worker error in the parent process.
-check_store_worker_results <- function(results, sample_ids = NULL, loci = NULL) {
+check_store_worker_results <- function(results,
+                                       chain_indices = seq_along(results),
+                                       sample_ids = NULL, loci = NULL) {
   for (idx in seq_along(results)) {
     res <- results[[idx]]
+    chain_num <- if (idx <= length(chain_indices)) as.integer(chain_indices[[idx]]) else idx
     if (is.null(res)) {
       stop(
-        sprintf("Chain %d worker exited unexpectedly without returning a result", idx),
+        sprintf("Chain %d worker exited unexpectedly without returning a result", chain_num),
         call. = FALSE
       )
     }
@@ -504,7 +507,7 @@ check_store_worker_results <- function(results, sample_ids = NULL, loci = NULL) 
         stop(res$condition)
       }
       msg <- if (!is.null(res$message)) as.character(res$message) else "unknown worker error"
-      stop(sprintf("Chain %d failed: %s", idx, msg), call. = FALSE)
+      stop(sprintf("Chain %d failed: %s", chain_num, msg), call. = FALSE)
     }
   }
   invisible(results)
@@ -549,13 +552,23 @@ run_store_chains <- function(chain_indices, worker_fn, num_cores = 1L,
 
   if (length(chain_indices) > 1L && num_cores > 1L) {
     results <- parallel::mclapply(chain_indices, safe_worker, mc.cores = num_cores)
-    return(check_store_worker_results(results, sample_ids = sample_ids, loci = loci))
+    return(check_store_worker_results(
+      results,
+      chain_indices = chain_indices,
+      sample_ids = sample_ids,
+      loci = loci
+    ))
   }
 
   results <- vector("list", length(chain_indices))
   for (pos in seq_along(chain_indices)) {
     res <- safe_worker(chain_indices[[pos]])
-    check_store_worker_results(list(res), sample_ids = sample_ids, loci = loci)
+    check_store_worker_results(
+      list(res),
+      chain_indices = chain_indices[[pos]],
+      sample_ids = sample_ids,
+      loci = loci
+    )
     results[[pos]] <- res
   }
   invisible(results)

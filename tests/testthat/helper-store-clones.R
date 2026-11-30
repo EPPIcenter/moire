@@ -1,6 +1,5 @@
-# Reusable fixtures and assertions for clone/family/founders/latent_genotypes
-# Run store tests. Kept separate from helper-store.R while Ticket 09 runs in
-# parallel.
+# Reusable fixtures and assertions for clone, family, founder, and
+# latent-genotype Run store tests.
 
 store_clone_data <- function(num_samples = 12L, num_loci = 5L, num_alleles = 5L,
                              clone_families = FALSE, missing_cell = c(1L, 1L),

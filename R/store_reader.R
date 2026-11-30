@@ -102,6 +102,16 @@ open_moire_store <- function(path) {
 # List closed-Window commit markers for one Run directory in integer Window
 # order (never lexicographical). Ignores hidden `.in-flight` files.
 closed_windows <- function(run_dir) {
+  max_win <- NULL
+  if (length(store_window_pin_env) > 0L) {
+    norm_dir <- normalizePath(run_dir, winslash = "/", mustWork = FALSE)
+    if (exists(norm_dir, envir = store_window_pin_env, inherits = FALSE)) {
+      max_win <- get(norm_dir, envir = store_window_pin_env, inherits = FALSE)
+      if (max_win < 0L) {
+        return(list())
+      }
+    }
+  }
   closed_dir <- file.path(run_dir, "_closed")
   if (!dir.exists(closed_dir)) {
     return(list())
@@ -113,6 +123,12 @@ closed_windows <- function(run_dir) {
   markers <- lapply(files, function(f) {
     jsonlite::fromJSON(f, simplifyVector = FALSE)
   })
+  if (!is.null(max_win)) {
+    markers <- Filter(function(m) as.numeric(m$window) <= max_win, markers)
+    if (!length(markers)) {
+      return(list())
+    }
+  }
   ord <- order(vapply(markers, function(m) as.numeric(m$window), numeric(1)))
   markers[ord]
 }
@@ -268,6 +284,28 @@ read_store_table <- function(x, table, phase = NULL, windows = NULL,
   out
 }
 
+# Return the first Run directory that holds `structure/` (preferring the first
+# selected draw chain when draw chains are resolved, else the first Run with a
+# `structure/` directory, falling back to `run_dirs[[1L]]`).
+store_structure_run_dir <- function(store) {
+  run_dirs <- store$run_dirs
+  if (!length(run_dirs)) {
+    stop("Store has no Run directories", call. = FALSE)
+  }
+  if (!is.null(store$draw_chains) && length(store$draw_chains$chains)) {
+    cand <- run_dirs[[store$draw_chains$chains[[1L]]]]
+    if (dir.exists(file.path(cand, "structure"))) {
+      return(cand)
+    }
+  }
+  for (d in run_dirs) {
+    if (dir.exists(file.path(d, "structure"))) {
+      return(d)
+    }
+  }
+  run_dirs[[1L]]
+}
+
 # Rebuild `args$data` (`data`, `sample_ids`, `loci`, `is_missing`, and when
 # present `read_counts`, `depth`) from `<run>/structure/`.
 store_data <- function(x) {
@@ -278,7 +316,7 @@ store_data <- function(x) {
   if (!inherits(x, "moire_store")) {
     stop("`x` must be a `moire_store` or a path to one", call. = FALSE)
   }
-  run_dir <- x$run_dirs[[1]]
+  run_dir <- store_structure_run_dir(x)
   struct_dir <- file.path(run_dir, "structure")
 
   samples_df <- as.data.frame(
@@ -376,26 +414,28 @@ store_burn_in_ended_payload <- function(run_dir) {
   jsonlite::fromJSON(ev$payload[[hits[[length(hits)]]]], simplifyVector = FALSE)
 }
 
-# Resolve `label_gibbs_interval` for a store from chain 1's `burn_in_ended`
-# event payload (NA_integer_ when fixed_labels or before burn-in ends).
+# Resolve `label_gibbs_interval` for a store from the first Run with a
+# `burn_in_ended` event payload (NA_integer_ when fixed_labels or before any
+# Run finishes burn-in).
 store_label_gibbs_interval <- function(store, model) {
   if (isTRUE(model$fixed_labels)) {
     return(NA_integer_)
   }
-  payload <- store_burn_in_ended_payload(store$run_dirs[[1]])
-  if (is.null(payload) || is.null(payload$label_schedule) ||
-      !length(payload$label_schedule)) {
-    return(NA_integer_)
+  for (run_dir in store$run_dirs) {
+    payload <- store_burn_in_ended_payload(run_dir)
+    if (!is.null(payload) && !is.null(payload$label_schedule) &&
+        length(payload$label_schedule)) {
+      gi <- payload$label_schedule[[1]]$gibbs_interval
+      return(if (is.null(gi)) NA_integer_ else as.integer(gi))
+    }
   }
-  gi <- payload$label_schedule[[1]]$gibbs_interval
-  if (is.null(gi)) NA_integer_ else as.integer(gi)
+  NA_integer_
 }
 
 # Inspect one Run's status from markers and events only (never runs check_fit).
 run_status_summary <- function(run_dir) {
-  markers <- closed_windows(run_dir)
-  n_win <- length(markers)
-  if (n_win == 0L) {
+  row <- summarize_one_run(run_dir)
+  if (row$windows == 0L) {
     return(list(
       n_windows = 0L,
       last_window = NA_integer_,
@@ -404,82 +444,13 @@ run_status_summary <- function(run_dir) {
       status = "empty"
     ))
   }
-  last_m <- markers[[n_win]]
-  status <- "in_progress"
-  ev <- read_run_table(run_dir, "events", columns = c("type", "payload"))
-  if (nrow(ev) > 0L) {
-    ended <- which(ev$type == "run_ended")
-    if (length(ended)) {
-      payload <- jsonlite::fromJSON(
-        ev$payload[[ended[[length(ended)]]]],
-        simplifyVector = FALSE
-      )
-      if (!is.null(payload$status)) {
-        status <- as.character(payload$status)
-      }
-    }
-  }
   list(
-    n_windows = n_win,
-    last_window = as.integer(last_m$window),
-    phase = as.character(last_m$phase),
-    last_iteration = as.integer(last_m$last_iteration),
-    status = status
+    n_windows = row$windows,
+    last_window = row$last_window,
+    phase = row$phase,
+    last_iteration = row$last_iteration,
+    status = row$status
   )
-}
-
-#' Print a MOIRE run store
-#'
-#' Displays each chain's phase, closed Window count, last iteration, and status
-#' by reading commit markers and events only (never runs [check_fit()]).
-#'
-#' @param x A `moire_store` returned by [open_moire_store()].
-#' @param ... Ignored.
-#' @return `x`, invisibly.
-#' @export
-#'
-#' @examples
-#' if (requireNamespace("nanoparquet", quietly = TRUE) &&
-#'     requireNamespace("jsonlite", quietly = TRUE)) {
-#'   sim <- simulate_data(
-#'     coi_rate = 2,
-#'     num_samples = 8,
-#'     epsilon_pos = 0.01,
-#'     epsilon_neg = 0.1,
-#'     locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
-#'   )
-#'   out_dir <- tempfile("moire_print_")
-#'   store <- run_mcmc(
-#'     sim,
-#'     burnin = 20,
-#'     samples_per_chain = 20,
-#'     pt_chains = 1L,
-#'     output_dir = out_dir,
-#'     window = 10L,
-#'     verbose = FALSE,
-#'     seed = 1
-#'   )
-#'   print(store)
-#'   unlink(out_dir, recursive = TRUE)
-#' }
-print.moire_store <- function(x, ...) {
-  resumable_str <- if (is.null(x$analysis)) {
-    "standalone"
-  } else if (isTRUE(x$analysis$resumable)) {
-    "resumable"
-  } else {
-    "exported"
-  }
-  cat(sprintf("MOIRE run store (%s, %s): %s\n", x$kind, resumable_str, x$path))
-  for (nm in names(x$run_dirs)) {
-    st <- run_status_summary(x$run_dirs[[nm]])
-    last_str <- if (is.na(st$last_window)) "none" else as.character(st$last_window)
-    cat(sprintf(
-      "  %s: %s | phase=%s | windows=%d (last=%s) | iteration=%d\n",
-      nm, st$status, st$phase, st$n_windows, last_str, st$last_iteration
-    ))
-  }
-  invisible(x)
 }
 
 decode_label_schedule <- function(payload, n_pt) {
@@ -513,6 +484,9 @@ store_fit_view <- function(store, fields, model) {
     )
   }
 
+  store <- resolve_store_draw_chains(store)
+  selected_chains <- store$draw_chains$chains
+
   sampler_args <- store$analysis$sampler_args
   data <- store_data(store)
   n_samples <- length(data$sample_ids)
@@ -520,7 +494,7 @@ store_fit_view <- function(store, fields, model) {
   k_pop <- as.integer(model$num_populations)
   n_pt <- length(sampler_args$pt_chains)
   n_alleles <- vapply(seq_len(n_loci), function(l) length(data$data[[l]][[1]]), integer(1))
-  n_chains <- length(store$run_dirs)
+  n_chains <- length(selected_chains)
 
   # Fields handled directly by the core reader (non-population, non-clone)
   sample_scalar_fields <- intersect(fields, c("coi", "eps_pos", "eps_neg"))
@@ -546,7 +520,8 @@ store_fit_view <- function(store, fields, model) {
   trivial_pop <- k_pop == 1L
 
   chain_views <- vector("list", n_chains)
-  for (c_idx in seq_len(n_chains)) {
+  for (pos in seq_len(n_chains)) {
+    c_idx <- selected_chains[[pos]]
     run_dir <- store$run_dirs[[c_idx]]
     ch <- list()
     n_draws <- NULL
@@ -736,7 +711,7 @@ store_fit_view <- function(store, fields, model) {
       }
     }
 
-    chain_views[[c_idx]] <- ch
+    chain_views[[pos]] <- ch
   }
 
   handled <- unique(c(
@@ -754,13 +729,15 @@ store_fit_view <- function(store, fields, model) {
 
   remaining <- setdiff(fields, handled)
   if (length(remaining)) {
-    pop_res <- view_populations(store, remaining, chain_views, model, sampler_args)
+    pop_res <- view_populations(store, remaining, chain_views, model, sampler_args,
+                                selected_chains = selected_chains)
     chain_views <- pop_res$chains
     handled <- union(handled, pop_res$handled)
     remaining <- setdiff(fields, handled)
   }
   if (length(remaining)) {
-    clone_res <- view_clones(store, remaining, chain_views, model, sampler_args)
+    clone_res <- view_clones(store, remaining, chain_views, model, sampler_args,
+                             selected_chains = selected_chains)
     chain_views <- clone_res$chains
     handled <- union(handled, clone_res$handled)
     remaining <- setdiff(fields, handled)
@@ -773,20 +750,27 @@ store_fit_view <- function(store, fields, model) {
     )
   }
 
-  rel_res <- apply_store_relabel(store, fields, chain_views, model)
+  rel_res <- apply_store_relabel(store, fields, chain_views, model,
+                                 selected_chains = selected_chains)
   chain_views <- rel_res$chains
 
   call_args <- c(list(data = data), store$analysis$call_args)
+  chain_seeds <- if (!is.null(store$analysis$chain_seeds)) {
+    store$analysis$chain_seeds[selected_chains]
+  } else {
+    NULL
+  }
   fit_out <- new_moire_fit(
     chains = chain_views,
     args = call_args,
     model = model,
     sampler_args = sampler_args,
     seed = store$analysis$seed,
-    chain_seeds = store$analysis$chain_seeds
+    chain_seeds = chain_seeds
   )
   if (!is.null(rel_res$pivot)) {
     fit_out$pivot <- rel_res$pivot
   }
+  attr(fit_out, "chain_ids") <- as.integer(selected_chains)
   fit_out
 }

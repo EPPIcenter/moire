@@ -430,22 +430,66 @@ as_delimited_data <- function(data, sep = ";") {
 #' Plot chain swap acceptance rates
 #'
 #' @details Plot the swap acceptance rates for each chain.
-#' The x-axis is the temperature, and the y-axis is the swap acceptance rate.
-#' The dashed lines indicate the temperatures used for parallel tempering.
+#' When `per_window = FALSE` (the default), the x-axis is the midpoint
+#' temperature of each adjacent pair, the y-axis is the swap acceptance rate,
+#' and dashed vertical lines indicate the temperatures used for parallel
+#' tempering. On a `moire_store`, swap rates use exact attempted swap counts
+#' from closed sampling Windows.
+#'
+#' When `per_window = TRUE` (store only), each plot shows swap acceptance rate
+#' by Window with one line per temperature pair and burn-in Windows shaded.
 #'
 #' @export
 #'
-#' @param mcmc_results list of results from `run_mcmc`
+#' @param mcmc_results A `moire_fit` returned by [run_mcmc()] or a
+#'   `moire_store` returned by [open_moire_store()].
+#' @param per_window Logical; if `TRUE` (store only), plot swap acceptance rate
+#'   by Window for each temperature pair with burn-in Windows shaded. Defaults
+#'   to `FALSE`.
 #'
 #' @importFrom ggplot2 aes coord_cartesian geom_point geom_vline ggplot
 #' @importFrom rlang .data
 #'
-#' @return list of ggplot objects, one per chain
+#' @return A list of ggplot objects, one per chain.
 #'
 #' @examples
 #' plots <- plot_chain_swaps(mcmc_results)
 #' plots[[1]]
-plot_chain_swaps <- function(mcmc_results) {
+#'
+#' if (requireNamespace("nanoparquet", quietly = TRUE) &&
+#'     requireNamespace("jsonlite", quietly = TRUE)) {
+#'   sim <- simulate_data(
+#'     coi_rate = 2,
+#'     num_samples = 8,
+#'     epsilon_pos = 0.01,
+#'     epsilon_neg = 0.1,
+#'     locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
+#'   )
+#'   out_dir <- tempfile("moire_swaps_plot_")
+#'   store <- run_mcmc(
+#'     sim,
+#'     burnin = 20,
+#'     samples_per_chain = 20,
+#'     pt_chains = 3L,
+#'     output_dir = out_dir,
+#'     window = 10L,
+#'     verbose = FALSE,
+#'     seed = 1
+#'   )
+#'   plot_chain_swaps(store, per_window = TRUE)[[1]]
+#'   unlink(out_dir, recursive = TRUE)
+#' }
+plot_chain_swaps <- function(mcmc_results, per_window = FALSE) {
+  per_window <- validate_block_flag(per_window, "per_window")
+  if (inherits(mcmc_results, "moire_store")) {
+    return(plot_store_chain_swaps(mcmc_results, per_window = per_window))
+  }
+  if (isTRUE(per_window)) {
+    stop(
+      "plot_chain_swaps(per_window = TRUE) reads a run store; write one with export_parquet(fit, dir)",
+      call. = FALSE
+    )
+  }
   mcmc_results <- fit_view(mcmc_results, c("swap_acceptances", "temp_gradient"))
   plots <- lapply(mcmc_results$chains, function(chain) {
     # swaps for a chain happen every 2 samples
