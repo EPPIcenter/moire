@@ -495,6 +495,10 @@ summarize_population_coi <- function(mcmc_results, lower_quantile = .025,
                                      upper_quantile = .975, merge_chains = TRUE) {
   check_populations(mcmc_results)
   mcmc_results <- ensure_relabeled(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_population_coi(mcmc_results, lower_quantile,
+                                        upper_quantile, merge_chains))
+  }
   mcmc_results <- fit_view(mcmc_results, c("population_labels", "coi"))
   num_populations <- population_count(mcmc_results)
   per_chain(mcmc_results, function(chains) {
