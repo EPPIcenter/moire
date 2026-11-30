@@ -73,6 +73,7 @@ fit_view <- function(x, fields) {
     )
   }
   if (inherits(x, "moire_store")) {
+    x <- resolve_store_draw_chains(x)
     return(store_fit_view(x, fields, model))
   }
   need_posterior <- "posterior_recorded" %in% fields
@@ -129,6 +130,7 @@ draw_blocks <- function(x, fields, merge_chains = TRUE) {
     )
   }
   if (inherits(x, "moire_store")) {
+    x <- resolve_store_draw_chains(x)
     return(store_draw_blocks(x, fields, model, merge_chains))
   }
   need_posterior <- "posterior_recorded" %in% fields
@@ -272,9 +274,10 @@ per_chain <- function(mcmc_results, fn, merge_chains) {
   if (merge_chains) {
     return(fn(mcmc_results$chains))
   }
+  chain_ids <- fit_chain_ids(mcmc_results)
   do.call(rbind, lapply(seq_along(mcmc_results$chains), function(i) {
     out <- fn(mcmc_results$chains[i])
-    out$chain <- i
+    out$chain <- chain_ids[[i]]
     out
   }))
 }

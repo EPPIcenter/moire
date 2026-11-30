@@ -346,10 +346,13 @@ run_sampling_draws <- function(run_dir) {
   sum(vapply(samp_m, function(m) as.integer(m$recorded_rows), integer(1)))
 }
 
-view_populations <- function(store, fields, chain_views, model, sampler_args) {
+view_populations <- function(store, fields, chain_views, model, sampler_args,
+                             selected_chains = NULL) {
+  if (is.null(selected_chains)) {
+    selected_chains <- store_selected_chains(store)
+  }
   k_pop <- as.integer(model$num_populations)
   fixed <- isTRUE(model$fixed_labels)
-  n_chains <- length(store$run_dirs)
 
   # Fields from run_scalars
   rs_candidates <- c(
@@ -423,12 +426,13 @@ view_populations <- function(store, fields, chain_views, model, sampler_args) {
     return(list(chains = chain_views, handled = character(0)))
   }
 
-  # Read sample/locus dimensions once from run 1's structure tables if needed
+  # Read sample/locus dimensions once from the first selected Run's structure tables if needed
+  struct_run_dir <- store$run_dirs[[selected_chains[[1L]]]]
   n_samples <- NULL
   site_idx_fixed <- NULL
   if (length(samp_disk_cols) || need_memb_table || need_fixed_any) {
     samp_struct <- read_run_table(
-      store$run_dirs[[1]], "structure/samples",
+      struct_run_dir, "structure/samples",
       columns = c("sample_idx", if (need_fixed_any) "site_idx")
     )
     samp_struct <- samp_struct[order(samp_struct$sample_idx), , drop = FALSE]
@@ -442,7 +446,7 @@ view_populations <- function(store, fields, chain_views, model, sampler_args) {
   n_alleles <- NULL
   if (need_anc) {
     loci_struct <- read_run_table(
-      store$run_dirs[[1]], "structure/loci",
+      struct_run_dir, "structure/loci",
       columns = c("locus_idx", "allele_idx")
     )
     loci_struct <- loci_struct[order(loci_struct$locus_idx, loci_struct$allele_idx),
@@ -451,9 +455,10 @@ view_populations <- function(store, fields, chain_views, model, sampler_args) {
     n_alleles <- tabulate(as.integer(loci_struct$locus_idx), nbins = n_loci)
   }
 
-  for (c_idx in seq_len(n_chains)) {
+  for (pos in seq_along(selected_chains)) {
+    c_idx <- selected_chains[[pos]]
     run_dir <- store$run_dirs[[c_idx]]
-    ch <- chain_views[[c_idx]]
+    ch <- chain_views[[pos]]
     n_draws <- NULL
 
     # run_scalars fields
@@ -625,7 +630,7 @@ view_populations <- function(store, fields, chain_views, model, sampler_args) {
       }
     }
 
-    chain_views[[c_idx]] <- ch
+    chain_views[[pos]] <- ch
   }
 
   list(chains = chain_views, handled = handled)
@@ -971,7 +976,11 @@ ensure_store_relabeled <- function(store) {
 
 # Apply stored or in-memory ECR permutations to all population-indexed fields
 # materialized in `chain_views`.
-apply_store_relabel <- function(store, fields, chain_views, model) {
+apply_store_relabel <- function(store, fields, chain_views, model,
+                                selected_chains = NULL) {
+  if (is.null(selected_chains)) {
+    selected_chains <- store_selected_chains(store)
+  }
   k_pop <- as.integer(model$num_populations)
   if (k_pop < 2L || isTRUE(model$fixed_labels)) {
     return(list(chains = chain_views, pivot = store$pivot))
@@ -1021,7 +1030,8 @@ apply_store_relabel <- function(store, fields, chain_views, model) {
   }
 
   pop_fields <- population_fields(model)
-  for (c_idx in seq_along(chain_views)) {
+  for (pos in seq_along(selected_chains)) {
+    c_idx <- selected_chains[[pos]]
     sub <- perms_df[perms_df$chain == c_idx, , drop = FALSE]
     if (!nrow(sub)) {
       next
@@ -1037,7 +1047,7 @@ apply_store_relabel <- function(store, fields, chain_views, model) {
     if (identity) {
       next
     }
-    ch <- chain_views[[c_idx]]
+    ch <- chain_views[[pos]]
     if ("population_labels" %in% active_fields && !is.null(ch$population_labels)) {
       labels <- label_matrix(ch)
       new_labels <- labels
@@ -1060,7 +1070,7 @@ apply_store_relabel <- function(store, fields, chain_views, model) {
         )
       }
     }
-    chain_views[[c_idx]] <- ch
+    chain_views[[pos]] <- ch
   }
 
   list(chains = chain_views, pivot = pivot)
