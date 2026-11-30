@@ -175,19 +175,19 @@ class Chain
         // [(m - 1) * generic.size() + g], one block. A
         // locus not in it has one latent allele and no founders: its
         // factors are T^(d - 1), so its sum is (1 - q u)^(m - 1) with
-        // u = 1 - T in geo_u and q = (e - 1) / (m - 1).
+        // u = 1 - T in geo_u and q = (e - 1) / (m - 1). Such loci occur
+        // only in a sample carrying no clone, whose base is 1.
         std::vector<double> lik{};
         std::vector<int> generic{};
         std::vector<double> geo_u{};
-        double e_minus_1{0.0};
+        // The law's base (lineage_base) and e less it: at COI m the
+        // independent-draw probability is q = (e - base) / (m - base).
+        int base{1};
+        double e_minus_base{0.0};
         std::vector<double> offset{};
-        // Per m, log Z of the carried clones' founders under the law at m
-        // (TransmissionProcess::founder_log_mass), which each locus's sum is
-        // divided by; 0 for a sample carrying none.
-        std::vector<double> log_mass{};
     };
     // ecoi_state_[i] describes sample i at its current e after
-    // update_eff_coi (unused while m_i = 1); update_mean_coi reads it, so
+    // update_eff_coi (unused at the atom); update_mean_coi reads it, so
     // the two run back to back. Built from ecoi_f_, it reads the latent
     // genotypes, population table, carried clones' founders and founder
     // mismatch rate as well as e, so no move that changes one of them, the
@@ -276,11 +276,12 @@ class Chain
     /// members' m_i redrawn.
     void update_mean_coi_collapsed(int group, int iteration);
     void update_mean_coi_plain(int group, int iteration);
-    /// Install m = 1 with r drawn from its prior.
+    /// Install m at the sample's lineage base (the atom; 1 for a sample
+    /// carrying at most one clone) with r drawn from its prior.
     void eff_coi_commit_mono(int sample);
-    /// log density of the proposal for e when leaving m = 1: e - 1
-    /// log-uniform on (ecoi_jump_floor, max_coi - 1).
-    double eff_coi_log_jump_density(float e) const;
+    /// log density of the proposal for e when leaving the atom at `base`:
+    /// e - base log-uniform on (ecoi_jump_floor, max_coi - base).
+    double eff_coi_log_jump_density(float e, int base) const;
 
     CombinationIndicesGenerator allele_index_generator_;
 
@@ -584,6 +585,15 @@ class Chain
    private:
     void initialize_clones();
     /// Number of shared clones sample i carries; 0 without clone sharing.
+    /// The fewest lineages a sample has at a locus under the relatedness
+    /// model: one, or one per shared clone it carries, each clone's strain
+    /// being a lineage of its own (ADR-0014, amended 2026-11-29). COI at
+    /// it is the eff-COI move's atom, where e equals it and relatedness
+    /// leaves the likelihood.
+    int lineage_base(int sample) const
+    {
+        return std::max(1, carried_count(sample));
+    }
     int carried_count(int sample) const
     {
         return params.clone_sharing
@@ -607,10 +617,6 @@ class Chain
     /// founder-free term).
     float founder_transmission(int sample, int locus,
                                std::vector<int> const &founders);
-    /// log Z(n) - log Z(n + 1) under `law`: what the transmission term's
-    /// divisor gives up when a sample carrying n founders takes one more
-    /// (TransmissionProcess::founder_log_mass).
-    double founder_mass_change(LineageLaw const &law, int num_founders);
     /// Sample i's transmission term at a locus with each allele added to
     /// the founders it carries apart from clone `except` (or -1), into
     /// `row` [allele], and without an added one into `base`. Zeros at a
@@ -2193,7 +2199,11 @@ class Chain
         {
             return sample_law(sample).effective_coi();
         }
-        return 1.0 + (m[sample] - 1) * (1.0 - static_cast<double>(r[sample]));
+        // Each clone's strain is a lineage of its own; the other strains
+        // add one each with probability 1 - r.
+        const int base = lineage_base(sample);
+        return static_cast<double>(base) +
+               (m[sample] - base) * (1.0 - static_cast<double>(r[sample]));
     }
     /// Samples whose COI is drawn under mean_coi[group].
     std::vector<int> const &coi_group_members(int group) const;
@@ -2203,8 +2213,8 @@ class Chain
     float split_mean_coi_shape(std::vector<int> const &members) const;
     float split_mean_coi_scale(std::vector<int> const &members) const;
 
-    // Relatedness, derived from m and the effective COI e = 1 + (m - 1)(1 - r)
-    // by update_eff_coi; proposed directly only by update_samples. With
+    // Relatedness, derived from m and the effective COI
+    // e = b + (m - b)(1 - r), b = lineage_base, by update_eff_coi; proposed directly only by update_samples. With
     // params.co_transmission it is not a parameter: it is written from
     // (J, B, psi) after every move as the relatedness a COI of J + B would
     // need to give the same effective COI, for reporting only, and nothing

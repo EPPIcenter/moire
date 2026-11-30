@@ -67,6 +67,24 @@ struct LineageLaw
         return {j, b, psi};
     }
 
+    /// The law of a sample whose strains include `clones` shared clones
+    /// (ADR-0014, amended 2026-11-29): each clone's strain is a lineage of
+    /// its own, so the base rises to the number of clones and the other
+    /// strains are the trials. Under the relatedness model that is
+    /// \(d = \max(1, c) + \mathrm{Binom}(m - \max(1, c), 1 - r)\): a
+    /// strain that is not a clone copies one already there with
+    /// probability \(r\), whichever strain that is. A law whose base
+    /// already holds the clones is returned as it is. `clones` must not
+    /// exceed `max_lineages()`.
+    LineageLaw with_clone_strains(int clones) const
+    {
+        if (clones <= base)
+        {
+            return *this;
+        }
+        return {clones, base + trials - clones, rate};
+    }
+
     /// Effective COI, \(E[d]\). The functional the data pin down.
     double effective_coi() const { return base + trials * rate; }
 

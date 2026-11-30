@@ -481,7 +481,8 @@ summarize_allele_freqs_impl <- function(mcmc_results,
 summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_quantile = .975, merge_chains = TRUE) {
   model <- fit_model(mcmc_results)
   fields <- c("coi", "relatedness",
-              if (model$within_host == "co_transmission") "co_transmitting")
+              if (model$within_host == "co_transmission") "co_transmitting",
+              if (isTRUE(model$clone_sharing)) "carried_clones")
   mcmc_results <- fit_view(mcmc_results, fields)
   summarize_sample_draws(
     mcmc_results, "relatedness",
@@ -495,14 +496,37 @@ effective_coi_fields <- function(model) {
   if (model$within_host == "co_transmission") {
     c("coi", "co_transmitting", "co_transmission_duplication")
   } else {
-    c("coi", "relatedness")
+    c("coi", "relatedness", if (isTRUE(model$clone_sharing)) "carried_clones")
   }
 }
 
+# The fewest lineages each draw of a sample has at a locus: one, or one per
+# shared clone it carries, each clone's strain being a lineage of its own
+# (ADR-0014, amended 2026-11-29). One where the fit has no clone sharing or
+# the chain does not hold the carried clones.
+lineage_base <- function(chain, sample, model) {
+  m <- chain$coi[[sample]]
+  if (!isTRUE(model$clone_sharing) || is.null(chain$carried_clones)) {
+    return(rep(1, length(m)))
+  }
+  pmax(1, lengths(chain$carried_clones[[sample]]))
+}
+
 # A sample's relatedness draws, NA where it had one strain and relatedness is
-# undefined.
+# undefined. With clone sharing, the chain's relatedness is the chance that
+# a strain other than a clone adds no lineage; a sample's relatedness is the
+# same quantity over all its strains, 1 - (e - 1) / (m - 1), which a clone's
+# strain (always a lineage of its own) pulls down. The two agree for a
+# sample carrying at most one clone.
 multi_strain_relatedness <- function(chain, sample, model) {
   rel <- chain$relatedness[[sample]]
+  if (model$within_host == "related_strains" && isTRUE(model$clone_sharing) &&
+      !is.null(chain$carried_clones)) {
+    m <- chain$coi[[sample]]
+    base <- lineage_base(chain, sample, model)
+    several <- m > 1
+    rel[several] <- (m[several] - base[several]) * rel[several] / (m[several] - 1)
+  }
   rel[strain_count(chain, sample, model) <= 1] <- NA
   rel
 }
@@ -515,7 +539,8 @@ multi_strain_relatedness <- function(chain, sample, model) {
 sample_effective_coi <- function(chain, sample, model) {
   m <- chain$coi[[sample]]
   if (model$within_host != "co_transmission") {
-    return(1 + (m - 1) * (1 - chain$relatedness[[sample]]))
+    base <- lineage_base(chain, sample, model)
+    return(base + (m - base) * (1 - chain$relatedness[[sample]]))
   }
   m + chain$co_transmitting[[sample]] * chain$co_transmission_duplication
 }

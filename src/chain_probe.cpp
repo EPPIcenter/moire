@@ -1212,7 +1212,8 @@ class ChainProbe
                 "partial_member_rate", "partial_members", "partial_share_sum",
                 "partial_in_families_2plus", "outcrosses", "outcross_clones",
                 "mean_relatedness", "relatedness_carriers", "coi_carriers",
-                "outsider_local_rate", "outsider_local_clones",
+                "relatedness_multi", "extra_strains_multi",
+                "relatedness_multi_extra", "outsider_local_rate", "outsider_local_clones",
                 "likeness_sum_2plus", "likeness_square_sum_2plus",
                 "member_side_rate", "partial_side_rate", "members_sided_2plus",
                 "members_sided_expected", "members_both_sides_2plus",
@@ -1302,19 +1303,36 @@ class ChainProbe
             coi += m;
         }
         // Relatedness over the samples, and relatedness and COI summed over
-        // the samples carrying a clone, where the founders' divisor of the
-        // transmission term reads them (model review, B2).
+        // the samples carrying a clone. Over those carrying two or more,
+        // where each clone's strain holding a lineage of its own changes
+        // the law (ADR-0014, amended 2026-11-29): their relatedness, their
+        // strains beyond the clones, and the relatedness of those with such
+        // strains.
         const bool related = c.params.allow_relatedness;
         double relatedness = 0.0;
         double carrier_relatedness = 0.0;
         double carrier_coi = 0.0;
+        double multi_relatedness = 0.0;
+        double multi_extra_strains = 0.0;
+        double multi_extra_relatedness = 0.0;
         for (std::size_t i = 0; i < c.m.size(); ++i)
         {
             relatedness += c.r[i];
-            if (!c.carried_clones.empty() and !c.carried_clones[i].empty())
+            const int carried =
+                c.carried_clones.empty() ? 0 : static_cast<int>(c.carried_clones[i].size());
+            if (carried > 0)
             {
                 carrier_relatedness += c.r[i];
                 carrier_coi += c.m[i];
+            }
+            if (carried >= 2)
+            {
+                multi_relatedness += c.r[i];
+                multi_extra_strains += c.m[i] - carried;
+                if (c.m[i] > carried)
+                {
+                    multi_extra_relatedness += c.r[i];
+                }
             }
         }
         // Descent shares: the partial members among the clones in
@@ -1421,6 +1439,9 @@ class ChainProbe
                 related ? relatedness / static_cast<double>(c.m.size()) : 0.0,
                 related ? carrier_relatedness : 0.0,
                 carrier_coi,
+                related ? multi_relatedness : 0.0,
+                multi_extra_strains,
+                related ? multi_extra_relatedness : 0.0,
                 c.two_origins() ? c.outsider_local_rate : 0.0,
                 static_cast<double>(outsider_local_clones),
                 likeness_sum,

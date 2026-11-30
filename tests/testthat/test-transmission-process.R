@@ -176,10 +176,10 @@ test_that("uneven latent genotypes of five to ten alleles keep their precision",
                tolerance = 1e-6)
 })
 
-# With founders: each founder is present with probability 1 - eta and then
-# takes one of the d lineages; the other lineages draw from the
-# frequencies. Enumerates every presence pattern and every sequence of the
-# remaining draws.
+# With founders: each clone's strain is a lineage of its own, carrying its
+# founder with probability 1 - eta and otherwise a fresh draw; the other
+# lineages draw from the frequencies. Enumerates every presence pattern and
+# every sequence of the remaining draws.
 founder_draws_give <- function(latent, freqs, d, founders, eta) {
   patterns <- as.matrix(expand.grid(rep(list(c(FALSE, TRUE)), length(founders))))
   total <- 0
@@ -213,28 +213,43 @@ founder_cases <- list(
 )
 eta <- 0.15
 
-# The mass the draws put on the latent genotypes, summed over them: a draw
-# with more present founders than lineages gives no genotype, so it is
-# P(Binom(founders, 1 - eta) <= d) averaged over the law. The transmission
-# term is divided by it (model review, B2).
-founder_mass <- function(law, n_founders, eta) {
-  d <- law$base:(law$base + law$trials)
-  sum(law_weight(law, d) * pbinom(d, n_founders, 1 - eta))
+# The law with n clones among the strains: each clone's strain is a lineage
+# of its own, so the base rises to n and the other strains are the trials
+# (ADR-0014, amended 2026-11-29).
+clone_law <- function(law, n) {
+  if (n <= law$base) return(law)
+  list(base = n, trials = law$base + law$trials - n, rate = law$rate)
 }
 
-test_that("with founders, the likelihood is the law's average of what the draws give, over the mass they give", {
+test_that("with founders, the likelihood is the raised law's average of what the draws give", {
   for (law in laws) {
     for (case in founder_cases) {
-      d <- law$base:(law$base + law$trials)
-      expected <- sum(law_weight(law, d) * vapply(d, function(x) {
+      raised <- clone_law(law, length(case$founders))
+      d <- raised$base:(raised$base + raised$trials)
+      expected <- sum(law_weight(raised, d) * vapply(d, function(x) {
         founder_draws_give(case$latent, freqs, x, case$founders, eta)
       }, numeric(1)))
       got <- probe(case$latent, freqs, law, founders = case$founders,
                    mismatch = eta)$log_likelihood
-      expect_equal(got,
-                   log(expected) - log(founder_mass(law, length(case$founders), eta)),
-                   tolerance = 1e-5)
+      expect_equal(got, log(expected), tolerance = 1e-5)
     }
+  }
+})
+
+test_that("relatedness reaches only the strains that are not clones", {
+  # COI 2 carrying two clones: both lineages are the clones', so the term
+  # is the same at every relatedness. COI 3 carrying two: the third strain
+  # adds a lineage with probability 1 - r.
+  case <- list(latent = c(1L, 2L), founders = c(1L, 2L))
+  at <- function(m, r) {
+    probe(case$latent, freqs, list(base = 1, trials = m - 1, rate = 1 - r),
+          founders = case$founders, mismatch = eta)$log_likelihood
+  }
+  expect_equal(at(2, 0.1), at(2, 0.8), tolerance = 1e-6)
+  for (r in c(0.1, 0.8)) {
+    expected <- r * founder_draws_give(case$latent, freqs, 2, case$founders, eta) +
+      (1 - r) * founder_draws_give(case$latent, freqs, 3, case$founders, eta)
+    expect_equal(at(3, r), log(expected), tolerance = 1e-5)
   }
 })
 
@@ -262,7 +277,7 @@ test_that("with founders, the transmission term is a distribution over the laten
   }
 })
 
-test_that("founders the fewest lineages hold leave the term undivided", {
+test_that("founders the fewest lineages hold leave the law as it is", {
   # Independent strains at m = 3 hold three founders at every locus.
   law <- laws$independent
   case <- list(latent = c(1L, 2L, 3L), founders = c(1L, 2L, 4L))
@@ -274,7 +289,7 @@ test_that("founders the fewest lineages hold leave the term undivided", {
   expect_equal(got, log(expected), tolerance = 1e-6)
 })
 
-test_that("with founders, the factors are what d lineages give, and weighted by a law and divided by the mass give its likelihood", {
+test_that("with founders, the factors are what d lineages give, and weighted by the raised law give its likelihood", {
   for (case in founder_cases) {
     res <- probe(case$latent, freqs, laws$related, max_coi = 5,
                  founders = case$founders, mismatch = eta)
@@ -286,9 +301,9 @@ test_that("with founders, the factors are what d lineages give, and weighted by 
     expect_equal(max(res$factors), 1)
     expect_equal(res$log_one_lineage, log(expected[1]), tolerance = 1e-6)
     for (law in laws) {
-      d <- law$base:(law$base + law$trials)
-      expect_equal(log(sum(law_weight(law, d) * f[d])) -
-                     log(founder_mass(law, length(case$founders), eta)),
+      raised <- clone_law(law, length(case$founders))
+      d <- raised$base:(raised$base + raised$trials)
+      expect_equal(log(sum(law_weight(raised, d) * f[d])),
                    probe(case$latent, freqs, law, max_coi = 5,
                          founders = case$founders, mismatch = eta)$log_likelihood,
                    tolerance = 1e-5)
@@ -296,11 +311,13 @@ test_that("with founders, the factors are what d lineages give, and weighted by 
   }
 })
 
-test_that("founders that are never present leave today's results", {
-  # At eta = 1 no founder is present, so every lineage is a fresh draw.
+test_that("founders that are never present leave the raised law's founder-free results", {
+  # At eta = 1 no founder is present, so every lineage is a fresh draw; the
+  # clones' strains still hold their lineages.
   for (law in laws) {
     for (case in founder_cases) {
-      without <- probe(case$latent, freqs, law, max_coi = 6)
+      without <- probe(case$latent, freqs, clone_law(law, length(case$founders)),
+                       max_coi = 6)
       with <- probe(case$latent, freqs, law, max_coi = 6,
                     founders = case$founders, mismatch = 1)
       expect_equal(with$log_likelihood, without$log_likelihood, tolerance = 1e-5)

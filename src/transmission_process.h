@@ -22,14 +22,20 @@
 /// only as the lineage-count law that weights f(d) (ADR-0009).
 ///
 /// A sample carrying shared clones (ADR-0014) brings their founders F at
-/// the locus. Each founder is present with probability 1 - eta, eta the
-/// founder mismatch rate, and then takes one of the d lineages; the other
-/// lineages are fresh draws. With T the present founders,
+/// the locus. Each clone's strain is a lineage of its own, so the law's
+/// base rises to |F| (`LineageLaw::with_clone_strains`, ADR-0014 amended
+/// 2026-11-29). A clone's lineage carries its founder with probability
+/// 1 - eta, eta the founder mismatch rate, and is otherwise a fresh draw,
+/// as is every other lineage. With T the present founders,
 ///
 ///   f_F(d) = sum_T (1 - eta)^|T| eta^(|F| - |T|) P(L | T, d),
 ///
 /// P(L | T, d) zero unless T is in L, and otherwise the chance that
 /// d - |T| fresh draws stay in L and cover L \ T. With no founders f_F = f.
+/// Since d >= |F| >= |T| under the raised law, every draw gives a latent
+/// genotype and the term sums to one over them. A founder's allele is
+/// read only to find it in the latent genotype, so -1 stands for a clone
+/// whose founder cannot be present there.
 ///
 /// Holds its own scratch, so one instance serves one chain and the calls
 /// below do not allocate once warm.
@@ -50,29 +56,18 @@ class TransmissionProcess
                          std::vector<float> const &frequencies,
                          LineageLaw const &law);
 
-    /// As above, log sum_d P(d | law) f_F(d) / Z with the founders the
-    /// sample carries at the locus (allele indices, repeats allowed) and
-    /// the founder mismatch rate, Z = founder_log_mass's. With no founders,
-    /// exactly the call above.
+    /// As above, log sum_d P(d | law') f_F(d) with the founders the
+    /// sample carries at the locus (allele indices, repeats allowed, -1
+    /// for one that cannot be present) and the founder mismatch rate,
+    /// law' = law.with_clone_strains(|F|): `law` is the sample's law over
+    /// its strains, before its clones are counted. -inf when the founders
+    /// outnumber the law's lineages. With no founders, exactly the call
+    /// above.
     float log_likelihood(std::vector<int> const &latent,
                          std::vector<float> const &frequencies,
                          LineageLaw const &law,
                          std::vector<int> const &founders,
                          double mismatch_rate);
-
-    /// log Z, Z = sum_d P(d | law) P(Binom(num_founders, 1 - eta) <= d):
-    /// the mass f_F puts on the latent genotypes, summed over them and the
-    /// lineage count. A present founder takes a lineage, so a draw with more
-    /// present founders than lineages has no genotype, and the sum of
-    /// sum_d P(d) f_F(d) over genotypes is Z, not 1. log_likelihood divides
-    /// by it, so the transmission term is a distribution over the latent
-    /// genotype and the priors on the law and eta are the stated ones
-    /// (model review, B2). Z depends on neither the genotype, the
-    /// frequencies nor the founders' alleles, only on their number. Exactly
-    /// 0 when the law's fewest lineages hold every founder, as under
-    /// independent strains.
-    double founder_log_mass(LineageLaw const &law, int num_founders,
-                            double mismatch_rate);
 
     /// The lineage sum of log_likelihood as a polynomial in the latent
     /// mass: coef[d - 1] = P(d | law) spanning(d) for d = floor..top, so
@@ -208,8 +203,6 @@ class TransmissionProcess
     // latent alleles the present founders cover, and the coverage series
     // with its working copy.
     std::vector<double> founder_log_f_{};
-    // P(t) of the present founders' count, for founder_log_mass.
-    std::vector<double> founder_present_{};
     std::vector<double> founder_terms_{};
     std::vector<double> founder_max_{};
     std::vector<int> founder_position_{};

@@ -74,7 +74,9 @@ design review on 2026-10-12:
   (ADR-0015). The first default, Beta(1, 19), let a clone absorb relatives
   that differ at one locus in twenty.
 - **The transmission term is divided by its mass** (amended 2026-11-18,
-  `design/specs/model-review.md`, B2). A draw with more present founders
+  `design/specs/model-review.md`, B2; superseded 2026-11-29, see "Amended
+  2026-11-29" below: each clone's strain is now a lineage of its own, and
+  no draw is lost). A draw with more present founders
   than lineages gives no genotype, so summed over latent genotypes the term
   is Z = sum_d P(d) P(Binom(founders, 1 - η) <= d), not 1. Left undivided,
   Z multiplied the stated priors at every observed locus of a carrier:
@@ -265,6 +267,140 @@ that relatives go to families. Without families, Beta(1, 19) passes this
 check and Beta(1, 49) does not, so the default may belong with the mode
 (Beta(1, 49) with families, Beta(1, 19) without). Decided 2026-10-13
 (ADR-0015, third amendment): Beta(1, 19) for clone sharing alone.
+
+## Amended 2026-11-29: a clone's strain is a lineage of its own
+
+### The problem
+
+With clone sharing on, a sample's relatedness returned its prior whatever
+the data said, and effective COI, computed from it, did too.
+`data-raw/clone_sharing_relatedness/repro.R` fits 120 samples of COI 1 to
+3 at 150 loci, relatedness 0 and no shared clones. Without clone sharing,
+COI-2 samples have relatedness 0.03 (95% interval 0.002 to 0.09); with it,
+0.30 (0.06 to 0.72), the Beta(1, 3) prior, on `0c395ab` (the Paper 1
+build) and on `1aac1a8` alike. Every Paper 1 arm (`paper1_v2`) has it: at
+150 loci, COI-2 samples whose two strains the pedigree calls unrelated
+have relatedness 0.25 (0.01 to 0.70) where their data imply 0 ± 0.05, and
+effective COI sits 0.27 below the pedigree's lineage count with 95%
+intervals that hold it about 40% of the time.
+
+Two things combine:
+
+- **The law ignored the clones.** The lineage count was drawn as
+  1 + Binom(m - 1, 1 - r) and the present founders were then made to fit
+  in it, with the term divided by the mass of the draws that fit (the
+  2026-11-18 amendment, B2). With a clone in every one of a sample's m
+  strains only d = m fits, so the numerator and Z are both about
+  (1 - r)^(m - 1) and r cancels. Between one and m clones the division
+  also bent the weights of the other strains (at m = 3 with two clones,
+  P(d = 3 | d >= 2) = (1 - r) / (1 + r)).
+- **So the sampler seated almost every strain in a clone carried once.**
+  A strain held as a clone had a lineage of its own at every locus, which
+  is relatedness 0 without paying the relatedness prior to concentrate
+  there: about log((k + 3) / 3) nats for a COI-2 sample with k loci of
+  two alleles, 3.8 at 150 loci, 360 over the reproduction's samples,
+  against about 31 nats of clone prior for 240 clones carried once. The
+  clone fill rate rose to 0.97 and every clone in the reproduction's last
+  draw had one carrier (a second-opinion review, 2026-11-29, worked the
+  arithmetic).
+
+### Decision
+
+- **The law counts the clones.** Each clone a sample carries is one of its
+  strains with a lineage of its own, carrying the clone's founder with
+  probability 1 - η and otherwise a fresh draw; each other strain adds a
+  lineage with probability 1 - r. So d = b + Binom(m - b, 1 - r) with
+  b = max(1, c), c the clones carried. Independent strains keep d = m.
+  `LineageLaw::with_clone_strains` raises the base, and the founder-aware
+  transmission term raises the law it is given by the founders it is given,
+  so every caller that scores a tentative set of founders (the slot move's
+  rows, the group-label classes) scores it under its own law. Since
+  d >= c >= the present founders, no draw is lost, the term sums to one
+  over the latent genotypes, and the division by Z goes. A sample carrying
+  at most one clone has the old law exactly.
+- **The eff-COI move (ADR-0007) takes the base.** The coordinate is
+  e = b + (m - b)(1 - r), the Jacobian 1 / (m - b), and the atom is m = b,
+  where every locus has exactly b lineages, e = b, and r has its prior as
+  conditional. The atom's likelihood reads the factors at d = b. For b = 1
+  every expression is the old one.
+- **Relatedness is reported over all of a sample's strains.** The chain's
+  `relatedness` is r, the chance that a strain other than a clone adds no
+  lineage. `summarize_relatedness()` reports 1 - (e - 1) / (m - 1), which a
+  clone's strain pulls down, and `summarize_effective_coi()` reports
+  e = b + (m - b)(1 - r); they read the carried clones per draw (in memory,
+  or from the run store's `sample_clones`). For a sample carrying at most
+  one clone both are what they were.
+
+A clone carried once is now a strain that is an independent draw at every
+locus. Against a strain that is not a clone it is the "unrelated" end of
+relatedness, with the clone prior (ρ, γ) as its weight rather than a free
+lineage. Whether that weight biases weak data towards 0 was the open
+question; at relatedness 0.15 and 26 loci it does not (below), so clones
+carried once keep their founders and their place in the slot move.
+
+Not changed: two clones of one related group carried by one sample are two
+lineages whose founders the group correlates. The reported relatedness does
+not yet count the shared descent between them, so it is not route-invariant
+for a sample whose related strains the fit holds as a private group.
+
+### Results
+
+`data-raw/clone_sharing_relatedness/repro.R`, 120 samples (30 each of COI
+1 and 3, 60 of COI 2), one chain of 600 + 600, Paper 1's clone options,
+COI-2 and COI-3 rows: posterior mean relatedness, mean 95% interval, share
+of intervals holding the truth, mean effective COI against the truth's.
+
+| loci | true r | fit | COI 2: r (interval), cover | COI 3: r (interval), cover | eCOI 2, 3 (true) |
+|---|---|---|---|---|---|
+| 150 | 0 | plain | 0.028 (0.002 to 0.088) | 0.033 (0.002 to 0.083) | 1.97, 2.93 (2, 3) |
+| 150 | 0 | clones, before | 0.302 (0.076 to 0.723) | 0.287 (0.050 to 0.729) | |
+| 150 | 0 | clones | 0.033 (0.007 to 0.052) | 0.015 (0.000 to 0.051) | 2.02, 3.01 (2, 3) |
+| 26 | 0 | plain | 0.084 (0.006 to 0.240) | 0.075 (0.004 to 0.231) | 1.92, 2.88 (2, 3) |
+| 26 | 0 | clones | 0.003 (0.000 to 0.017) | 0.003 (0.000 to 0.038) | 2.00, 3.00 (2, 3) |
+| 150 | 0.4 | plain | 0.381 (0.280 to 0.479), 0.87 | 0.390 (0.309 to 0.482), 0.93 | 1.62, 2.23 (1.6, 2.2) |
+| 150 | 0.4 | clones | 0.382 (0.285 to 0.482), 0.85 | 0.393 (0.317 to 0.477), 0.90 | 1.62, 2.23 (1.6, 2.2) |
+| 26 | 0.15 | plain | 0.174 (0.031 to 0.381), 0.97 | 0.142 (0.021 to 0.336), 1.00 | 1.83, 2.74 (1.85, 2.70) |
+| 26 | 0.15 | clones | 0.168 (0.031 to 0.375), 0.95 | 0.142 (0.024 to 0.332), 0.97 | 1.83, 2.74 (1.85, 2.70) |
+
+At relatedness 0 the cover column is left out: the truth sits on the
+boundary. "Before" is `1aac1a8`.
+
+The clone fits on related data seated few strains in clones carried once
+(14 clones in the last draw at 150 loci, 1 at 26). On unrelated data they
+still seat almost all of them (244 and 239), as before; now that a clone's
+strain is an independent draw this is the unrelated end of relatedness, and
+relatedness and effective COI come out right (rows "clones" at r = 0), but
+the clone count, the families' Ewens prior and the run time still carry
+those clones. Whether clones carried once should follow r as other strains
+do, so that they cost nothing to leave, is left open; it needs the founder
+of a clone carried once to be drawn from its carrier's lineages, which
+changes every move that adds or removes a second carrier.
+
+Checks (worktree `fix/clone-slot-relatedness` on `75ec941`):
+
+- `make test`: all pass. Changed with the law: `test-transmission-process.R`
+  (the term against enumerated draws under the raised law, and a new test
+  that relatedness reaches only the strains that are not clones);
+  `test-outcross-exact.R` (the kin move's floor of states changed, 10,133
+  of 150,000 draws before and 7,660 after, now 5,000); `test-checkpoint-trace.R`
+  (partial members and outcrosses are checked at some checkpointed state,
+  sweep 8, rather than the last); `test-geweke-probe.R` (three more
+  summaries).
+- `data-raw/profiling/bit_identity.R` against `75ec941`: every configuration
+  without clone sharing identical (plain at K = 1 and 3, known sites,
+  co-transmission, the Namibia subset); every clone-sharing configuration
+  different, as these run related strains with samples carrying two clones.
+- `data-raw/shared_clone_checks/geweke.R RELATED=true START=exact`, the
+  simulator drawing under the new law, with three new summaries over the
+  samples carrying two or more clones (their relatedness, strains beyond
+  the clones, and relatedness of those with such strains), where the law
+  changed. Default setting, 48 chains of 20,000 sweeps: every |z| below
+  1.2. At `MEAN_COI_SHAPE=12` (COI rate about 4.7), 48 chains: every |z| at
+  most 1.0. The check's power is limited (10 loci of 5 alleles): data
+  drawn under the old law go unseen (|z| at most 1.2 at either COI), and an
+  eff-COI move with the old Jacobian, 1 / (m - 1), shows only at the high
+  COI, z 2.4 to 2.7 on the new summaries at 48 chains. The law itself is
+  checked exactly by `test-transmission-process.R`.
 
 ## Considered options
 
