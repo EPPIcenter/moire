@@ -795,20 +795,35 @@ related_matrix <- function(chains, n, by_family, populations, law = NULL,
                                          min_shared_descent))
 }
 
+# Logical [sample x sample] matrix of pairs related by any route at step `t`
+# of one draw block (or chain): the single definition shared by
+# related_at_step() / related_matrix() and streamed summarize_kin_rates().
+step_related <- function(block, t, n, by_family, labels = NULL, law = NULL,
+                         min_shared_descent = 0.3) {
+  related <- if (is.null(law)) {
+    step_co_carriage(block, t, n, by_family)
+  } else {
+    step_shared_descent(block, t, n, law) >= min_shared_descent
+  }
+  if (!is.null(labels)) {
+    related <- related | step_co_population(labels[t, ])
+  }
+  related
+}
+
 # A function(chain, t, r) giving the logical [sample x sample] matrix of
 # pairs related by any route at step t of chain r of `chains`: the per-step
-# indicator that related_matrix() averages and summarize_kin_rates() bins.
+# indicator that related_matrix() averages.
 related_at_step <- function(chains, n, by_family, populations, law = NULL,
                             min_shared_descent = 0.3) {
   labels <- if (populations) lapply(chains, label_matrix)
   function(chain, t, r) {
-    related <- if (is.null(law)) {
-      step_co_carriage(chain, t, n, by_family)
-    } else {
-      step_shared_descent(chain, t, n, law) >= min_shared_descent
-    }
-    if (populations) related <- related | step_co_population(labels[[r]][t, ])
-    related
+    step_related(
+      chain, t, n, by_family,
+      labels = if (populations) labels[[r]] else NULL,
+      law = law,
+      min_shared_descent = min_shared_descent
+    )
   }
 }
 
