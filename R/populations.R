@@ -539,6 +539,10 @@ summarize_ancestral_freqs <- function(mcmc_results, lower_quantile = .025,
   if (!fit_model(mcmc_results)$sampled_ancestor) {
     stop("no ancestral table was sampled; run with `sample_ancestral = TRUE`")
   }
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_ancestral_freqs(mcmc_results, lower_quantile,
+                                         upper_quantile, merge_chains))
+  }
   mcmc_results <- fit_view(mcmc_results, "ancestral_freqs")
   mcmc_results$chains <- lapply(mcmc_results$chains, function(chain) {
     chain$allele_freqs <- chain$ancestral_freqs

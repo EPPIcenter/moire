@@ -383,6 +383,11 @@ summarize_allele_freq_fn_impl <- function(mcmc_results, fn,
 summarize_he <- function(mcmc_results,
                          lower_quantile = .025,
                          upper_quantile = .975, merge_chains = TRUE) {
+  fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_he(mcmc_results, lower_quantile, upper_quantile,
+                            merge_chains))
+  }
   res <- summarize_allele_freq_fn(
     mcmc_results,
     fn = calculate_he,
@@ -431,6 +436,11 @@ summarize_allele_freqs <- function(mcmc_results,
                                    lower_quantile = .025,
                                    upper_quantile = .975,
                                    merge_chains = TRUE) {
+  fit_model(mcmc_results)
+  if (use_store_sql(mcmc_results)) {
+    return(sql_summarize_allele_freqs(mcmc_results, lower_quantile,
+                                      upper_quantile, merge_chains))
+  }
   by_population(mcmc_results, function(sub) {
     summarize_allele_freqs_impl(
       sub,
