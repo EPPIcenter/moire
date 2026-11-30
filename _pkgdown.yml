@@ -31,6 +31,8 @@ reference:
   - open_moire_store
   - read_store_table
   - export_parquet
+  - write_summaries
+  - read_summaries
   - print.moire_store
 - title : Simulate
 - contents:
