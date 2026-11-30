@@ -191,7 +191,8 @@ write_rds_atomic <- function(path, obj, compress = FALSE) {
 #    Zero-row tables write no file and create no directory.
 # 2. Write the JSON commit marker to `<run_dir>/_closed/window-NNNNNN` listing
 #    each table's row count (0 for empty tables).
-commit_window <- function(run_dir, window, tables, meta, schema) {
+commit_window <- function(run_dir, window, tables, meta, schema,
+                          on_tables_written = NULL) {
   require_store_packages()
   store_dir_create(run_dir)
   row_counts <- list()
@@ -209,6 +210,10 @@ commit_window <- function(run_dir, window, tables, meta, schema) {
       pq_path <- file.path(run_dir, tbl_name, pq_name)
       write_parquet_atomic(pq_path, df, table_def)
     }
+  }
+
+  if (is.function(on_tables_written)) {
+    on_tables_written()
   }
 
   if (!length(row_counts)) {
