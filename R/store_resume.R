@@ -475,6 +475,33 @@ preflight_resume_runs <- function(analysis_dir, analysis, target_samples,
 #'
 #' @return A `moire_store` handle opened on the Analysis directory (as returned
 #'   by [open_moire_store()]).
+#'
+#' @examples
+#' if (requireNamespace("nanoparquet", quietly = TRUE) &&
+#'     requireNamespace("jsonlite", quietly = TRUE)) {
+#'   sim <- simulate_data(
+#'     coi_rate = 2,
+#'     num_samples = 8,
+#'     epsilon_pos = 0.01,
+#'     epsilon_neg = 0.1,
+#'     locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
+#'   )
+#'   out_dir <- tempfile("moire_resume_")
+#'   run_mcmc(
+#'     sim,
+#'     burnin = 20,
+#'     samples_per_chain = 20,
+#'     pt_chains = 1L,
+#'     output_dir = out_dir,
+#'     window = 10L,
+#'     verbose = FALSE,
+#'     seed = 1
+#'   )
+#'   # Extend sampling without repeating burn-in
+#'   store <- resume_mcmc(out_dir, samples_per_chain = 40, verbose = FALSE)
+#'   print(store)
+#'   unlink(out_dir, recursive = TRUE)
+#' }
 resume_mcmc <- function(path,
                         samples_per_chain = NULL,
                         verbose = NULL,

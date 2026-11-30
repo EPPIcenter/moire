@@ -286,3 +286,49 @@ learns something the next one would otherwise relearn.
   P(m), but only one COI shape parameter is identifiable alongside G, and a
   wrong COI shape biases both r and the monoclonal fraction.
   `history/posthoc-coi-relatedness-recovery.md`.
+
+## Run store and checkpoints
+
+- `GenotypingData` holds the input data in process-global `static` members,
+  so constructing a second `MCMCDriver`, a probe, or an in-memory run in the
+  same process overwrites a live driver's data. `MCMCDriver` records a
+  process-wide data generation counter (`src/driver.cpp`, `src/genotyping_data.h`)
+  and every step refuses to run if it changed. Increment that counter only in
+  `GenotypingData::GenotypingData(const Rcpp::List &)` (where `max_alleles`
+  must also reset to `0`), never in default or copy constructors, which run
+  inside `#pragma omp parallel for` when copying `GenotypingData` into each
+  `Chain`.
+- Fresh-instance checkpoint restores need `MCMC::for_load()`, not a stripped
+  constructor that skips `Chain` construction. `MCMC::for_load()` still builds
+  every `Chain` once so non-state buffers (`SiteField` distances, quadrature,
+  and length bounds, `urn_law` constants, `ObservationState`, and scratch
+  vectors) are allocated and sized before `load_state()` runs, skipping only
+  the `while (ill_conditioned && max_tries > 0)` retry loop and the early
+  `initialization_failed` return that would otherwise reject a resume on a
+  discarded fresh start.
+- Exact bit-identical resume holds on the Window grid (same build and
+  `window`). A hard kill rolls back to the last closed Window, which sits on
+  the grid, and an extension matches a longer uninterrupted run whenever the
+  original `samples_per_chain` divides by `window`. A Window closed early off
+  the grid (`max_runtime` or `SIGINT`) still calls `MCMC::canonicalize()`
+  unconditionally before returning so `check_llik` and `check_prior` (stored
+  as `double` directly from `Chain::llik` and `Chain::prior`, never
+  `float`-truncated `get_llik()`/`get_prior()`) match identically on reload;
+  resuming continues validly from that state rather than bit-identically to
+  an uninterrupted run.
+- `Chain::canonicalize()` must rebuild caches in strict order:
+  `count_clone_carriers()` -> `count_family_clones()` ->
+  `collect_family_members()` -> `initialize_likelihood()`.
+  `count_family_clones()` clears invalid clone families and resizes
+  `families_` before `collect_family_members()` populates `family_members_`,
+  which `calculate_founder_prior()` reads inside `initialize_likelihood()`.
+  Save `tx_evals_` before the rebuild and restore it afterward so cache
+  recomputation does not perturb the automatic label schedule.
+- `nanoparquet 0.5.2` has three behaviours the store depends on: (1) writing
+  a 0-row data frame with a `LIST` column errors, avoided by never writing a
+  Parquet file for a table with 0 rows in a Window; (2) `INT64` columns read
+  back as R `double`; (3) `nanoparquet 0.5.2` misreads `DELTA_BINARY_PACKED`
+  `INT64` columns after the first 32 values, avoided by using `nanoparquet`
+  as the sole writer (`PLAIN` + `RLE` + `ZSTD`, never `DELTA_BINARY_PACKED`).
+  Never use `arrow` as a writer: its background thread pools can hang across
+  `parallel::mclapply()` forks.

@@ -15,6 +15,33 @@
 #' @return An object of class `"moire_store"` that can be passed to
 #'   [read_store_table()], [summarize_fit()], [check_fit()], and every
 #'   `summarize_*()` function.
+#'
+#' @examples
+#' if (requireNamespace("nanoparquet", quietly = TRUE) &&
+#'     requireNamespace("jsonlite", quietly = TRUE)) {
+#'   sim <- simulate_data(
+#'     coi_rate = 2,
+#'     num_samples = 8,
+#'     epsilon_pos = 0.01,
+#'     epsilon_neg = 0.1,
+#'     locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
+#'   )
+#'   out_dir <- tempfile("moire_store_")
+#'   run_mcmc(
+#'     sim,
+#'     burnin = 20,
+#'     samples_per_chain = 20,
+#'     pt_chains = 1L,
+#'     output_dir = out_dir,
+#'     window = 10L,
+#'     verbose = FALSE,
+#'     seed = 1
+#'   )
+#'   store <- open_moire_store(out_dir)
+#'   print(store)
+#'   head(summarize_effective_coi(store))
+#'   unlink(out_dir, recursive = TRUE)
+#' }
 open_moire_store <- function(path) {
   require_store_packages()
   if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path)) {
@@ -177,6 +204,32 @@ read_run_table <- function(run_dir, table, phase = NULL, windows = NULL,
 #'
 #' @return A data frame combining the selected closed Windows (with a leading
 #'   `chain` column when `x` is an Analysis store).
+#'
+#' @examples
+#' if (requireNamespace("nanoparquet", quietly = TRUE) &&
+#'     requireNamespace("jsonlite", quietly = TRUE)) {
+#'   sim <- simulate_data(
+#'     coi_rate = 2,
+#'     num_samples = 8,
+#'     epsilon_pos = 0.01,
+#'     epsilon_neg = 0.1,
+#'     locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
+#'   )
+#'   out_dir <- tempfile("moire_table_")
+#'   store <- run_mcmc(
+#'     sim,
+#'     burnin = 20,
+#'     samples_per_chain = 20,
+#'     pt_chains = 1L,
+#'     output_dir = out_dir,
+#'     window = 10L,
+#'     verbose = FALSE,
+#'     seed = 1
+#'   )
+#'   head(read_store_table(store, "run_scalars", phase = "burn_in"))
+#'   read_store_table(store, "events", columns = c("iteration", "phase", "type"))
+#'   unlink(out_dir, recursive = TRUE)
+#' }
 read_store_table <- function(x, table, phase = NULL, windows = NULL,
                              columns = NULL) {
   require_store_packages()
@@ -384,6 +437,31 @@ run_status_summary <- function(run_dir) {
 #' @param ... Ignored.
 #' @return `x`, invisibly.
 #' @export
+#'
+#' @examples
+#' if (requireNamespace("nanoparquet", quietly = TRUE) &&
+#'     requireNamespace("jsonlite", quietly = TRUE)) {
+#'   sim <- simulate_data(
+#'     coi_rate = 2,
+#'     num_samples = 8,
+#'     epsilon_pos = 0.01,
+#'     epsilon_neg = 0.1,
+#'     locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
+#'   )
+#'   out_dir <- tempfile("moire_print_")
+#'   store <- run_mcmc(
+#'     sim,
+#'     burnin = 20,
+#'     samples_per_chain = 20,
+#'     pt_chains = 1L,
+#'     output_dir = out_dir,
+#'     window = 10L,
+#'     verbose = FALSE,
+#'     seed = 1
+#'   )
+#'   print(store)
+#'   unlink(out_dir, recursive = TRUE)
+#' }
 print.moire_store <- function(x, ...) {
   resumable_str <- if (is.null(x$analysis)) {
     "standalone"

@@ -695,15 +695,23 @@ test_that("open_moire_store reads only closed Windows mid-run from a background 
   skip_on_cran()
   skip_on_os("windows")
   skip_if_not_installed("callr")
-  skip_if_not_installed("pkgload")
   skip_if_not_installed("nanoparquet")
   skip_if_not_installed("jsonlite")
 
   pkg_root <- normalizePath(testthat::test_path("../.."), mustWork = TRUE)
+  if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
+    skip_if_not_installed("pkgload")
+  }
+  lib_paths <- .libPaths()
   live_dir <- tempfile("moire-live-bg-")
   bg <- callr::r_bg(
-    function(pkg_root, live_dir) {
-      pkgload::load_all(pkg_root, compile = FALSE, quiet = TRUE)
+    function(pkg_root, lib_paths, live_dir) {
+      .libPaths(lib_paths)
+      if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
+        getExportedValue("pkgload", "load_all")(pkg_root, compile = FALSE, quiet = TRUE)
+      } else {
+        library(moire)
+      }
       set.seed(901L)
       sim <- simulate_data(
         coi_rate = 2,
@@ -725,7 +733,7 @@ test_that("open_moire_store reads only closed Windows mid-run from a background 
         seed = 902L
       )
     },
-    args = list(pkg_root = pkg_root, live_dir = live_dir)
+    args = list(pkg_root = pkg_root, lib_paths = lib_paths, live_dir = live_dir)
   )
   on.exit({
     if (bg$is_alive()) bg$kill()

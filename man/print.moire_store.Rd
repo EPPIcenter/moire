@@ -18,3 +18,28 @@
 Displays each chain's phase, closed Window count, last iteration, and status
 by reading commit markers and events only (never runs \code{\link[=check_fit]{check_fit()}}).
 }
+\examples{
+if (requireNamespace("nanoparquet", quietly = TRUE) &&
+    requireNamespace("jsonlite", quietly = TRUE)) {
+  sim <- simulate_data(
+    coi_rate = 2,
+    num_samples = 8,
+    epsilon_pos = 0.01,
+    epsilon_neg = 0.1,
+    locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
+  )
+  out_dir <- tempfile("moire_print_")
+  store <- run_mcmc(
+    sim,
+    burnin = 20,
+    samples_per_chain = 20,
+    pt_chains = 1L,
+    output_dir = out_dir,
+    window = 10L,
+    verbose = FALSE,
+    seed = 1
+  )
+  print(store)
+  unlink(out_dir, recursive = TRUE)
+}
+}

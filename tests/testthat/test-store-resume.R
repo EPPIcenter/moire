@@ -141,10 +141,16 @@ expect_exact_store_parity <- function(resumed_dir, ref_dir,
 # SIGKILL at `(kill_stage, kill_chain, kill_window)` through `moire.store_hook`.
 run_and_sigkill_in_callr <- function(pkg_root, run_args, kill_stage,
                                      kill_window, kill_chain = 1L) {
+  lib_paths <- .libPaths()
   err <- tryCatch(
     callr::r(
-      function(pkg_root, run_args, kill_stage, kill_window, kill_chain) {
-        pkgload::load_all(pkg_root, compile = FALSE, quiet = TRUE)
+      function(pkg_root, lib_paths, run_args, kill_stage, kill_window, kill_chain) {
+        .libPaths(lib_paths)
+        if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
+          getExportedValue("pkgload", "load_all")(pkg_root, compile = FALSE, quiet = TRUE)
+        } else {
+          library(moire)
+        }
         options(moire.store_hook = function(stage, chain, window) {
           if (identical(stage, kill_stage) &&
               identical(as.integer(chain), as.integer(kill_chain)) &&
@@ -156,6 +162,7 @@ run_and_sigkill_in_callr <- function(pkg_root, run_args, kill_stage,
       },
       args = list(
         pkg_root = pkg_root,
+        lib_paths = lib_paths,
         run_args = run_args,
         kill_stage = kill_stage,
         kill_window = kill_window,
@@ -172,13 +179,19 @@ run_and_sigkill_in_callr <- function(pkg_root, run_args, kill_stage,
 
 resume_in_callr <- function(pkg_root, path, ...) {
   resume_args <- c(list(path = path), list(...))
+  lib_paths <- .libPaths()
   callr::r(
-    function(pkg_root, resume_args) {
-      pkgload::load_all(pkg_root, compile = FALSE, quiet = TRUE)
+    function(pkg_root, lib_paths, resume_args) {
+      .libPaths(lib_paths)
+      if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
+        getExportedValue("pkgload", "load_all")(pkg_root, compile = FALSE, quiet = TRUE)
+      } else {
+        library(moire)
+      }
       do.call(resume_mcmc, resume_args)
       TRUE
     },
-    args = list(pkg_root = pkg_root, resume_args = resume_args)
+    args = list(pkg_root = pkg_root, lib_paths = lib_paths, resume_args = resume_args)
   )
 }
 
@@ -186,11 +199,13 @@ test_that("SIGKILL at mid-burn-in, burn-in boundary, mid-sampling, and every com
   skip_on_cran()
   skip_on_os("windows")
   skip_if_not_installed("callr")
-  skip_if_not_installed("pkgload")
   skip_if_not_installed("nanoparquet")
   skip_if_not_installed("jsonlite")
 
   pkg_root <- normalizePath(testthat::test_path("../.."), mustWork = TRUE)
+  if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
+    skip_if_not_installed("pkgload")
+  }
   sim <- store_clone_data(num_samples = 8L, num_loci = 3L, num_alleles = 4L,
                           clone_families = TRUE, seed = 1301L)
 
@@ -279,11 +294,13 @@ test_that("known-sites clone-families with parent law resumes identically from S
   skip_on_cran()
   skip_on_os("windows")
   skip_if_not_installed("callr")
-  skip_if_not_installed("pkgload")
   skip_if_not_installed("nanoparquet")
   skip_if_not_installed("jsonlite")
 
   pkg_root <- normalizePath(testthat::test_path("../.."), mustWork = TRUE)
+  if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
+    skip_if_not_installed("pkgload")
+  }
   sim <- store_clone_data(num_samples = 10L, num_loci = 4L, num_alleles = 4L,
                           clone_families = TRUE, seed = 301L)
   sites <- rep(c("North", "South"), each = 5L)
@@ -394,11 +411,13 @@ test_that("two-chain Analysis resumes only killed chain 2 and leaves finished ch
   skip_on_cran()
   skip_on_os("windows")
   skip_if_not_installed("callr")
-  skip_if_not_installed("pkgload")
   skip_if_not_installed("nanoparquet")
   skip_if_not_installed("jsonlite")
 
   pkg_root <- normalizePath(testthat::test_path("../.."), mustWork = TRUE)
+  if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
+    skip_if_not_installed("pkgload")
+  }
   sim <- store_test_data(num_samples = 6L, num_loci = 3L, num_alleles = 4L, seed = 1330L)
   mc_args <- list(
     data = sim,

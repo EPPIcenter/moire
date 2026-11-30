@@ -19,3 +19,30 @@ Opens either a multi-chain Analysis directory (containing \code{analysis.rds}) o
 a single-chain Run directory (containing \code{manifest.json}). Reads only closed
 Windows committed in \verb{_closed/}.
 }
+\examples{
+if (requireNamespace("nanoparquet", quietly = TRUE) &&
+    requireNamespace("jsonlite", quietly = TRUE)) {
+  sim <- simulate_data(
+    coi_rate = 2,
+    num_samples = 8,
+    epsilon_pos = 0.01,
+    epsilon_neg = 0.1,
+    locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
+  )
+  out_dir <- tempfile("moire_store_")
+  run_mcmc(
+    sim,
+    burnin = 20,
+    samples_per_chain = 20,
+    pt_chains = 1L,
+    output_dir = out_dir,
+    window = 10L,
+    verbose = FALSE,
+    seed = 1
+  )
+  store <- open_moire_store(out_dir)
+  print(store)
+  head(summarize_effective_coi(store))
+  unlink(out_dir, recursive = TRUE)
+}
+}

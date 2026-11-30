@@ -1,0 +1,406 @@
+---
+title: "Use the Parquet run store"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Use the Parquet run store}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup_options, include = FALSE}
+has_store_pkgs <- requireNamespace("nanoparquet", quietly = TRUE) &&
+  requireNamespace("jsonlite", quietly = TRUE)
+
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.align = "center"
+)
+```
+
+```{r setup, message = FALSE}
+library(moire)
+```
+
+By default, `run_mcmc()` holds every recorded sweep in memory and returns a
+single `moire_fit` object when all chains finish. On large cohorts, where a
+run can take days, that leaves you exposed to wall-time limits and node
+failures, keeps burn-in hidden, and forces every summary to load the full
+fit into RAM.
+
+Passing `output_dir` writes each independent chain to a windowed,
+zstd-compressed Parquet **Run** directory (`chain-01/`, `chain-02/`, ...)
+under one **Analysis** root. Every **Window** of sweeps commits atomically
+behind a `_closed/window-NNNNNN` marker alongside a small state-only
+**Checkpoint** (`checkpoint.rds`). Store features are optional and require
+the suggested `nanoparquet` and `jsonlite` packages:
+
+```{r install_note, eval = FALSE}
+install.packages(c("nanoparquet", "jsonlite"))
+```
+
+## Run to a store
+
+Simulate a small dataset so this vignette knits in a couple of seconds, then
+run two independent chains straight to a store directory. `window` sets how
+many sweeps go into each committed Window (it must be a positive multiple of
+`thin`, and defaults to the smallest multiple of `thin` at or above 250):
+
+```{r run_to_store, eval = has_store_pkgs}
+set.seed(42)
+sim <- simulate_data(
+  coi_rate = 2.2,
+  num_samples = 24,
+  epsilon_pos = 0.005,
+  epsilon_neg = 0.1,
+  locus_freq_alphas = replicate(12, rep(1, 5), simplify = FALSE)
+)
+
+store_dir <- tempfile("moire_store_")
+store <- run_mcmc(
+  sim,
+  burnin = 80,
+  samples_per_chain = 80,
+  thin = 2,
+  num_chains = 2,
+  pt_chains = 1L,
+  output_dir = store_dir,
+  window = 40L,
+  verbose = FALSE,
+  seed = 101
+)
+store
+```
+
+`run_mcmc()` refuses a non-empty `output_dir` so two runs never mix. On
+disk, the Analysis root holds `analysis.rds`, `analysis.json`, and one
+self-contained Run directory per chain:
+
+```{r inspect_layout, eval = has_store_pkgs}
+list.files(store_dir)
+list.files(file.path(store_dir, "chain-01"))
+list.files(file.path(store_dir, "chain-01", "_closed"))
+```
+
+Light **Trace** tables (`run_scalars`, `samples`, `populations`,
+`population_membership`, `sample_clones`, `clones`, `families`, `chains`),
+per-Window **Block** tables (`acceptance`, `swaps`), and `events` record in
+both `"burn_in"` and `"sampling"` phases. Heavy Trace tables
+(`allele_frequencies`, `ancestral_frequencies`, `clone_founders`,
+`latent_genotypes`) record in `"sampling"` only. Each Run also keeps its own
+`structure/` lookup tables (`samples.parquet`, `loci.parquet`,
+`observations.parquet`, and `samplers.parquet`), so summaries and
+`resume_mcmc()` never need the original R data object.
+
+## Inspect a run mid-flight or after completion
+
+`open_moire_store()` opens either an Analysis root or a single `chain-XX/`
+Run directory while chains are still running. It reads only Windows whose
+`_closed/window-NNNNNN` marker is in place, so in-flight writes never appear
+as partial Windows. Printing the handle reads markers and events only and
+never runs `check_fit()`:
+
+```{r open_and_summarize, eval = has_store_pkgs}
+opened <- open_moire_store(store_dir)
+print(opened)
+
+head(summarize_effective_coi(opened))
+summarize_fit(opened)$parameters
+```
+
+Every summary (`summarize_fit()`, `check_fit()`, `relabel_populations()`,
+`plot_chain_swaps()`, `calculate_med_allele_freqs()`, and every
+`summarize_*()` function) accepts a `moire_store` directly and reads only
+the tables and columns it needs from closed sampling Windows. For large
+clone-sharing runs, `summarize_shared_clones()` streams the store Window by
+Window so peak memory stays bounded by the sample-by-sample pair matrices
+rather than the number of recorded steps.
+
+Use `read_store_table()` to pull any Trace, Block, `events`, or `structure/`
+table as a plain data frame. That makes burn-in diagnostics and sampler
+events easy to inspect without loading heavy tables:
+
+```{r read_tables, eval = has_store_pkgs}
+burnin_scalars <- read_store_table(
+  opened,
+  "run_scalars",
+  phase = "burn_in",
+  columns = c("iteration", "window", "likelihood", "prior", "lam_coi")
+)
+head(burnin_scalars)
+
+read_store_table(
+  opened,
+  "events",
+  columns = c("iteration", "phase", "window", "type")
+)
+```
+
+## Query with DuckDB, Arrow, or Python
+
+Every Parquet file uses zstd compression (`PLAIN` and `RLE` encodings) and
+carries explicit `iteration`, `phase`, and `window` columns. External tools
+should follow one **reader rule**:
+
+1. Read every `_closed/window-NNNNNN` JSON marker in integer `window` order
+   (not lexicographical order).
+2. Keep only Windows whose `tables[[name]]` row count is greater than zero.
+   Tables with zero rows in a Window write no Parquet file.
+3. Verify that every selected Parquet file exists before reading it, which
+   catches stale directory caches on NFS or Lustre.
+4. Filter to `phase == "sampling"` for posterior summaries.
+
+### DuckDB in R
+
+```{r duckdb_query, eval = has_store_pkgs && requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)}
+closed_table_files <- function(run_dir, table) {
+  marker_paths <- list.files(
+    file.path(run_dir, "_closed"),
+    pattern = "^window-[0-9]+$",
+    full.names = TRUE
+  )
+  markers <- lapply(marker_paths, jsonlite::fromJSON, simplifyVector = FALSE)
+  markers <- markers[order(vapply(markers, function(m) as.numeric(m$window), numeric(1)))]
+  keep <- vapply(markers, function(m) isTRUE(as.numeric(m$tables[[table]]) > 0), logical(1))
+  ws <- vapply(markers[keep], function(m) as.integer(m$window), integer(1))
+  files <- file.path(run_dir, table, sprintf("window-%06d.parquet", ws))
+  stopifnot(all(file.exists(files)))
+  files
+}
+
+con <- DBI::dbConnect(duckdb::duckdb())
+files <- closed_table_files(file.path(store_dir, "chain-01"), "samples")
+file_sql <- paste(sprintf("'%s'", files), collapse = ", ")
+ecoi_duckdb <- DBI::dbGetQuery(
+  con,
+  sprintf(
+    "SELECT sample_idx, AVG(effective_coi) AS post_ecoi_mean
+     FROM read_parquet([%s])
+     WHERE phase = 'sampling'
+     GROUP BY sample_idx
+     ORDER BY sample_idx
+     LIMIT 6",
+    file_sql
+  )
+)
+DBI::dbDisconnect(con, shutdown = TRUE)
+ecoi_duckdb
+```
+
+### Arrow in R
+
+```{r arrow_example, eval = FALSE}
+library(arrow)
+library(dplyr)
+
+files <- closed_table_files(file.path(store_dir, "chain-01"), "samples")
+ecoi_arrow <- open_dataset(files) |>
+  filter(phase == "sampling") |>
+  group_by(sample_idx) |>
+  summarise(post_ecoi_mean = mean(effective_coi), .groups = "drop") |>
+  collect()
+```
+
+### Python (`pyarrow`)
+
+```python
+import json
+from pathlib import Path
+import pyarrow.dataset as ds
+
+run = Path("path/to/store/chain-01")
+markers = sorted(
+    (json.loads(p.read_text()) for p in (run / "_closed").glob("window-*")),
+    key=lambda m: m["window"],
+)
+files = [
+    run / "samples" / f"window-{m['window']:06d}.parquet"
+    for m in markers
+    if m.get("tables", {}).get("samples", 0) > 0
+]
+assert all(f.exists() for f in files)
+
+samples = ds.dataset([str(f) for f in files]).to_table(
+    filter=ds.field("phase") == "sampling"
+)
+```
+
+## Resume and extend a run
+
+Each Run saves a state-only checkpoint (`checkpoint.rds`, plus an independent
+copy `checkpoint-burn-in.rds` when burn-in ends) after every committed
+Window. Call `resume_mcmc()` to continue an interrupted run or to add more
+sampling sweeps to a finished run without repeating burn-in:
+
+```{r resume_extend, eval = has_store_pkgs}
+extended <- resume_mcmc(
+  store_dir,
+  samples_per_chain = 160,
+  verbose = FALSE
+)
+print(extended)
+
+ev <- read_store_table(
+  extended,
+  "events",
+  columns = c("iteration", "phase", "window", "type")
+)
+ev[ev$type == "run_resumed", ]
+```
+
+A few rules keep resumed runs trustworthy:
+
+- **Exactness on the Window grid.** Because `Chain::canonicalize()` rebuilds
+  derived caches and resets carried RNG state at every Window boundary, a
+  run killed with `SIGKILL` and resumed on the same build and `window`
+  produces draws bit-identical to an uninterrupted run. Extending a finished
+  run matches a longer uninterrupted run whenever the original
+  `samples_per_chain` is a multiple of `window`. A Window closed early off
+  the grid (by `max_runtime` or `SIGINT`) still canonicalizes before writing
+  its checkpoint and resumes cleanly from that state.
+- **Crash recovery.** Before stepping, `resume_mcmc()` deletes any `_closed/`
+  markers above the checkpoint's `last_closed_window` first, syncs `_closed/`,
+  then removes uncommitted table files and hidden `.in-flight` temporaries.
+- **Refusal checks.** `resume_mcmc()` accepts only `samples_per_chain`,
+  `verbose`, `use_message`, `num_cores`, and `max_runtime`. It refuses
+  model-option overrides, shorter `samples_per_chain`, exported stores
+  (`resumable = FALSE`), changed `input_sha256`, or a different moire
+  version, compiler, or C++ standard library, and verifies rebuilt
+  log-likelihood and log-prior against the checkpoint before stepping.
+
+## Export an existing in-memory fit
+
+If you already have an in-memory `moire_fit` (for example from an earlier
+interactive run), `export_parquet()` writes it in the same store layout so
+you can share it with DuckDB, Arrow, or Python users:
+
+```{r export_fit, eval = has_store_pkgs}
+in_mem <- run_mcmc(
+  sim,
+  burnin = 40,
+  samples_per_chain = 40,
+  thin = 2,
+  num_chains = 1,
+  pt_chains = 1L,
+  verbose = FALSE,
+  seed = 7
+)
+
+export_dir <- tempfile("moire_export_")
+exported <- export_parquet(in_mem, export_dir, window = 20L)
+print(exported)
+
+max(abs(
+  summarize_effective_coi(in_mem)$post_effective_coi_mean -
+    summarize_effective_coi(exported)$post_effective_coi_mean
+))
+```
+
+Exported stores contain sampling Windows only, carry no checkpoint, and are
+marked `resumable = FALSE` so `resume_mcmc()` refuses them.
+
+```{r cleanup, include = FALSE, eval = has_store_pkgs}
+unlink(c(store_dir, export_dir), recursive = TRUE)
+```
+
+## Slurm recipe with graceful `SIGINT` flush
+
+During `run_mcmc(output_dir = ...)` and `resume_mcmc()`, C++ checks for
+`SIGINT` once per sweep outside OpenMP regions. When caught, the sampler
+closes the Window in flight, commits its marker and checkpoint, records
+`interrupted` and `run_ended` events, and raises a classed
+`moire_interrupted` error.
+
+For multi-day Slurm jobs, follow four rules:
+
+1. Run **one R process per independent chain** (a Slurm job array writing
+   `chain-01/`, `chain-02/`, ... under one root) rather than `num_cores > 1`
+   forks inside one task, so `SIGINT` reaches the worker cleanly.
+2. Request `#SBATCH --signal=INT@120` (or more if a single sweep takes
+   minutes) so Slurm sends `SIGINT` ahead of the wall-time limit.
+3. Launch R with `exec Rscript` so bash does not trap or swallow `SIGINT`.
+4. Catch `moire_interrupted` and call `scontrol requeue` so the next
+   allocation picks up with `resume_mcmc()`.
+
+The full script lives in `data-raw/store_checks/slurm_store_example.sh`:
+
+```bash
+#!/bin/bash
+#SBATCH --job-name=moire-store
+#SBATCH --output=logs/%x-%A_%a.out
+#SBATCH --array=1-4
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+#SBATCH --time=24:00:00
+#SBATCH --signal=INT@120
+#SBATCH --requeue
+
+set -euo pipefail
+
+CHAIN_ID=$(printf "chain-%02d" "${SLURM_ARRAY_TASK_ID}")
+CHAIN_OUT="${OUT_ROOT}/${CHAIN_ID}"
+BASE_SEED="${BASE_SEED:-1000}"
+PT_THREADS="${SLURM_CPUS_PER_TASK:-1}"
+
+mkdir -p "${OUT_ROOT}" logs
+
+exec Rscript - "${DATA_RDS}" "${CHAIN_OUT}" "${SLURM_ARRAY_TASK_ID}" "${BASE_SEED}" "${PT_THREADS}" <<'EOF'
+args <- commandArgs(trailingOnly = TRUE)
+data_rds   <- args[[1L]]
+out_dir    <- args[[2L]]
+chain_idx  <- as.integer(args[[3L]])
+base_seed  <- as.integer(args[[4L]])
+pt_threads <- as.integer(args[[5L]])
+
+library(moire)
+
+pt_chains <- 4L
+chain_seed <- base_seed + (chain_idx - 1L) * pt_chains
+
+run_or_resume <- function() {
+  if (file.exists(file.path(out_dir, "analysis.rds"))) {
+    resume_mcmc(out_dir, verbose = TRUE)
+  } else {
+    dat <- readRDS(data_rds)
+    run_mcmc(
+      dat,
+      burnin = 4000,
+      samples_per_chain = 10000,
+      thin = 5,
+      num_chains = 1,
+      num_cores = 1,
+      pt_chains = pt_chains,
+      pt_num_threads = pt_threads,
+      seed = chain_seed,
+      output_dir = out_dir,
+      verbose = TRUE
+    )
+  }
+}
+
+status <- tryCatch(
+  {
+    run_or_resume()
+    "completed"
+  },
+  moire_interrupted = function(e) {
+    message(conditionMessage(e))
+    "interrupted"
+  }
+)
+
+if (identical(status, "interrupted")) {
+  job_id <- Sys.getenv("SLURM_ARRAY_JOB_ID", unset = "")
+  task_id <- Sys.getenv("SLURM_ARRAY_TASK_ID", unset = "")
+  if (nzchar(job_id) && nzchar(task_id)) {
+    system2("scontrol", c("requeue", paste0(job_id, "_", task_id)))
+  }
+  quit(save = "no", status = 0L)
+}
+EOF
+```
+
+If `SIGINT` arrives while R is in the middle of writing Parquet files rather
+than inside C++, atomic writes and `resume_mcmc()`'s startup recovery
+discard the uncommitted Window and continue from the last committed
+checkpoint.

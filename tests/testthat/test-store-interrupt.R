@@ -382,11 +382,14 @@ test_that("real SIGINT sent to a callr background process flushes partial Window
   skip_on_cran()
   skip_on_os("windows")
   skip_if_not_installed("callr")
-  skip_if_not_installed("pkgload")
   skip_if_not_installed("nanoparquet")
   skip_if_not_installed("jsonlite")
 
   pkg_root <- normalizePath(testthat::test_path("../.."), mustWork = TRUE)
+  if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
+    skip_if_not_installed("pkgload")
+  }
+  lib_paths <- .libPaths()
   sim <- store_clone_data(
     num_samples = 16L, num_loci = 6L, num_alleles = 5L,
     clone_families = TRUE, seed = 1431L
@@ -414,8 +417,13 @@ test_that("real SIGINT sent to a callr background process flushes partial Window
   )
 
   proc <- callr::r_bg(
-    function(pkg_root, run_args) {
-      pkgload::load_all(pkg_root, compile = FALSE, quiet = TRUE)
+    function(pkg_root, lib_paths, run_args) {
+      .libPaths(lib_paths)
+      if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
+        getExportedValue("pkgload", "load_all")(pkg_root, compile = FALSE, quiet = TRUE)
+      } else {
+        library(moire)
+      }
       msgs <- character(0)
       cond <- NULL
       withCallingHandlers(
@@ -438,7 +446,7 @@ test_that("real SIGINT sent to a callr background process flushes partial Window
       )
       list(condition = cond, messages = msgs)
     },
-    args = list(pkg_root = pkg_root, run_args = run_args)
+    args = list(pkg_root = pkg_root, lib_paths = lib_paths, run_args = run_args)
   )
   on.exit(if (proc$is_alive()) proc$kill(), add = TRUE)
 

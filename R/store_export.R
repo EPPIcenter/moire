@@ -17,6 +17,31 @@
 #'
 #' @return A `moire_store` handle opened on `output_dir` (as returned by
 #'   [open_moire_store()]).
+#'
+#' @examples
+#' if (requireNamespace("nanoparquet", quietly = TRUE) &&
+#'     requireNamespace("jsonlite", quietly = TRUE)) {
+#'   sim <- simulate_data(
+#'     coi_rate = 2,
+#'     num_samples = 8,
+#'     epsilon_pos = 0.01,
+#'     epsilon_neg = 0.1,
+#'     locus_freq_alphas = list(rep(1, 4), rep(1, 4), rep(1, 4))
+#'   )
+#'   fit <- run_mcmc(
+#'     sim,
+#'     burnin = 20,
+#'     samples_per_chain = 20,
+#'     pt_chains = 1L,
+#'     verbose = FALSE,
+#'     seed = 1
+#'   )
+#'   out_dir <- tempfile("moire_export_")
+#'   store <- export_parquet(fit, out_dir, window = 10L)
+#'   print(store)
+#'   head(summarize_effective_coi(store))
+#'   unlink(out_dir, recursive = TRUE)
+#' }
 export_parquet <- function(fit, output_dir, window = NULL) {
   require_store_packages()
   if (!inherits(fit, "moire_fit")) {

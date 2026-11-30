@@ -36,6 +36,45 @@
 
 ## New Features
 
+* Windowed Parquet run store, crash recovery, and run extension (ADR-0020).
+  Pass `output_dir` (and optional `window`, defaulting to the smallest
+  multiple of `thin` at or above 250 sweeps) to `run_mcmc()` to write each
+  independent chain to its own self-contained Run directory (`chain-01/`,
+  ...) under an Analysis root, committing one Window of zstd-compressed
+  Parquet files at a time behind `_closed/window-NNNNNN` markers alongside
+  a state-only checkpoint (`checkpoint.rds`, plus `checkpoint-burn-in.rds`
+  when burn-in ends). `run_mcmc(output_dir = ...)` returns a lightweight
+  `moire_store` handle; without `output_dir`, `run_mcmc()` still returns an
+  in-memory `moire_fit` and requires no Parquet or JSON packages. Store
+  features require the suggested `nanoparquet` and `jsonlite` packages.
+
+  * `open_moire_store()` opens an Analysis or single Run directory, including
+    while chains are still running, reading closed Windows only. Every
+    summary (`summarize_fit()`, `check_fit()`, `relabel_populations()`,
+    `plot_chain_swaps()`, `calculate_med_allele_freqs()`, and every
+    `summarize_*()` function) accepts a `moire_store` directly.
+  * `read_store_table()` reads any Trace, Block, `events`, or `structure/`
+    table as a data frame, including burn-in traces (`phase = "burn_in"`)
+    and per-Window `acceptance` and `swaps` counts. DuckDB, Arrow, and Python
+    (`pyarrow`) can query the same Parquet files using the `_closed/` marker
+    rule.
+  * `resume_mcmc()` recovers interrupted runs from their last committed
+    checkpoint and extends `samples_per_chain` on finished runs without
+    repeating burn-in. On the Window grid (same build and `window`), resumed
+    draws are bit-identical to an uninterrupted run. It refuses mismatched
+    builds, changed input data, non-resumable exported stores, shorter
+    `samples_per_chain`, and model-option overrides.
+  * `export_parquet()` converts an existing in-memory `moire_fit` to the
+    same store layout (marked non-resumable) for cross-language sharing.
+  * `summarize_shared_clones()` streams stores Window by Window so memory
+    stays bounded by the sample-by-sample pair matrices rather than draw
+    count.
+  * On Slurm (`#SBATCH --signal=INT@<seconds>` with `exec Rscript`) or on
+    Ctrl-C, `run_mcmc(output_dir = ...)` and `resume_mcmc()` catch `SIGINT`
+    at sweep boundaries, close the Window in flight, commit a resumable
+    checkpoint and `interrupted` event, and exit with a classed
+    `moire_interrupted` condition. See `vignette("run_store")`.
+
 * `run_mcmc(population_labels = )` takes one site label per sample (a
   village or health facility) and makes each site a population whose
   labels never change: no label move or split-merge runs, and

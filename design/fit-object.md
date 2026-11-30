@@ -22,7 +22,7 @@ fit. The chains' layout is internal: users read fits through
   per-sample store is indexed sample first.
 - Samples, loci and alleles follow `args$data$sample_ids`, `args$data$loci`
   and the allele order of `args$data$data`. Populations are 1-based in R.
-- Only the replica at temperature 1 is recorded (see Parallel tempering).
+- Only the **Tempered chain** at temperature 1 is recorded (see Parallel tempering).
 
 ## Top level (`moire_fit`)
 
@@ -61,17 +61,18 @@ ran with:
 | `clone_sharing` | logical | `clone_sharing` |
 | `clone_families` | logical | `clone_families` (enables `clone_sharing` by default) |
 | `group_parents` | integer | `group_parents` with clone families, else 0: 0 for the urn's group tables, 2 or 3 for ADR-0017's parent law (a related group of that many parent genomes, summed out) |
+| `descent_share` | logical | `descent_share` with clone families: each clone of a related group carries a **Descent share** (`chain$clone_descent_share`, `chain$clone_partial`, `chain$partial_member_rate`) |
 | `outcross` | logical | `outcross` with descent shares: a related group's partial members are partitioned into blocks, and a block of two or more is an **Outcross** (ADR-0017, step 8); `chain$clone_outcross` is recorded |
-| `free_origin` | logical | `free_origin` with clone families: each related group has an origin, a site drawn uniformly, whose table its parents come from (ADR-0017, step 4); `clone_population` is then the origin, not the carriers' site |
+| `parent_sides` | logical | `parent_sides` with clone families (on by default with `group_parents = 2`): each clone of a related group carries a **Side** (`chain$clone_side`, `chain$member_side_rate`, `chain$partial_side_rate`) |
+| `free_origin` | logical | `free_origin` with clone families: each related group has an origin, a site drawn uniformly, whose table its parents come from (ADR-0017, step 4); `clone_origin` and `clone_outsider_origin` are recorded |
 | `fixed_site_freqs` | logical | Whether `site_freqs` fixed the sites' tables (validation runs) |
 | `site_field` | logical | `site_field` with known sites: the sites' tables under a Gaussian-process prior across the sites, in place of the F-model (ADR-0017, step 4); no drift is sampled |
-
 | `thin` | integer | `thin`, at least 1 |
 | `label_gibbs_interval` | integer | the Gibbs label pass cadence in force after burn-in, chosen by the sampler under `"auto"` (`chain$label_schedule[[1]]["gibbs_interval"]`); `NA` with `fixed_labels` |
 
 A fit is read only through the fields the current version writes:
-`fit_model()` refuses anything that is not a `moire_fit` with a `model`, and
-fits saved by earlier versions are not read.
+`fit_model()` accepts a `moire_fit` with a `model` or a `moire_store` backed
+by `analysis.rds`, and refuses fits saved by earlier versions.
 
 ### `sampler_args` is what the sampler read
 
@@ -100,7 +101,7 @@ Where the two differ:
 
 | Field | Shape | Term | Notes |
 |---|---|---|---|
-| `llik_burnin`, `prior_burnin`, `posterior_burnin` | numeric, every burn-in sweep | | Of the replica at temperature 1. |
+| `llik_burnin`, `prior_burnin`, `posterior_burnin` | numeric, every burn-in sweep | | Of the tempered chain at temperature 1. |
 | `llik_sample`, `prior_sample`, `posterior_sample` | numeric, every sampling sweep | | Unthinned; align with `recorded_posterior()`. `posterior_sample` picks the relabelling pivot (`map_allocation()`). |
 | `data_llik` | list over samples of numeric over steps | | Per-sample genotyping log-likelihood summed over loci (`Chain::get_llik(i)`). Never read in R. |
 | `coi` | list over samples of integer over steps | **COI** (m) | Under co-transmission holds **inoculations** J, not the strain count. |
@@ -115,8 +116,8 @@ Where the two differ:
 | `population_membership` | list over samples of list over steps of numeric over populations | **Membership** / **label conditional** | The label conditional (normalised, with log π) on Gibbs sweeps, a 0/1 indicator of the sampled label on Metropolized sweeps. `c(1)` when K = 1. Averaged by `summarize_population_membership()`. |
 | `population_weights` | list over steps of numeric over populations | **Mixing weights** (π) | Step-major, unlike the per-sample fields. `c(1)` when K = 1. |
 | `observed_coi` | integer over samples | **Naive COI** | Static data summary. Never read in R (`calculate_naive_coi()` recomputes it). |
-| `swap_store`, `swap_acceptances`, `swap_barriers`, `temp_gradient` | | | See Parallel tempering. Present with one replica too. |
-| `acceptance_rates`, `sampling_variances`, `label_schedule` | list over replicas | | See Diagnostics. |
+| `swap_store`, `swap_acceptances`, `swap_barriers`, `temp_gradient` | | | See Parallel tempering. Present with one tempered chain too. |
+| `acceptance_rates`, `sampling_variances`, `label_schedule` | list over tempered chains | | See Diagnostics. |
 | `max_runtime_reached` | logical | | TRUE if `max_runtime` cut sampling short; then fewer recorded steps. |
 | `total_runtime` | numeric | | Whole minutes, truncated (`Timer<..., std::chrono::minutes>`). |
 
@@ -310,13 +311,13 @@ strain count, `args$data$depth`, and `sampler_args`' `floor_fraction`,
 
 ### Parallel tempering (`pt_chains` > 1)
 
-Present with one replica too, then trivial.
+Present with one tempered chain too, then trivial.
 
 | Field | Shape | Notes |
 |---|---|---|
-| `temp_gradient` | numeric over replicas | Final ladder, after adaptation; `[1]` is 1. |
-| `swap_store` | integer, one per sweep with a swap round | 0-based index of the replica at temperature 1 after each round. Burn-in + sampling sweeps when `pt_chains > 1`; sampling sweeps only (all 0) with one replica. |
-| `swap_acceptances` | numeric over adjacent pairs (replicas − 1) | Accepted swaps during sampling only; counts, not rates. |
+| `temp_gradient` | numeric over tempered chains | Final ladder, after adaptation; `[1]` is 1. |
+| `swap_store` | integer, one per sweep with a swap round | 0-based index of the tempered chain at temperature 1 after each round. Burn-in + sampling sweeps when `pt_chains > 1`; sampling sweeps only (all 0) with one tempered chain. |
+| `swap_acceptances` | numeric over adjacent pairs (tempered chains − 1) | Accepted swaps during sampling only; counts, not rates. |
 | `swap_barriers` | numeric over adjacent pairs | Mean swap rejection probability over the burn-in sweeps after the last temperature adaptation (`MCMC::adapt_temp` resets it; `MCMC::finalize` averages). NaN when fewer than two swap rounds counted. |
 
 In `MCMC::sample`, after every chain completes its sweep, only
@@ -325,9 +326,10 @@ In `MCMC::sample`, after every chain completes its sweep, only
 ### Diagnostics
 
 `acceptance_rates`, `sampling_variances` and `label_schedule` are lists over
-replicas in construction order (replica i started at `pt_chains[i]`), not
-temperature order. Acceptances are cumulative counts since the chain started,
-burn-in included, not rates. None of them is read by R code.
+tempered chains in construction order (tempered chain `i` started at
+`pt_chains[i]`), not temperature order. Acceptances are cumulative counts
+since the chain started, burn-in included, not rates. None of them is read
+by R code.
 
 `acceptance_rates[[r]]`:
 
@@ -361,39 +363,169 @@ unless `"auto"` with K > 1).
 
 ## How summaries tell which model was fit
 
-Ask `fit_model(fit)` (`R/fit_model.R`): `model$within_host`,
-`model$observation`, `model$num_populations` (or `population_count()`),
+Ask `fit_model(x)` (`R/fit_model.R`), which accepts either a `moire_fit` or
+a `moire_store`: `model$within_host`, `model$observation`,
+`model$num_populations` (or `population_count()`), `model$fixed_labels`,
 `model$population_coi`, `model$learned_drift_prior`,
 `model$sampled_ancestor`, `model$site_field`, `model$clone_sharing`,
-`model$clone_families`, `model$group_parents`, `model$free_origin`, `model$thin`. Read option
-values from `fit$sampler_args`, never from `args`, which holds them
-unresolved; and do not test which fields a chain carries.
+`model$clone_families`, `model$group_parents`, `model$descent_share`,
+`model$outcross`, `model$parent_sides`, `model$free_origin`, `model$thin`,
+and `model$label_gibbs_interval`. Read option values from `x$sampler_args`,
+never from `args`, which holds them unresolved; and do not test which fields
+a chain carries.
 
 One check is about the fit, not the model: `!is.null(fit$pivot)` (already
 relabelled; `ensure_relabeled()`).
 Per-draw quantities that depend on the model go through helpers that take it:
 `strain_count()`, `sample_effective_coi()`, `multi_strain_relatedness()`.
-Summaries of draws go through `R/draws.R`: `summarize_sample_draws()` and
-`summarize_locus_draws()` take a function giving one chain's draws for a
-sample or locus, and `per_chain()` and `draw_quantiles()` decide pooling and
-quantiles. The sample table is one `summarize_sample_draws()` call per
-quantity in `sample_quantities(model)`.
+Summaries of draws go through `R/draws.R`: `fit_view(x, fields)` materialises
+only the requested fields into chain-shaped lists, `draw_blocks(x, fields,
+merge_chains)` yields those same shapes one Window at a time for streaming
+summaries (`summarize_shared_clones()`), `summarize_sample_draws()` and
+`summarize_locus_draws()` summarise one sample or locus at a time, and
+`per_chain()` and `draw_quantiles()` decide pooling and quantiles. The sample
+table is one `summarize_sample_draws()` call per quantity in
+`sample_quantities(model)`.
+
+## Stores
+
+When `run_mcmc()` runs with `output_dir` (or when `export_parquet()` writes
+an in-memory fit), draws live on disk in a windowed Parquet **Analysis**
+store (`design/specs/store-layout.md`, ADR-0020) rather than inside a
+`moire_fit`. `open_moire_store(path)` returns a `moire_store` handle whose
+top-level `model`, `sampler_args`, `seed`, and `chain_seeds` come from
+`analysis.rds`. Every summary (`summarize_fit()`, `check_fit()`,
+`relabel_populations()`, `plot_chain_swaps()`, `calculate_med_allele_freqs()`,
+and every `summarize_*()`) accepts a `moire_store` by calling
+`fit_view(x, fields)` (or `draw_blocks()` for `summarize_shared_clones()`).
+
+For an in-memory `moire_fit`, `fit_view(x, fields)` checks that every named
+field belongs to `model_chain_fields(model)` and returns `x` unchanged
+(attaching the virtual field `posterior_recorded` when asked). For a
+`moire_store`, `store_fit_view()` (`R/store_reader.R`, delegating to
+`view_populations()` in `R/store_populations.R` and `view_clones()` in
+`R/store_clones.R`) performs four steps:
+
+1. Reads only the Parquet tables and columns needed for `fields`, from closed
+   **Window**s (`_closed/window-NNNNNN`) with `phase == "sampling"` only.
+2. Rebuilds `args$data` (`data`, `sample_ids`, `loci`, `is_missing`, plus
+   `read_counts` and `depth` when recorded) from `<run>/structure/`.
+3. Synthesizes fields omitted from disk when fixed or degenerate: all-zero
+   `relatedness` under `model$within_host == "independent_strains"`,
+   fixed-site `population_labels`, `population_membership`, and
+   `population_weights` from `structure/samples.parquet`, and trivial `K = 1`
+   population fields.
+4. Applies persisted ECR permutations from `<analysis>/relabel/` when the
+   requested fields include any population-indexed field under unlabelled
+   `K > 1`, warning and realigning if newer sampling Windows have closed
+   since `relabel.json` was written.
+
+Every chain field that `fit_view()` serves maps to its store table and
+column(s) as follows:
+
+| Chain field | Store table | Column(s) | Notes |
+|---|---|---|---|
+| `posterior_recorded` (virtual) | `run_scalars` | `posterior` | Stored as C++ `float`; gives exact MAP pivot parity with `posterior_sample`. |
+| `coi` | `samples` | `coi` | Integer vector per sample (`J` under co-transmission). |
+| `eps_pos`, `eps_neg` | `samples` | `eps_pos`, `eps_neg` | |
+| `relatedness` | `samples` | `relatedness` | Omitted on disk when `within_host == "independent_strains"`; `fit_view()` synthesizes all-zero vectors. |
+| `within_host_evenness` | `samples` | `within_host_evenness` | Present when `observation == "counts"`. |
+| `co_transmitting` | `samples` | `co_transmitting` | Present when `within_host == "co_transmission"`. |
+| `lam_coi`, `mean_coi` | `run_scalars` or `populations` | `lam_coi`, `mean_coi` | From `run_scalars` when `!population_coi`, from `populations` when `population_coi`. `mean_coi` is derived in R by `coi_prior_mean()`. |
+| `allele_freqs` | `allele_frequencies` | `population`, `locus_idx`, `allele_idx`, `frequency` | Sampling phase only. |
+| `ancestral_freqs` | `ancestral_frequencies` | `locus_idx`, `allele_idx`, `frequency` | Sampling phase only; present when `sampled_ancestor`. |
+| `population_labels` | `samples` or `structure/samples` | `population` or `site_idx` | `samples.population` for unlabelled `K > 1`; synthesized from `structure/samples.site_idx` for `fixed_labels`; all `1L` for `K = 1`. |
+| `population_membership` | `population_membership` or `structure/samples` | `sample_idx`, `population`, `prob` | `population_membership` table for unlabelled `K > 1`; 0/1 indicator from `structure/samples.site_idx` for `fixed_labels`; `c(1)` for `K = 1`. |
+| `population_weights` | `populations` or `structure/samples` | `weight` | `populations.weight` for unlabelled `K > 1`; sample shares (float32-rounded) from `structure/samples.site_idx` for `fixed_labels`; `c(1)` for `K = 1`. |
+| `population_drift` | `populations` | `drift` | Present when `K > 1 && !site_field`. |
+| `population_drift_mean`, `population_drift_concentration` | `run_scalars` | `population_drift_mean`, `population_drift_concentration` | Present when `learned_drift_prior`. |
+| `site_field_variance`, `site_field_length`, `site_field_nugget` | `run_scalars` | `site_field_variance`, `site_field_length`, `site_field_nugget` | Present when `site_field`. |
+| `evenness_log_mean`, `evenness_log_sd` | `run_scalars` | `evenness_log_mean`, `evenness_log_sd` | Present when `observation == "counts"`. |
+| `co_transmission_fraction` | `populations` | `co_transmission_fraction` | Present when `within_host == "co_transmission"`. |
+| `co_transmission_duplication` | `run_scalars` | `co_transmission_duplication` | Present when `within_host == "co_transmission"`. |
+| `carried_clones` | `sample_clones` | `sample_idx`, `clone_id` | Sparse rows per filled clone slot; empty samples yield `integer(0)`. |
+| `clone_founders` | `clone_founders` | `clone_id`, `founders` | Sampling phase only; `LIST<INT32>` of length `num_loci` rebuilt into `loci x clones` matrices. |
+| `clone_fill_rate`, `clone_concentration`, `founder_mismatch_rate` | `run_scalars` | `clone_fill_rate`, `clone_concentration`, `founder_mismatch_rate` | Present when `clone_sharing`. |
+| `clone_family` | `clones` | `clone_id`, `family_id` | Null `family_id` rows (clone formation) are renumbered sequentially after real groups. |
+| `family_joining_rate` | `run_scalars` | `family_joining_rate` | Present when `clone_families`. |
+| `group_drift` | `run_scalars` | `group_drift` | Present when `clone_families && group_parents == 0`. |
+| `clone_parent_likeness` | `clones` + `families` | `clones.family_id`, `families.parent_likeness` | Joined per step on `(iteration, family_id)` when `group_parents == 2`; `NA` when `family_id` is null. |
+| `clone_side` | `clones` | `side` | `INT8` (`0`, `1`, `2`); present when `parent_sides`. |
+| `member_side_rate`, `partial_side_rate` | `run_scalars` | `member_side_rate`, `partial_side_rate` | Present when `parent_sides`. |
+| `clone_origin`, `clone_outsider_origin` | `clones` | `origin`, `outsider_origin` | Present when `free_origin`. |
+| `outsider_local_rate` | `run_scalars` | `outsider_local_rate` | Present when `free_origin && descent_share`. |
+| `clone_descent_share`, `clone_partial` | `clones` | `descent_share`, `is_partial` | `is_partial` boolean converted to 0/1 integer; present when `descent_share`. |
+| `partial_member_rate` | `run_scalars` | `partial_member_rate` | Present when `descent_share`. |
+| `clone_outcross` | `clones` | `outcross_id` | Present when `outcross`. |
+| `latent_genotypes` | `latent_genotypes` | `sample_idx`, `locus_idx`, `alleles` | Sampling phase only when `record_latent_genotypes = TRUE`; bitstring decoded to 0-based indices. Empty lists when unrecorded. |
+| `observed_coi` | `structure/samples` | `observed_coi` | Static data summary. |
+| `swap_acceptances` | `swaps` | `temperature_pair`, `accepted` | Summed across sampling Windows per pair; `numeric(0)` when `pt_chains <= 1`. |
+| `swap_barriers` | `swaps` | `window`, `temperature_pair`, `barrier` | Last finite barrier per pair across Windows; `NaN` when none; `numeric(0)` when `pt_chains <= 1`. |
+| `temp_gradient` | `events` | `payload` (`type == "burn_in_ended"`) | `temperatures` array; falls back to `sampler_args$pt_chains` before burn-in ends. |
+| `label_schedule` | `events` | `payload` (`type == "burn_in_ended"`) | `label_schedule` entries decoded per tempered chain. |
+
+`samples.effective_coi` is also written to Parquet for external DuckDB,
+Arrow, and Python queries. moire's own summaries recompute effective COI from
+`coi`, `relatedness`, and `co_transmitting` through `fit_view()` so fit and
+store summaries run one code path.
+
+Fields that no summary reads are not served by `fit_view()`, and instead live
+in store tables accessible via `read_store_table()`:
+
+- Unthinned `llik_*`, `prior_*`, and `posterior_*` are not stored; recorded
+  steps across both `burn_in` and `sampling` live in
+  `run_scalars.{likelihood, prior, posterior}`.
+- `data_llik` is not recorded in v1.
+- `swap_store` is replaced by `chains.{temperature_slot, tempered_chain,
+  temperature, prior, likelihood}` at recorded sweeps.
+- `acceptance_rates` is replaced by per-Window deltas in
+  `acceptance.{tempered_chain, sampler, accepted, proposed}` (with sampler
+  metadata in `structure/samplers`).
+- `sampling_variances` sits in the `burn_in_ended` event payload in `events`.
+- `max_runtime_reached` and `total_runtime` sit in the `run_ended` event
+  payload in `events`.
 
 ## Adding a field
 
-1. `src/main.cpp:run_mcmc`: `res.add("name", value)`, inside the `if` of
-   the option that produces it.
-2. Store it in `src/mcmc.h` and fill it in `MCMC::sample` inside the
-   recording branch (after the parallel sweep, on `chains[swap_indices[0]]`
-   when `thin` hits), sized in the `MCMC` constructor.
-3. If it is indexed by population, list it with its layout in
-   `R/fit_model.R:population_fields`, or summaries will mix labels.
-4. If a new option produces it, add the option to `model` in
-   `resolved_fit_model()`, and branch on
-   `fit_model(fit)` in the summaries (`R/summary.R`, `R/fit_summary.R`, `R/populations.R`); add a parameter-table row in `R/fit_summary.R:fit_series`
-   if it is a population-level parameter.
-5. Update the hand-built fits in tests: `chain_of()` in
-   `tests/testthat/test-fit-summary.R` (fits go through `fake_fit()`,
-   `tests/testthat/helper-fit.R`). Regenerate `data/mcmc_results.rda` with
-   `data-raw/mcmc_results.R` if the field is always present.
-6. Document it in the `run_mcmc()` roxygen and in this file.
+1. **In-memory accumulating sink (`src/mcmc.h`, `src/mcmc.cpp`, `src/main.cpp`).**
+   Add the store vector to `src/mcmc.h`, size it in `MCMC`, fill it in
+   `MCMC::sample` inside the recording branch (after the parallel sweep, on
+   `chains[swap_indices[0]]` when `thin` hits), and expose it in
+   `src/main.cpp` via `res.add("name", value)` inside the `if` of its option.
+2. **Window buffer (`src/window_buffer.h`, `src/window_buffer.cpp`).**
+   Add the column buffer to the matching table struct, record it in the same
+   phase rule (light Trace in both `burn_in` and `sampling`, heavy Trace in
+   `sampling` only), clear it on flush, and return it under its exact Parquet
+   column name in `WindowBuffer::to_list()`.
+3. **Checkpoint classification (`src/checkpoint.cpp`, `src/chain.cpp`).**
+   Every new member of `Chain`, `MCMC`, or `Sampler` (and their nested
+   structs) must be classified in the inventory comment in `src/checkpoint.cpp`
+   as state, cache, constant, or scratch. Add primary state fields to the
+   X-macro list so both save and load handle them (`state_io::Reader::finish()`
+   throws on unread fields); rebuild any new derived cache inside
+   `Chain::canonicalize()`. Gate changes with `test-checkpoint-trace.R`,
+   `test-checkpoint-reload.R`, and `test-driver-checkpoint.R`.
+4. **Store schema, export, live converter, and draw view (`R/store_*.R`, `R/draws.R`).**
+   Declare the column and its Parquet type in `R/store_schema.R` (or in the
+   area hook in `R/store_populations.R` / `R/store_clones.R`). Wire it into
+   `export_parquet()` (`R/store_export.R` or the area hook),
+   `convert_window_tables()` (`R/store_run.R`), `model_chain_fields()`
+   (`R/draws.R`), `store_fit_view()` (`R/store_reader.R` or the area hook),
+   and `store_window_block()` (`R/store_clones.R`) if streaming summaries read
+   it.
+5. **Relabelling and model flags (`R/fit_model.R`, summaries).**
+   If the field is indexed by population, list it with its layout in
+   `R/fit_model.R:population_fields`, or summaries will mix labels. If a new
+   option produces it, add the flag to `resolved_fit_model()`, branch on
+   `fit_model(x)` in the summaries (`R/summary.R`, `R/fit_summary.R`,
+   `R/populations.R`), and add a parameter-table row in
+   `R/fit_summary.R:fit_series` if it is a population-level parameter.
+6. **Tests and fixtures.**
+   Update `chain_of()` in `tests/testthat/test-fit-summary.R` (fits go
+   through `fake_fit()`, `tests/testthat/helper-fit.R`), add schema and
+   round-trip checks in `tests/testthat/test-store-*.R`, and regenerate
+   `data/mcmc_results.rda` with `data-raw/mcmc_results.R` if the field is
+   always present.
+7. **Docs.**
+   Document the field in `run_mcmc()` roxygen, `design/specs/store-layout.md`,
+   and this file.

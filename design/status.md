@@ -67,6 +67,27 @@ this file when a feature changes state.
 - Per-population mean COI, `population_coi = TRUE`. ADR-0008.
 - Low-drift population prior, `max_population_drift` (default 0.99, uncapped).
   ADR-0016.
+- Windowed Parquet run store, `run_mcmc(output_dir = ..., window = ...)`
+  (ADR-0020; `design/specs/store-layout.md`). Opt-in via `output_dir`; without
+  it, `run_mcmc()` returns the unchanged in-memory `moire_fit` and requires no
+  Parquet or JSON packages.
+  - Writes self-contained per-chain **Run** directories (`chain-01/`, ...)
+    under an **Analysis** root, committing each **Window** atomically with
+    `fsync_path()` and a `_closed/window-NNNNNN` marker plus state-only
+    `checkpoint.rds` (and `checkpoint-burn-in.rds` at burn-in end).
+  - Inspect mid-run with `open_moire_store()` and `read_store_table()`, or
+    pass a `moire_store` directly to `summarize_fit()`, `check_fit()`,
+    `relabel_populations()`, and every `summarize_*()` function.
+  - Crash recovery and sampling extension via `resume_mcmc()`, bit-identical
+    on the Window grid (same build and `window`), plus Slurm `SIGINT` flush
+    at sweep boundaries (`data-raw/store_checks/slurm_store_example.sh`).
+  - Streaming `summarize_shared_clones()` over stores Window by Window
+    (`draw_blocks()` in `R/draws.R`, `R/clone_sharing.R`) is shipped, keeping
+    peak memory bounded by the $N \times N$ pair matrices rather than step
+    count (`data-raw/store_checks/stream_memory.R`).
+  - `export_parquet(fit, output_dir)` writes an existing in-memory `moire_fit`
+    to the same layout; exported stores are marked non-resumable
+    (`resumable = FALSE`, no checkpoint) and `resume_mcmc()` refuses them.
 
 ## Exploratory (Paper 2 — off by default, do not publish in Paper 1)
 
