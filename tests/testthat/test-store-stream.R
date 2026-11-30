@@ -577,7 +577,7 @@ test_that("stream_population_membership handles in-progress multi-chain K > 1 st
     pt_chains = 1,
     output_dir = dir,
     verbose = FALSE,
-    seed = 441L
+    seed = 443L
   )
 
   # Remove all sampling Window markers from chain-02 (leaving burn-in Window 1 only)

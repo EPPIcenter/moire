@@ -55,7 +55,8 @@ model_chain_fields <- function(model) {
 }
 
 # Return a moire_fit whose chains hold at least `fields` (the names in
-# design/fit-object.md, plus the virtual field `posterior_recorded`). For an
+# design/fit-object.md, plus the virtual field `posterior_recorded`, and for a
+# run store its `effective_coi` column). For an
 # in-memory moire_fit this checks every requested field against the model and
 # chains and returns `x` (attaching `posterior_recorded` only when requested).
 fit_view <- function(x, fields) {
@@ -64,7 +65,8 @@ fit_view <- function(x, fields) {
     stop("`fields` must be a character vector of chain field names", call. = FALSE)
   }
   fields <- unique(fields)
-  invalid <- setdiff(fields, model_chain_fields(model))
+  store_only <- if (inherits(x, "moire_store")) "effective_coi"
+  invalid <- setdiff(fields, c(model_chain_fields(model), store_only))
   if (length(invalid)) {
     stop(
       "fit does not hold field(s) for its model: ",

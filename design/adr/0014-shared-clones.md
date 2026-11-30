@@ -402,6 +402,46 @@ Checks (worktree `fix/clone-slot-relatedness` on `75ec941`):
   COI, z 2.4 to 2.7 on the new summaries at 48 chains. The law itself is
   checked exactly by `test-transmission-process.R`.
 
+### Paper 1 fields
+
+The ten facility-sampled Paper 1 fields at 26 loci (`paper_cnt`), refitted
+with this build on the production data, seeds and settings
+(`paper1_v3_check`), against the production fits (`paper1_v2_rich`);
+`data-raw/transmission_sim/paper1_fix_compare.R`, means over fields.
+Relatedness and effective COI are over polyclonal samples, against the
+pedigree's lineage counts at the observed loci.
+
+| build | relatedness bias | cover | width | eCOI bias | cover | Brier (pairs) | run time (min) |
+|---|---|---|---|---|---|---|---|
+| `0c395ab` | 0.114 | 0.42 | 0.53 | -0.20 | 0.57 | 0.006 | 59 |
+| this | 0.041 | 0.75 | 0.35 | -0.12 | 0.82 | 0.006 | 58 |
+
+The pairwise results (Brier score, calibration, the chance a pair shares a
+clone by true kind) and the clone counts did not change. What is left of
+the effective-COI bias is minor strains: strains under 5% of a sample's
+reads are often not called (the data have dropped them), and there the
+bias is -0.49; above 5% it is within ±0.04. By true relatedness, over
+strains above 5%, the intervals hold it 93 to 95% of the time between 0.01 and
+0.25. Below 0.01 they hold it 74% of the time, all misses above the truth:
+an equal-tailed interval cannot reach a truth on the boundary. Above 0.25
+they hold it 57 to 69% of the time, all misses below, with posterior means
+about half the truth (0.18 for 0.36, 0.35 for 0.66): the prior's pull on 26
+loci of data.
+
+Two clones of one related group in one sample, the case the reported
+relatedness does not count (above), are rare: 0.01 to 0.08 samples per
+draw (`data-raw/transmission_sim/paper1_private_groups.R`).
+
+A Parquet run store writes each sweep's effective COI when it commits the
+Window, from the sweep's `sample_clones`, so a clone-sharing store written
+before this build holds the old value. Summaries and `check_fit()` on a
+store read that column (the store-only view field `effective_coi`) rather
+than rebuilding it, so `check_fit()` still reads `sample_clones` only in its
+streamed co-carriage passes. Relatedness is computed when read: the DuckDB
+path joins the clone count per sweep from `sample_clones`
+(`sql_clone_strain_relatedness()`), and `test-store-sql-clones.R` checks
+both summaries against the fit in memory.
+
 ## Considered options
 
 - **Dcifer after the fit.** Measures clone sharing without a model change,

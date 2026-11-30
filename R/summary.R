@@ -509,10 +509,7 @@ summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_qua
     return(sql_summarize_relatedness(mcmc_results, model, lower_quantile,
                                      upper_quantile, merge_chains))
   }
-  fields <- c("coi", "relatedness",
-              if (model$within_host == "co_transmission") "co_transmitting",
-              if (isTRUE(model$clone_sharing)) "carried_clones")
-  mcmc_results <- fit_view(mcmc_results, fields)
+  mcmc_results <- fit_view(mcmc_results, relatedness_fields(model))
   summarize_sample_draws(
     mcmc_results, "relatedness",
     function(chain, s) multi_strain_relatedness(chain, s, model),
@@ -520,8 +517,22 @@ summarize_relatedness <- function(mcmc_results, lower_quantile = .025, upper_qua
   )
 }
 
-# Chain fields read by sample_effective_coi().
-effective_coi_fields <- function(model) {
+# Chain fields read by multi_strain_relatedness().
+relatedness_fields <- function(model) {
+  c("coi", "relatedness",
+    if (model$within_host == "co_transmission") "co_transmitting",
+    if (isTRUE(model$clone_sharing)) "carried_clones")
+}
+
+# Chain fields read by sample_effective_coi(), and COI. A run store holds each
+# sweep's effective COI, written when the Window committed, so a view of one
+# reads that column (the store-only field `effective_coi`) rather than the
+# draws it came from: under clone sharing those include the carried clones,
+# which check_fit() streams instead of loading.
+effective_coi_fields <- function(model, x = NULL) {
+  if (inherits(x, "moire_store")) {
+    return(c("coi", "effective_coi"))
+  }
   if (model$within_host == "co_transmission") {
     c("coi", "co_transmitting", "co_transmission_duplication")
   } else {
@@ -531,12 +542,18 @@ effective_coi_fields <- function(model) {
 
 # The fewest lineages each draw of a sample has at a locus: one, or one per
 # shared clone it carries, each clone's strain being a lineage of its own
-# (ADR-0014, amended 2026-11-29). One where the fit has no clone sharing or
-# the chain does not hold the carried clones.
+# (ADR-0014, amended 2026-11-29). One where the fit has no clone sharing. A
+# clone-sharing chain must hold its carried clones (load them with
+# effective_coi_fields()): without them the base would read as one and the
+# summary would be wrong without notice.
 lineage_base <- function(chain, sample, model) {
   m <- chain$coi[[sample]]
-  if (!isTRUE(model$clone_sharing) || is.null(chain$carried_clones)) {
+  if (!isTRUE(model$clone_sharing)) {
     return(rep(1, length(m)))
+  }
+  if (is.null(chain$carried_clones)) {
+    stop("a clone-sharing chain needs `carried_clones` to place each ",
+         "sample's lineage base", call. = FALSE)
   }
   pmax(1, lengths(chain$carried_clones[[sample]]))
 }
@@ -549,8 +566,7 @@ lineage_base <- function(chain, sample, model) {
 # sample carrying at most one clone.
 multi_strain_relatedness <- function(chain, sample, model) {
   rel <- chain$relatedness[[sample]]
-  if (model$within_host == "related_strains" && isTRUE(model$clone_sharing) &&
-      !is.null(chain$carried_clones)) {
+  if (model$within_host == "related_strains" && isTRUE(model$clone_sharing)) {
     m <- chain$coi[[sample]]
     base <- lineage_base(chain, sample, model)
     several <- m > 1
@@ -566,6 +582,9 @@ multi_strain_relatedness <- function(chain, sample, model) {
 # relatedness formula would use the wrong count. The lineage-count mean is
 # J + B * psi.
 sample_effective_coi <- function(chain, sample, model) {
+  if (!is.null(chain$effective_coi)) {
+    return(chain$effective_coi[[sample]])
+  }
   m <- chain$coi[[sample]]
   if (model$within_host != "co_transmission") {
     base <- lineage_base(chain, sample, model)
@@ -606,7 +625,7 @@ summarize_effective_coi <- function(mcmc_results, lower_quantile = .025, upper_q
     return(sql_summarize_effective_coi(mcmc_results, lower_quantile,
                                        upper_quantile, merge_chains))
   }
-  mcmc_results <- fit_view(mcmc_results, effective_coi_fields(model))
+  mcmc_results <- fit_view(mcmc_results, effective_coi_fields(model, mcmc_results))
   summarize_sample_draws(
     mcmc_results, "effective_coi",
     function(chain, s) sample_effective_coi(chain, s, model),

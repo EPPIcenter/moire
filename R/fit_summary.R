@@ -48,7 +48,7 @@ summarize_fit <- function(mcmc_results, lower_quantile = 0.025,
   model <- fit_model(mcmc_results)
   mcmc_results <- fit_view(
     mcmc_results,
-    c(sample_table_fields(model), fit_series_fields(model))
+    c(sample_table_fields(model, mcmc_results), fit_series_fields(model))
   )
   list(
     samples = sample_table(mcmc_results, lower_quantile, upper_quantile, merge_chains),
@@ -142,7 +142,7 @@ check_fit <- function(mcmc_results, ess_min = 50, rhat_max = 1.01,
   mcmc_results <- align_fit(mcmc_results)
   mcmc_results <- resolve_store_draw_chains(mcmc_results)
   model <- fit_model(mcmc_results)
-  view <- fit_view(mcmc_results, check_fit_fields(model))
+  view <- fit_view(mcmc_results, check_fit_fields(model, mcmc_results))
   flags <- rbind(
     sample_flags(view, ess_min, rhat_max),
     coi_cap_flags(view, max_coi_share),
@@ -194,10 +194,10 @@ align_fit <- function(mcmc_results) {
   mcmc_results
 }
 
-sample_table_fields <- function(model) {
+sample_table_fields <- function(model, x = NULL) {
   c(
-    effective_coi_fields(model),
-    "relatedness",
+    effective_coi_fields(model, x),
+    relatedness_fields(model),
     if (identical(model$observation, "counts")) "within_host_evenness",
     if (model$num_populations > 1L) "population_membership"
   )
@@ -232,9 +232,11 @@ fit_series_fields <- function(model) {
   )
 }
 
-check_fit_fields <- function(model) {
+check_fit_fields <- function(model, x = NULL) {
   c(
-    effective_coi_fields(model),
+    effective_coi_fields(model, x),
+    # coi_cap_flags() bounds the strain count, J + B under co-transmission.
+    if (identical(model$within_host, "co_transmission")) "co_transmitting",
     fit_series_fields(model)
   )
 }
