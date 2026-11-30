@@ -376,19 +376,22 @@ store_burn_in_ended_payload <- function(run_dir) {
   jsonlite::fromJSON(ev$payload[[hits[[length(hits)]]]], simplifyVector = FALSE)
 }
 
-# Resolve `label_gibbs_interval` for a store from chain 1's `burn_in_ended`
-# event payload (NA_integer_ when fixed_labels or before burn-in ends).
+# Resolve `label_gibbs_interval` for a store from the first Run with a
+# `burn_in_ended` event payload (NA_integer_ when fixed_labels or before any
+# Run finishes burn-in).
 store_label_gibbs_interval <- function(store, model) {
   if (isTRUE(model$fixed_labels)) {
     return(NA_integer_)
   }
-  payload <- store_burn_in_ended_payload(store$run_dirs[[1]])
-  if (is.null(payload) || is.null(payload$label_schedule) ||
-      !length(payload$label_schedule)) {
-    return(NA_integer_)
+  for (run_dir in store$run_dirs) {
+    payload <- store_burn_in_ended_payload(run_dir)
+    if (!is.null(payload) && !is.null(payload$label_schedule) &&
+        length(payload$label_schedule)) {
+      gi <- payload$label_schedule[[1]]$gibbs_interval
+      return(if (is.null(gi)) NA_integer_ else as.integer(gi))
+    }
   }
-  gi <- payload$label_schedule[[1]]$gibbs_interval
-  if (is.null(gi)) NA_integer_ else as.integer(gi)
+  NA_integer_
 }
 
 # Inspect one Run's status from markers and events only (never runs check_fit).
@@ -443,6 +446,9 @@ store_fit_view <- function(store, fields, model) {
     )
   }
 
+  store <- resolve_store_draw_chains(store)
+  selected_chains <- store$draw_chains$chains
+
   sampler_args <- store$analysis$sampler_args
   data <- store_data(store)
   n_samples <- length(data$sample_ids)
@@ -450,7 +456,7 @@ store_fit_view <- function(store, fields, model) {
   k_pop <- as.integer(model$num_populations)
   n_pt <- length(sampler_args$pt_chains)
   n_alleles <- vapply(seq_len(n_loci), function(l) length(data$data[[l]][[1]]), integer(1))
-  n_chains <- length(store$run_dirs)
+  n_chains <- length(selected_chains)
 
   # Fields handled directly by the core reader (non-population, non-clone)
   sample_scalar_fields <- intersect(fields, c("coi", "eps_pos", "eps_neg"))
@@ -476,7 +482,8 @@ store_fit_view <- function(store, fields, model) {
   trivial_pop <- k_pop == 1L
 
   chain_views <- vector("list", n_chains)
-  for (c_idx in seq_len(n_chains)) {
+  for (pos in seq_len(n_chains)) {
+    c_idx <- selected_chains[[pos]]
     run_dir <- store$run_dirs[[c_idx]]
     ch <- list()
     n_draws <- NULL
@@ -666,7 +673,7 @@ store_fit_view <- function(store, fields, model) {
       }
     }
 
-    chain_views[[c_idx]] <- ch
+    chain_views[[pos]] <- ch
   }
 
   handled <- unique(c(
@@ -684,13 +691,15 @@ store_fit_view <- function(store, fields, model) {
 
   remaining <- setdiff(fields, handled)
   if (length(remaining)) {
-    pop_res <- view_populations(store, remaining, chain_views, model, sampler_args)
+    pop_res <- view_populations(store, remaining, chain_views, model, sampler_args,
+                                selected_chains = selected_chains)
     chain_views <- pop_res$chains
     handled <- union(handled, pop_res$handled)
     remaining <- setdiff(fields, handled)
   }
   if (length(remaining)) {
-    clone_res <- view_clones(store, remaining, chain_views, model, sampler_args)
+    clone_res <- view_clones(store, remaining, chain_views, model, sampler_args,
+                             selected_chains = selected_chains)
     chain_views <- clone_res$chains
     handled <- union(handled, clone_res$handled)
     remaining <- setdiff(fields, handled)
@@ -703,20 +712,27 @@ store_fit_view <- function(store, fields, model) {
     )
   }
 
-  rel_res <- apply_store_relabel(store, fields, chain_views, model)
+  rel_res <- apply_store_relabel(store, fields, chain_views, model,
+                                 selected_chains = selected_chains)
   chain_views <- rel_res$chains
 
   call_args <- c(list(data = data), store$analysis$call_args)
+  chain_seeds <- if (!is.null(store$analysis$chain_seeds)) {
+    store$analysis$chain_seeds[selected_chains]
+  } else {
+    NULL
+  }
   fit_out <- new_moire_fit(
     chains = chain_views,
     args = call_args,
     model = model,
     sampler_args = sampler_args,
     seed = store$analysis$seed,
-    chain_seeds = store$analysis$chain_seeds
+    chain_seeds = chain_seeds
   )
   if (!is.null(rel_res$pivot)) {
     fit_out$pivot <- rel_res$pivot
   }
+  attr(fit_out, "chain_ids") <- as.integer(selected_chains)
   fit_out
 }

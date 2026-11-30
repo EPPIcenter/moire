@@ -396,7 +396,11 @@ renumber_step_families <- function(fam) {
   fam
 }
 
-view_clones <- function(store, fields, chain_views, model, sampler_args) {
+view_clones <- function(store, fields, chain_views, model, sampler_args,
+                        selected_chains = NULL) {
+  if (is.null(selected_chains)) {
+    selected_chains <- store_selected_chains(store)
+  }
   scalar_fields <- c(
     "clone_fill_rate", "clone_concentration", "founder_mismatch_rate",
     "family_joining_rate", "group_drift", "partial_member_rate",
@@ -439,15 +443,17 @@ view_clones <- function(store, fields, chain_views, model, sampler_args) {
   ))
   recorded_latent <- isTRUE(sampler_args$record_latent_genotypes)
 
-  n_samples <- nrow(read_run_table(store$run_dirs[[1]], "structure/samples",
+  struct_run_dir <- store$run_dirs[[selected_chains[[1L]]]]
+  n_samples <- nrow(read_run_table(struct_run_dir, "structure/samples",
                                    columns = "sample_idx"))
-  loci_struct <- read_run_table(store$run_dirs[[1]], "structure/loci",
+  loci_struct <- read_run_table(struct_run_dir, "structure/loci",
                                 columns = "locus_idx")
   n_loci <- length(unique(loci_struct$locus_idx))
 
-  for (c_idx in seq_along(store$run_dirs)) {
+  for (pos in seq_along(selected_chains)) {
+    c_idx <- selected_chains[[pos]]
     run_dir <- store$run_dirs[[c_idx]]
-    ch <- chain_views[[c_idx]]
+    ch <- chain_views[[pos]]
     iters <- NULL
 
     if (length(req_scalars)) {
@@ -632,7 +638,7 @@ view_clones <- function(store, fields, chain_views, model, sampler_args) {
       }
     }
 
-    chain_views[[c_idx]] <- ch
+    chain_views[[pos]] <- ch
   }
 
   list(chains = chain_views, handled = handled)
@@ -768,6 +774,9 @@ store_draw_blocks <- function(store, fields, model, merge_chains) {
       call. = FALSE
     )
   }
+  store <- resolve_store_draw_chains(store)
+  selected_chains <- store$draw_chains$chains
+  struct_run_dir <- store$run_dirs[[selected_chains[[1L]]]]
   sampler_args <- store$analysis$sampler_args
   k_pop <- as.integer(model$num_populations)
   fixed <- isTRUE(model$fixed_labels)
@@ -776,7 +785,7 @@ store_draw_blocks <- function(store, fields, model, merge_chains) {
   need_site_idx <- k_pop > 1L && fixed &&
     any(c("population_labels", "population_membership", "population_weights") %in% fields)
   samp_struct <- read_run_table(
-    store$run_dirs[[1]], "structure/samples",
+    struct_run_dir, "structure/samples",
     columns = c("sample_idx", if (need_site_idx) "site_idx")
   )
   samp_struct <- samp_struct[order(samp_struct$sample_idx), , drop = FALSE]
@@ -789,7 +798,7 @@ store_draw_blocks <- function(store, fields, model, merge_chains) {
   n_alleles <- NULL
   if (need_loci) {
     loci_struct <- read_run_table(
-      store$run_dirs[[1]], "structure/loci",
+      struct_run_dir, "structure/loci",
       columns = c("locus_idx", "allele_idx")
     )
     loci_struct <- loci_struct[order(loci_struct$locus_idx, loci_struct$allele_idx),
@@ -809,8 +818,9 @@ store_draw_blocks <- function(store, fields, model, merge_chains) {
     NULL
   }
 
-  chain_thunks <- vector("list", length(store$run_dirs))
-  for (c_idx in seq_along(store$run_dirs)) {
+  chain_thunks <- vector("list", length(selected_chains))
+  for (pos in seq_along(selected_chains)) {
+    c_idx <- selected_chains[[pos]]
     run_dir <- store$run_dirs[[c_idx]]
     markers <- closed_windows(run_dir)
     samp_markers <- Filter(function(m) {
@@ -821,7 +831,7 @@ store_draw_blocks <- function(store, fields, model, merge_chains) {
     } else {
       NULL
     }
-    chain_thunks[[c_idx]] <- lapply(samp_markers, function(m) {
+    chain_thunks[[pos]] <- lapply(samp_markers, function(m) {
       make_window_block_thunk(
         run_dir = run_dir,
         c_idx = c_idx,
@@ -839,11 +849,13 @@ store_draw_blocks <- function(store, fields, model, merge_chains) {
     })
   }
 
-  if (merge_chains) {
+  groups <- if (merge_chains) {
     list(unlist(chain_thunks, recursive = FALSE))
   } else {
     chain_thunks
   }
+  attr(groups, "chain_ids") <- as.integer(selected_chains)
+  groups
 }
 
 make_window_block_thunk <- function(run_dir, c_idx, marker, fields, model,

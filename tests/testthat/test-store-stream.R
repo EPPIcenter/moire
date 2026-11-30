@@ -592,15 +592,20 @@ test_that("stream_population_membership handles in-progress multi-chain K > 1 st
   store <- open_moire_store(dir)
   ids <- sim$sample_ids
 
-  mem <- moire:::stream_population_membership(store, ids, merge_chains = FALSE)
-  expect_identical(sort(unique(mem$chain)), c(1L, 2L))
-  mem_c1 <- mem[mem$chain == 1L, , drop = FALSE]
-  mem_c2 <- mem[mem$chain == 2L, , drop = FALSE]
-  expect_true(all(is.finite(mem_c1$post_prob)))
-  expect_true(all(is.na(mem_c2$post_prob)))
-  expect_true(all(is.na(mem_c2$modal)))
+  # Chains still in burn-in (0 sampling draws) are skipped by draw-chain
+  # selection rather than producing NA rows for the empty chain.
+  expect_message(
+    mem <- moire:::stream_population_membership(store, ids, merge_chains = FALSE),
+    "Skipping chain-02: no sampling draws yet \\(in burn-in\\)\\."
+  )
+  expect_identical(sort(unique(mem$chain)), 1L)
+  expect_true(all(is.finite(mem$post_prob)))
+  expect_true(all(!is.na(mem$modal)))
 
-  sc_multi <- summarize_shared_clones(store, merge_chains = FALSE, threshold = 0.05)
+  expect_message(
+    sc_multi <- summarize_shared_clones(store, merge_chains = FALSE, threshold = 0.05),
+    "Skipping chain-02: no sampling draws yet \\(in burn-in\\)\\."
+  )
   expect_true(nrow(sc_multi$families) > 0L)
   expect_true(all(sc_multi$families$chain == 1L))
   expect_true(all(is.finite(sc_multi$families$post_population)))

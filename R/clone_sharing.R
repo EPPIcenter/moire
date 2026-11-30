@@ -176,6 +176,7 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     stop("these results were not fit with `clone_sharing = TRUE`")
   }
   require_shared_descent(min_shared_descent)
+  mcmc_results <- resolve_store_draw_chains(mcmc_results)
   families <- isTRUE(model$clone_families)
   if (families && model$num_populations > 1L) {
     mcmc_results <- ensure_relabeled(mcmc_results)
@@ -190,6 +191,7 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
   # Pass 1: accumulate pair matrices and per-chain steps over draw blocks,
   # holding at most one Window in memory at a time.
   p1_groups <- draw_blocks(mcmc_results, shared_descent_fields(model), merge_chains)
+  chain_ids <- block_group_chain_ids(p1_groups)
   n_groups <- length(p1_groups)
   pair_parts <- vector("list", n_groups)
   step_parts <- list()
@@ -225,7 +227,7 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     )
     rm(upper, p1)
     if (!merge_chains) {
-      pdf$chain <- rep(as.integer(g), nrow(pdf))
+      pdf$chain <- rep(chain_ids[[g]], nrow(pdf))
     }
     pair_parts[[g]] <- pdf
     if (is_store) gc(FALSE)
@@ -257,7 +259,7 @@ summarize_shared_clones <- function(mcmc_results, merge_chains = TRUE,
     )
     if (!merge_chains) {
       out <- lapply(out, function(df) {
-        df$chain <- rep(as.integer(g), nrow(df))
+        df$chain <- rep(chain_ids[[g]], nrow(df))
         df
       })
     }
@@ -619,6 +621,7 @@ stream_population_membership <- function(mcmc_results, ids, merge_chains) {
   n <- length(ids)
   k_pop <- as.integer(population_count(mcmc_results))
   groups <- draw_blocks(mcmc_results, "population_membership", merge_chains)
+  chain_ids <- block_group_chain_ids(groups)
   parts <- lapply(seq_along(groups), function(g) {
     chain_sums <- list()
     chain_counts <- integer(0)
@@ -648,7 +651,7 @@ stream_population_membership <- function(mcmc_results, ids, merge_chains) {
         stringsAsFactors = FALSE
       )
       if (!merge_chains) {
-        df$chain <- rep(as.integer(g), nrow(df))
+        df$chain <- rep(chain_ids[[g]], nrow(df))
       }
       return(df)
     }
@@ -664,7 +667,7 @@ stream_population_membership <- function(mcmc_results, ids, merge_chains) {
       stringsAsFactors = FALSE
     )
     if (!merge_chains) {
-      df$chain <- rep(as.integer(g), nrow(df))
+      df$chain <- rep(chain_ids[[g]], nrow(df))
     }
     df
   })
@@ -684,6 +687,7 @@ shared_clone_pairs <- function(mcmc_results, merge_chains = TRUE, min_shared_des
   families <- isTRUE(model$clone_families)
   populations <- population_route(mcmc_results)
   groups <- draw_blocks(mcmc_results, shared_descent_fields(model), merge_chains)
+  chain_ids <- block_group_chain_ids(groups)
   parts <- lapply(seq_along(groups), function(g) {
     p1 <- accumulate_pass1_group(
       groups[[g]], n, families, populations, law, min_shared_descent
@@ -693,7 +697,7 @@ shared_clone_pairs <- function(mcmc_results, merge_chains = TRUE, min_shared_des
       p1$shared_descent, p1$related, families, populations
     )
     if (!merge_chains) {
-      out$chain <- rep(as.integer(g), nrow(out))
+      out$chain <- rep(chain_ids[[g]], nrow(out))
     }
     out
   })

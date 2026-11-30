@@ -598,6 +598,7 @@ parameter_table <- function(mcmc_results, lower_quantile, upper_quantile, merge_
     })
     return(do.call(rbind, rows))
   }
+  chain_ids <- fit_chain_ids(mcmc_results)
   rows <- lapply(seq_along(mcmc_results$chains), function(i) {
     chain_rows <- lapply(series, function(s) {
       occupied <- s$occupied
@@ -607,7 +608,7 @@ parameter_table <- function(mcmc_results, lower_quantile, upper_quantile, merge_
       parameter_row(s, s$chains[i], occupied, lower_quantile, upper_quantile)
     })
     out <- do.call(rbind, chain_rows)
-    out$chain <- i
+    out$chain <- chain_ids[[i]]
     out
   })
   do.call(rbind, rows)
