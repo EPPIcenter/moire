@@ -190,6 +190,25 @@ make_run_started_event <- function(chain_seed, model, sampler_args, window,
   )
 }
 
+# Test hook called at each Window commit stage (`"tables_written"`,
+# `"marker_written"`, `"checkpoint_written"`). Accepts either a function
+# `function(stage, chain_number, window)` or a named list of stage functions
+# each taking `(chain_number, window)`.
+invoke_store_hook <- function(stage, chain_number, window) {
+  hook <- getOption("moire.store_hook")
+  if (is.null(hook)) {
+    return(invisible(NULL))
+  }
+  chain_i <- as.integer(chain_number)
+  win_i <- as.integer(window)
+  if (is.function(hook)) {
+    hook(stage, chain_i, win_i)
+  } else if (is.list(hook) && is.function(hook[[stage]])) {
+    hook[[stage]](chain_i, win_i)
+  }
+  invisible(NULL)
+}
+
 emit_store_window_progress <- function(chain_number, step, run_scalars,
                                        use_message = FALSE) {
   post_str <- "NA"
@@ -308,8 +327,12 @@ run_store_chain_loop <- function(driver, run_dir, chain_number, model,
         phase = phase,
         recorded_rows = recorded_rows
       ),
-      schema = schema
+      schema = schema,
+      on_tables_written = function() {
+        invoke_store_hook("tables_written", chain_number, win)
+      }
     )
+    invoke_store_hook("marker_written", chain_number, win)
 
     ckpt <- mcmc_driver_checkpoint(driver)
     write_checkpoint(
@@ -317,6 +340,7 @@ run_store_chain_loop <- function(driver, run_dir, chain_number, model,
       state = ckpt,
       burn_in_ended = isTRUE(step$burn_in_ended)
     )
+    invoke_store_hook("checkpoint_written", chain_number, win)
 
     if (isTRUE(verbose)) {
       emit_store_window_progress(
