@@ -1,6 +1,7 @@
-# Exactness, reverse-mode adjoints, backward-DP conditional sampling, SALT
-# product tree, sampler state invariants, label conditionals, checkpoints, and
-# on-demand latent recording for exact EGF latent-genotype marginalization
+# Exactness, power-sum formal-exp parity, reverse-mode adjoints, backward-DP
+# conditional sampling, power-sum SALT cache, sampler state invariants, label
+# conditionals, high-A_l clone-group fallback, checkpoints, and on-demand
+# latent recording for exact EGF latent-genotype marginalization
 # (src/egf_marginal.h).
 
 # Brute-force reference over all 2^A - 1 non-empty latent genotypes g, using
@@ -66,7 +67,7 @@ test_that("EgfMarginal matches brute-force enumeration across plain, edge, and f
         Z <- Z + w_d[d] * pbinom(d, f, 1.0 - eta)
       }
     }
-    # Spanning / coverage probability for subset g with covered set U at n fresh draws:
+    # Spanning probability for subset g with covered set U at n fresh lineages:
     # n! [x^n] exp(r x) prod_{a in g \ U} (exp(p_a x) - 1)
     egf_g_cov <- function(g, U, max_n) {
       poly <- numeric(max_n + 1L)
@@ -358,27 +359,140 @@ test_that("EgfMarginal backward-DP sampling matches exact conditional P(g | y, l
                founders = c(1L, 3L), eta = 0.15, seed = 303L)
 })
 
-test_that("EgfMarginal SaltTree matches direct evaluation across SALT steps", {
+test_that("Power-sum formal-exp matches exact positive-term DP across A_l, top=20, q_neg, and founders", {
+  set.seed(2026)
+  max_ll_err <- 0.0
+  max_factor_err <- 0.0
+  max_frow_err <- 0.0
+  max_grad_err <- 0.0
+  for (A in c(5L, 15L, 30L, 60L)) {
+    p <- rexp(A)
+    p <- p / sum(p)
+    obs <- integer(A)
+    obs[sample.int(A, min(3L, A))] <- 1L
+    for (qn in c(0.005, 0.05, 0.15, 0.30)) {
+      qp <- 0.01
+      base <- 1L
+      trials <- 19L # top = 20
+      rate <- 0.45
+      max_coi <- 20L
+      founder_sets <- list(integer(0), c(1L), c(1L, min(2L, A), min(4L, A)))
+      for (fset in founder_sets) {
+        eta <- if (length(fset) > 0L) 0.08 else 0.0
+        ps <- moire:::egf_marginal_probe(
+          obs, p, qp, qn, base, trials, rate, max_coi,
+          founders = fset, mismatch_rate = eta, force_direct = FALSE
+        )
+        ex <- moire:::egf_marginal_probe(
+          obs, p, qp, qn, base, trials, rate, max_coi,
+          founders = fset, mismatch_rate = eta, force_direct = TRUE
+        )
+        ll_err <- abs(ps$log_likelihood_double - ex$log_likelihood_double)
+        max_ll_err <- max(max_ll_err, ll_err)
+        expect_lt(ll_err, 1e-11,
+                  label = sprintf("A=%d qn=%.3f f=%d ll", A, qn, length(fset)))
+
+        f_ps <- ps$offset + log(pmax(ps$factors, .Machine$double.xmin))
+        f_ex <- ex$offset + log(pmax(ex$factors, .Machine$double.xmin))
+        ok_f <- ps$factors > 0 & ex$factors > 0
+        if (any(ok_f)) {
+          ferr <- max(abs(f_ps[ok_f] - f_ex[ok_f]))
+          max_factor_err <- max(max_factor_err, ferr)
+          expect_lt(ferr, 1e-11,
+                    label = sprintf("A=%d qn=%.3f f=%d factors", A, qn, length(fset)))
+        }
+
+        frow_err <- max(abs(ps$founder_row - ex$founder_row))
+        max_frow_err <- max(max_frow_err, frow_err)
+        expect_lt(frow_err, 1e-11,
+                  label = sprintf("A=%d qn=%.3f f=%d founder_row", A, qn, length(fset)))
+
+        g_scale <- max(1.0, max(abs(ex$grad_p)), abs(ex$grad_q_pos), abs(ex$grad_q_neg))
+        g_err <- max(
+          max(abs(ps$grad_p - ex$grad_p)) / g_scale,
+          abs(ps$grad_q_pos - ex$grad_q_pos) / g_scale,
+          abs(ps$grad_q_neg - ex$grad_q_neg) / g_scale
+        )
+        max_grad_err <- max(max_grad_err, g_err)
+        expect_lt(g_err, 1e-11,
+                  label = sprintf("A=%d qn=%.3f f=%d grad", A, qn, length(fset)))
+      }
+    }
+  }
+  expect_lt(max_ll_err, 1e-11)
+  expect_lt(max_factor_err, 1e-11)
+  expect_lt(max_frow_err, 1e-11)
+  expect_lt(max_grad_err, 1e-11)
+
+  # Central FD check directly on the power-sum gradient path at A = 30, top = 16.
+  A <- 30L
+  p <- rexp(A); p <- p / sum(p)
+  obs <- integer(A); obs[c(2L, 9L, 21L)] <- 1L
+  qp <- 0.015; qn <- 0.12; eps <- 1e-6
+  for (fset in list(integer(0), c(1L, 14L))) {
+    eta <- if (length(fset) > 0L) 0.10 else 0.0
+    got <- moire:::egf_marginal_probe(
+      obs, p, qp, qn, 1L, 15L, 0.4, 16L,
+      founders = fset, mismatch_rate = eta, force_direct = FALSE
+    )
+    eval_ll <- function(pv, qpv, qnv) {
+      moire:::egf_marginal_probe(
+        obs, pv, qpv, qnv, 1L, 15L, 0.4, 16L,
+        founders = fset, mismatch_rate = eta, force_direct = FALSE
+      )$log_likelihood_double
+    }
+    for (a in c(1L, 2L, 9L, 14L, 25L, 30L)) {
+      p_hi <- p; p_hi[a] <- p_hi[a] + eps
+      p_lo <- p; p_lo[a] <- p_lo[a] - eps
+      fd <- (eval_ll(p_hi, qp, qn) - eval_ll(p_lo, qp, qn)) / (2 * eps)
+      rel <- abs(got$grad_p[a] - fd) / max(1.0, abs(fd))
+      expect_lt(rel, 1e-7, label = sprintf("A=30 f=%d grad_p[%d]", length(fset), a))
+    }
+    fd_qp <- (eval_ll(p, qp + eps, qn) - eval_ll(p, qp - eps, qn)) / (2 * eps)
+    fd_qn <- (eval_ll(p, qp, qn + eps) - eval_ll(p, qp, qn - eps)) / (2 * eps)
+    expect_lt(abs(got$grad_q_pos - fd_qp) / max(1.0, abs(fd_qp)), 1e-7)
+    expect_lt(abs(got$grad_q_neg - fd_qn) / max(1.0, abs(fd_qn)), 1e-7)
+  }
+})
+
+test_that("EgfMarginal PowerSumSalt matches direct evaluation across SALT steps", {
   set.seed(7)
-  for (A in c(5L, 15L, 30L)) {
+  for (A in c(5L, 15L, 30L, 60L)) {
     p <- rexp(A); p <- p / sum(p)
     obs <- as.integer(runif(A) < 0.2)
     if (sum(obs) == 0L) obs[1L] <- 1L
-    for (top in c(1L, 2L, 6L)) {
+    if (sum(obs == 0L) < 4L) obs[tail(seq_len(A), 4L)] <- 0L
+    for (top in c(1L, 2L, 8L, 16L)) {
       n_steps <- 30L
       alleles <- sample.int(A, n_steps, replace = TRUE)
       new_p <- runif(n_steps, 0.01, min(0.5, 2.0 / A + 0.1))
       acc <- runif(n_steps) < 0.3
-      res <- moire:::egf_salt_tree_probe(
+      res <- moire:::egf_power_sum_salt_probe(
         obs, p, q_pos = 0.005, q_neg = 0.04,
-        base = 1L, trials = top - 1L, rate = 0.6, max_coi = 12L,
+        base = 1L, trials = top - 1L, rate = 0.6, max_coi = 20L,
         alleles = alleles, new_p_vals = new_p, accept_flags = acc
       )
-      expect_false(anyNA(res$tree_ll))
-      expect_lt(max(abs(res$tree_ll - res$direct_ll)), 1e-4,
+      expect_false(anyNA(res$salt_ll))
+      if (top <= 8L) {
+        expect_true(all(res$used_cache), label = sprintf("A=%d top=%d", A, top))
+      } else {
+        expect_true(any(res$used_cache), label = sprintf("A=%d top=%d", A, top))
+      }
+      expect_lt(max(abs(res$salt_ll - res$direct_ll)), 1e-4,
                 label = sprintf("A=%d top=%d", A, top))
     }
   }
+  # Dominant unobserved allele triggers direct S_k recomputation cleanly.
+  p_dom <- c(0.05, 0.90, rep(0.05 / 8, 8))
+  obs_dom <- c(1L, rep(0L, 9L))
+  res_dom <- moire:::egf_power_sum_salt_probe(
+    obs_dom, p_dom, q_pos = 0.01, q_neg = 0.08,
+    base = 1L, trials = 9L, rate = 0.5, max_coi = 12L,
+    alleles = c(2L, 1L, 2L, 3L), new_p_vals = c(0.02, 0.25, 0.85, 0.10),
+    accept_flags = c(TRUE, TRUE, FALSE, TRUE)
+  )
+  expect_true(all(res_dom$used_cache))
+  expect_lt(max(abs(res_dom$salt_ll - res_dom$direct_ll)), 1e-4)
 })
 
 test_that("marginalize_latents option validation refuses count_observation = TRUE", {
@@ -425,6 +539,8 @@ test_that("every move leaves cached state current with marginalize_latents = TRU
     clone_sharing_fraction = 0.6, clone_concentration = 2,
     clone_families = TRUE, group_drift = 0.6, family_joining_rate = 2 / 3
   )
+  site_coords <- cbind(c(0, 10, 20), c(0, 0, 10))
+  rownames(site_coords) <- c("a", "b", "c")
   configs <- list(
     independent = list(allow_relatedness = FALSE),
     related = list(),
@@ -432,6 +548,12 @@ test_that("every move leaves cached state current with marginalize_latents = TRU
     populations = list(
       num_populations = 3, population_concentration = 1,
       population_coi = TRUE, sample_ancestral = TRUE, hierarchical_drift = TRUE
+    ),
+    site_field = list(
+      population_labels = rep(c("a", "b", "c"), length.out = 20),
+      site_field = TRUE, site_coordinates = site_coords,
+      clone_sharing = TRUE, clone_families = TRUE, max_coi = 8,
+      group_parents = 2L, free_origin = TRUE
     ),
     clone_sharing = list(clone_sharing = TRUE, max_coi = 8),
     clone_sharing_pops = list(
@@ -551,4 +673,55 @@ test_that("record_latent_genotypes and checkpoint reload work cleanly with margi
   expect_identical(v$chains[[1]]$coi, fit_w$chains[[1]]$coi)
   expect_identical(v$chains[[1]]$latent_genotypes,
                    fit_w$chains[[1]]$latent_genotypes)
+})
+
+test_that("high-A_l clone groups fall back to fixed-founder Gibbs instead of freezing", {
+  set.seed(19)
+  # A_l = 25 so any 2-clone group has 25^2 = 625 > max_group_founder_classes (512).
+  sim <- moire::simulate_data(
+    coi_rate = 2.5, num_samples = 16,
+    locus_freq_alphas = replicate(4, rep(1, 25), simplify = FALSE),
+    epsilon_pos = 0.005, epsilon_neg = 0.05,
+    clone_sharing_fraction = 0.75, clone_concentration = 1.5
+  )
+  # Force a multi-clone group by cloning two samples identically across all loci.
+  for (l in seq_along(sim$data)) {
+    sim$data[[l]][[2]] <- sim$data[[l]][[1]]
+    sim$data[[l]][[3]] <- sim$data[[l]][[1]]
+  }
+  for (cf in c(FALSE, TRUE)) {
+    common_opts <- list(
+      sim, num_populations = 2, population_concentration = 10,
+      clone_sharing = TRUE, clone_families = cf, max_coi = 8,
+      marginalize_latents = TRUE, burnin = 40, samples_per_chain = 60,
+      seed = 23L
+    )
+    if (cf) {
+      common_opts$group_parents <- 0L
+    }
+    args <- do.call(probe_args, common_opts)
+    # 1. Zero stale state after every move.
+    st <- moire:::sweep_state_probe(args, sweeps = 30)
+    bad <- st[st$fresh > 1e-3 | st$saved > 0 | st$total > 1e-3, ]
+    expect(
+      nrow(bad) == 0,
+      sprintf("cf=%s stale after %s: fresh %.3g saved %.3g total %.3g",
+              cf, bad$move[1], bad$fresh[1], bad$saved[1], bad$total[1])
+    )
+    # 2. Label kernel probe passes (including urn group_membership_error when cf=TRUE).
+    lk <- moire:::label_kernel_probe(args, sweeps = 30, split_merge_attempts = 20)
+    expect_lt(lk$after_groups, 1e-3, label = paste("after_groups cf =", cf))
+    expect_true(lk$carriers_share_labels, label = paste("carriers cf =", cf))
+    if (cf) {
+      expect_lt(lk$group_membership, 1e-4, label = "urn fixed-founder conditional")
+    }
+    # 3. Real MCMC run hits capped groups AND still moves them between populations.
+    fit <- do.call(moire::run_mcmc,
+                   c(common_opts, list(pt_chains = 1, verbose = FALSE)))
+    rates <- fit$chains[[1]]$acceptance_rates[[1]]
+    expect_gt(rates$clone_group_capped, 0, label = paste("capped cf =", cf))
+    z_mat <- do.call(rbind, fit$chains[[1]]$population_labels)
+    n_switches <- sum(apply(z_mat, 1, function(row) sum(diff(row) != 0)))
+    expect_gt(n_switches, 0, label = paste("group label switches cf =", cf))
+  }
 })

@@ -1825,13 +1825,11 @@ void Chain::prepare_member_terms(int pop, int locus)
     const auto &table = p[pop][locus];
     if (params.marginalize_latents)
     {
-        // Build lazy-scale SALT product trees when A >= 5 so each SALT step
-        // costs O(log(A) * top^2) instead of O(A * top^2).
-        constexpr int salt_tree_min_alleles = 5;
-        const bool use_trees = num_alleles >= salt_tree_min_alleles;
-        if (use_trees and p_egf_trees_.size() < members.size())
+        // Build per-member power-sum SALT caches so each single-allele move
+        // evaluates in O(deg^2) rather than O(A * deg^2).
+        if (p_egf_salt_.size() < members.size())
         {
-            p_egf_trees_.resize(members.size());
+            p_egf_salt_.resize(members.size());
         }
         for (std::size_t m_i = 0; m_i < members.size(); ++m_i)
         {
@@ -1840,7 +1838,7 @@ void Chain::prepare_member_terms(int pop, int locus)
             t.fast = false;
             t.obs = 0.0f;
             t.missing = genotyping_data.is_missing(locus, ii);
-            if (t.missing or !use_trees or
+            if (t.missing or
                 (params.clone_sharing and !carried_clones[ii].empty()))
             {
                 continue;
@@ -1848,10 +1846,10 @@ void Chain::prepare_member_terms(int pop, int locus)
             double q_pos = 0.0;
             double q_neg = 0.0;
             binary_per_allele_rates(ii, locus, q_pos, q_neg);
-            egf_marginal_.salt_tree_build(
-                p_egf_trees_[m_i], genotyping_data.get_observed_alleles(locus, ii),
+            egf_marginal_.power_sum_salt_build(
+                p_egf_salt_[m_i], genotyping_data.get_observed_alleles(locus, ii),
                 table, q_pos, q_neg, sample_law(ii));
-            t.fast = p_egf_trees_[m_i].valid;
+            t.fast = p_egf_salt_[m_i].valid;
         }
         return;
     }
@@ -1901,10 +1899,10 @@ void Chain::refresh_member_terms(int pop, int locus, int allele)
             {
                 continue;
             }
-            auto &tree = p_egf_trees_[m_i];
-            if (tree.path_ready)
+            auto &cache = p_egf_salt_[m_i];
+            if (cache.prop_ready)
             {
-                egf_marginal_.salt_tree_commit(tree);
+                egf_marginal_.power_sum_salt_commit(cache);
             }
             else
             {
@@ -1912,10 +1910,10 @@ void Chain::refresh_member_terms(int pop, int locus, int allele)
                 double q_pos = 0.0;
                 double q_neg = 0.0;
                 binary_per_allele_rates(ii, locus, q_pos, q_neg);
-                egf_marginal_.salt_tree_build(
-                    tree, genotyping_data.get_observed_alleles(locus, ii), table,
+                egf_marginal_.power_sum_salt_build(
+                    cache, genotyping_data.get_observed_alleles(locus, ii), table,
                     q_pos, q_neg, sample_law(ii));
-                t.fast = tree.valid;
+                t.fast = cache.valid;
             }
         }
         return;
@@ -1949,6 +1947,9 @@ double Chain::score_member_terms(int pop, int locus, int allele)
     bool finite = true;
     if (params.marginalize_latents)
     {
+        // Minimum total mass outside the moving allele required to compute the
+        // SALT rescaling factor alpha = sum_new / sum_old without division by zero.
+        constexpr double min_salt_complement_mass = 1e-9;
         double sum_old = 0.0;
         double sum_new = 0.0;
         const int k = static_cast<int>(table.size());
@@ -1960,7 +1961,8 @@ double Chain::score_member_terms(int pop, int locus, int allele)
                 sum_new += static_cast<double>(table[a]);
             }
         }
-        const double alpha = sum_old > 1e-9 ? (sum_new / sum_old) : 0.0;
+        const double alpha =
+            sum_old > min_salt_complement_mass ? (sum_new / sum_old) : 0.0;
         const double new_p_allele = static_cast<double>(table[allele]);
         for (std::size_t m_i = 0; m_i < members.size(); ++m_i)
         {
@@ -1973,8 +1975,8 @@ double Chain::score_member_terms(int pop, int locus, int allele)
             float tx = std::numeric_limits<float>::quiet_NaN();
             if (t.fast)
             {
-                const double val = egf_marginal_.salt_tree_eval(
-                    p_egf_trees_[m_i], allele, new_p_allele, alpha);
+                const double val = egf_marginal_.power_sum_salt_eval(
+                    p_egf_salt_[m_i], allele, new_p_allele, alpha);
                 if (!std::isnan(val))
                 {
                     ++tx_evals_;

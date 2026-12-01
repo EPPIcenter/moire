@@ -1,7 +1,8 @@
 // Probe for exact EGF marginalization (src/egf_marginal.h), reached without
 // a chain so unit tests can verify exactness against brute-force genotype
-// enumeration, reverse-mode adjoints against central finite differences,
-// backward-DP conditional sampling, and the SALT product tree.
+// enumeration, power-sum vs exact positive-term DP parity, reverse-mode
+// adjoints against central finite differences, backward-DP conditional
+// sampling, and the power-sum SALT cache.
 
 #include "egf_marginal.h"
 
@@ -16,9 +17,10 @@ Rcpp::List egf_marginal_probe(
     Rcpp::IntegerVector obs_calls, Rcpp::NumericVector frequencies,
     double q_pos, double q_neg, int base, int trials, double rate, int max_coi,
     Rcpp::IntegerVector founders = Rcpp::IntegerVector(),
-    double mismatch_rate = 0.0)
+    double mismatch_rate = 0.0, bool force_direct = false)
 {
     EgfMarginal egf(max_coi);
+    egf.set_force_direct(force_direct);
     const std::vector<int> obs(obs_calls.begin(), obs_calls.end());
     const std::vector<float> freqs_f(frequencies.begin(), frequencies.end());
     const std::vector<double> freqs_d(frequencies.begin(), frequencies.end());
@@ -110,10 +112,10 @@ Rcpp::IntegerVector egf_sample_probe(
     return Rcpp::wrap(counts);
 }
 
-// Verify SaltTree across a sequence of SALT moves (1-based allele indices,
+// Verify PowerSumSalt across a sequence of SALT moves (1-based allele indices,
 // new frequency for that allele, and accept flags).
 // [[Rcpp::export]]
-Rcpp::List egf_salt_tree_probe(
+Rcpp::List egf_power_sum_salt_probe(
     Rcpp::IntegerVector obs_calls, Rcpp::NumericVector frequencies,
     double q_pos, double q_neg, int base, int trials, double rate, int max_coi,
     Rcpp::IntegerVector alleles, Rcpp::NumericVector new_p_vals,
@@ -124,12 +126,13 @@ Rcpp::List egf_salt_tree_probe(
     std::vector<float> freqs(frequencies.begin(), frequencies.end());
     const LineageLaw law{base, trials, rate};
 
-    EgfMarginal::SaltTree tree;
-    egf.salt_tree_build(tree, obs, freqs, q_pos, q_neg, law);
+    EgfMarginal::PowerSumSalt cache;
+    egf.power_sum_salt_build(cache, obs, freqs, q_pos, q_neg, law);
 
     const int n_steps = alleles.size();
-    Rcpp::NumericVector tree_ll(n_steps);
+    Rcpp::NumericVector salt_ll(n_steps);
     Rcpp::NumericVector direct_ll(n_steps);
+    Rcpp::LogicalVector used_cache(n_steps);
 
     for (int s = 0; s < n_steps; ++s)
     {
@@ -150,15 +153,28 @@ Rcpp::List egf_salt_tree_probe(
             prop[a] = (a == idx) ? static_cast<float>(new_p)
                                  : static_cast<float>(freqs[a] * alpha);
         }
-        tree_ll[s] = egf.salt_tree_eval(tree, idx, prop[idx], alpha);
+        const double val =
+            egf.power_sum_salt_eval(cache, idx, prop[idx], alpha);
+        used_cache[s] = !std::isnan(val);
+        salt_ll[s] = std::isnan(val)
+                         ? egf.log_likelihood(obs, prop, q_pos, q_neg, law)
+                         : val;
         direct_ll[s] = egf.log_likelihood(obs, prop, q_pos, q_neg, law);
         if (accept_flags[s])
         {
-            egf.salt_tree_commit(tree);
+            if (cache.prop_ready)
+            {
+                egf.power_sum_salt_commit(cache);
+            }
+            else
+            {
+                egf.power_sum_salt_build(cache, obs, prop, q_pos, q_neg, law);
+            }
             freqs = prop;
         }
     }
     return Rcpp::List::create(
-        Rcpp::Named("tree_ll") = tree_ll,
-        Rcpp::Named("direct_ll") = direct_ll);
+        Rcpp::Named("salt_ll") = salt_ll,
+        Rcpp::Named("direct_ll") = direct_ll,
+        Rcpp::Named("used_cache") = used_cache);
 }

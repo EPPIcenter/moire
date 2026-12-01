@@ -9,6 +9,8 @@ namespace
 {
 constexpr double neg_inf = -std::numeric_limits<double>::infinity();
 const double log_two = std::log(2.0);
+// Largest integer m whose factorial m! fits in a finite IEEE-754 double.
+constexpr int max_double_factorial_deg = 170;
 // Far enough above the double subnormal floor to keep full precision in linear
 // sums before falling back to log-space summation.
 constexpr double min_linear = 1e-250;
@@ -16,13 +18,31 @@ constexpr double min_linear = 1e-250;
 // Multiplying by powers of two via std::ldexp introduces zero rounding error.
 constexpr double rescale_lo = 1e-100;
 constexpr double rescale_hi = 1e100;
-// Cumulative scale range within which SaltTree serves proposals without
+// Cumulative scale range within which PowerSumSalt serves proposals without
 // rebuilding, keeping base leaf frequencies well-conditioned.
 constexpr double salt_scale_lo = 1e-3;
 constexpr double salt_scale_hi = 1e3;
+// Maximum fraction of S_k held by the moving allele before recomputing S_k
+// directly instead of subtracting old_p^k, preventing catastrophic cancellation.
+constexpr double max_salt_sub_ratio = 1.0 - 1e-6;
+// Maximum binary exponent spread across founder branches before switching from
+// linear accumulation to log-space summation in compute_founder_factors.
+constexpr int max_founder_linear_exp_spread = 200;
 // Maximum exponent spread across founder branches before falling back to
 // per-allele direct evaluation in founder_row.
 constexpr int max_founder_branch_exp_spread = 500;
+// Power-sum formal-exp tuning and precision certification thresholds:
+// - min_power_sum_unobs: minimum unobserved allele count where power-sum
+//   formal-exp beats direct allele convolution.
+// - max_power_sum_r: upper bound on r = q_neg / (1 - q_pos) for the Bernoulli
+//   cumulant power series before falling back to exact positive-term DP.
+// - max_power_sum_deg: maximum polynomial degree handled by power-sum exp.
+// - max_power_sum_cond: maximum ratio abs_sum / value permitted at any degree
+//   in formal-exp or Horner evaluation (1e3 retains >= 12 digits in double).
+constexpr int min_power_sum_unobs = 4;
+constexpr double max_power_sum_r = 0.5;
+constexpr int max_power_sum_deg = 64;
+constexpr double max_power_sum_cond = 1e3;
 
 inline double log_add(double a, double b)
 {
@@ -135,26 +155,33 @@ EgfMarginal::EgfMarginal(int max_coi) : max_coi_(std::max(1, max_coi))
     lineage_weights_.resize(max_coi_);
     weights_.assign(max_coi_ + 1, 0.0);
     factorial_.resize(max_coi_ + 1);
+    inv_factorial_.resize(max_coi_ + 1);
     log_factorial_.resize(max_coi_ + 1);
     reciprocal_.resize(max_coi_ + 1);
     factorial_[0] = 1.0;
+    inv_factorial_[0] = 1.0;
     log_factorial_[0] = 0.0;
     reciprocal_[0] = 0.0;
     for (int m = 1; m <= max_coi_; ++m)
     {
-        log_factorial_[m] = log_factorial_[m - 1] + std::log(static_cast<double>(m));
-        factorial_[m] = (m <= 170) ? (factorial_[m - 1] * m)
-                                   : std::numeric_limits<double>::infinity();
+        log_factorial_[m] =
+            log_factorial_[m - 1] + std::log(static_cast<double>(m));
+        factorial_[m] = (m <= max_double_factorial_deg)
+                            ? (factorial_[m - 1] * m)
+                            : std::numeric_limits<double>::infinity();
+        inv_factorial_[m] =
+            (m <= max_double_factorial_deg) ? (1.0 / factorial_[m]) : 0.0;
         reciprocal_[m] = 1.0 / static_cast<double>(m);
     }
     poly_.assign(max_coi_ + 1, 0.0);
     poly_next_.assign(max_coi_ + 1, 0.0);
-    kernel_.assign(max_coi_ + 1, 0.0);
 }
 
 void EgfMarginal::clear_memos()
 {
     weights_law_ = LineageLaw{0, -1, 0.0};
+    cgf_r_cached_ = -1.0;
+    cgf_deg_cached_ = -1;
 }
 
 void EgfMarginal::fill_weights(LineageLaw const &law)
@@ -166,6 +193,220 @@ void EgfMarginal::fill_weights(LineageLaw const &law)
     }
     lineage_weights_.fill(law, weights_);
     weights_law_ = law;
+}
+
+// Compute c_k(r) = k * [y^k] log(1 + r (e^y - 1)) for k = 1..deg together with
+// an upper bound cgf_abs_c_[k] on intermediate cancellation magnitudes.
+// Satisfies c_1 = r, c_k = r / (k - 1)! - r * sum_{j=1}^{k-1} c_{k-j} / j!.
+void EgfMarginal::fill_bernoulli_cgf(double r, int deg)
+{
+    if (r == cgf_r_cached_ and deg <= cgf_deg_cached_)
+    {
+        return;
+    }
+    cgf_c_.assign(deg + 1, 0.0);
+    cgf_abs_c_.assign(deg + 1, 0.0);
+    if (deg >= 1 and r > 0.0)
+    {
+        for (int k = 1; k <= deg; ++k)
+        {
+            double val = r * inv_factorial_[k - 1];
+            double ab = std::abs(val);
+            for (int j = 1; j < k; ++j)
+            {
+                const double term = r * inv_factorial_[j] * cgf_c_[k - j];
+                val -= term;
+                ab += std::abs(r * inv_factorial_[j]) * cgf_abs_c_[k - j];
+            }
+            cgf_c_[k] = val;
+            cgf_abs_c_[k] = std::max(ab, std::abs(val));
+        }
+    }
+    cgf_r_cached_ = r;
+    cgf_deg_cached_ = deg;
+}
+
+// Compute d_k(r) = d/dr f_k(r) = [y^k] (e^y - 1) / (1 + r (e^y - 1)) for
+// k = 1..deg: d_k = 1 / k! - r * sum_{j=1}^{k-1} d_{k-j} / j!.
+void EgfMarginal::fill_bernoulli_cgf_deriv(double r, int deg)
+{
+    cgf_d_.assign(deg + 1, 0.0);
+    for (int k = 1; k <= deg; ++k)
+    {
+        double val = inv_factorial_[k];
+        for (int j = 1; j < k; ++j)
+        {
+            val -= r * inv_factorial_[j] * cgf_d_[k - j];
+        }
+        cgf_d_[k] = val;
+    }
+}
+
+bool EgfMarginal::build_unobserved_poly(std::vector<int> const &obs_calls,
+                                        double const *frequencies,
+                                        int num_alleles,
+                                        double q_pos, double q_neg,
+                                        int deg,
+                                        unsigned char const *exclude_mask,
+                                        double *out_poly,
+                                        int &out_exp2,
+                                        std::vector<int> &direct_alleles,
+                                        int &out_num_unobs,
+                                        double *out_s_pow)
+{
+    if (force_direct_ or deg < 1 or deg > max_power_sum_deg)
+    {
+        return false;
+    }
+    const double one_minus_qp = 1.0 - q_pos;
+    if (!(one_minus_qp > 0.0) or q_neg < 0.0)
+    {
+        return false;
+    }
+    const double r = q_neg / one_minus_qp;
+    if (r > max_power_sum_r)
+    {
+        return false;
+    }
+
+    // Partition into unobserved uncovered alleles N and direct alleles.
+    direct_alleles.clear();
+    int n_unobs = 0;
+    for (int a = 0; a < num_alleles; ++a)
+    {
+        const bool is_excluded = exclude_mask != nullptr and exclude_mask[a] != 0;
+        const bool obs_pos = (obs_calls[a] & 1) != 0;
+        if (is_excluded or obs_pos)
+        {
+            direct_alleles.push_back(a);
+        }
+        else
+        {
+            ++n_unobs;
+        }
+    }
+    if (n_unobs < min_power_sum_unobs)
+    {
+        return false;
+    }
+    out_num_unobs = n_unobs;
+
+    // Encode (1 - q_pos)^|N| = m_s * 2^{e_s} with m_s in [1, 2) so arbitrary
+    // |N| never underflows.
+    const double log_pref = static_cast<double>(n_unobs) * std::log1p(-q_pos);
+    const int e_s = static_cast<int>(std::floor(log_pref / log_two));
+    const double m_s = std::exp(log_pref - e_s * log_two);
+
+    if (r == 0.0)
+    {
+        out_poly[0] = m_s;
+        std::fill(out_poly + 1, out_poly + deg + 1, 0.0);
+        if (out_s_pow != nullptr)
+        {
+            std::fill(out_s_pow, out_s_pow + deg + 1, 0.0);
+            for (int a = 0; a < num_alleles; ++a)
+            {
+                const bool is_excluded =
+                    exclude_mask != nullptr and exclude_mask[a] != 0;
+                if (is_excluded or (obs_calls[a] & 1) != 0)
+                {
+                    continue;
+                }
+                const double pa = frequencies[a];
+                if (pa == 0.0)
+                {
+                    continue;
+                }
+                double pw = pa;
+                for (int k = 1; k <= deg; ++k)
+                {
+                    out_s_pow[k] += pw;
+                    pw *= pa;
+                }
+            }
+        }
+        out_exp2 = e_s;
+        return true;
+    }
+
+    // Compute per-sample power sums S_k = sum_{a in N} p_a^k directly.
+    double *s_pow = out_s_pow;
+    if (s_pow == nullptr)
+    {
+        s_pow_buf_.assign(deg + 1, 0.0);
+        s_pow = s_pow_buf_.data();
+    }
+    else
+    {
+        std::fill(s_pow, s_pow + deg + 1, 0.0);
+    }
+    for (int a = 0; a < num_alleles; ++a)
+    {
+        const bool is_excluded = exclude_mask != nullptr and exclude_mask[a] != 0;
+        if (is_excluded or (obs_calls[a] & 1) != 0)
+        {
+            continue;
+        }
+        const double pa = frequencies[a];
+        if (pa == 0.0)
+        {
+            continue;
+        }
+        double pw = pa;
+        for (int k = 1; k <= deg; ++k)
+        {
+            s_pow[k] += pw;
+            pw *= pa;
+        }
+    }
+
+    fill_bernoulli_cgf(r, deg);
+
+    h_buf_.resize(deg + 1);
+    abs_h_buf_.resize(deg + 1);
+    for (int k = 1; k <= deg; ++k)
+    {
+        h_buf_[k] = cgf_c_[k] * s_pow[k];
+        abs_h_buf_[k] = cgf_abs_c_[k] * s_pow[k];
+    }
+
+    // Formal exp: U_0 = m_s, U_m = (1 / m) * sum_{k=1}^m h_k * U_{m - k}.
+    // Certify every degree against cancellation using abs_U_m / U_m.
+    out_poly[0] = m_s;
+    for (int m = 1; m <= deg; ++m)
+    {
+        double sum = 0.0;
+        double abs_sum = 0.0;
+        for (int k = 1; k <= m; ++k)
+        {
+            const double u_prev = out_poly[m - k];
+            sum += h_buf_[k] * u_prev;
+            abs_sum += abs_h_buf_[k] * u_prev;
+        }
+        const double u_m = sum * reciprocal_[m];
+        const double abs_u_m = abs_sum * reciprocal_[m];
+        if (s_pow[1] > 0.0)
+        {
+            if (!(u_m > 0.0) or abs_u_m > max_power_sum_cond * u_m)
+            {
+                return false;
+            }
+        }
+        else if (u_m < 0.0)
+        {
+            return false;
+        }
+        out_poly[m] = u_m;
+    }
+
+    bool z = false;
+    const int sh = rescale_if_needed(out_poly, deg + 1, z);
+    if (z)
+    {
+        return false;
+    }
+    out_exp2 = e_s + sh;
+    return true;
 }
 
 double EgfMarginal::founder_log_mass(LineageLaw const &law, int num_founders,
@@ -200,29 +441,6 @@ double EgfMarginal::founder_log_mass(LineageLaw const &law, int num_founders,
         kept += weights_[d - 1] * within;
     }
     return lost < 0.5 ? std::log1p(-lost) : std::log(kept);
-}
-
-void EgfMarginal::fill_allele_poly(double *dst, int deg, double p,
-                                   double psi0, double psi1,
-                                   bool covered) const
-{
-    dst[0] = covered ? psi1 : psi0;
-    if (deg == 0)
-    {
-        return;
-    }
-    if (psi1 == 0.0 or p == 0.0)
-    {
-        std::fill(dst + 1, dst + deg + 1, 0.0);
-        return;
-    }
-    double term = psi1 * p;
-    dst[1] = term;
-    for (int j = 2; j <= deg; ++j)
-    {
-        term *= p * reciprocal_[j];
-        dst[j] = term;
-    }
 }
 
 int EgfMarginal::convolve_allele(double const *curr, double *dst, int deg,
@@ -314,63 +532,6 @@ int EgfMarginal::convolve_allele(double const *curr, double *dst, int deg,
     return rescale_if_needed(dst, deg + 1, all_zero);
 }
 
-int EgfMarginal::poly_mul(double const *a, double const *b, double *dst,
-                          int deg, bool &all_zero)
-{
-    if (deg == 0)
-    {
-        dst[0] = a[0] * b[0];
-        return rescale_if_needed(dst, 1, all_zero);
-    }
-    if (deg == 1)
-    {
-        dst[0] = a[0] * b[0];
-        dst[1] = a[0] * b[1] + a[1] * b[0];
-        return rescale_if_needed(dst, 2, all_zero);
-    }
-    if (deg == 2)
-    {
-        dst[0] = a[0] * b[0];
-        dst[1] = a[0] * b[1] + a[1] * b[0];
-        dst[2] = a[0] * b[2] + a[1] * b[1] + a[2] * b[0];
-        return rescale_if_needed(dst, 3, all_zero);
-    }
-    if (deg == 3)
-    {
-        dst[0] = a[0] * b[0];
-        dst[1] = a[0] * b[1] + a[1] * b[0];
-        dst[2] = a[0] * b[2] + a[1] * b[1] + a[2] * b[0];
-        dst[3] = a[0] * b[3] + a[1] * b[2] + a[2] * b[1] + a[3] * b[0];
-        return rescale_if_needed(dst, 4, all_zero);
-    }
-    if (deg == 4)
-    {
-        dst[0] = a[0] * b[0];
-        dst[1] = a[0] * b[1] + a[1] * b[0];
-        dst[2] = a[0] * b[2] + a[1] * b[1] + a[2] * b[0];
-        dst[3] = a[0] * b[3] + a[1] * b[2] + a[2] * b[1] + a[3] * b[0];
-        dst[4] = a[0] * b[4] + a[1] * b[3] + a[2] * b[2] + a[3] * b[1] +
-                 a[4] * b[0];
-        return rescale_if_needed(dst, 5, all_zero);
-    }
-    std::fill(dst, dst + deg + 1, 0.0);
-    for (int i = 0; i <= deg; ++i)
-    {
-        const double ai = a[i];
-        if (ai == 0.0)
-        {
-            continue;
-        }
-        const int len = deg - i + 1;
-        double *out = dst + i;
-        for (int j = 0; j < len; ++j)
-        {
-            out[j] += ai * b[j];
-        }
-    }
-    return rescale_if_needed(dst, deg + 1, all_zero);
-}
-
 int EgfMarginal::forward_plain(std::vector<int> const &obs_calls,
                                double const *frequencies,
                                int num_alleles,
@@ -414,8 +575,35 @@ int EgfMarginal::forward_plain(std::vector<int> const &obs_calls,
 
     poly_.assign(stride, 0.0);
     poly_next_.assign(stride, 0.0);
-    poly_[0] = 1.0;
 
+    int n_unobs = 0;
+    if (build_unobserved_poly(obs_calls, frequencies, num_alleles, q_pos, q_neg,
+                              deg, covered_mask, poly_.data(), exp_total,
+                              direct_alleles_, n_unobs))
+    {
+        for (const int a : direct_alleles_)
+        {
+            const bool obs_pos = (obs_calls[a] & 1) != 0;
+            const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
+            const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
+            const bool cov = covered_mask != nullptr and covered_mask[a] != 0;
+            const int sh = convolve_allele(poly_.data(), poly_next_.data(), deg,
+                                           frequencies[a], psi0, psi1, cov,
+                                           all_zero);
+            exp_total += sh;
+            poly_.swap(poly_next_);
+            if (all_zero)
+            {
+                return exp_total;
+            }
+        }
+        return exp_total;
+    }
+
+    // Exact positive-term fallback over all alleles.
+    std::fill(poly_.begin(), poly_.end(), 0.0);
+    poly_[0] = 1.0;
+    exp_total = 0;
     for (int a = 0; a < num_alleles; ++a)
     {
         const bool obs_pos = (obs_calls[a] & 1) != 0;
@@ -467,7 +655,7 @@ double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
     }
 
     fill_weights(law);
-    if (top <= 170)
+    if (top <= max_double_factorial_deg)
     {
         double sum = 0.0;
         for (int d = law.base; d <= top; ++d)
@@ -529,28 +717,60 @@ bool EgfMarginal::compute_founder_factors(
     // Step 1: Base polynomial B(x) = prod_{a not in F_uniq} E_a(x).
     poly_.assign(stride, 0.0);
     poly_next_.assign(stride, 0.0);
-    poly_[0] = 1.0;
     int base_exp = 0;
     bool base_zero = false;
-    for (int a = 0; a < num_alleles; ++a)
+    int n_unobs = 0;
+    if (build_unobserved_poly(obs_calls, frequencies, num_alleles, q_pos, q_neg,
+                              top, is_founder_allele_.data(), poly_.data(),
+                              base_exp, direct_alleles_, n_unobs))
     {
-        if (is_founder_allele_[a])
+        for (const int a : direct_alleles_)
         {
-            continue;
+            if (is_founder_allele_[a])
+            {
+                continue;
+            }
+            const bool obs_pos = (obs_calls[a] & 1) != 0;
+            const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
+            const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
+            base_exp += convolve_allele(poly_.data(), poly_next_.data(), top,
+                                        frequencies[a], psi0, psi1, false,
+                                        base_zero);
+            poly_.swap(poly_next_);
+            if (base_zero)
+            {
+                founder_m_.assign(top, 0.0);
+                founder_log_m_.assign(top, neg_inf);
+                out_exp2 = 0;
+                return false;
+            }
         }
-        const bool obs_pos = (obs_calls[a] & 1) != 0;
-        const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
-        const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
-        base_exp += convolve_allele(poly_.data(), poly_next_.data(), top,
-                                    frequencies[a], psi0, psi1, false,
-                                    base_zero);
-        poly_.swap(poly_next_);
-        if (base_zero)
+    }
+    else
+    {
+        std::fill(poly_.begin(), poly_.end(), 0.0);
+        poly_[0] = 1.0;
+        base_exp = 0;
+        for (int a = 0; a < num_alleles; ++a)
         {
-            founder_m_.assign(top, 0.0);
-            founder_log_m_.assign(top, neg_inf);
-            out_exp2 = 0;
-            return false;
+            if (is_founder_allele_[a])
+            {
+                continue;
+            }
+            const bool obs_pos = (obs_calls[a] & 1) != 0;
+            const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
+            const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
+            base_exp += convolve_allele(poly_.data(), poly_next_.data(), top,
+                                        frequencies[a], psi0, psi1, false,
+                                        base_zero);
+            poly_.swap(poly_next_);
+            if (base_zero)
+            {
+                founder_m_.assign(top, 0.0);
+                founder_log_m_.assign(top, neg_inf);
+                out_exp2 = 0;
+                return false;
+            }
         }
     }
 
@@ -581,7 +801,8 @@ bool EgfMarginal::compute_founder_factors(
                 tree_zero_[cov_mask] = 1;
                 continue;
             }
-            double *src = tree_polys_.data() + static_cast<std::size_t>(mask) * stride;
+            double *src =
+                tree_polys_.data() + static_cast<std::size_t>(mask) * stride;
             double *dst_cov =
                 tree_polys_.data() + static_cast<std::size_t>(cov_mask) * stride;
             bool z_cov = false;
@@ -628,8 +849,6 @@ bool EgfMarginal::compute_founder_factors(
         }
     }
 
-    // Check if all active subsets share a narrow exponent range so linear
-    // accumulation keeps full double precision.
     bool has_active = false;
     int min_exp = 0;
     int max_exp = 0;
@@ -658,7 +877,8 @@ bool EgfMarginal::compute_founder_factors(
         return false;
     }
 
-    if (top <= 170 and (max_exp - min_exp) <= 200)
+    if (top <= max_double_factorial_deg and
+        (max_exp - min_exp) <= max_founder_linear_exp_spread)
     {
         out_exp2 = max_exp;
         founder_m_.assign(top, 0.0);
@@ -721,7 +941,8 @@ bool EgfMarginal::compute_founder_factors(
                 {
                     founder_log_m_[d - 1] =
                         log_add(founder_log_m_[d - 1],
-                                log_w + std::log(p_u[fresh]) + log_factorial_[fresh]);
+                                log_w + log_factorial_[fresh] +
+                                    std::log(p_u[fresh]));
                 }
             }
         }
@@ -741,6 +962,7 @@ double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
     {
         return log_likelihood(obs_calls, frequencies, q_pos, q_neg, law);
     }
+
     const int num_alleles = static_cast<int>(obs_calls.size());
     const int top = law.max_lineages();
     freq_buf_.resize(num_alleles);
@@ -748,14 +970,29 @@ double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
     {
         freq_buf_[a] = static_cast<double>(frequencies[a]);
     }
-    const double log_mass =
-        founder_log_mass(law, static_cast<int>(founders.size()), mismatch_rate);
-    fill_weights(law);
 
     int exp2 = 0;
-    if (compute_founder_factors(obs_calls, freq_buf_.data(), num_alleles,
-                                q_pos, q_neg, founders, mismatch_rate, top,
-                                exp2))
+    const bool linear = compute_founder_factors(
+        obs_calls, freq_buf_.data(), num_alleles, q_pos, q_neg, founders,
+        mismatch_rate, top, exp2);
+
+    const double log_mass =
+        founder_log_mass(law, static_cast<int>(founders.size()), mismatch_rate);
+
+    if (law.trials == 0)
+    {
+        if (linear)
+        {
+            const double m_top = founder_m_[top - 1];
+            return m_top > 0.0 ? (std::log(m_top) + exp2 * log_two - log_mass)
+                               : neg_inf;
+        }
+        const double lm = founder_log_m_[top - 1];
+        return lm == neg_inf ? neg_inf : (lm - log_mass);
+    }
+
+    fill_weights(law);
+    if (linear)
     {
         double sum = 0.0;
         for (int d = law.base; d <= top; ++d)
@@ -766,6 +1003,16 @@ double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
         {
             return std::log(sum) + exp2 * log_two - log_mass;
         }
+        double res = neg_inf;
+        for (int d = law.base; d <= top; ++d)
+        {
+            if (weights_[d - 1] > 0.0 and founder_m_[d - 1] > 0.0)
+            {
+                res = log_add(res, std::log(weights_[d - 1]) +
+                                       std::log(founder_m_[d - 1]));
+            }
+        }
+        return res == neg_inf ? neg_inf : (res + exp2 * log_two - log_mass);
     }
 
     double res = neg_inf;
@@ -776,7 +1023,7 @@ double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
             res = log_add(res, std::log(weights_[d - 1]) + founder_log_m_[d - 1]);
         }
     }
-    return res == neg_inf ? neg_inf : res - log_mass;
+    return res == neg_inf ? neg_inf : (res - log_mass);
 }
 
 double EgfMarginal::locus_factors(std::vector<int> const &obs_calls,
@@ -797,16 +1044,16 @@ double EgfMarginal::locus_factors(std::vector<int> const &obs_calls,
     if (founders.empty())
     {
         bool all_zero = false;
-        const int exp_total =
-            forward_plain(obs_calls, freq_buf_.data(), num_alleles, q_pos,
-                          q_neg, max_coi_, false, nullptr, all_zero);
+        const int exp_total = forward_plain(obs_calls, freq_buf_.data(),
+                                            num_alleles, q_pos, q_neg, max_coi_,
+                                            false, nullptr, all_zero);
         row.assign(max_coi_, 0.0);
         if (all_zero)
         {
             offset = neg_inf;
             return neg_inf;
         }
-        if (max_coi_ <= 170)
+        if (max_coi_ <= max_double_factorial_deg)
         {
             double f_max = 0.0;
             for (int d = 1; d <= max_coi_; ++d)
@@ -905,8 +1152,6 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
     const int f0 = static_cast<int>(founders.size());
     row.assign(num_alleles, neg_inf);
 
-    // Direct fallback helper for edge cases (high degree, non-finite base, or
-    // wide exponent spread).
     auto direct_fallback = [&]() {
         base = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law,
                               founders, mismatch_rate);
@@ -920,7 +1165,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         }
     };
 
-    if (top > 170)
+    if (top > max_double_factorial_deg)
     {
         direct_fallback();
         return;
@@ -935,7 +1180,6 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
     const double log_z0 = founder_log_mass(law, f0, mismatch_rate);
     const double log_z1 = founder_log_mass(law, f0 + 1, mismatch_rate);
 
-    // Special case: eta == 1 (new founder never present).
     if (mismatch_rate >= 1.0)
     {
         base = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law,
@@ -944,12 +1188,283 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         return;
     }
 
-    const int deg_b = top - 1;  // degree for remaining fresh lineages after new founder
-    const double log_eta = mismatch_rate > 0.0 ? std::log(mismatch_rate) : neg_inf;
+    const int deg_b = top - 1;
+    const int b_len = deg_b + 1;
+    const double log_eta =
+        mismatch_rate > 0.0 ? std::log(mismatch_rate) : neg_inf;
     const double log_one_minus_eta = std::log1p(-mismatch_rate);
+
+    // Helper: score all alleles not in `exclude_mask` given boundary adjoint
+    // vector `adj_top[0..deg_b]` (with binary exponent `adj_top_exp`) and
+    // existing unnormalized log-likelihood `log_L0`. Uses the power-sum Horner
+    // identity C_a(x) / E_a(x) = sum_{j=0}^{deg_b} c_{j+1}(r) p_a^j x^j for
+    // unobserved alleles (O(|N| * top)) and prefix/suffix over only observed
+    // alleles (O(|O| * top^2)), falling back to direct evaluation on any
+    // ill-conditioned allele.
+    auto score_non_excluded_power_sum = [&](unsigned char const *exclude_mask,
+                                            double const *adj_top,
+                                            int adj_top_exp,
+                                            double log_L0,
+                                            bool compute_base_out,
+                                            double &base_out) -> bool {
+        const int fwd_deg = compute_base_out ? top : deg_b;
+        const int fwd_stride = fwd_deg + 1;
+        u_poly_buf_.assign(fwd_stride, 0.0);
+        int exp_u = 0;
+        int n_unobs = 0;
+        if (!build_unobserved_poly(obs_calls, freq_buf_.data(), num_alleles,
+                                   q_pos, q_neg, fwd_deg, exclude_mask,
+                                   u_poly_buf_.data(), exp_u, direct_alleles_,
+                                   n_unobs))
+        {
+            return false;
+        }
+        // Filter direct_alleles_ to non-excluded (observed non-founder) alleles.
+        non_founder_alleles_.clear();
+        for (const int a : direct_alleles_)
+        {
+            if (exclude_mask == nullptr or exclude_mask[a] == 0)
+            {
+                non_founder_alleles_.push_back(a);
+            }
+        }
+        const int n_obs = static_cast<int>(non_founder_alleles_.size());
+
+        // Forward layers over only the |O| observed non-founder alleles.
+        layers_.assign(static_cast<std::size_t>(n_obs + 1) * fwd_stride, 0.0);
+        layer_shifts_.assign(n_obs, 0);
+        std::copy(u_poly_buf_.begin(), u_poly_buf_.begin() + fwd_stride,
+                  layers_.begin());
+        int full_exp = exp_u;
+        bool all_zero = false;
+        for (int idx = 0; idx < n_obs; ++idx)
+        {
+            const int a = non_founder_alleles_[idx];
+            const double psi0 = q_pos;
+            const double psi1 = 1.0 - q_neg;
+            double const *src =
+                layers_.data() + static_cast<std::size_t>(idx) * fwd_stride;
+            double *dst =
+                layers_.data() + static_cast<std::size_t>(idx + 1) * fwd_stride;
+            const int sh = convolve_allele(src, dst, fwd_deg, freq_buf_[a],
+                                           psi0, psi1, false, all_zero);
+            layer_shifts_[idx] = sh;
+            full_exp += sh;
+            if (all_zero)
+            {
+                return false;
+            }
+        }
+
+        double const *P_full =
+            layers_.data() + static_cast<std::size_t>(n_obs) * fwd_stride;
+
+        if (compute_base_out)
+        {
+            double sum = 0.0;
+            for (int d = law.base; d <= top; ++d)
+            {
+                sum += weights_[d - 1] * factorial_[d] * P_full[d];
+            }
+            if (sum >= min_linear)
+            {
+                base_out = std::log(sum) + full_exp * log_two;
+            }
+            else
+            {
+                base_out = neg_inf;
+                for (int d = law.base; d <= top; ++d)
+                {
+                    if (weights_[d - 1] > 0.0 and P_full[d] > 0.0)
+                    {
+                        base_out = log_add(base_out,
+                                           std::log(weights_[d - 1]) +
+                                               log_factorial_[d] +
+                                               std::log(P_full[d]));
+                    }
+                }
+                if (base_out != neg_inf)
+                {
+                    base_out += full_exp * log_two;
+                }
+            }
+            log_L0 = base_out == neg_inf ? neg_inf : (base_out + log_z0);
+        }
+
+        const double log_abs =
+            (log_eta != neg_inf and log_L0 != neg_inf) ? (log_eta + log_L0)
+                                                       : neg_inf;
+
+        // 1. Score all unobserved non-excluded alleles via Horner polynomial
+        //    M_{+a} = sum_{j=0}^{deg_b} W_j p_a^j where
+        //    W_j = c_{j+1}(r) * sum_{m=j}^{deg_b} adj_top[m] * P_full[m - j].
+        const double r = q_neg / (1.0 - q_pos);
+        if (r > 0.0)
+        {
+            fill_bernoulli_cgf(r, deg_b + 1);
+            horner_w_.assign(b_len, 0.0);
+            horner_abs_w_.assign(b_len, 0.0);
+            for (int j = 0; j <= deg_b; ++j)
+            {
+                double v = 0.0;
+                for (int m = j; m <= deg_b; ++m)
+                {
+                    v += adj_top[m] * P_full[m - j];
+                }
+                horner_w_[j] = cgf_c_[j + 1] * v;
+                horner_abs_w_[j] = cgf_abs_c_[j + 1] * v;
+            }
+        }
+
+        std::vector<int> ext_fallback;
+        for (int a = 0; a < num_alleles; ++a)
+        {
+            if ((obs_calls[a] & 1) != 0 or
+                (exclude_mask != nullptr and exclude_mask[a] != 0))
+            {
+                continue;
+            }
+            double log_pres = neg_inf;
+            if (r > 0.0)
+            {
+                const double pa = freq_buf_[a];
+                double val = horner_w_[deg_b];
+                double abs_val = horner_abs_w_[deg_b];
+                for (int j = deg_b - 1; j >= 0; --j)
+                {
+                    val = val * pa + horner_w_[j];
+                    abs_val = abs_val * pa + horner_abs_w_[j];
+                }
+                if (val >= min_linear and abs_val <= max_power_sum_cond * val)
+                {
+                    log_pres =
+                        std::log(val) + (full_exp + adj_top_exp) * log_two;
+                }
+                else
+                {
+                    // Individual allele failed cancellation certificate: score
+                    // directly via exact positive-term DP.
+                    if (ext_fallback.empty())
+                    {
+                        ext_fallback = founders;
+                        ext_fallback.push_back(-1);
+                    }
+                    ext_fallback.back() = a;
+                    row[a] = log_likelihood(obs_calls, frequencies, q_pos,
+                                            q_neg, law, ext_fallback,
+                                            mismatch_rate);
+                    continue;
+                }
+            }
+            const double log_p_term =
+                log_pres != neg_inf ? (log_one_minus_eta + log_pres) : neg_inf;
+            const double comb = log_add(log_abs, log_p_term);
+            row[a] = comb == neg_inf ? neg_inf : (comb - log_z1);
+        }
+
+        // 2. Score the tiny set of observed non-excluded alleles via exact
+        //    backward prefix/suffix over only the |O| observed layers.
+        if (n_obs > 0)
+        {
+            adj_cur_.assign(adj_top, adj_top + b_len);
+            adj_prev_.assign(b_len, 0.0);
+            bool adj_zero = false;
+            int adj_exp =
+                adj_top_exp + rescale_if_needed(adj_cur_.data(), b_len, adj_zero);
+            int prefix_exp = full_exp;
+
+            for (int idx = n_obs - 1; idx >= 0; --idx)
+            {
+                const int a = non_founder_alleles_[idx];
+                const double psi0 = q_pos;
+                const double psi1 = 1.0 - q_neg;
+                const double pa = freq_buf_[a];
+                prefix_exp -= layer_shifts_[idx];
+                double const *L_a =
+                    layers_.data() + static_cast<std::size_t>(idx) * fwd_stride;
+
+                double val = 0.0;
+                if (!adj_zero and psi1 > 0.0)
+                {
+                    double e_k = psi1;
+                    for (int k = 0; k <= deg_b; ++k)
+                    {
+                        if (e_k == 0.0)
+                        {
+                            break;
+                        }
+                        double dot = 0.0;
+                        for (int m = k; m <= deg_b; ++m)
+                        {
+                            dot += adj_cur_[m] * L_a[m - k];
+                        }
+                        val += e_k * dot;
+                        if (k < deg_b)
+                        {
+                            e_k *= pa * reciprocal_[k + 1];
+                        }
+                    }
+                }
+                const double log_pres =
+                    val > 0.0 ? (std::log(val) + (adj_exp + prefix_exp) * log_two)
+                              : neg_inf;
+                const double log_p_term =
+                    log_pres != neg_inf ? (log_one_minus_eta + log_pres) : neg_inf;
+                const double comb = log_add(log_abs, log_p_term);
+                row[a] = comb == neg_inf ? neg_inf : (comb - log_z1);
+
+                if (idx > 0 and !adj_zero)
+                {
+                    for (int i = 0; i <= deg_b; ++i)
+                    {
+                        adj_prev_[i] = psi0 * adj_cur_[i];
+                    }
+                    if (psi1 > 0.0 and pa > 0.0)
+                    {
+                        double g = psi1 * pa;
+                        for (int j = 1; j <= deg_b; ++j)
+                        {
+                            if (g == 0.0)
+                            {
+                                break;
+                            }
+                            const int len = deg_b - j + 1;
+                            for (int i = 0; i < len; ++i)
+                            {
+                                adj_prev_[i] += g * adj_cur_[i + j];
+                            }
+                            if (j < deg_b)
+                            {
+                                g *= pa * reciprocal_[j + 1];
+                            }
+                        }
+                    }
+                    adj_exp += rescale_if_needed(adj_prev_.data(), b_len, adj_zero);
+                    adj_cur_.swap(adj_prev_);
+                }
+            }
+        }
+        return true;
+    };
 
     if (f0 == 0)
     {
+        target_w_buf_.assign(b_len, 0.0);
+        for (int m = 0; m <= deg_b; ++m)
+        {
+            const int d = m + 1;
+            if (d >= law.base)
+            {
+                target_w_buf_[m] = weights_[d - 1] * factorial_[m];
+            }
+        }
+        if (score_non_excluded_power_sum(nullptr, target_w_buf_.data(), 0,
+                                         neg_inf, true, base))
+        {
+            return;
+        }
+
+        // Exact positive-term prefix/suffix fallback over all A alleles.
         bool all_zero = false;
         const int exp_total =
             forward_plain(obs_calls, freq_buf_.data(), num_alleles, q_pos,
@@ -992,52 +1507,45 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         }
         if (all_zero)
         {
-            // Forward pass zeroed out (e.g. q_pos == 0 and |y| > top), yet
-            // adding a present founder could still fail or succeed; fall back
-            // to direct evaluation for exactness.
             direct_fallback();
             return;
         }
 
-        // Backward pass over alleles with boundary vector
-        // adj[m] = weights_[m] * m! for m = max(0, law.base - 1) .. deg_b.
-        const int b_len = deg_b + 1;
-        adj_cur_.assign(b_len, 0.0);
+        adj_cur_.assign(target_w_buf_.begin(), target_w_buf_.end());
         adj_prev_.assign(b_len, 0.0);
-        for (int m = std::max(0, law.base - 1); m <= deg_b; ++m)
-        {
-            adj_cur_[m] = weights_[m] * factorial_[m];
-        }
         bool adj_zero = false;
         int adj_exp = rescale_if_needed(adj_cur_.data(), b_len, adj_zero);
         int prefix_exp = exp_total;
 
         for (int a = num_alleles - 1; a >= 0; --a)
         {
-            prefix_exp -= layer_shifts_[a];
             const bool obs_pos = (obs_calls[a] & 1) != 0;
             const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
             const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
             const double pa = freq_buf_[a];
+            prefix_exp -= layer_shifts_[a];
             double const *L_a =
                 layers_.data() + static_cast<std::size_t>(a) * stride;
 
-            // Evaluate L_present(a) = sum_{j=0}^{deg_b} e_cov[j] * sum_{m=j}^{deg_b} adj_cur[m] * L_a[m - j].
             double val = 0.0;
             if (!adj_zero and psi1 > 0.0)
             {
-                double e_cov = psi1;
-                for (int j = 0; j <= deg_b; ++j)
+                double e_k = psi1;
+                for (int k = 0; k <= deg_b; ++k)
                 {
-                    double dot = 0.0;
-                    for (int m = j; m <= deg_b; ++m)
+                    if (e_k == 0.0)
                     {
-                        dot += adj_cur_[m] * L_a[m - j];
+                        break;
                     }
-                    val += e_cov * dot;
-                    if (j < deg_b)
+                    double dot = 0.0;
+                    for (int m = k; m <= deg_b; ++m)
                     {
-                        e_cov *= pa * reciprocal_[j + 1];
+                        dot += adj_cur_[m] * L_a[m - k];
+                    }
+                    val += e_k * dot;
+                    if (k < deg_b)
+                    {
+                        e_k *= pa * reciprocal_[k + 1];
                     }
                 }
             }
@@ -1054,7 +1562,6 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
 
             if (a > 0 and !adj_zero)
             {
-                // Propagate adj backward through E_a(x).
                 for (int i = 0; i <= deg_b; ++i)
                 {
                     adj_prev_[i] = psi0 * adj_cur_[i];
@@ -1086,7 +1593,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         return;
     }
 
-    // f0 >= 1: separate unique founder alleles F_uniq from non-founder alleles.
+    // f0 >= 1 existing founders.
     is_founder_allele_.assign(num_alleles, 0);
     uniq_founders_.clear();
     for (int j = 0; j < f0; ++j)
@@ -1111,15 +1618,6 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             }
         }
     }
-    non_founder_alleles_.clear();
-    for (int a = 0; a < num_alleles; ++a)
-    {
-        if (!is_founder_allele_[a])
-        {
-            non_founder_alleles_.push_back(a);
-        }
-    }
-    const int n_rem = static_cast<int>(non_founder_alleles_.size());
 
     base = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law, founders,
                           mismatch_rate);
@@ -1134,39 +1632,6 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             ext.back() = a;
             row[a] = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law,
                                     ext, mismatch_rate);
-        }
-    }
-    if (n_rem == 0)
-    {
-        return;
-    }
-
-    // Forward pass over non-founder alleles up to deg_b (needed for present
-    // new founder a not in F_uniq).
-    const int b_len = deg_b + 1;
-    layers_.assign(static_cast<std::size_t>(n_rem + 1) * b_len, 0.0);
-    layer_shifts_.assign(n_rem, 0);
-    layers_[0] = 1.0;
-    int rem_exp_total = 0;
-    bool rem_zero = false;
-    for (int idx = 0; idx < n_rem; ++idx)
-    {
-        const int a = non_founder_alleles_[idx];
-        const bool obs_pos = (obs_calls[a] & 1) != 0;
-        const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
-        const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
-        double const *src =
-            layers_.data() + static_cast<std::size_t>(idx) * b_len;
-        double *dst =
-            layers_.data() + static_cast<std::size_t>(idx + 1) * b_len;
-        const int sh = convolve_allele(src, dst, deg_b, freq_buf_[a], psi0,
-                                       psi1, false, rem_zero);
-        layer_shifts_[idx] = sh;
-        rem_exp_total += sh;
-        if (rem_zero)
-        {
-            direct_fallback();
-            return;
         }
     }
 
@@ -1211,7 +1676,6 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         }
     }
 
-    // Binomial weights W(U, t) for the existing f0 founders.
     const int t_stride = f0 + 1;
     subset_weights_.assign(static_cast<std::size_t>(n_subsets) * t_stride, 0.0);
     for (unsigned s = 0; s < (1u << f0); ++s)
@@ -1266,10 +1730,9 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
 
     // Combine all 2^u founder branches into a single boundary adjoint vector at
     // the top of the non-founder chain.
-    adj_cur_.assign(b_len, 0.0);
-    adj_prev_.assign(b_len, 0.0);
+    std::vector<double> adj_top(b_len, 0.0);
     target_w_buf_.assign(b_len, 0.0);
-    int adj_exp = max_exp;
+    int adj_top_exp = max_exp;
     if (has_branch)
     {
         for (int mask = 0; mask < n_subsets; ++mask)
@@ -1301,50 +1764,108 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             {
                 continue;
             }
-            double const *du =
+            double const *delta_u =
                 tree_polys_.data() + static_cast<std::size_t>(mask) * b_len;
-            const double scale = std::ldexp(1.0, tree_exps_[mask] - adj_exp);
+            const double scale_u = std::ldexp(1.0, tree_exps_[mask] - max_exp);
             for (int i = 0; i <= deg_b; ++i)
             {
-                double acc = 0.0;
-                for (int j = 0; j <= deg_b - i; ++j)
+                double s_val = 0.0;
+                for (int m = i; m <= deg_b; ++m)
                 {
-                    acc += target_w_buf_[i + j] * du[j];
+                    s_val += target_w_buf_[m] * delta_u[m - i];
                 }
-                adj_cur_[i] += scale * acc;
+                adj_top[i] += scale_u * s_val;
             }
         }
     }
-    bool adj_zero = false;
-    adj_exp += rescale_if_needed(adj_cur_.data(), b_len, adj_zero);
-    int prefix_exp = rem_exp_total;
 
+    bool adj_top_zero = false;
+    adj_top_exp += rescale_if_needed(adj_top.data(), b_len, adj_top_zero);
+
+    double dummy_base = 0.0;
+    if (!adj_top_zero and
+        score_non_excluded_power_sum(is_founder_allele_.data(), adj_top.data(),
+                                     adj_top_exp, log_L0, false, dummy_base))
+    {
+        return;
+    }
+
+    // Exact positive-term fallback over all non-founder alleles.
+    non_founder_alleles_.clear();
+    for (int a = 0; a < num_alleles; ++a)
+    {
+        if (!is_founder_allele_[a])
+        {
+            non_founder_alleles_.push_back(a);
+        }
+    }
+    const int n_rem = static_cast<int>(non_founder_alleles_.size());
+    if (n_rem == 0)
+    {
+        return;
+    }
+
+    layers_.assign(static_cast<std::size_t>(n_rem + 1) * b_len, 0.0);
+    layer_shifts_.assign(n_rem, 0);
+    layers_[0] = 1.0;
+    int rem_exp_total = 0;
+    bool rem_zero = false;
+    for (int idx = 0; idx < n_rem; ++idx)
+    {
+        const int a = non_founder_alleles_[idx];
+        const bool obs_pos = (obs_calls[a] & 1) != 0;
+        const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
+        const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
+        double const *src =
+            layers_.data() + static_cast<std::size_t>(idx) * b_len;
+        double *dst =
+            layers_.data() + static_cast<std::size_t>(idx + 1) * b_len;
+        const int sh = convolve_allele(src, dst, deg_b, freq_buf_[a], psi0,
+                                       psi1, false, rem_zero);
+        layer_shifts_[idx] = sh;
+        rem_exp_total += sh;
+        if (rem_zero)
+        {
+            direct_fallback();
+            return;
+        }
+    }
+
+    adj_cur_.assign(adj_top.begin(), adj_top.end());
+    adj_prev_.assign(b_len, 0.0);
+    bool adj_zero = adj_top_zero;
+    int adj_exp = adj_top_exp;
+    int prefix_exp = rem_exp_total;
     for (int idx = n_rem - 1; idx >= 0; --idx)
     {
-        prefix_exp -= layer_shifts_[idx];
         const int a = non_founder_alleles_[idx];
         const bool obs_pos = (obs_calls[a] & 1) != 0;
         const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
         const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
         const double pa = freq_buf_[a];
+        prefix_exp -= layer_shifts_[idx];
         double const *L_a =
             layers_.data() + static_cast<std::size_t>(idx) * b_len;
 
         double val = 0.0;
         if (!adj_zero and psi1 > 0.0)
         {
-            double e_cov = psi1;
-            for (int j = 0; j <= deg_b; ++j)
+            double e_k = psi1;
+            for (int k = 0; k <= deg_b; ++k)
             {
-                double dot = 0.0;
-                for (int m = j; m <= deg_b; ++m)
+                if (e_k == 0.0)
                 {
-                    dot += adj_cur_[m] * L_a[m - j];
+                    break;
                 }
-                val += e_cov * dot;
-                if (j < deg_b)
+                double dot = 0.0;
+                for (int m = k; m <= deg_b; ++m)
                 {
-                    e_cov *= pa * reciprocal_[j + 1];
+                    dot += adj_cur_[m] * L_a[m - k];
+                }
+                val += e_k * dot;
+                if (k < deg_b)
+                {
+                    e_k *= pa * reciprocal_[k + 1];
                 }
             }
         }
@@ -1402,7 +1923,6 @@ void EgfMarginal::backward_grad_pass(
     double const *L_A =
         layers_.data() + static_cast<std::size_t>(num_alleles) * stride;
 
-    // log S = log sum_{m=0}^{deg} target_w[m] * L_A[m].
     double log_S = neg_inf;
     for (int m = 0; m <= deg; ++m)
     {
@@ -1416,7 +1936,6 @@ void EgfMarginal::backward_grad_pass(
         return;
     }
 
-    // Initialize scaled adjoint adj_cur_[m] = 2^(-adj_exp) * target_w[m] / S.
     double max_log_adj = neg_inf;
     for (int m = 0; m <= deg; ++m)
     {
@@ -1433,8 +1952,8 @@ void EgfMarginal::backward_grad_pass(
     {
         if (target_w[m] > 0.0)
         {
-            adj_cur_[m] = std::exp(std::log(target_w[m]) - log_S -
-                                   adj_exp * log_two);
+            adj_cur_[m] =
+                std::exp(std::log(target_w[m]) - log_S - adj_exp * log_two);
         }
     }
 
@@ -1475,7 +1994,6 @@ void EgfMarginal::backward_grad_pass(
         }
         if (deg >= 1)
         {
-            // pow_prev = p^{j - 1} / (j - 1)!, pow_cur = p^j / j!.
             double pow_prev = 1.0;
             for (int j = 1; j <= deg; ++j)
             {
@@ -1534,6 +2052,247 @@ void EgfMarginal::backward_grad_pass(
     }
 }
 
+bool EgfMarginal::grad_branch_power_sum(
+    std::vector<int> const &obs_calls, double const *frequencies,
+    int num_alleles, double q_pos, double q_neg, int deg,
+    double const *target_w, unsigned char const *covered_mask,
+    double outer_weight, std::vector<double> &grad_p, double &grad_q_pos,
+    double &grad_q_neg, double &out_log_s)
+{
+    const int stride = deg + 1;
+    u_poly_buf_.assign(stride, 0.0);
+    s_pow_buf_.assign(deg + 1, 0.0);
+    int exp_u = 0;
+    int n_unobs = 0;
+    if (!build_unobserved_poly(obs_calls, frequencies, num_alleles, q_pos,
+                               q_neg, deg, covered_mask, u_poly_buf_.data(),
+                               exp_u, direct_alleles_, n_unobs,
+                               s_pow_buf_.data()))
+    {
+        return false;
+    }
+
+    const int n_dir = static_cast<int>(direct_alleles_.size());
+    layers_.assign(static_cast<std::size_t>(n_dir + 1) * stride, 0.0);
+    layer_shifts_.assign(n_dir, 0);
+    std::copy(u_poly_buf_.begin(), u_poly_buf_.begin() + stride,
+              layers_.begin());
+    int exp_total = exp_u;
+    bool all_zero = false;
+    for (int idx = 0; idx < n_dir; ++idx)
+    {
+        const int a = direct_alleles_[idx];
+        const bool obs_pos = (obs_calls[a] & 1) != 0;
+        const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
+        const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
+        const bool cov = covered_mask != nullptr and covered_mask[a] != 0;
+        double const *src =
+            layers_.data() + static_cast<std::size_t>(idx) * stride;
+        double *dst =
+            layers_.data() + static_cast<std::size_t>(idx + 1) * stride;
+        const int sh = convolve_allele(src, dst, deg, frequencies[a], psi0,
+                                       psi1, cov, all_zero);
+        layer_shifts_[idx] = sh;
+        exp_total += sh;
+        if (all_zero)
+        {
+            out_log_s = neg_inf;
+            return true;
+        }
+    }
+
+    double const *L_top =
+        layers_.data() + static_cast<std::size_t>(n_dir) * stride;
+    double log_S = neg_inf;
+    for (int m = 0; m <= deg; ++m)
+    {
+        if (target_w[m] > 0.0 and L_top[m] > 0.0)
+        {
+            log_S = log_add(log_S, std::log(target_w[m]) + std::log(L_top[m]));
+        }
+    }
+    if (log_S == neg_inf)
+    {
+        out_log_s = neg_inf;
+        return true;
+    }
+    out_log_s = log_S + exp_total * log_two;
+
+    // Initialize adjoint at top layer L_top.
+    double max_log_adj = neg_inf;
+    for (int m = 0; m <= deg; ++m)
+    {
+        if (target_w[m] > 0.0)
+        {
+            max_log_adj = std::max(max_log_adj, std::log(target_w[m]) - log_S);
+        }
+    }
+    int adj_exp = static_cast<int>(std::floor(max_log_adj / log_two));
+    adj_cur_.assign(stride, 0.0);
+    adj_prev_.assign(stride, 0.0);
+    e_adj_.assign(stride, 0.0);
+    for (int m = 0; m <= deg; ++m)
+    {
+        if (target_w[m] > 0.0)
+        {
+            adj_cur_[m] =
+                std::exp(std::log(target_w[m]) - log_S - adj_exp * log_two);
+        }
+    }
+
+    // Backward pass across only the |O| direct (observed / covered) alleles.
+    bool adj_zero = false;
+    for (int idx = n_dir - 1; idx >= 0; --idx)
+    {
+        const int a = direct_alleles_[idx];
+        const bool obs_pos = (obs_calls[a] & 1) != 0;
+        const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
+        const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
+        const bool cov = covered_mask != nullptr and covered_mask[a] != 0;
+        const double c0 = cov ? psi1 : psi0;
+        const double pa = frequencies[a];
+        const int s_a = layer_shifts_[idx];
+        double const *L_a =
+            layers_.data() + static_cast<std::size_t>(idx) * stride;
+
+        for (int j = 0; j <= deg; ++j)
+        {
+            double dot = 0.0;
+            for (int m = j; m <= deg; ++m)
+            {
+                dot += adj_cur_[m] * L_a[m - j];
+            }
+            e_adj_[j] = dot;
+        }
+
+        const double scale_e = std::ldexp(outer_weight, adj_exp - s_a);
+        double d_p = 0.0;
+        double d_psi0 = 0.0;
+        double d_psi1 = 0.0;
+        if (cov)
+        {
+            d_psi1 += e_adj_[0];
+        }
+        else
+        {
+            d_psi0 += e_adj_[0];
+        }
+        if (deg >= 1)
+        {
+            double pow_prev = 1.0;
+            for (int j = 1; j <= deg; ++j)
+            {
+                const double pow_cur = pow_prev * pa * reciprocal_[j];
+                d_p += e_adj_[j] * psi1 * pow_prev;
+                d_psi1 += e_adj_[j] * pow_cur;
+                pow_prev = pow_cur;
+            }
+        }
+        grad_p[a] += scale_e * d_p;
+        if (obs_pos)
+        {
+            grad_q_pos += scale_e * d_psi0;
+            grad_q_neg -= scale_e * d_psi1;
+        }
+        else
+        {
+            grad_q_pos -= scale_e * d_psi0;
+            grad_q_neg += scale_e * d_psi1;
+        }
+
+        // Propagate adjoint down to layer `idx` (including idx == 0 -> U).
+        for (int i = 0; i <= deg; ++i)
+        {
+            adj_prev_[i] = c0 * adj_cur_[i];
+        }
+        if (psi1 > 0.0 and pa > 0.0)
+        {
+            double g = psi1 * pa;
+            for (int j = 1; j <= deg; ++j)
+            {
+                if (g == 0.0)
+                {
+                    break;
+                }
+                const int len = deg - j + 1;
+                for (int i = 0; i < len; ++i)
+                {
+                    adj_prev_[i] += g * adj_cur_[i + j];
+                }
+                if (j < deg)
+                {
+                    g *= pa * reciprocal_[j + 1];
+                }
+            }
+        }
+        adj_exp -= s_a;
+        adj_exp += rescale_if_needed(adj_prev_.data(), stride, adj_zero);
+        adj_cur_.swap(adj_prev_);
+        if (adj_zero)
+        {
+            break;
+        }
+    }
+
+    // Propagate adjoint through U(x) = (1 - q_pos)^|N| * exp(sum_{k=1}^deg g_k x^k).
+    // Since dU(x)/dg_k = x^k U(x), g_bar[k] = sum_{m=k}^deg adj_U[m] * U[m - k],
+    // and exp_u cancels identically between adj_U (2^{exp_u}) and U (2^{-exp_u}).
+    const double inv_1m_qp = 1.0 / (1.0 - q_pos);
+    const double r = q_neg * inv_1m_qp;
+    g_bar_buf_.assign(deg + 1, 0.0);
+    if (!adj_zero)
+    {
+        const double scale_u = std::ldexp(outer_weight, adj_exp);
+        double const *U = layers_.data();
+        for (int k = 1; k <= deg; ++k)
+        {
+            double dot = 0.0;
+            for (int m = k; m <= deg; ++m)
+            {
+                dot += adj_cur_[m] * U[m - k];
+            }
+            g_bar_buf_[k] = scale_u * dot;
+        }
+    }
+
+    if (r > 0.0)
+    {
+        fill_bernoulli_cgf(r, deg);
+        horner_w_.resize(deg);
+        for (int k = 1; k <= deg; ++k)
+        {
+            horner_w_[k - 1] = g_bar_buf_[k] * cgf_c_[k];
+        }
+        for (int a = 0; a < num_alleles; ++a)
+        {
+            const bool is_excluded =
+                covered_mask != nullptr and covered_mask[a] != 0;
+            if (is_excluded or (obs_calls[a] & 1) != 0)
+            {
+                continue;
+            }
+            const double pa = frequencies[a];
+            double val = horner_w_[deg - 1];
+            for (int j = deg - 2; j >= 0; --j)
+            {
+                val = val * pa + horner_w_[j];
+            }
+            grad_p[a] += val;
+        }
+    }
+
+    fill_bernoulli_cgf_deriv(r, deg);
+    double r_bar = 0.0;
+    for (int k = 1; k <= deg; ++k)
+    {
+        r_bar += g_bar_buf_[k] * cgf_d_[k] * s_pow_buf_[k];
+    }
+    grad_q_neg += r_bar * inv_1m_qp;
+    grad_q_pos += (r_bar * r - static_cast<double>(n_unobs) * outer_weight) *
+                  inv_1m_qp;
+    return true;
+}
+
 double EgfMarginal::log_likelihood_and_grad(
     std::vector<int> const &obs_calls, std::vector<double> const &frequencies,
     double q_pos, double q_neg, LineageLaw const &law,
@@ -1549,6 +2308,25 @@ double EgfMarginal::log_likelihood_and_grad(
 
     if (founders.empty())
     {
+        const int stride = top + 1;
+        target_w_buf_.assign(stride, 0.0);
+        for (int d = law.base; d <= top; ++d)
+        {
+            if (weights_[d - 1] > 0.0)
+            {
+                target_w_buf_[d] = weights_[d - 1] * factorial_[d];
+            }
+        }
+        double log_s_ps = neg_inf;
+        if (grad_branch_power_sum(obs_calls, frequencies.data(), num_alleles,
+                                  q_pos, q_neg, top, target_w_buf_.data(),
+                                  nullptr, 1.0, grad_p, grad_q_pos, grad_q_neg,
+                                  log_s_ps))
+        {
+            return log_s_ps;
+        }
+
+        // Exact positive-term fallback.
         bool all_zero = false;
         const int exp_total =
             forward_plain(obs_calls, frequencies.data(), num_alleles, q_pos,
@@ -1557,23 +2335,16 @@ double EgfMarginal::log_likelihood_and_grad(
         {
             return neg_inf;
         }
-        const int stride = top + 1;
         double const *L_A =
             layers_.data() + static_cast<std::size_t>(num_alleles) * stride;
-        target_w_buf_.assign(stride, 0.0);
         double log_S = neg_inf;
         for (int d = law.base; d <= top; ++d)
         {
-            if (weights_[d - 1] > 0.0)
+            if (weights_[d - 1] > 0.0 and L_A[d] > 0.0)
             {
-                const double tw = weights_[d - 1] * factorial_[d];
-                target_w_buf_[d] = tw;
-                if (L_A[d] > 0.0)
-                {
-                    log_S = log_add(log_S, std::log(weights_[d - 1]) +
-                                               log_factorial_[d] +
-                                               std::log(L_A[d]));
-                }
+                log_S = log_add(log_S, std::log(weights_[d - 1]) +
+                                           log_factorial_[d] +
+                                           std::log(L_A[d]));
             }
         }
         if (log_S == neg_inf)
@@ -1641,7 +2412,6 @@ double EgfMarginal::log_likelihood_and_grad(
         }
     }
 
-    // First pass: evaluate log L_U for each U <= F_uniq.
     std::vector<double> log_L_u(n_subsets, neg_inf);
     covered_buf_.assign(num_alleles, 0);
     double log_L_total = neg_inf;
@@ -1708,7 +2478,6 @@ double EgfMarginal::log_likelihood_and_grad(
         return neg_inf;
     }
 
-    // Second pass: accumulate exact backward adjoints weighted by P(U | y).
     for (int mask = 0; mask < n_subsets; ++mask)
     {
         if (log_L_u[mask] == neg_inf)
@@ -1746,12 +2515,20 @@ double EgfMarginal::log_likelihood_and_grad(
                 }
             }
         }
-        bool all_zero = false;
-        forward_plain(obs_calls, frequencies.data(), num_alleles, q_pos, q_neg,
-                      top, true, covered_buf_.data(), all_zero);
-        backward_grad_pass(obs_calls, frequencies.data(), num_alleles, q_pos,
-                           q_neg, top, target_w_buf_.data(), covered_buf_.data(),
-                           pi_u, grad_p, grad_q_pos, grad_q_neg);
+        double branch_log_s = neg_inf;
+        if (!grad_branch_power_sum(obs_calls, frequencies.data(), num_alleles,
+                                   q_pos, q_neg, top, target_w_buf_.data(),
+                                   covered_buf_.data(), pi_u, grad_p,
+                                   grad_q_pos, grad_q_neg, branch_log_s))
+        {
+            bool all_zero = false;
+            forward_plain(obs_calls, frequencies.data(), num_alleles, q_pos,
+                          q_neg, top, true, covered_buf_.data(), all_zero);
+            backward_grad_pass(obs_calls, frequencies.data(), num_alleles,
+                               q_pos, q_neg, top, target_w_buf_.data(),
+                               covered_buf_.data(), pi_u, grad_p, grad_q_pos,
+                               grad_q_neg);
+        }
     }
 
     const double log_mass = founder_log_mass(law, f, mismatch_rate);
@@ -1868,7 +2645,6 @@ void EgfMarginal::sample_latent_genotype(
             }
         }
 
-        // Compute log weight of each (mask, fresh) pair.
         struct PairOption
         {
             int mask;
@@ -1954,7 +2730,6 @@ void EgfMarginal::sample_latent_genotype(
         return;
     }
 
-    // Exact backward DP over alleles a = num_alleles - 1 down to 0.
     const int stride = (founders.empty() ? top : fresh_m) + 1;
     int m = fresh_m;
     std::vector<double> kw(m + 1, 0.0);
@@ -1997,242 +2772,316 @@ void EgfMarginal::sample_latent_genotype(
     std::reverse(out.begin(), out.end());
 }
 
-void EgfMarginal::salt_tree_build(SaltTree &tree,
-                                  std::vector<int> const &obs_calls,
-                                  std::vector<float> const &frequencies,
-                                  double q_pos, double q_neg,
-                                  LineageLaw const &law)
+void EgfMarginal::power_sum_salt_build(PowerSumSalt &cache,
+                                       std::vector<int> const &obs_calls,
+                                       std::vector<float> const &frequencies,
+                                       double q_pos, double q_neg,
+                                       LineageLaw const &law)
 {
+    cache.valid = false;
+    cache.prop_ready = false;
+
     const int num_alleles = static_cast<int>(obs_calls.size());
     const int deg = law.max_lineages();
-    int leaf_base = 1;
-    while (leaf_base < num_alleles)
+    if (force_direct_ or deg < 1 or deg > max_power_sum_deg or
+        deg > max_double_factorial_deg)
     {
-        leaf_base <<= 1;
+        return;
     }
-    tree.num_alleles = num_alleles;
-    tree.leaf_base = leaf_base;
-    tree.degree = deg;
-    tree.stride = deg + 1;
-    tree.scale = 1.0;
-    tree.q_pos = q_pos;
-    tree.q_neg = q_neg;
-    tree.law = law;
-    tree.valid = false;
-    tree.path_ready = false;
-
-    const std::size_t num_nodes = static_cast<std::size_t>(2 * leaf_base);
-    tree.poly.assign(num_nodes * tree.stride, 0.0);
-    tree.exp2.assign(num_nodes, 0);
-    tree.is_unit.assign(num_nodes, 0);
-    tree.obs.resize(num_alleles);
-
-    fill_weights(law);
-    tree.w_fact.assign(tree.stride, 0.0);
-    if (deg <= 170)
+    const double one_minus_qp = 1.0 - q_pos;
+    if (!(one_minus_qp > 0.0) or q_neg < 0.0)
     {
-        for (int d = law.base; d <= deg; ++d)
-        {
-            tree.w_fact[d] = weights_[d - 1] * factorial_[d];
-        }
+        return;
     }
-    else
+    const double r = q_neg / one_minus_qp;
+    if (r > max_power_sum_r)
     {
         return;
     }
 
+    cache.obs.resize(num_alleles);
+    cache.obs_alleles.clear();
+    cache.base_p.resize(num_alleles);
+    cache.s_base.assign(deg + 1, 0.0);
+    int n_unobs = 0;
     for (int a = 0; a < num_alleles; ++a)
     {
+        const double pa = static_cast<double>(frequencies[a]);
+        cache.base_p[a] = pa;
         const bool obs_pos = (obs_calls[a] & 1) != 0;
-        tree.obs[a] = obs_pos ? 1 : 0;
-        const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
-        const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
-        double *leaf =
-            tree.poly.data() + static_cast<std::size_t>(leaf_base + a) * tree.stride;
-        fill_allele_poly(leaf, deg, static_cast<double>(frequencies[a]), psi0,
-                         psi1, false);
-        bool z = false;
-        tree.exp2[leaf_base + a] = rescale_if_needed(leaf, tree.stride, z);
+        cache.obs[a] = obs_pos ? 1 : 0;
+        if (obs_pos)
+        {
+            cache.obs_alleles.push_back(a);
+        }
+        else
+        {
+            ++n_unobs;
+            if (pa > 0.0)
+            {
+                double pw = pa;
+                for (int k = 1; k <= deg; ++k)
+                {
+                    cache.s_base[k] += pw;
+                    pw *= pa;
+                }
+            }
+        }
+    }
+    if (n_unobs < min_power_sum_unobs)
+    {
+        return;
+    }
+
+    cache.num_alleles = num_alleles;
+    cache.degree = deg;
+    cache.stride = deg + 1;
+    cache.num_unobs = n_unobs;
+    cache.scale = 1.0;
+    cache.q_pos = q_pos;
+    cache.q_neg = q_neg;
+    cache.r = r;
+    cache.log_unobs_prefactor =
+        static_cast<double>(n_unobs) * std::log1p(-q_pos);
+    cache.law = law;
+
+    fill_weights(law);
+    cache.w_fact.assign(cache.stride, 0.0);
+    for (int d = law.base; d <= deg; ++d)
+    {
+        cache.w_fact[d] = weights_[d - 1] * factorial_[d];
+    }
+
+    fill_bernoulli_cgf(r, deg);
+    cache.f_c.assign(cgf_c_.begin(), cgf_c_.begin() + cache.stride);
+    cache.f_abs_c.assign(cgf_abs_c_.begin(), cgf_abs_c_.begin() + cache.stride);
+
+    // Precompute observed-allele product Q(u) = prod_{b in O} E_b(u; base_p[b]).
+    cache.obs_poly.assign(cache.stride, 0.0);
+    cache.obs_poly[0] = 1.0;
+    cache.obs_exp2 = 0;
+    poly_next_.assign(cache.stride, 0.0);
+    bool z = false;
+    const double psi0_obs = q_pos;
+    const double psi1_obs = 1.0 - q_neg;
+    for (const int b : cache.obs_alleles)
+    {
+        cache.obs_exp2 +=
+            convolve_allele(cache.obs_poly.data(), poly_next_.data(), deg,
+                            cache.base_p[b], psi0_obs, psi1_obs, false, z);
         if (z)
         {
             return;
         }
-    }
-    for (int a = num_alleles; a < leaf_base; ++a)
-    {
-        const int idx = leaf_base + a;
-        tree.poly[static_cast<std::size_t>(idx) * tree.stride] = 1.0;
-        tree.exp2[idx] = 0;
-        tree.is_unit[idx] = 1;
+        std::copy(poly_next_.begin(), poly_next_.begin() + cache.stride,
+                  cache.obs_poly.begin());
     }
 
-    for (int v = leaf_base - 1; v >= 1; --v)
-    {
-        const int lc = v << 1;
-        const int rc = lc | 1;
-        double *dst = tree.poly.data() + static_cast<std::size_t>(v) * tree.stride;
-        if (tree.is_unit[lc] and tree.is_unit[rc])
-        {
-            dst[0] = 1.0;
-            tree.exp2[v] = 0;
-            tree.is_unit[v] = 1;
-            continue;
-        }
-        if (tree.is_unit[rc])
-        {
-            double const *src =
-                tree.poly.data() + static_cast<std::size_t>(lc) * tree.stride;
-            std::copy(src, src + tree.stride, dst);
-            tree.exp2[v] = tree.exp2[lc];
-            continue;
-        }
-        if (tree.is_unit[lc])
-        {
-            double const *src =
-                tree.poly.data() + static_cast<std::size_t>(rc) * tree.stride;
-            std::copy(src, src + tree.stride, dst);
-            tree.exp2[v] = tree.exp2[rc];
-            continue;
-        }
-        bool z = false;
-        const int sh = poly_mul(
-            tree.poly.data() + static_cast<std::size_t>(lc) * tree.stride,
-            tree.poly.data() + static_cast<std::size_t>(rc) * tree.stride, dst,
-            deg, z);
-        if (z)
-        {
-            return;
-        }
-        tree.exp2[v] = tree.exp2[lc] + tree.exp2[rc] + sh;
-    }
-
-    // Reserve scratch for one root-to-leaf path.
-    int depth = 1;
-    for (int n = leaf_base; n > 1; n >>= 1)
-    {
-        ++depth;
-    }
-    tree.path_poly.resize(static_cast<std::size_t>(depth) * tree.stride);
-    tree.path_exp2.resize(depth);
-    tree.valid = true;
+    cache.prop_s_base.resize(cache.stride);
+    cache.prop_obs_poly.resize(cache.stride);
+    cache.valid = true;
 }
 
-double EgfMarginal::salt_tree_eval(SaltTree &tree, int allele,
-                                   double new_p_allele, double alpha)
+double EgfMarginal::power_sum_salt_eval(PowerSumSalt &cache, int allele,
+                                        double new_p_allele, double alpha)
 {
-    tree.path_ready = false;
-    if (!tree.valid or !(alpha > 0.0))
+    cache.prop_ready = false;
+    if (!cache.valid or !(alpha > 0.0))
     {
         return std::numeric_limits<double>::quiet_NaN();
     }
-    const double new_scale = tree.scale * alpha;
+    const double new_scale = cache.scale * alpha;
     if (new_scale < salt_scale_lo or new_scale > salt_scale_hi)
     {
         return std::numeric_limits<double>::quiet_NaN();
     }
 
-    const int deg = tree.degree;
-    const int stride = tree.stride;
-    const bool obs_pos = tree.obs[allele] != 0;
-    const double psi0 = obs_pos ? tree.q_pos : (1.0 - tree.q_pos);
-    const double psi1 = obs_pos ? (1.0 - tree.q_neg) : tree.q_neg;
+    const int deg = cache.degree;
+    const int stride = cache.stride;
+    const double new_base_p = new_p_allele / new_scale;
+    const bool moving_obs = cache.obs[allele] != 0;
 
-    // Level 0 of path_poly is the proposed leaf in unscaled variable u = new_scale * x.
-    double *cur = tree.path_poly.data();
-    fill_allele_poly(cur, deg, new_p_allele / new_scale, psi0, psi1, false);
-    bool z = false;
-    int cur_exp = rescale_if_needed(cur, stride, z);
-    if (z)
-    {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    tree.path_exp2[0] = cur_exp;
+    double const *s_use = cache.s_base.data();
+    double const *q_use = cache.obs_poly.data();
+    int q_exp = cache.obs_exp2;
 
-    int v = tree.leaf_base + allele;
-    int lvl = 0;
-    while (v > 1)
+    if (!moving_obs)
     {
-        const int sib = v ^ 1;
-        double *nxt =
-            tree.path_poly.data() + static_cast<std::size_t>(lvl + 1) * stride;
-        if (tree.is_unit[sib])
+        // O(deg) power-sum update for an unobserved allele, with automatic
+        // direct recomputation if old_base_p^k dominates s_base[k].
+        const double old_bp = cache.base_p[allele];
+        double old_pw = old_bp;
+        double new_pw = new_base_p;
+        int recompute_from = deg + 1;
+        cache.prop_s_base[0] = 0.0;
+        for (int k = 1; k <= deg; ++k)
         {
-            std::copy(cur, cur + stride, nxt);
-            tree.path_exp2[lvl + 1] = cur_exp;
+            if (old_pw > max_salt_sub_ratio * cache.s_base[k])
+            {
+                recompute_from = k;
+                break;
+            }
+            cache.prop_s_base[k] = (cache.s_base[k] - old_pw) + new_pw;
+            old_pw *= old_bp;
+            new_pw *= new_base_p;
         }
-        else
+        if (recompute_from <= deg)
         {
-            const int sh = poly_mul(
-                cur, tree.poly.data() + static_cast<std::size_t>(sib) * stride,
-                nxt, deg, z);
+            std::fill(cache.prop_s_base.begin() + recompute_from,
+                      cache.prop_s_base.end(), 0.0);
+            for (int a = 0; a < cache.num_alleles; ++a)
+            {
+                if (cache.obs[a] != 0)
+                {
+                    continue;
+                }
+                const double bp = (a == allele) ? new_base_p : cache.base_p[a];
+                if (bp == 0.0)
+                {
+                    continue;
+                }
+                double pw = std::pow(bp, recompute_from);
+                for (int k = recompute_from; k <= deg; ++k)
+                {
+                    cache.prop_s_base[k] += pw;
+                    pw *= bp;
+                }
+            }
+        }
+        s_use = cache.prop_s_base.data();
+        cache.prop_obs_dirty = false;
+    }
+    else
+    {
+        // Only the tiny observed set O needs re-convolution (~1-4 alleles).
+        std::fill(cache.prop_obs_poly.begin(), cache.prop_obs_poly.end(), 0.0);
+        cache.prop_obs_poly[0] = 1.0;
+        cache.prop_obs_exp2 = 0;
+        poly_next_.assign(stride, 0.0);
+        bool z = false;
+        const double psi0_obs = cache.q_pos;
+        const double psi1_obs = 1.0 - cache.q_neg;
+        for (const int b : cache.obs_alleles)
+        {
+            const double bp = (b == allele) ? new_base_p : cache.base_p[b];
+            cache.prop_obs_exp2 +=
+                convolve_allele(cache.prop_obs_poly.data(), poly_next_.data(),
+                                deg, bp, psi0_obs, psi1_obs, false, z);
             if (z)
             {
                 return std::numeric_limits<double>::quiet_NaN();
             }
-            cur_exp = cur_exp + tree.exp2[sib] + sh;
-            tree.path_exp2[lvl + 1] = cur_exp;
+            std::copy(poly_next_.begin(), poly_next_.begin() + stride,
+                      cache.prop_obs_poly.begin());
         }
-        cur = nxt;
-        v >>= 1;
-        ++lvl;
+        q_use = cache.prop_obs_poly.data();
+        q_exp = cache.prop_obs_exp2;
+        cache.prop_obs_dirty = true;
     }
 
-    tree.path_allele = allele;
-    tree.path_scale = new_scale;
-    tree.path_ready = true;
-
-    // Convert [u^d] R(u) to [x^d] P(x) = new_scale^d * R[d].
-    double sum = 0.0;
-    double pow_s = 1.0;
-    for (int d = 1; d < tree.law.base; ++d)
+    // Evaluate U(x) = exp(sum_{k=1}^deg (c_k / k) * (new_scale^k * s_use[k]) x^k)
+    // and Q_x(x) = Q(new_scale * x) simultaneously.
+    u_poly_buf_.resize(stride);
+    q_scaled_buf_.resize(stride);
+    q_scaled_buf_[0] = q_use[0];
+    if (cache.r == 0.0)
     {
-        pow_s *= new_scale;
-    }
-    for (int d = tree.law.base; d <= deg; ++d)
-    {
-        pow_s *= new_scale;
-        sum += tree.w_fact[d] * pow_s * cur[d];
-    }
-    if (sum >= min_linear)
-    {
-        return std::log(sum) + cur_exp * log_two;
-    }
-    const double log_s = std::log(new_scale);
-    double res = neg_inf;
-    for (int d = tree.law.base; d <= deg; ++d)
-    {
-        if (tree.w_fact[d] > 0.0 and cur[d] > 0.0)
+        u_poly_buf_[0] = 1.0;
+        std::fill(u_poly_buf_.begin() + 1, u_poly_buf_.end(), 0.0);
+        double pow_s = new_scale;
+        for (int k = 1; k <= deg; ++k)
         {
-            res = log_add(res, std::log(tree.w_fact[d]) + d * log_s +
-                                   std::log(cur[d]));
+            q_scaled_buf_[k] = q_use[k] * pow_s;
+            pow_s *= new_scale;
         }
     }
-    return res == neg_inf ? neg_inf : res + cur_exp * log_two;
+    else
+    {
+        h_buf_.resize(stride);
+        abs_h_buf_.resize(stride);
+        double pow_s = new_scale;
+        for (int k = 1; k <= deg; ++k)
+        {
+            const double sk = s_use[k] * pow_s;
+            h_buf_[k] = cache.f_c[k] * sk;
+            abs_h_buf_[k] = cache.f_abs_c[k] * sk;
+            q_scaled_buf_[k] = q_use[k] * pow_s;
+            pow_s *= new_scale;
+        }
+        u_poly_buf_[0] = 1.0;
+        const bool has_mass = s_use[1] > 0.0;
+        for (int m = 1; m <= deg; ++m)
+        {
+            double sum = 0.0;
+            double abs_sum = 0.0;
+            for (int k = 1; k <= m; ++k)
+            {
+                const double u_prev = u_poly_buf_[m - k];
+                sum += h_buf_[k] * u_prev;
+                abs_sum += abs_h_buf_[k] * u_prev;
+            }
+            const double u_m = sum * reciprocal_[m];
+            const double abs_u_m = abs_sum * reciprocal_[m];
+            if (has_mass)
+            {
+                if (!(u_m > 0.0) or abs_u_m > max_power_sum_cond * u_m)
+                {
+                    return std::numeric_limits<double>::quiet_NaN();
+                }
+            }
+            else if (u_m < 0.0)
+            {
+                return std::numeric_limits<double>::quiet_NaN();
+            }
+            u_poly_buf_[m] = u_m;
+        }
+    }
+
+    // Weighted convolution sum_{d=base}^{deg} w_fact[d] * [x^d](U * Q_x).
+    double total = 0.0;
+    for (int d = cache.law.base; d <= deg; ++d)
+    {
+        const double wf = cache.w_fact[d];
+        if (wf == 0.0)
+        {
+            continue;
+        }
+        double pd = 0.0;
+        for (int j = 0; j <= d; ++j)
+        {
+            pd += u_poly_buf_[d - j] * q_scaled_buf_[j];
+        }
+        total += wf * pd;
+    }
+
+    if (!(total >= min_linear))
+    {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+
+    cache.prop_allele = allele;
+    cache.prop_new_base_p = new_base_p;
+    cache.prop_scale = new_scale;
+    cache.prop_ready = true;
+    return std::log(total) + cache.log_unobs_prefactor + q_exp * log_two;
 }
 
-void EgfMarginal::salt_tree_commit(SaltTree &tree)
+void EgfMarginal::power_sum_salt_commit(PowerSumSalt &cache)
 {
-    if (!tree.path_ready)
+    if (!cache.prop_ready)
     {
         return;
     }
-    const int stride = tree.stride;
-    int v = tree.leaf_base + tree.path_allele;
-    int lvl = 0;
-    while (true)
+    cache.base_p[cache.prop_allele] = cache.prop_new_base_p;
+    cache.scale = cache.prop_scale;
+    if (!cache.prop_obs_dirty)
     {
-        double const *src =
-            tree.path_poly.data() + static_cast<std::size_t>(lvl) * stride;
-        double *dst = tree.poly.data() + static_cast<std::size_t>(v) * stride;
-        std::copy(src, src + stride, dst);
-        tree.exp2[v] = tree.path_exp2[lvl];
-        if (v == 1)
-        {
-            break;
-        }
-        v >>= 1;
-        ++lvl;
+        cache.s_base.swap(cache.prop_s_base);
     }
-    tree.scale = tree.path_scale;
-    tree.path_ready = false;
+    else
+    {
+        cache.obs_poly.swap(cache.prop_obs_poly);
+        cache.obs_exp2 = cache.prop_obs_exp2;
+    }
+    cache.prop_ready = false;
 }

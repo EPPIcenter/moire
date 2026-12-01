@@ -2474,13 +2474,35 @@ int Chain::move_urn_family_group(CloneGroup const &group, std::vector<float> &pr
     const FamilyGroupLayout layout = family_group_layout(group);
     auto &classes = family_group_classes_;
     classes.resize(num_loci);
+    bool fits = true;
     for (int l = 0; l < num_loci; ++l)
     {
         family_group_classes(layout, l, classes[l]);
         if (!classes[l].fits)
         {
+            fits = false;
+            break;
+        }
+    }
+    if (!fits)
+    {
+        if (!params.marginalize_latents)
+        {
             return -1;
         }
+        // Under EGF marginalization every allele forms its own class, so
+        // multi-clone groups at polymorphic loci exceed the collapsed-founder
+        // cap. Draw the group's population from its exact Gibbs conditional
+        // holding current founders fixed (with urn group tables summed out);
+        // the cap depends only on clone counts and allele counts.
+        ++clone_group_capped;
+        std::vector<double> rho;
+        urn_population_log_weights(group, layout, rho);
+        for (int j = 0; j < num_populations; ++j)
+        {
+            z_log_weights_[j] = static_cast<float>(rho[j]);
+        }
+        return sampler.sample_categorical_log(z_log_weights_, probs);
     }
     // Each part's carriers' clones as positions in the part.
     family_group_held_.resize(layout.parts.size());

@@ -1600,8 +1600,8 @@ void Chain::group_locus_classes(CloneGroup const &group, int locus,
         if (params.marginalize_latents)
         {
             // Under EGF marginalization every allele can belong to a latent
-            // genotype via dropout and carries its own frequency, so no two
-            // alleles share an equivalence class.
+            // genotype via false negative and carries its own frequency, so no
+            // two alleles share an equivalence class.
             out.alleles[q].resize(num_alleles);
             std::iota(out.alleles[q].begin(), out.alleles[q].end(), 0);
             out.radix[q] = num_alleles;
@@ -1839,6 +1839,45 @@ int Chain::move_clone_group(CloneGroup const &group, std::vector<float> &probs)
     return k_new;
 }
 
+int Chain::move_clone_group_fixed_founders(CloneGroup const &group,
+                                           std::vector<float> &probs)
+{
+    const int num_populations = params.num_populations;
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    std::vector<double> lw(num_populations, 0.0);
+    for (int k = 0; k < num_populations; ++k)
+    {
+        double w = 0.0;
+        for (const int i : group.samples)
+        {
+            double tx = 0.0;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                if (!genotyping_data.is_missing(l, i))
+                {
+                    tx += static_cast<double>(sample_transmission(i, l, p[k][l]));
+                }
+            }
+            w += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k) +
+                 sample_temp(i) * tx;
+        }
+        for (const int c : group.clones)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                w += std::log(static_cast<double>(p[k][l][clone_founders[c][l]]));
+            }
+        }
+        lw[k] = w;
+    }
+    const double max_w = *std::max_element(lw.begin(), lw.end());
+    for (int k = 0; k < num_populations; ++k)
+    {
+        z_log_weights_[k] = static_cast<float>(lw[k] - max_w);
+    }
+    return sampler.sample_categorical_log(z_log_weights_, probs);
+}
+
 void Chain::update_clone_groups(int iteration)
 {
     const int num_populations = params.num_populations;
@@ -1866,19 +1905,36 @@ void Chain::update_clone_groups(int iteration)
             {
                 founders_before[q] = clone_founders[group.clones[q]];
             }
-            const int k_new = params.clone_families ? move_urn_family_group(group, probs)
-                                                    : move_clone_group(group, probs);
+            bool capped_fixed_founders = false;
+            int k_new = params.clone_families ? move_urn_family_group(group, probs)
+                                              : move_clone_group(group, probs);
             if (k_new < 0)
             {
                 ++clone_group_capped;
-                for (const int i : group.samples)
+                if (params.marginalize_latents and !params.clone_families)
                 {
-                    std::fill(membership[i].begin(), membership[i].end(), 0.0f);
-                    membership[i][z[i]] = 1.0f;
+                    // Under EGF marginalization every allele forms its own
+                    // class, so multi-clone groups at polymorphic loci exceed
+                    // the collapsed-founder cap. Draw the group's population
+                    // from its exact Gibbs conditional holding current founders
+                    // fixed; the cap depends only on clone and allele counts.
+                    k_new = move_clone_group_fixed_founders(group, probs);
+                    capped_fixed_founders = true;
                 }
-                continue;
+                else
+                {
+                    for (const int i : group.samples)
+                    {
+                        std::fill(membership[i].begin(), membership[i].end(), 0.0f);
+                        membership[i][z[i]] = 1.0f;
+                    }
+                    continue;
+                }
             }
-            clone_group_probs_[g].assign(probs.begin(), probs.end());
+            if (!capped_fixed_founders)
+            {
+                clone_group_probs_[g].assign(probs.begin(), probs.end());
+            }
             if (k_new != z[group.samples[0]])
             {
                 ++clone_group_moves;

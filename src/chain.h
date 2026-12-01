@@ -122,11 +122,11 @@ class Chain
         }
     };
     std::vector<LocusMemberTerms> p_member_terms_{};
-    // Per-member lazy-scale SALT product trees used inside update_p when
-    // params.marginalize_latents is true. Reads the member's observed barcode,
-    // law, error rates, and current locus table; valid only within one locus's
-    // SALT loop.
-    std::vector<EgfMarginal::SaltTree> p_egf_trees_{};
+    // Per-member power-sum SALT caches used inside update_p and
+    // site_field_sites when params.marginalize_latents is true. Holds the
+    // member's unobserved-allele power sums and observed-allele product;
+    // valid only within one locus's SALT loop.
+    std::vector<EgfMarginal::PowerSumSalt> p_egf_salt_{};
     void prepare_member_terms(int pop, int locus);
     void refresh_member_terms(int pop, int locus, int allele);
     double score_member_terms(int pop, int locus, int allele);
@@ -1322,6 +1322,12 @@ class Chain
     /// returns the population chosen, or -1 when a locus has too many
     /// classes; its conditional over populations goes into `probs`.
     int move_clone_group(CloneGroup const &group, std::vector<float> &probs);
+    /// Exact Gibbs draw of a clone group's population holding its current
+    /// founders fixed; used as the fallback when collapsed founder
+    /// enumeration exceeds max_group_founder_classes under
+    /// params.marginalize_latents.
+    int move_clone_group_fixed_founders(CloneGroup const &group,
+                                        std::vector<float> &probs);
     /// Exact draw of rho from its Beta conditional.
     void update_clone_fill(int iteration);
     /// Escobar and West's auxiliary-variable draw of gamma.

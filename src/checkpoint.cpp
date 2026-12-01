@@ -68,8 +68,9 @@
 //     site_field_prior_ and SiteField's kernel/precision_g/quad/term;
 //     samples_by_population_, family_members_; llik, prior;
 //     transmission_'s spanning, coverage and weight memos (cleared by
-//     TransmissionProcess::clear_memos()); egf_marginal_'s weight memo
-//     (cleared by EgfMarginal::clear_memos()); sampler's distribution carried
+//     TransmissionProcess::clear_memos()); egf_marginal_'s weight and
+//     Bernoulli-cumulant memos (cleared by EgfMarginal::clear_memos());
+//     sampler's distribution carried
 //     state and ztpois/log-Beta memos (reset by Sampler::reset_carried_state());
 //     deterministic single-rate log memos (descent_prior_logs_,
 //     outsider_prior_logs_, member_side_logs_, partial_side_logs_,
@@ -84,7 +85,7 @@
 //     length_max}, sampler.{lgamma_lut, coi_cap_}.
 //   Scratch (written before read within a move or intra-sweep sequence):
 //     p_logit_, p_prop_, p_prev_, logit_sum_scratch_, p_member_terms_,
-//     p_egf_trees_, egf_marginal_'s scratch vectors,
+//     p_egf_salt_, egf_marginal_'s scratch vectors,
 //     lineage_weights_.{pow_rate_, pow_comp_}, ecoi_f_, ecoi_generic_,
 //     ecoi_f_by_draws_, ecoi_min_draw_, ecoi_geo_u_, ecoi_geo_loci_,
 //     ecoi_f_offset_, ecoi_min_draws_, ecoi_max_latent_, ecoi_loglik_mono_,

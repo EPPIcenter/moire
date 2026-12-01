@@ -377,8 +377,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // egf_marginal_probe
-Rcpp::List egf_marginal_probe(Rcpp::IntegerVector obs_calls, Rcpp::NumericVector frequencies, double q_pos, double q_neg, int base, int trials, double rate, int max_coi, Rcpp::IntegerVector founders, double mismatch_rate);
-RcppExport SEXP _moire_egf_marginal_probe(SEXP obs_callsSEXP, SEXP frequenciesSEXP, SEXP q_posSEXP, SEXP q_negSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP foundersSEXP, SEXP mismatch_rateSEXP) {
+Rcpp::List egf_marginal_probe(Rcpp::IntegerVector obs_calls, Rcpp::NumericVector frequencies, double q_pos, double q_neg, int base, int trials, double rate, int max_coi, Rcpp::IntegerVector founders, double mismatch_rate, bool force_direct);
+RcppExport SEXP _moire_egf_marginal_probe(SEXP obs_callsSEXP, SEXP frequenciesSEXP, SEXP q_posSEXP, SEXP q_negSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP foundersSEXP, SEXP mismatch_rateSEXP, SEXP force_directSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -392,7 +392,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type max_coi(max_coiSEXP);
     Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type founders(foundersSEXP);
     Rcpp::traits::input_parameter< double >::type mismatch_rate(mismatch_rateSEXP);
-    rcpp_result_gen = Rcpp::wrap(egf_marginal_probe(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, founders, mismatch_rate));
+    Rcpp::traits::input_parameter< bool >::type force_direct(force_directSEXP);
+    rcpp_result_gen = Rcpp::wrap(egf_marginal_probe(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, founders, mismatch_rate, force_direct));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -418,9 +419,9 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// egf_salt_tree_probe
-Rcpp::List egf_salt_tree_probe(Rcpp::IntegerVector obs_calls, Rcpp::NumericVector frequencies, double q_pos, double q_neg, int base, int trials, double rate, int max_coi, Rcpp::IntegerVector alleles, Rcpp::NumericVector new_p_vals, Rcpp::LogicalVector accept_flags);
-RcppExport SEXP _moire_egf_salt_tree_probe(SEXP obs_callsSEXP, SEXP frequenciesSEXP, SEXP q_posSEXP, SEXP q_negSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP allelesSEXP, SEXP new_p_valsSEXP, SEXP accept_flagsSEXP) {
+// egf_power_sum_salt_probe
+Rcpp::List egf_power_sum_salt_probe(Rcpp::IntegerVector obs_calls, Rcpp::NumericVector frequencies, double q_pos, double q_neg, int base, int trials, double rate, int max_coi, Rcpp::IntegerVector alleles, Rcpp::NumericVector new_p_vals, Rcpp::LogicalVector accept_flags);
+RcppExport SEXP _moire_egf_power_sum_salt_probe(SEXP obs_callsSEXP, SEXP frequenciesSEXP, SEXP q_posSEXP, SEXP q_negSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP allelesSEXP, SEXP new_p_valsSEXP, SEXP accept_flagsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -435,7 +436,7 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type alleles(allelesSEXP);
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type new_p_vals(new_p_valsSEXP);
     Rcpp::traits::input_parameter< Rcpp::LogicalVector >::type accept_flags(accept_flagsSEXP);
-    rcpp_result_gen = Rcpp::wrap(egf_salt_tree_probe(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, alleles, new_p_vals, accept_flags));
+    rcpp_result_gen = Rcpp::wrap(egf_power_sum_salt_probe(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, alleles, new_p_vals, accept_flags));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -643,9 +644,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_mcmc_driver_restore", (DL_FUNC) &_moire_mcmc_driver_restore, 4},
     {"_moire_mcmc_driver_extend", (DL_FUNC) &_moire_mcmc_driver_extend, 2},
     {"_moire_mcmc_driver_result", (DL_FUNC) &_moire_mcmc_driver_result, 1},
-    {"_moire_egf_marginal_probe", (DL_FUNC) &_moire_egf_marginal_probe, 10},
+    {"_moire_egf_marginal_probe", (DL_FUNC) &_moire_egf_marginal_probe, 11},
     {"_moire_egf_sample_probe", (DL_FUNC) &_moire_egf_sample_probe, 12},
-    {"_moire_egf_salt_tree_probe", (DL_FUNC) &_moire_egf_salt_tree_probe, 11},
+    {"_moire_egf_power_sum_salt_probe", (DL_FUNC) &_moire_egf_power_sum_salt_probe, 11},
     {"_moire_fsync_path", (DL_FUNC) &_moire_fsync_path, 1},
     {"_moire_input_sha256", (DL_FUNC) &_moire_input_sha256, 1},
     {"_moire_kin_neighbours_probe", (DL_FUNC) &_moire_kin_neighbours_probe, 2},
