@@ -11,6 +11,7 @@
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
 #include "family_founder_law.h"
+#include "f_model_nuts.h"
 #include "genotyping_data.h"
 #include "lineage_law.h"
 #include "observation_model.h"
@@ -39,6 +40,18 @@ inline constexpr float max_fraction =
     1.0f - std::numeric_limits<float>::epsilon();
 // COI means live on (min_mean_coi, max_coi).
 inline constexpr float min_mean_coi = 1e-5f;
+// Floor on the F-model drift F_k. Below this the tables are pinned to the
+// ancestor (their s.d. is below 5e-4) and theta = (1 - F) / F is about 1e6.
+// Letting F reach min_sampled gives theta ~ 1e38, at which libc++'s gamma
+// sampler overflows internally and never returns.
+inline constexpr float min_drift = 1e-6f;
+// Support bounds and Gamma(shape, scale) hyperprior for the hierarchical
+// F-model drift prior, shared by SALT (chain.cpp) and NUTS (f_model_nuts.cpp).
+inline constexpr float drift_mean_min = 1e-3f;
+inline constexpr float drift_mean_max = 1.0f - drift_mean_min;
+inline constexpr float drift_conc_min = 1e-3f;
+inline constexpr float drift_conc_shape = 2.0f;
+inline constexpr float drift_conc_scale = 10.0f;
 
 // Defined in chain.cpp (indexed at its top). The test hook ChainProbe is in
 // chain_probe.cpp.
@@ -50,6 +63,9 @@ class Chain
     friend class SiteFieldNutsProbe;
     friend class MeanCoiParameter;
     friend class CoTransmissionFractionParameter;
+
+   public:
+    FModelNutsState const &freq_nuts_state() const { return freq_nuts_; }
 
    private:
     GenotypingData genotyping_data;
@@ -502,6 +518,40 @@ class Chain
     // The field's log prior with its hyperparameters'. Zero unless
     // params.site_field.
     double site_field_prior_{0.0};
+
+    // Helmert-ILR & F-model NUTS (src/f_model_nuts.cpp), active when
+    // params.freq_use_nuts is true.
+    void initialize_freq_nuts();
+    bool freq_nuts_uses_joint_locus(int locus) const;
+    bool pop_is_empty_for_f_model(int pop) const;
+    void build_pop_locus_summary(int pop, int locus,
+                                 FModelNutsScratch::PopLocusSummary &out,
+                                 bool collect_families) const;
+    void collect_locus_families(std::vector<int> &out) const;
+    double eval_pop_summary_samples(
+        int locus, FModelNutsScratch::PopLocusSummary const &summary,
+        std::vector<double> const &table, std::vector<double> &grad_table,
+        bool count_tx);
+    double eval_family_founder_grad(
+        int fam, int locus, std::vector<std::vector<double>> const &tables,
+        std::vector<std::vector<double>> &grad_tables, int restrict_pop);
+    double freq_nuts_p_potential(int pop, int locus, const double *w,
+                                 double *grad_u, bool count_tx);
+    double freq_nuts_joint_locus_potential(int locus, const double *q,
+                                           double *grad_u, bool count_tx);
+    double freq_nuts_p_anc_potential(int locus, const double *w_anc,
+                                     double *grad_u, bool include_empty);
+    double freq_nuts_drift_centered_potential(const double *q, double *grad_u,
+                                              bool include_hyper);
+    double freq_nuts_drift_nc_potential(const double *q, double *grad_u,
+                                        bool include_hyper, bool count_tx);
+    double freq_nuts_drift_hyper_potential(const double *z, double *grad_u);
+    void update_p_nuts(int iteration);
+    void update_p_anc_nuts(int iteration);
+    void update_drift_nuts(int iteration);
+    void update_drift_hyper_nuts(int iteration);
+    FModelNutsState freq_nuts_{};
+    FModelNutsScratch freq_nuts_scratch_{};
 
     // Shared clones (ADR-0014), in clone_sharing.cpp. Everything here is
     // empty or zero unless params.clone_sharing, and nothing draws from the

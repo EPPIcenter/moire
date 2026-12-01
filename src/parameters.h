@@ -261,6 +261,12 @@ class Parameters
     // label_gibbs_interval.
     bool label_gibbs_auto;
 
+    // Opt-in Helmert-ILR & dense-mass NUTS for allele frequencies and the
+    // F-model drift hierarchy (`freq_sampler = "nuts"`).
+    bool freq_use_nuts;
+    bool freq_nuts_joint_locus;
+    bool freq_nuts_noncentered;
+
     // constructors
     Parameters(const Rcpp::List &args);
     Parameters(){};

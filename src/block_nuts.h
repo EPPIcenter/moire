@@ -621,6 +621,7 @@ struct BlockNutsState
     double accept_stat_sum{0.0};
     int divergences{0};
     int warmup_divergences{0};
+    int infeasible_starts{0};
     long long total_leapfrog_steps{0};
     int max_depth_hits{0};
 
@@ -677,6 +678,7 @@ struct BlockNutsState
         accept_stat_sum = 0.0;
         divergences = 0;
         warmup_divergences = 0;
+        infeasible_starts = 0;
         total_leapfrog_steps = 0;
         max_depth_hits = 0;
     }
@@ -978,16 +980,22 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
 
     sc.ensure_buffers(cfg.max_tree_depth, d);
     double u = eval_fn(q.data(), sc.g0.data());
-    if (!std::isfinite(u))
+    bool feasible = std::isfinite(u);
+    if (feasible)
     {
-        return false;
-    }
-    for (int i = 0; i < d; ++i)
-    {
-        if (!std::isfinite(sc.g0[i]))
+        for (int i = 0; i < d; ++i)
         {
-            return false;
+            if (!std::isfinite(sc.g0[i]))
+            {
+                feasible = false;
+                break;
+            }
         }
+    }
+    if (!feasible)
+    {
+        ++state.infeasible_starts;
+        return false;
     }
 
     if (!state.initialized)

@@ -110,6 +110,18 @@ this file when a feature changes state.
 - Legacy Pólya-urn group table (`group_parents = 0L`, `group_drift_*`;
   ADR-0016): retained as a non-default option for backwards/ablation tests;
   superseded for multi-site related groups by `group_parents = 2L`.
+- Helmert-ILR & F-model NUTS frequency/drift sampler (`freq_sampler = "nuts"`,
+  default `"salt"`; ADR-0023): opt-in block-dense NUTS over allele-frequency
+  tables, ancestral tables, and F-model drift/hyperparameters (including
+  strided non-centered drift-and-table moves) in `src/f_model_nuts.cpp`,
+  `src/block_nuts.h`, `src/helmert_ilr.h`, and `src/math_fast.h`. Verified by
+  gradient parity, state probes, checkpoint/resume bit-identity, Geweke, and
+  `same_posterior`, with 3.6×–12.3× higher median allele-frequency ESS/CPU-second
+  than SALT across all alleles (though the single worst rare unobserved allele
+  `p_min` can be slower, down to 0.44× under $K > 1$ with `ancestral_offset = 0`);
+  kept opt-in while default `"salt"` stays bit-identical and while rare-allele
+  boundary divergences under unlabelled mixtures with `ancestral_offset = 0`
+  are evaluated.
 
 ## Parked
 

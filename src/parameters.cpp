@@ -177,6 +177,14 @@ Parameters::Parameters(const Rcpp::List &args)
     split_merge_interval = UtilFunctions::r_to_int(args["split_merge_interval"]);
     label_gibbs_interval = UtilFunctions::r_to_int(args["label_gibbs_interval"]);
     label_gibbs_auto = UtilFunctions::r_to_bool(args["label_gibbs_auto"]);
+    freq_use_nuts = args.containsElementNamed("freq_use_nuts") and
+                    UtilFunctions::r_to_bool(args["freq_use_nuts"]);
+    freq_nuts_joint_locus =
+        !args.containsElementNamed("freq_nuts_joint_locus") or
+        UtilFunctions::r_to_bool(args["freq_nuts_joint_locus"]);
+    freq_nuts_noncentered =
+        !args.containsElementNamed("freq_nuts_noncentered") or
+        UtilFunctions::r_to_bool(args["freq_nuts_noncentered"]);
     ancestral_offset = UtilFunctions::r_to_float(args["ancestral_offset"]);
     sample_ancestral = UtilFunctions::r_to_bool(args["sample_ancestral"]);
     fixed_labels = UtilFunctions::r_to_bool(args["fixed_labels"]);

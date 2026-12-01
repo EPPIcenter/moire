@@ -621,6 +621,7 @@ struct Codec<block_nuts::BlockNutsState>
         w.put("accept_stat_sum", st.accept_stat_sum);
         w.put("divergences", st.divergences);
         w.put("warmup_divergences", st.warmup_divergences);
+        w.put("infeasible_starts", st.infeasible_starts);
         w.put("total_leapfrog_steps", st.total_leapfrog_steps);
         w.put("max_depth_hits", st.max_depth_hits);
         return w.list();
@@ -683,6 +684,7 @@ struct Codec<block_nuts::BlockNutsState>
         r.get("accept_stat_sum", st.accept_stat_sum);
         r.get("divergences", st.divergences);
         r.get("warmup_divergences", st.warmup_divergences);
+        r.get("infeasible_starts", st.infeasible_starts);
         r.get("total_leapfrog_steps", st.total_leapfrog_steps);
         r.get("max_depth_hits", st.max_depth_hits);
         r.finish();
@@ -714,6 +716,38 @@ struct Codec<std::vector<block_nuts::BlockNutsState>>
         for (R_xlen_t i = 0; i < in.size(); ++i)
         {
             Codec<block_nuts::BlockNutsState>::from_r(
+                in[i], out[i], name + "[" + std::to_string(i) + "]");
+        }
+    }
+};
+
+template <>
+struct Codec<std::vector<std::vector<block_nuts::BlockNutsState>>>
+{
+    static SEXP to_r(
+        std::vector<std::vector<block_nuts::BlockNutsState>> const &mat)
+    {
+        Rcpp::List out(mat.size());
+        for (std::size_t i = 0; i < mat.size(); ++i)
+        {
+            out[i] = Codec<std::vector<block_nuts::BlockNutsState>>::to_r(mat[i]);
+        }
+        return out;
+    }
+
+    static void from_r(
+        SEXP x, std::vector<std::vector<block_nuts::BlockNutsState>> &out,
+        std::string const &name)
+    {
+        if (TYPEOF(x) != VECSXP)
+        {
+            throw std::runtime_error("checkpoint field `" + name + "` is not a list");
+        }
+        Rcpp::List in(x);
+        out.resize(in.size());
+        for (R_xlen_t i = 0; i < in.size(); ++i)
+        {
+            Codec<std::vector<block_nuts::BlockNutsState>>::from_r(
                 in[i], out[i], name + "[" + std::to_string(i) + "]");
         }
     }
