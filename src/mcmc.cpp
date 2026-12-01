@@ -470,9 +470,9 @@ void MCMC::burnin(int step)
     }
     else
     {
-        llik_burnin.push_back(get_llik());
-        prior_burnin.push_back(get_prior());
-        posterior_burnin.push_back(get_posterior());
+        llik_burnin.push_back(static_cast<float>(get_llik()));
+        prior_burnin.push_back(static_cast<float>(get_prior()));
+        posterior_burnin.push_back(static_cast<float>(get_posterior()));
     }
 
     if (chains.size() > 1)
@@ -497,15 +497,15 @@ void MCMC::swap_chains(SwapMode mode)
         auto &chain_a = chains[swap_indices[i]];
         auto &chain_b = chains[swap_indices[i + 1]];
 
-        float V_a = -chain_a.get_llik();
-        float temp_a = chain_a.get_temp();
+        const double V_a = -chain_a.get_llik();
+        const double temp_a = chain_a.get_temp();
 
-        float V_b = -chain_b.get_llik();
-        float temp_b = chain_b.get_temp();
+        const double V_b = -chain_b.get_llik();
+        const double temp_b = chain_b.get_temp();
 
-        float acceptanceRatio = (temp_b - temp_a) * (V_b - V_a);
+        const double acceptanceRatio = (temp_b - temp_a) * (V_b - V_a);
 
-        float acceptanceRate = std::min(1.0f, (float)std::exp(acceptanceRatio));
+        const double acceptanceRate = std::min(1.0, std::exp(acceptanceRatio));
 
         if (record_barriers)
         {
@@ -797,9 +797,9 @@ void MCMC::sample(int step)
             kappa_sigma_store.push_back(chain.evenness()->sigma);
         }
     }
-    llik_sample.push_back(get_llik());
-    prior_sample.push_back(get_prior());
-    posterior_sample.push_back(get_posterior());
+    llik_sample.push_back(static_cast<float>(get_llik()));
+    prior_sample.push_back(static_cast<float>(get_prior()));
+    posterior_sample.push_back(static_cast<float>(get_posterior()));
 
     swap_chains(SwapMode::Sampling);
 }
@@ -972,9 +972,9 @@ void MCMC::record_clone_families(Chain const &chain)
 
 void MCMC::finalize() const {}
 
-float MCMC::get_llik() { return chains[swap_indices[0]].get_llik(); }
-float MCMC::get_prior() { return chains[swap_indices[0]].get_prior(); }
-float MCMC::get_posterior() { return chains[swap_indices[0]].get_posterior(); }
+double MCMC::get_llik() { return chains[swap_indices[0]].get_llik(); }
+double MCMC::get_prior() { return chains[swap_indices[0]].get_prior(); }
+double MCMC::get_posterior() { return chains[swap_indices[0]].get_posterior(); }
 
 // [[Rcpp::export]]
 SEXP openmp_enabled()

@@ -113,11 +113,7 @@ struct FModelNutsScratch
     std::vector<double> nc_d_drift{};
     std::vector<char> pop_occupied{};
 
-    // Per-locus cached double tables for centered drift and p_anc moves.
-    std::vector<std::vector<std::vector<double>>> all_tables_d{};
-    std::vector<std::vector<double>> all_p_anc_d{};
-    // Per-worker Dirichlet alpha scratch and deterministic per-locus reduction
-    // buffers for parallel non-centered drift NUTS.
+    // Deterministic per-locus reduction buffers for parallel non-centered drift NUTS.
     std::vector<float> dirichlet_alpha_sc{};
     std::vector<char> nc_valid_l{};
     std::vector<double> nc_log_post_l{};

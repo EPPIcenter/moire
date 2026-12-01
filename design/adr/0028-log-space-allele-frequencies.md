@@ -110,10 +110,12 @@ vectors with zero clamping and zero floor, while retaining derived linear
    - `f_model_nuts.cpp` removes `freq_table_floor_nuts_f` and
      `simplex_in_support()` completely. Potentials pack and unpack directly
      from `log_p` and `log_p_anc`, accumulate CLR likelihood gradients directly
-     as `d_log_table[a] = p_a * g_p[a]` (zero `cw / p[a]` division;
-     `TransmissionProcess::log_likelihood_and_grad` and `UrnFounderLaw`
-     already guard zero-mass entries), and evaluate all F-model prior terms and
-     gradients via `dirichlet_term_and_grad_log_alpha`.
+     as `d_log_table[a] = p_a * g_p[a]` (zero `cw / p[a]` division; note that
+     if a carried allele ever underflows `double` below $\log p < -745$, the
+     `*_and_grad` paths return $-\infty$ while MH paths stay finite via log
+     tables—negligible because carried-allele likelihoods scale with $p$), and
+     evaluate all F-model prior terms and gradients via
+     `dirichlet_term_and_grad_log_alpha`.
    - `site_field.cpp` removes `table_floor` and `propose_simplex_entry()`,
      updates `log_p_anc` via `math_fast::propose_log_simplex_salt`, and
      computes `log_p[site][l]` directly via `log_softmax` of
@@ -122,19 +124,27 @@ vectors with zero clamping and zero floor, while retaining derived linear
 4. **Pure log-space SALT, split-merge, SMC, transmission, and clone moves (`src/chain.cpp`, `src/transmission_process.cpp`, `src/family_founder_law.cpp`, `src/clone_*.cpp`, `src/kin_tables.cpp`, `src/smc.cpp`)**:
    - `Chain::update_p` and `Chain::update_p_anc` use
      `math_fast::propose_log_simplex_salt` in `double` with exact log-space
-     Jacobian $\log p'_j + \log(1 - p'_j) - \log p_j - \log(1 - p_j)$ (computed
-     via `log1mexp`), removing the `1e-12` rejection and fixing the `break;`
-     bug (`continue;` if a proposal ever produces non-finite coordinates).
+     Jacobian $(\log p'_j - \log p_j) + (k - 1)(\log(1 - p'_j) - \log(1 - p_j))$
+     (complement computed via `log_sum_exp_except`; proposal log-probabilities
+     via `log_sigmoid` / `log1m_sigmoid`), removing the `1e-12` rejection and
+     fixing the `break;` bug (`continue;` if a proposal ever produces
+     non-finite coordinates). Cached `p_prior_new`, `p_prior_old`, and
+     `Chain::get_llik()` / `get_prior()` / `get_posterior()` use `double` so
+     deep-`log_p` F-model MH deltas avoid `float32` rounding and overflow.
    - Split-merge (`propose_split`, `propose_merge`) draws and scores `LogTables`
-     and `log_pi` in log space with exact matching proposal and prior
-     densities, including emptied-population `k2` prior draws via
-     `sample_f_model_log_p_locus` and `f_model_dirichlet_log_prior`.
+     and `log_pi` in log space with matching proposal and prior densities,
+     including emptied-population `k2` prior draws via
+     `sample_f_model_log_p_locus` and `f_model_dirichlet_log_prior` (with a
+     numerical `1e-100` shape guard in `sample_log_gamma` / sampling shapes that
+     only activates if $\theta p^{\mathrm{anc}} < 10^{-100}$, unreachable under
+     the $\mathrm{Dir}(1)$ prior on $p^{\mathrm{anc}}$).
    - `TransmissionProcess::log_likelihood`, `locus_factors`, and
      `prepare_founders` accept optional `log_frequencies` and fall back to
      double-precision `SpanningSeries::forward_series` whenever any active
-     latent allele underflows to `0.0f` in the linear `float` view, so
+     latent allele falls below `FLT_MIN` (`std::numeric_limits<float>::min()`,
+     avoiding binary32 subnormal quantization and zero underflow), so
      `eff_coi_log_marginal` and transmission likelihoods remain finite and
-     consistent with NUTS gradients down to deep sub-`float` frequencies.
+     accurate down to deep sub-`float` frequencies.
    - `UrnFounderLaw` (`src/family_founder_law.cpp`), `clone_sharing.cpp`,
      `clone_families.cpp`, `clone_split_merge.cpp`, `kin_tables.cpp`, and
      `smc.cpp` consume `log_p` and `log_pi` directly with zero `1e-12` floor.
@@ -190,6 +200,9 @@ vectors with zero clamping and zero floor, while retaining derived linear
     ($z = 0.88$), `max |z| = 1.15`.
   - $K = 3$ NUTS: `F_mean = 0.09965` ($z = -0.41$), `p_lt_1e12 = 0.01317`
     ($z = -2.58$), `max |z| = 3.10`.
+  - *(Note: 3 of the 4 8-chain arms slightly undershot the rare `p_lt_1e12` tail
+    due to deep-tail autocorrelation across only 8 chains; a longer prior-only
+    run is recommended before moving this ADR from `proposed` to `accepted`.)*
 - **With-data Geweke (`START=exact`, `ancestral_offset = 0`, 16 chains × 4,000
   sweeps, `data-raw/shared_clone_checks/geweke.R`)**:
   - $K = 2$ SALT: `max |z| = 0.76` (`clones`).
@@ -202,8 +215,9 @@ vectors with zero clamping and zero floor, while retaining derived linear
   - `ancestral_offset = 0`: `max |z| = 2.25` (headline `max |z| = 1.65`,
     `max |diff F_mean| = 0.01496`, `max |diff p_mean| = 0.02157`, NUTS
     divergences = 202 / ~256k transitions = 0.08%).
-  - `ancestral_offset = 1`: `max |z| = 3.65` (headline `max |z| = 2.27`,
-    `max |diff F_mean| = 0.00562`, `max |diff p_mean| = 0.01002`).
+  - `ancestral_offset = 1`: `max |z| = 3.65` across 163 summaries ($p \approx 0.04$
+    globally; headline `max |z| = 2.27`, `max |diff F_mean| = 0.00562`,
+    `max |diff p_mean| = 0.01002`).
 - **Checkpoint reload Geweke (`data-raw/checkpoint_checks/geweke_reload.R`,
   6 chains × 10,000 sweeps, `RELOAD=5`, `START=exact`)**: no-reload
   `max |z| = 2.086`, reload `max |z| = 2.967`, reload vs no-reload

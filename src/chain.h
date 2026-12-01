@@ -111,7 +111,7 @@ class Chain
         int new_nonfinite{0};
         bool has_nan{false};
 
-        void add_term(float old_val, float new_val) noexcept
+        void add_term(double old_val, double new_val) noexcept
         {
             const bool of = std::isfinite(old_val);
             const bool nf = std::isfinite(new_val);
@@ -129,8 +129,7 @@ class Chain
             }
             if (of && nf)
             {
-                sum += static_cast<double>(new_val) -
-                       static_cast<double>(old_val);
+                sum += new_val - old_val;
             }
         }
 
@@ -198,10 +197,7 @@ class Chain
     // Scratch for the allele-frequency proposals.
     std::vector<double> log_p_prop_{};
     std::vector<double> log_p_prev_{};
-    std::vector<float> p_logit_{};
-    std::vector<float> p_prop_{};
     std::vector<float> p_prev_{};
-    UtilFunctions::LogitSumScratch logit_sum_scratch_{};
     // The per-sample moves (m, eff-COI, (J, B), error rates, evenness, the
     // joint sample move) visit samples in index order. Each update reads and
     // writes only its own sample's terms, so the order does not change the
@@ -504,11 +500,7 @@ class Chain
         std::vector<int> founder_scratch{};
         std::vector<double> log_p_prop{};
         std::vector<double> log_p_prev{};
-        std::vector<float> p_logit{};
-        std::vector<float> p_prop{};
         std::vector<float> p_prev{};
-        UtilFunctions::LogitSumScratch logit_sum_scratch{};
-        std::vector<float> dirichlet_alpha_scratch{};
         std::vector<LocusMemberTerms> p_member_terms{};
         std::vector<EgfMarginal::PowerSumSalt> p_egf_salt{};
         std::vector<std::vector<float>> z_tx_scratch{};
@@ -1034,8 +1026,6 @@ class Chain
     void draw_empty_population_from_prior(int pop);
     void save_p_prior(int pop, int locus);
     void restore_p_prior(int pop, int locus);
-    /// Scratch for Dirichlet concentration vectors.
-    std::vector<float> dirichlet_alpha_scratch_{};
     /// Empirical allele frequencies at `locus` over `samples`, with a
     /// pseudocount of one per allele.
     std::vector<float> empirical_allele_frequencies(
@@ -1978,13 +1968,14 @@ class Chain
         double sum{0.0};
         int nonfinite{0};
 
-        void set(std::vector<float> &terms, std::size_t idx, float value)
+        template <typename T>
+        void set(std::vector<T> &terms, std::size_t idx, T value)
         {
-            remove(terms[idx]);
-            add(value);
+            remove(static_cast<double>(terms[idx]));
+            add(static_cast<double>(value));
             terms[idx] = value;
         }
-        void add(float value)
+        void add(double value)
         {
             if (std::isfinite(value))
             {
@@ -1995,7 +1986,7 @@ class Chain
                 ++nonfinite;
             }
         }
-        void remove(float value)
+        void remove(double value)
         {
             if (std::isfinite(value))
             {
@@ -2006,13 +1997,14 @@ class Chain
                 --nonfinite;
             }
         }
-        void reset(const std::vector<float> &terms)
+        template <typename T>
+        void reset(const std::vector<T> &terms)
         {
             sum = 0.0;
             nonfinite = 0;
-            for (const float t : terms)
+            for (const T t : terms)
             {
-                add(t);
+                add(static_cast<double>(t));
             }
         }
         double value() const
@@ -2913,12 +2905,8 @@ class Chain
     /// their log tables (kin_log_table) and their copy in origin_tables_.
     void forget_shifted_tables(FieldSave const &save);
     /// log of a site's table, [locus][allele], for the pair kind's
-    /// founders at its clone's origin: filled on first use in a call of
-    /// update_kin_tables, and again after a shift or its restore changes
-    /// the site's table (forget_shifted_tables). Reads p.
+    /// founders at its clone's origin (canonical double log_p).
     std::vector<std::vector<double>> const &kin_log_table(int site);
-    std::vector<std::vector<std::vector<double>>> kin_log_tables_{};
-    std::vector<char> kin_log_filled_{};
     /// The samples at the given sites.
     std::vector<int> kin_affected(std::vector<int> sites) const;
     /// What an attempt changes of the clone state, so that a rejected one
@@ -3203,9 +3191,9 @@ class Chain
     int drift_conc_accept{0};
     // log hyperprior of (mu, kappa); 0 when fixed
     float drift_hyper_prior_new{0.0f};
-    // log Dirichlet(p[k][l] | offset + theta_k p_anc[l]), indexed [population][locus]
-    std::vector<std::vector<float>> p_prior_new{};
-    std::vector<std::vector<float>> p_prior_old{};
+    // log Dirichlet(log_p[k][l] | offset + theta_k p_anc[l]), indexed [population][locus]
+    std::vector<std::vector<double>> p_prior_new{};
+    std::vector<std::vector<double>> p_prior_old{};
     // log Beta(drift[k] | drift_alpha, drift_beta), indexed [population]
     std::vector<float> drift_prior_new{};
     std::vector<float> drift_prior_old{};
@@ -3468,9 +3456,9 @@ class Chain
     /// (F-model with params.sample_ancestral only).
     void update_p_anc(int iteration);
     void initialize_parameters();
-    float get_llik();
-    float get_prior();
-    float get_posterior();
+    double get_llik();
+    double get_prior();
+    double get_posterior();
     float get_llik(int sample);
     float get_prior(int sample);
     float get_posterior(int sample);

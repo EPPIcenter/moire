@@ -1754,7 +1754,7 @@ void Chain::update_joint_locus_nuts_unit(
             }
             if (uses_f_model())
             {
-                const float pp = static_cast<float>(f_model_p_log_prior(pop, l));
+                const double pp = f_model_p_log_prior(pop, l);
                 p_prior_new[pop][l] = pp;
                 p_prior_old[pop][l] = pp;
             }
@@ -1876,7 +1876,7 @@ void Chain::update_p_nuts_unit(int pop, int l, int iteration, Rng &rng,
         }
         if (uses_f_model())
         {
-            const float pp = static_cast<float>(f_model_p_log_prior(pop, l));
+            const double pp = f_model_p_log_prior(pop, l);
             p_prior_new[pop][l] = pp;
             p_prior_old[pop][l] = pp;
         }
@@ -2072,7 +2072,7 @@ bool Chain::update_p_anc_nuts_unit(int l, int iteration, Rng &rng,
             }
             else
             {
-                const float pp = static_cast<float>(f_model_p_log_prior(pop, l));
+                const double pp = f_model_p_log_prior(pop, l);
                 p_prior_new[pop][l] = pp;
                 p_prior_old[pop][l] = pp;
             }
@@ -2480,8 +2480,7 @@ void Chain::update_drift_nuts(int iteration)
                             idx, new_tx, genotyping_obs_part_new[idx]);
                         save_genotype_term_local(idx);
                     }
-                    const float pp =
-                        static_cast<float>(f_model_p_log_prior(pop, l));
+                    const double pp = f_model_p_log_prior(pop, l);
                     p_prior_new[pop][l] = pp;
                     p_prior_old[pop][l] = pp;
                 }

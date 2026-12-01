@@ -163,6 +163,8 @@ test_that("with no data the per-population COI means reproduce their prior", {
   data <- coi_data(12, 4)
   miss <- data$is_missing
   miss[] <- TRUE
+  # Use population_concentration = 0.5 so all three populations stay well
+  # occupied over 6,000 sweeps (the sparse 0.01 default is seed-fragile here).
   res <- run_coi(data, is_missing = miss, burnin = 1000, samples_per_chain = 6000,
                  thin = 2, num_populations = 3, population_concentration = 0.5,
                  population_coi = TRUE,

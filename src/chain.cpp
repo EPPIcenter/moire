@@ -176,8 +176,8 @@ void Chain::initialize_p()
                                           : params.max_population_drift / 2);
         drift_var.assign(num_populations, 1.0f);
         drift_accept.assign(num_populations, 0);
-        p_prior_new.assign(num_populations, std::vector<float>(num_loci, 0.0f));
-        p_prior_old.assign(num_populations, std::vector<float>(num_loci, 0.0f));
+        p_prior_new.assign(num_populations, std::vector<double>(num_loci, 0.0));
+        p_prior_old.assign(num_populations, std::vector<double>(num_loci, 0.0));
         drift_prior_new.assign(num_populations, 0.0f);
         drift_prior_old.assign(num_populations, 0.0f);
     }
@@ -2577,7 +2577,7 @@ void Chain::update_p_locus(
         double log_ratio = 0.0;
         bool written = false;
         double new_prior = 0.0;
-        float new_p_prior_f = 0.0f;
+        double new_p_prior_d = 0.0;
         float new_f_prior_f = 0.0f;
 
         if constexpr (!Parallel)
@@ -2632,8 +2632,8 @@ void Chain::update_p_locus(
             LocalDelta prior_d;
             if (uses_f_model())
             {
-                new_p_prior_f = static_cast<float>(f_model_p_log_prior(pop, j));
-                prior_d.add_term(p_prior_old[pop][j], new_p_prior_f);
+                new_p_prior_d = f_model_p_log_prior(pop, j);
+                prior_d.add_term(p_prior_old[pop][j], new_p_prior_d);
             }
             if (params.clone_sharing)
             {
@@ -2694,7 +2694,7 @@ void Chain::update_p_locus(
                                           tp, egf);
                 if (uses_f_model())
                 {
-                    p_prior_new[pop][j] = p_prior_old[pop][j] = new_p_prior_f;
+                    p_prior_new[pop][j] = p_prior_old[pop][j] = new_p_prior_d;
                 }
                 if (params.clone_sharing)
                 {
@@ -5690,7 +5690,7 @@ void Chain::resync_totals()
     f_model_prior_total_.reset(drift_prior_new);
     for (const auto &pop_terms : p_prior_new)
     {
-        for (const float t : pop_terms)
+        for (const double t : pop_terms)
         {
             f_model_prior_total_.add(t);
         }
@@ -5705,9 +5705,9 @@ void Chain::resync_totals()
     prior = calc_new_prior();
 }
 
-float Chain::get_llik() { return llik; }
-float Chain::get_prior() { return prior; }
-float Chain::get_posterior() { return accepted_tempered_llik() + prior; }
+double Chain::get_llik() { return llik; }
+double Chain::get_prior() { return prior; }
+double Chain::get_posterior() { return accepted_tempered_llik() + prior; }
 
 bool Chain::first_nonfinite_genotyping_term(int &sample_1based,
                                             int &locus_1based) const
@@ -5766,7 +5766,7 @@ void Chain::collect_nonfinite_prior_terms(
     }
     for (const auto &pop_terms : p_prior_new)
     {
-        for (const float term : pop_terms)
+        for (const double term : pop_terms)
         {
             if (!std::isfinite(term))
             {
@@ -6048,8 +6048,7 @@ void Chain::update_p_anc_locus(int j, int iteration, Rng &rng,
             LocalDelta prior_d;
             for (int pop = 0; pop < num_populations; ++pop)
             {
-                const float new_pp =
-                    static_cast<float>(f_model_p_log_prior(pop, j));
+                const double new_pp = f_model_p_log_prior(pop, j);
                 prior_d.add_term(p_prior_old[pop][j], new_pp);
                 p_prior_new[pop][j] = new_pp;
             }
@@ -6151,9 +6150,8 @@ void Chain::calculate_p_prior(int pop, int locus)
     {
         return;
     }
-    f_model_prior_total_.set(
-        p_prior_new[pop], locus,
-        static_cast<float>(f_model_p_log_prior(pop, locus)));
+    f_model_prior_total_.set(p_prior_new[pop], locus,
+                             f_model_p_log_prior(pop, locus));
 }
 
 /*

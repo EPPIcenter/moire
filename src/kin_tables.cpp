@@ -84,7 +84,6 @@ void Chain::update_kin_tables(int iteration)
     // The cache serves the founder prior of an attempt that shifts a
     // table, which is summed afresh.
     FamilyPredictiveScope predictive_scope(*this);
-    kin_log_filled_.assign(p.size(), 0);
     if (params.free_origin)
     {
         origin_tables_.fill(p);
@@ -260,7 +259,6 @@ void Chain::forget_shifted_tables(FieldSave const &save)
             continue;  // a site's tables are saved together
         }
         last = t.site;
-        kin_log_filled_[t.site] = 0;
         if (params.free_origin)
         {
             origin_tables_.refill_site(p, t.site);

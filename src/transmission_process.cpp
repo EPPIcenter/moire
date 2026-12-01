@@ -105,7 +105,7 @@ bool TransmissionProcess::lineage_coefficients(
     for (int j = 0; j < total_alleles; j++)
     {
         const float fj = frequencies[latent[j]];
-        if (!(fj > 0.0f))
+        if (!(fj >= std::numeric_limits<float>::min()))
         {
             return false;
         }
@@ -219,7 +219,7 @@ float TransmissionProcess::log_likelihood(
     for (size_t j = 0; j < total_alleles; j++)
     {
         const float fj = frequencies[latent[j]];
-        if (!(fj > 0.0f))
+        if (!(fj >= std::numeric_limits<float>::min()))
         {
             all_pos = false;
         }
@@ -678,7 +678,7 @@ double TransmissionProcess::prepare_founders(
     for (int j = 0; j < num_alleles; ++j)
     {
         const float fj = frequencies[latent[j]];
-        if (!(fj > 0.0f))
+        if (!(fj >= std::numeric_limits<float>::min()))
         {
             all_pos = false;
         }
