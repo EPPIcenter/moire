@@ -10,8 +10,9 @@
   old checkpoints written before ADR-0028 cannot be resumed. Pass
   `freq_sampler = "salt"`, `site_field_sampler = "rw"`, or
   `within_host_sampler = "rw"` to use the legacy random-walk / SALT transition
-  kernels. When `freq_sampler` or `site_field_sampler` is omitted alongside
-  `site_field = TRUE` or `marginalize_latents = TRUE`, it falls back silently.
+  kernels. When omitted, `freq_sampler` falls back silently under
+  `site_field = TRUE` or `marginalize_latents = TRUE`, and
+  `site_field_sampler` falls back silently under `marginalize_latents = TRUE`.
 
 * The sampler's random number engine is now `std::ranlux24`. The engine used
   before (`std::ranlux24_base`) left a small bias in one Gibbs step. Fits for
