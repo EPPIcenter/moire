@@ -141,6 +141,22 @@ count_dropout_probability <- function(kappa, size, depth, q_neg, floor_fraction,
     .Call(`_moire_count_dropout_probability`, kappa, size, depth, q_neg, floor_fraction, floor_reads, detection_reads)
 }
 
+phased_dp_eval_cpp <- function(counts, locus_lengths, p, kappa, eps, allele_freqs = NULL, obs_active = NULL, panel_alleles = NULL, locus_eta = NULL, dropout_enabled = FALSE, biomass = 100.0, relatedness_enabled = FALSE, r_ibd = 0.0, unobs_surv_allowed = TRUE, eps_stab = 1e-12, want_grad = TRUE) {
+    .Call(`_moire_phased_dp_eval_cpp`, counts, locus_lengths, p, kappa, eps, allele_freqs, obs_active, panel_alleles, locus_eta, dropout_enabled, biomass, relatedness_enabled, r_ibd, unobs_surv_allowed, eps_stab, want_grad)
+}
+
+phased_dp_bench_cpp <- function(counts, locus_lengths, p, kappa, eps, allele_freqs = NULL, dropout_enabled = FALSE, biomass = 100.0, relatedness_enabled = FALSE, r_ibd = 0.0, want_grad = FALSE, n_reps = 200L) {
+    .Call(`_moire_phased_dp_bench_cpp`, counts, locus_lengths, p, kappa, eps, allele_freqs, dropout_enabled, biomass, relatedness_enabled, r_ibd, want_grad, n_reps)
+}
+
+phased_folded_is_sample_cpp <- function(counts, locus_lengths, coi, allele_freqs = NULL, obs_active = NULL, kappa = NULL, dropout_enabled = FALSE, relatedness_enabled = FALSE, proportion_prior = "logistic_normal", proportion_prior_param = 1.25, eps_fixed = -1.0, eps_logit_mean = -1.8718021769015913, eps_logit_sd = 0.8118050189166082, eps_max = 0.05, mu_kappa_loc = 4.6, mu_kappa_scale = 1.5, mu_kappa_df = 4.0, biomass_fixed = -1.0, log_biomass_loc = 4.5, log_biomass_scale = 2.0, r_fixed = -1.0, r_prior_alpha = 1.0, r_prior_beta = 3.0, is_samples = 2048L, is_max_samples = 4096L, psis_k_threshold = 0.70, num_draws = 500L, num_threads = 1L, seed = 1L) {
+    .Call(`_moire_phased_folded_is_sample_cpp`, counts, locus_lengths, coi, allele_freqs, obs_active, kappa, dropout_enabled, relatedness_enabled, proportion_prior, proportion_prior_param, eps_fixed, eps_logit_mean, eps_logit_sd, eps_max, mu_kappa_loc, mu_kappa_scale, mu_kappa_df, biomass_fixed, log_biomass_loc, log_biomass_scale, r_fixed, r_prior_alpha, r_prior_beta, is_samples, is_max_samples, psis_k_threshold, num_draws, num_threads, seed)
+}
+
+phased_folded_is_cohort_cpp <- function(counts_list, active_list, locus_lengths, af_draws_list, max_coi, kappa = NULL, dropout_enabled = FALSE, relatedness_enabled = FALSE, proportion_prior = "logistic_normal", proportion_prior_param = 1.25, eps_fixed = -1.0, eps_logit_mean = -1.8718021769015913, eps_logit_sd = 0.8118050189166082, eps_max = 0.05, mu_kappa_loc = 4.6, mu_kappa_scale = 1.5, mu_kappa_df = 4.0, biomass_fixed = -1.0, log_biomass_loc = 4.5, log_biomass_scale = 2.0, r_fixed = -1.0, r_prior_alpha = 1.0, r_prior_beta = 3.0, is_samples = 2048L, is_max_samples = 4096L, psis_k_threshold = 0.70, num_draws = 500L, num_threads = 1L, seed = 1L) {
+    .Call(`_moire_phased_folded_is_cohort_cpp`, counts_list, active_list, locus_lengths, af_draws_list, max_coi, kappa, dropout_enabled, relatedness_enabled, proportion_prior, proportion_prior_param, eps_fixed, eps_logit_mean, eps_logit_sd, eps_max, mu_kappa_loc, mu_kappa_scale, mu_kappa_df, biomass_fixed, log_biomass_loc, log_biomass_scale, r_fixed, r_prior_alpha, r_prior_beta, is_samples, is_max_samples, psis_k_threshold, num_draws, num_threads, seed)
+}
+
 start_profiler <- function(str) {
     .Call(`_moire_start_profiler`, str)
 }
