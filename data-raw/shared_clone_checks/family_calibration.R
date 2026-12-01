@@ -96,7 +96,10 @@ num_samples <- 30
 num_loci <- 10
 num_alleles <- 5
 prior <- list(
-  mean_coi_shape = 5, mean_coi_scale = 0.4,
+  # MEAN_COI_SHAPE in the environment raises the COI rate's prior (mean
+  # shape times 0.4), so that more samples carry two clones beside other
+  # strains, where the related-strains law turns on the clones.
+  mean_coi_shape = as.numeric(Sys.getenv("MEAN_COI_SHAPE", "5")), mean_coi_scale = 0.4,
   eps_pos_alpha = 1, eps_pos_beta = 399,
   eps_neg_alpha = 10, eps_neg_beta = 190,
   clone_fill_alpha = 2, clone_fill_beta = 2,
@@ -147,12 +150,11 @@ prior <- list(
   partial_side_beta = as.numeric(Sys.getenv("PARTIAL_SIDE_BETA", "2"))
 )
 # RELATED=true runs the related-strains model (allow_relatedness = TRUE):
-# each sample's relatedness r ~ Beta(r_alpha, r_beta), and at each locus
-# d = 1 + Binom(m - 1, 1 - r) lineages. A present founder takes a lineage,
-# and a locus is drawn given that its present founders fit in its
-# lineages: the lineage count and the founders' presence are redrawn
-# together until they do, which draws the transmission term divided by
-# its mass Z (model review, B2).
+# each sample's relatedness r ~ Beta(r_alpha, r_beta). Each clone a sample
+# carries is a strain with a lineage of its own, carrying its founder with
+# probability 1 - eta and otherwise a fresh draw, and each other strain adds
+# a lineage with probability 1 - r: d = b + Binom(m - b, 1 - r) lineages at
+# a locus, b = max(1, clones carried) (ADR-0014, amended 2026-11-29).
 related <- Sys.getenv("RELATED", "false") == "true"
 if (related) prior <- c(prior, list(r_alpha = 1, r_beta = 1))
 max_coi <- 40
@@ -355,15 +357,15 @@ simulate_observations <- function(truth) {
     latent[[l]] <<- vector("list", num_samples)
     lapply(seq_len(num_samples), function(i) {
       carried_founders <- truth$founders[l, truth$carried[[i]]]
-      # Independent strains: m lineages, which hold every founder.
-      repeat {
-        present <- carried_founders[stats::runif(length(carried_founders)) >= truth$eta]
-        lineages <- if (is.null(truth$r)) {
-          truth$coi[i]
-        } else {
-          1L + stats::rbinom(1, truth$coi[i] - 1L, 1 - truth$r[i])
-        }
-        if (length(present) <= lineages) break
+      present <- carried_founders[stats::runif(length(carried_founders)) >= truth$eta]
+      # Independent strains: m lineages. Related strains: one per clone
+      # carried (at least one), and each other strain one more with
+      # probability 1 - r. Either holds every present founder.
+      lineages <- if (is.null(truth$r)) {
+        truth$coi[i]
+      } else {
+        base <- max(1L, length(carried_founders))
+        base + stats::rbinom(1, truth$coi[i] - base, 1 - truth$r[i])
       }
       fresh <- sample.int(num_alleles, lineages - length(present),
                           replace = TRUE, prob = p)

@@ -103,7 +103,12 @@ test_that("the clone moves keep the posterior with outcrosses", {
     count <- res$count[[move]]
     expect_lt(res$drift[[move]], 1e-3, label = move)
     expect_identical(res$outside[[move]], 0L, label = move)
-    expect_gt(res$moved[[move]], if (move == "outcross") 4000L else 10000L, label = move)
+    # The kin move changes the state least: 10,133 times in 150,000 draws
+    # before a clone's strain held a lineage of its own (ADR-0014, amended
+    # 2026-11-29), 7,660 after, where sample 1's two clones fix both its
+    # lineages.
+    floor <- switch(move, outcross = 4000L, kin = 5000L, 10000L)
+    expect_gt(res$moved[[move]], floor, label = move)
     expect_gt(outcross_chisq_p(as.vector(tapply(res$prob, choices, sum)),
                                as.vector(tapply(count, choices, sum))),
               1e-4, label = move)

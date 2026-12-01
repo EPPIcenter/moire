@@ -907,64 +907,24 @@ void TransmissionProcess::founder_log_factors(
     }
 }
 
-double TransmissionProcess::founder_log_mass(LineageLaw const &law,
-                                            int num_founders,
-                                            double mismatch_rate)
-{
-    // Every d of the law holds every founder: nothing is lost, and the
-    // term is left bit for bit as it was.
-    if (num_founders <= law.base)
-    {
-        return 0.0;
-    }
-    fill_weights(law);
-    const int top = law.max_lineages();
-    // P(t) for t ~ Binom(num_founders, 1 - eta), the present founders.
-    const double present = 1.0 - mismatch_rate;
-    founder_present_.assign(num_founders + 1, 0.0);
-    double choose = 1.0;
-    for (int t = 0; t <= num_founders; ++t)
-    {
-        founder_present_[t] = choose * std::pow(present, t) *
-                              std::pow(mismatch_rate, num_founders - t);
-        // C(n, t + 1) = C(n, t) (n - t) / (t + 1).
-        choose = choose * (num_founders - t) / (t + 1.0);
-    }
-    // The mass lost, sum over d < num_founders of P(d) P(t > d), and the
-    // mass kept; log1p of the loss while it is small, log of what is kept
-    // otherwise, so neither end loses its precision.
-    double lost = 0.0;
-    double kept = 0.0;
-    for (int d = law.base; d <= top; ++d)
-    {
-        double above = 0.0;
-        double within = 0.0;
-        for (int t = 0; t <= num_founders; ++t)
-        {
-            (t > d ? above : within) += founder_present_[t];
-        }
-        lost += weights_[d - 1] * above;
-        kept += weights_[d - 1] * within;
-    }
-    return lost < 0.5 ? std::log1p(-lost) : std::log(kept);
-}
-
 float TransmissionProcess::log_likelihood(
     std::vector<int> const &latent, std::vector<float> const &frequencies,
-    LineageLaw const &law, std::vector<int> const &founders,
+    LineageLaw const &law_over_strains, std::vector<int> const &founders,
     double mismatch_rate, std::vector<double> const *log_frequencies)
 {
     if (founders.empty())
     {
-        return log_likelihood(latent, frequencies, law, log_frequencies);
+        return log_likelihood(latent, frequencies, law_over_strains,
+                              log_frequencies);
     }
-    const int top = law.max_lineages();
-    if (static_cast<int>(latent.size()) > top)
+    const int num_founders = static_cast<int>(founders.size());
+    const int top = law_over_strains.max_lineages();
+    if (static_cast<int>(latent.size()) > top or num_founders > top)
     {
         return -std::numeric_limits<float>::infinity();
     }
-    const double log_mass =
-        founder_log_mass(law, static_cast<int>(founders.size()), mismatch_rate);
+    // Each clone's strain is a lineage of its own.
+    const LineageLaw law = law_over_strains.with_clone_strains(num_founders);
     fill_weights(law);
     if (founder_linear_factors(latent, frequencies, founders, mismatch_rate,
                                top, log_frequencies))
@@ -976,7 +936,7 @@ float TransmissionProcess::log_likelihood(
         }
         if (sum >= min_linear)
         {
-            return static_cast<float>(std::log(sum) - log_mass);
+            return static_cast<float>(std::log(sum));
         }
     }
     founder_log_factors(latent, frequencies, founders, mismatch_rate, top,
@@ -1004,7 +964,7 @@ float TransmissionProcess::log_likelihood(
             sum += std::exp(lineage_terms_[d - 1] - peak);
         }
     }
-    return static_cast<float>(peak + std::log(sum) - log_mass);
+    return static_cast<float>(peak + std::log(sum));
 }
 
 double TransmissionProcess::locus_factors(
@@ -1195,20 +1155,25 @@ double TransmissionProcess::log_likelihood_and_grad(
 
 double TransmissionProcess::log_likelihood_and_grad(
     std::vector<int> const &latent, std::vector<double> const &frequencies,
-    LineageLaw const &law, std::vector<int> const &founders,
+    LineageLaw const &law_over_strains, std::vector<int> const &founders,
     double mismatch_rate, std::vector<double> &grad_frequencies, double weight)
 {
     if (founders.empty())
     {
-        return log_likelihood_and_grad(latent, frequencies, law,
+        return log_likelihood_and_grad(latent, frequencies, law_over_strains,
                                        grad_frequencies, weight);
     }
     constexpr double neg_inf = -std::numeric_limits<double>::infinity();
     const int k = static_cast<int>(latent.size());
-    const int top = law.max_lineages();
-    if (k > top || k == 0)
+    if (k == 0)
     {
-        return k == 0 ? 0.0 : neg_inf;
+        return 0.0;
+    }
+    const int num_founders = static_cast<int>(founders.size());
+    const int top = law_over_strains.max_lineages();
+    if (k > top || num_founders > top)
+    {
+        return neg_inf;
     }
     if (top >= static_cast<int>(log_fact_double_.size()))
     {
@@ -1222,8 +1187,8 @@ double TransmissionProcess::log_likelihood_and_grad(
         }
     }
 
-    const int num_founders = static_cast<int>(founders.size());
-    const double log_z_norm = founder_log_mass(law, num_founders, mismatch_rate);
+    // Each clone's strain is a lineage of its own.
+    const LineageLaw law = law_over_strains.with_clone_strains(num_founders);
     fill_weights(law);
 
     if (k == 1)
@@ -1279,7 +1244,7 @@ double TransmissionProcess::log_likelihood_and_grad(
             sum_exp += e;
             fresh_num += mt.fresh * e;
         }
-        const double log_lik = peak + std::log(sum_exp) - log_z_norm;
+        const double log_lik = peak + std::log(sum_exp);
         grad_frequencies[a] += weight * (fresh_num / (sum_exp * mass));
         return log_lik;
     }
@@ -1481,7 +1446,7 @@ double TransmissionProcess::log_likelihood_and_grad(
     {
         sum_exp += std::exp(et.log_val - peak);
     }
-    const double log_lik = peak + std::log(sum_exp) - log_z_norm;
+    const double log_lik = peak + std::log(sum_exp);
     const double inv_sum = 1.0 / sum_exp;
 
     for (const auto &et : eval_grad_terms_)

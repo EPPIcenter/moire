@@ -1560,46 +1560,29 @@ class ChainProbe
                 if (c.params.marginalize_latents)
                 {
                     // Draw a fresh latent genotype from the generative model
-                    // P(g | law, founders, eta, table), conditioned on
-                    // |S| <= d so the draw matches the Z-normalized founder
-                    // transmission law.
-                    const LineageLaw law = c.sample_law(i);
+                    // P(g | law', founders, eta, table), where
+                    // law' = law.with_clone_strains(|founders|) gives each
+                    // clone its own lineage so t <= |founders| <= d always.
                     const auto &founders = c.founders_at(i, l);
                     const int f = static_cast<int>(founders.size());
+                    const LineageLaw law =
+                        c.sample_law(i).with_clone_strains(f);
                     const double eta = c.founder_mismatch_rate;
                     int d = law.base;
-                    int t = 0;
-                    unsigned pres_mask = 0u;
-                    while (true)
+                    for (int tr = 0; tr < law.trials; ++tr)
                     {
-                        d = law.base;
-                        for (int tr = 0; tr < law.trials; ++tr)
+                        if (c.sampler.sample_unif() < law.rate)
                         {
-                            if (c.sampler.sample_unif() < law.rate)
-                            {
-                                ++d;
-                            }
-                        }
-                        t = 0;
-                        pres_mask = 0u;
-                        for (int j = 0; j < f; ++j)
-                        {
-                            if (c.sampler.sample_unif() >= eta)
-                            {
-                                pres_mask |= (1u << j);
-                                ++t;
-                            }
-                        }
-                        if (t <= d)
-                        {
-                            break;
+                            ++d;
                         }
                     }
+                    int t = 0;
                     for (int j = 0; j < f; ++j)
                     {
-                        if (pres_mask & (1u << j))
+                        if (c.sampler.sample_unif() >= eta)
                         {
                             present[founders[j]] = 1;
+                            ++t;
                         }
                     }
                     const auto &table = c.frequency_table(i, l);
@@ -2034,7 +2017,8 @@ class ChainProbe
                 "partial_member_rate", "partial_members", "partial_share_sum",
                 "partial_in_families_2plus", "outcrosses", "outcross_clones",
                 "mean_relatedness", "relatedness_carriers", "coi_carriers",
-                "outsider_local_rate", "outsider_local_clones",
+                "relatedness_multi", "extra_strains_multi",
+                "relatedness_multi_extra", "outsider_local_rate", "outsider_local_clones",
                 "likeness_sum_2plus", "likeness_square_sum_2plus",
                 "member_side_rate", "partial_side_rate", "members_sided_2plus",
                 "members_sided_expected", "members_both_sides_2plus",
@@ -2124,19 +2108,36 @@ class ChainProbe
             coi += m;
         }
         // Relatedness over the samples, and relatedness and COI summed over
-        // the samples carrying a clone, where the founders' divisor of the
-        // transmission term reads them (model review, B2).
+        // the samples carrying a clone. Over those carrying two or more,
+        // where each clone's strain holding a lineage of its own changes
+        // the law (ADR-0014, amended 2026-11-29): their relatedness, their
+        // strains beyond the clones, and the relatedness of those with such
+        // strains.
         const bool related = c.params.allow_relatedness;
         double relatedness = 0.0;
         double carrier_relatedness = 0.0;
         double carrier_coi = 0.0;
+        double multi_relatedness = 0.0;
+        double multi_extra_strains = 0.0;
+        double multi_extra_relatedness = 0.0;
         for (std::size_t i = 0; i < c.m.size(); ++i)
         {
             relatedness += c.r[i];
-            if (!c.carried_clones.empty() and !c.carried_clones[i].empty())
+            const int carried =
+                c.carried_clones.empty() ? 0 : static_cast<int>(c.carried_clones[i].size());
+            if (carried > 0)
             {
                 carrier_relatedness += c.r[i];
                 carrier_coi += c.m[i];
+            }
+            if (carried >= 2)
+            {
+                multi_relatedness += c.r[i];
+                multi_extra_strains += c.m[i] - carried;
+                if (c.m[i] > carried)
+                {
+                    multi_extra_relatedness += c.r[i];
+                }
             }
         }
         // Descent shares: the partial members among the clones in
@@ -2243,6 +2244,9 @@ class ChainProbe
                 related ? relatedness / static_cast<double>(c.m.size()) : 0.0,
                 related ? carrier_relatedness : 0.0,
                 carrier_coi,
+                related ? multi_relatedness : 0.0,
+                multi_extra_strains,
+                related ? multi_extra_relatedness : 0.0,
                 c.two_origins() ? c.outsider_local_rate : 0.0,
                 static_cast<double>(outsider_local_clones),
                 likeness_sum,
@@ -2317,9 +2321,13 @@ class ChainProbe
              ++i)
         {
             const int min_m = c.eff_coi_locus_factors(i, false);
-            const double val =
-                c.eff_coi_log_marginal(i, 1.5f, min_m, terms);
-            ecoi_finite = ecoi_finite && std::isfinite(val);
+            const int base = c.lineage_base(i);
+            if (base < c.params.max_coi)
+            {
+                const double val = c.eff_coi_log_marginal(
+                    i, static_cast<float>(base) + 0.5f, min_m, terms);
+                ecoi_finite = ecoi_finite && std::isfinite(val);
+            }
         }
         const bool llik_finite = std::isfinite(c.get_llik());
         const bool prior_finite = std::isfinite(c.get_prior());

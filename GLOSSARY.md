@@ -46,7 +46,10 @@ _Avoid_: average COI (the average of sampled COIs is a different number)
 
 **Relatedness** (\(r\)):
 The probability that a strain after the first adds no new lineage at a locus.
-Within a sample, never between samples (see **Clone sharing**).
+Within a sample, never between samples (see **Clone sharing**). With clone
+sharing, a clone's strain always adds a lineage of its own, so the parameter
+\(r\) is the probability for the sample's other strains, and a sample's
+relatedness is reported over all its strains, \(1 - (e - 1)/(m - 1)\).
 _Avoid_: IBD, kinship
 
 **Lineage count** (\(d\)):

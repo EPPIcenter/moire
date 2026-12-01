@@ -36,10 +36,13 @@
 /// the exact positive-term DP whenever conditioning degrades.
 ///
 /// With carried shared-clone founders F (size f, mismatch rate eta), each
-/// present-founder subset S of size t <= d takes t lineages and forces every
-/// covered allele a in U(S) to replace E_a(x) with psi_a(1) * exp(p_a * x),
+/// clone's strain is a lineage of its own, so the law's base rises to |F|
+/// (`LineageLaw::with_clone_strains`, ADR-0014 amended 2026-11-29). Each
+/// present-founder subset S of size t <= |F| <= d takes t lineages and forces
+/// every covered allele a in U(S) to replace E_a(x) with psi_a(1) * exp(p_a * x),
 /// reading (d - t)! [x^(d - t)] for the remaining fresh lineages (including
-/// d = t with 0 fresh lineages), divided by Z = founder_log_mass(law, f, eta).
+/// d = t with 0 fresh lineages). Since d >= |F| >= t under the raised law,
+/// every draw gives a latent genotype and no normalising divisor is needed.
 class EgfMarginal
 {
   public:
@@ -51,7 +54,8 @@ class EgfMarginal
                           double q_pos, double q_neg,
                           LineageLaw const &law);
 
-    /// Founder-aware log sum_d P(d | law) M_F(d) / Z.
+    /// Founder-aware log sum_d P(d | law') M_F(d) with
+    /// law' = law.with_clone_strains(|F|). Returns -inf when |F| > max_lineages.
     /// Identical to the plain call when founders is empty.
     double log_likelihood(std::vector<int> const &obs_calls,
                           std::vector<float> const &frequencies,
@@ -62,8 +66,7 @@ class EgfMarginal
 
     /// Unnormalized per-lineage-count factors exp(log M(d) - offset) into
     /// `row[d - 1]` for d = 1..max_coi, with `offset = max_d log M(d)`.
-    /// Returns log M(1). Matches TransmissionProcess::locus_factors' contract
-    /// (without dividing by founder_log_mass Z).
+    /// Returns log M(1). Matches TransmissionProcess::locus_factors' contract.
     double locus_factors(std::vector<int> const &obs_calls,
                          std::vector<float> const &frequencies,
                          double q_pos, double q_neg,
@@ -116,10 +119,6 @@ class EgfMarginal
                                      int d,
                                      std::function<double()> const &next_u01,
                                      std::vector<int> &out);
-
-    /// log Z = log sum_d P(d | law) P(Binom(num_founders, 1 - eta) <= d).
-    double founder_log_mass(LineageLaw const &law, int num_founders,
-                            double mismatch_rate);
 
     /// Clear cached lineage weights and Bernoulli CGF memos (called by
     /// Chain::canonicalize()).
@@ -297,7 +296,6 @@ class EgfMarginal
     std::vector<double> adj_cur_{};
     std::vector<double> adj_prev_{};
     std::vector<double> e_adj_{};
-    std::vector<double> founder_present_{};
     std::vector<double> founder_m_{};
     std::vector<double> founder_log_m_{};
     std::vector<double> tree_polys_{};

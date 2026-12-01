@@ -62,9 +62,9 @@
 # are rebuilt with each fresh data set.
 #
 # RELATED=true runs the related-strains model (family_calibration.R's
-# RELATED): each sample's relatedness from its Beta(1, 1) prior, and each
-# locus drawn given that its present founders fit in its lineages, the
-# transmission term divided by its mass (model review, B2). Summaries add
+# RELATED): each sample's relatedness from its Beta(1, 1) prior, each clone
+# it carries a lineage of its own and each other strain one more with
+# probability 1 - r (ADR-0014, amended 2026-11-29). Summaries add
 # the mean relatedness, and relatedness and COI summed over the samples
 # carrying a clone. K = 1 only; use START=exact.
 #
@@ -330,6 +330,15 @@ truth_summaries <- function(truth) {
     mean_relatedness = if (related) mean(truth$r) else 0,
     relatedness_carriers = if (related) sum(truth$r[lengths(truth$carried) > 0]) else 0,
     coi_carriers = sum(truth$coi[lengths(truth$carried) > 0]),
+    # Over the samples carrying two or more clones, where a clone's strain
+    # holding a lineage of its own changes the law (ADR-0014, amended
+    # 2026-11-29): their relatedness, their strains beyond the clones, and
+    # the relatedness of those with such strains.
+    relatedness_multi = if (related) sum(truth$r[lengths(truth$carried) >= 2]) else 0,
+    extra_strains_multi = sum((truth$coi - lengths(truth$carried))[lengths(truth$carried) >= 2]),
+    relatedness_multi_extra = if (related) {
+      sum(truth$r[lengths(truth$carried) >= 2 & truth$coi > lengths(truth$carried)])
+    } else 0,
     # The probe's two-origins rows, not drawn here (K = 1).
     outsider_local_rate = 0, outsider_local_clones = 0,
     # Parent likeness (GROUP_PARENTS=2), summed and squared over the groups

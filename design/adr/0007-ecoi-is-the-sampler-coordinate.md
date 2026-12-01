@@ -86,3 +86,13 @@ and inflates \(m\) at fixed \(e\); see ADR-0009's opening.
 
 The spatial prior on effective COI (ADR-0012) attaches a hierarchy to \(e\),
 not only to \(\lambda\), when relatedness is on.
+
+## Amended 2026-11-29 (ADR-0014)
+
+With clone sharing, each clone a sample carries is a strain with a lineage
+of its own, so its law is d = b + Binom(m - b, 1 - r) with b = max(1, clones
+carried). The move works in e = b + (m - b)(1 - r), the Jacobian is
+1 / (m - b), and the atom is m = b, where e = b and r has its prior as
+conditional; the jump out proposes e - b log-uniformly on (10^-3,
+max_coi - b). For b = 1, every sample without clone sharing, the move is
+the one above and its chains are bit-identical.

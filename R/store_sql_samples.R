@@ -207,6 +207,51 @@ sql_summarize_epsilon_neg <- function(store, lower_quantile, upper_quantile,
   )
 }
 
+# Polyclonal relatedness draws of a clone-sharing store, as
+# multi_strain_relatedness() reports them: over all m strains,
+# (m - b) r / (m - 1), with b = max(1, clones the sample carries in that
+# sweep), since a clone's strain is a lineage of its own (ADR-0014, amended
+# 2026-11-29). The `relatedness` column holds r alone. Windows without a
+# filled clone slot write no `sample_clones` file, so a sweep with none
+# there has b = 1.
+sql_clone_strain_relatedness <- function(con, store) {
+  samples_sql <- sql_table_relation(
+    con, store, "samples",
+    columns = c("iteration", "sample_idx", "coi", "relatedness"),
+    require_files = TRUE
+  )
+  clones_sql <- sql_table_relation(
+    con, store, "sample_clones",
+    columns = c("iteration", "sample_idx", "clone_id")
+  )
+  if (is.null(clones_sql)) {
+    clones_sql <- paste0(
+      'SELECT CAST(NULL AS INTEGER) AS "chain", ',
+      'CAST(NULL AS INTEGER) AS "iteration", ',
+      'CAST(NULL AS INTEGER) AS "sample_idx", ',
+      'CAST(NULL AS INTEGER) AS "clone_id" WHERE FALSE'
+    )
+  }
+  sprintf(
+    paste0(
+      'WITH _c AS (\n',
+      '  SELECT "chain", "iteration", "sample_idx", COUNT(*) AS n_clones\n',
+      '  FROM (\n%s\n) AS _sc\n',
+      '  GROUP BY "chain", "iteration", "sample_idx"\n',
+      ')\n',
+      'SELECT _r."chain", _r."sample_idx",\n',
+      '  (_r."coi" - GREATEST(1, COALESCE(_c.n_clones, 0))) * _r."relatedness"',
+      ' / (_r."coi" - 1) AS "relatedness"\n',
+      'FROM (\n%s\n) AS _r\n',
+      'LEFT JOIN _c ON _c."chain" = _r."chain"',
+      ' AND _c."iteration" = _r."iteration"',
+      ' AND _c."sample_idx" = _r."sample_idx"\n',
+      'WHERE _r."coi" > 1'
+    ),
+    clones_sql, samples_sql
+  )
+}
+
 sql_summarize_relatedness <- function(store, model, lower_quantile,
                                       upper_quantile, merge_chains) {
   validate_sql_quantiles(lower_quantile, upper_quantile)
@@ -246,6 +291,8 @@ sql_summarize_relatedness <- function(store, model, lower_quantile,
         ),
         raw_sql
       )
+    } else if (isTRUE(model$clone_sharing)) {
+      src_sql <- sql_clone_strain_relatedness(con, store)
     } else {
       raw_sql <- sql_table_relation(
         con, store, "samples",

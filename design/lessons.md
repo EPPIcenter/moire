@@ -158,6 +158,23 @@ learns something the next one would otherwise relearn.
 - Rscript reads its script as it runs. Copying an edited script over one
   a cluster job was started from ended the job with a parse error at its
   next top-level statement, after its fits and before its report.
+- A parameter that leaves the likelihood in a state the sampler can reach
+  returns its prior there, and the sampler may seek that state out. With
+  clone sharing on, relatedness cancelled from the likelihood of a sample
+  whose strains were all clones, and the slots filled with clones carried
+  once (fill rate 0.97), since that set relatedness to 0 without paying its
+  prior; every Paper 1 fit reported relatedness's prior. Fit each opt-in
+  layer against the plain model on data without what the layer models
+  (`data-raw/clone_sharing_relatedness/repro.R`), and compare a quantity's
+  posterior with its prior. ADR-0014, amended 2026-11-29.
+- A Geweke check has power only in the states where the laws it compares
+  differ. The old and new related-strains laws differ only for samples
+  carrying two clones beside other strains: neither data drawn under the
+  old law nor an eff-COI move with the old Jacobian moved any summary over
+  48 chains at the default setting. Summaries over those samples and a
+  higher COI (`MEAN_COI_SHAPE`) showed the Jacobian at z 2.5 and still not
+  the law. Check a law against enumerated draws, and plant the error
+  before reading a pass. ADR-0014, amended 2026-11-29.
 
 ## Numerics
 

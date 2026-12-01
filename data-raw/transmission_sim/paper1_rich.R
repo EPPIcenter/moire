@@ -6,7 +6,17 @@
 # what the arm file leaves out:
 #
 #   <out_dir>/fits/fit_<prefix>_<arm>.rds    the moire_fit
+#   <out_dir>/stores/store_<prefix>_<arm>/   the same fit as a Parquet run
+#                                            store (export_parquet()), the
+#                                            archive other tools read
 #   <out_dir>/rich/rich_<prefix>_<arm>.rds   summaries of it and the truth
+#   <out_dir>/arms/<prefix>_<arm>.rds        the production arm file
+#                                            (paper1_run.R's
+#                                            extract_moire_arm()), for
+#                                            paper1_aggregate.R
+#
+# Set PAPER1_NO_STORE=1 to skip the store (it needs nanoparquet and jsonlite
+# in <lib>). A failed export is logged and does not stop the summaries.
 #
 # The rich file holds the whole of summarize_shared_clones() (clones,
 # carriers, founders, groups), relatedness, error rates, evenness, each
@@ -106,12 +116,49 @@ tmp <- sprintf("%s.tmp.%d", fit_out, Sys.getpid())
 saveRDS(fit, tmp); file.rename(tmp, fit_out)
 stamp("fit saved")
 
+# ---- The Parquet run store, written whole and then moved into place ----
+store_out <- file.path(out_dir, "stores", sprintf("store_%s_%s", prefix, arm))
+if (!nzchar(Sys.getenv("PAPER1_NO_STORE")) && !dir.exists(store_out)) {
+  dir.create(dirname(store_out), recursive = TRUE, showWarnings = FALSE)
+  store_tmp <- sprintf("%s.tmp.%d", store_out, Sys.getpid())
+  ok <- tryCatch({
+    moire::export_parquet(fit, store_tmp)
+    file.rename(store_tmp, store_out)
+  }, error = function(e) {
+    stamp("store export failed: %s", conditionMessage(e))
+    unlink(store_tmp, recursive = TRUE)
+    FALSE
+  })
+  if (isTRUE(ok)) stamp("store written to %s", store_out)
+}
+
 # ---- Summaries ----
 soft <- function(expr, what) {
   tryCatch(expr, error = function(e) {
     stamp("summary '%s' failed: %s", what, conditionMessage(e))
     structure(list(error = conditionMessage(e)), class = "paper1_rich_error")
   })
+}
+
+# ---- The arm file, as the production runner writes it ----
+# extract_moire_arm() is taken from paper1_run.R itself; it reads scheme,
+# seed, num_loci, chains, burnin and samples, which this script defines.
+arm_out <- file.path(out_dir, "arms", sprintf("%s_%s.rds", prefix, arm))
+if (!file.exists(arm_out)) {
+  run_exprs <- parse(file.path(dirname(script_file), "paper1_run.R"), keep.source = FALSE)
+  is_extract <- vapply(run_exprs, function(e) {
+    is.call(e) && identical(e[[1L]], as.name("<-")) &&
+      identical(e[[2L]], as.name("extract_moire_arm"))
+  }, logical(1))
+  stopifnot(sum(is_extract) == 1L)
+  eval(run_exprs[[which(is_extract)]])
+  arm_res <- soft(extract_moire_arm(arm, fit, sim, truth, minutes), "arm file")
+  if (!inherits(arm_res, "paper1_rich_error")) {
+    dir.create(dirname(arm_out), recursive = TRUE, showWarnings = FALSE)
+    tmp <- sprintf("%s.tmp.%d", arm_out, Sys.getpid())
+    saveRDS(arm_res, tmp); file.rename(tmp, arm_out)
+    stamp("arm file written to %s", arm_out)
+  }
 }
 model <- getFromNamespace("fit_model", "moire")(fit)
 shared <- moire::summarize_shared_clones(fit)

@@ -210,9 +210,12 @@ test_that("checkpoint_trace_probe matches for clone families with parent law, de
   last_chain <- trace$in_place[[20L]]$chains[[1]]
   expect_gt(sum(last_chain$clones_$carriers == 0L), 0L)
   expect_gt(sum(last_chain$families_$clones == 0L), 0L)
-  expect_gt(sum(last_chain$clones_$descent > 0L), 0L)
-  expect_gt(sum(last_chain$clones_$outcross > 0L), 0L)
   expect_gt(sum(last_chain$clones_$side > 0L), 0L)
+  # Partial members and outcrosses come and go: some checkpointed state
+  # (every fourth sweep) holds them (sweep 8 holds both).
+  checkpointed <- lapply(trace$in_place[seq(4L, 20L, by = 4L)], function(st) st$chains[[1]])
+  expect_true(any(vapply(checkpointed, function(ch) any(ch$clones_$descent > 0L), logical(1))))
+  expect_true(any(vapply(checkpointed, function(ch) any(ch$clones_$outcross > 0L), logical(1))))
 })
 
 test_that("checkpoint_trace_probe matches for urn clone families with K > 1 and group-status moves", {

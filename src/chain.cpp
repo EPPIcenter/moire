@@ -924,11 +924,10 @@ constexpr double ecoi_tail_tolerance = 1e-17;
 // fall below this; a product and a factor both above it cannot underflow.
 constexpr double ecoi_rescale_below = 1e-150;
 
-// Binom(k | n, q) into out[k] for k = 0..n (out[d - 1] for d = 1 + k, the
-// weights of LineageLaw::related_strains_by_rate(n + 1, q)), by the ratio
-// of successive terms from the larger end term, which is at least 2^-n, so
-// that nothing underflows.
-void binomial_weights(int n, double q, std::vector<double> &out)
+// Binom(k | n, q) into out[k] for k = 0..n (with out at the law's base,
+// the weight of d = base + k), by the ratio of successive terms from the
+// larger end term, which is at least 2^-n, so that nothing underflows.
+void binomial_weights(int n, double q, double *out)
 {
     const double p = 1.0 - q;
     if (q <= 0.5)
@@ -972,25 +971,38 @@ void Chain::update_eff_coi_sample(int i, int iteration, Rng &rng,
 {
     const int min_m =
         eff_coi_locus_factors_with(i, false, es, tp, egf, founder_buf);
+    // The atom is m at the law's base: 1, or one per clone carried.
+    // There every locus has exactly that many lineages, so e is the
+    // base and r leaves the likelihood.
+    const int base = lineage_base(i);
     // Log target at the atom, r integrated against its prior.
     const double log_mono =
-        sampler.dztpois(1, coi_logs) + sample_temp(i) * es.loglik_mono +
-        (params.clone_sharing ? clone_slot_log_prior(1, carried_count(i))
+        sampler.dztpois(base, coi_logs) + sample_temp(i) * es.loglik_mono +
+        (params.clone_sharing ? clone_slot_log_prior(base, carried_count(i))
                               : 0.0);
 
-    if (m[i] == 1)
+    if (m[i] == base)
     {
-        // Leave the atom, or refresh r from its prior.
+        // Leave the atom, or refresh r from its prior. A base at the
+        // COI bound has no continuum to leave for.
+        if (base >= params.max_coi)
+        {
+            eff_coi_commit_mono_with<Rng, Parallel>(i, rng, es, r_prior,
+                                                    coi_logs);
+            return;
+        }
         const double log_lo = std::log(ecoi_jump_floor);
-        const double log_hi = std::log(params.max_coi - 1.0);
-        const float prop_e = 1.0f + static_cast<float>(std::exp(
-            log_lo + rng.sample_unif() * (log_hi - log_lo)));
-        if (prop_e > 1.0f and prop_e < params.max_coi)
+        const double log_hi =
+            std::log(params.max_coi - static_cast<double>(base));
+        const float prop_e = static_cast<float>(base) +
+                             static_cast<float>(std::exp(
+                                 log_lo + rng.sample_unif() * (log_hi - log_lo)));
+        if (prop_e > static_cast<float>(base) and prop_e < params.max_coi)
         {
             const double log_prop = eff_coi_log_marginal_with(
-                i, prop_e, min_m, es.prop, es, tp, r_prior, coi_logs);
+                i, prop_e, min_m, es.prop, es, r_prior, coi_logs);
             const double log_ratio =
-                log_prop - log_mono - eff_coi_log_jump_density(prop_e);
+                log_prop - log_mono - eff_coi_log_jump_density(prop_e, base);
             if (!mh_reject_rng(rng, log_ratio))
             {
                 std::swap(ecoi_state_[i], es.prop);
@@ -1004,18 +1016,19 @@ void Chain::update_eff_coi_sample(int i, int iteration, Rng &rng,
     }
 
     // Random walk in e with m summed out.
-    const float curr_e = 1.0f + (m[i] - 1) * (1.0f - r[i]);
+    const float curr_e =
+        static_cast<float>(base) + (m[i] - base) * (1.0f - r[i]);
     const auto prop_adj =
-        rng.sample_constrained(curr_e, eff_coi_var[i], 1, params.max_coi);
+        rng.sample_constrained(curr_e, eff_coi_var[i], base, params.max_coi);
     const float prop_e = std::get<0>(prop_adj);
     const float adj = std::get<1>(prop_adj);
 
     double log_curr = eff_coi_log_marginal_with(
-        i, curr_e, min_m, ecoi_state_[i], es, tp, r_prior, coi_logs);
-    if (prop_e > 1.0f and prop_e < params.max_coi)
+        i, curr_e, min_m, ecoi_state_[i], es, r_prior, coi_logs);
+    if (prop_e > static_cast<float>(base) and prop_e < params.max_coi)
     {
         const double log_prop = eff_coi_log_marginal_with(
-            i, prop_e, min_m, es.prop, es, tp, r_prior, coi_logs);
+            i, prop_e, min_m, es.prop, es, r_prior, coi_logs);
         if (!mh_reject_rng(rng, log_prop - log_curr + adj))
         {
             std::swap(ecoi_state_[i], es.prop);
@@ -1034,13 +1047,14 @@ void Chain::update_eff_coi_sample(int i, int iteration, Rng &rng,
         eff_coi_var[i] = std::max(eff_coi_var[i] + update, .01f);
     }
 
-    // Jump to the atom from the (possibly new) current e; a sample
-    // carrying two shared clones has two strains.
-    if (es.max_latent <= 1 and carried_count(i) <= 1)
+    // Jump to the atom from the (possibly new) current e, when every
+    // latent genotype fits in the base's lineages.
+    if (es.max_latent <= base)
     {
-        const float e_now = 1.0f + (m[i] - 1) * (1.0f - r[i]);
+        const float e_now =
+            static_cast<float>(base) + (m[i] - base) * (1.0f - r[i]);
         const double log_ratio =
-            log_mono + eff_coi_log_jump_density(e_now) - log_curr;
+            log_mono + eff_coi_log_jump_density(e_now, base) - log_curr;
         if (!mh_reject_rng(rng, log_ratio))
         {
             eff_coi_commit_mono_with<Rng, Parallel>(i, rng, es, r_prior,
@@ -1086,15 +1100,15 @@ void Chain::update_eff_coi(int iteration)
     }
 }
 
-double Chain::eff_coi_log_jump_density(float e) const
+double Chain::eff_coi_log_jump_density(float e, int base) const
 {
-    const double x = static_cast<double>(e) - 1.0;
-    if (!(x > ecoi_jump_floor) or !(x < params.max_coi - 1.0))
+    const double x = static_cast<double>(e) - base;
+    const double top = params.max_coi - static_cast<double>(base);
+    if (!(x > ecoi_jump_floor) or !(x < top))
     {
         return -std::numeric_limits<double>::infinity();
     }
-    return -std::log(x) -
-           std::log(std::log((params.max_coi - 1.0) / ecoi_jump_floor));
+    return -std::log(x) - std::log(std::log(top / ecoi_jump_floor));
 }
 
 void Chain::commit_locus_term(int sample, int locus, double tx)
@@ -1177,17 +1191,18 @@ void Chain::eff_coi_commit_with(int sample, EffCoiTerms const &terms,
     for (std::size_t g = 0; g < terms.generic.size(); ++g)
     {
         const int l = terms.generic[g];
-        commit_l(l, terms.offset[l] + std::log(lik[g]) -
-                        terms.log_mass[new_m - 1]);
+        commit_l(l, terms.offset[l] + std::log(lik[g]));
     }
-    const double q = terms.e_minus_1 / (new_m - 1);
+    // One-allele loci without founders; the base is 1 here.
+    const double q = terms.e_minus_base / (new_m - terms.base);
     for (std::size_t l = 0; l < num_loci; ++l)
     {
         if (terms.geo_u[l] >= 0.0)
         {
             commit_l(static_cast<int>(l),
                      terms.offset[l] +
-                         (new_m - 1) * std::log1p(-q * terms.geo_u[l]));
+                         (new_m - terms.base) *
+                             std::log1p(-q * terms.geo_u[l]));
         }
     }
     if constexpr (!Parallel)
@@ -1214,8 +1229,9 @@ void Chain::eff_coi_commit_mono_with(int sample, Rng &rng,
                                      Sampler::ZtpoisLogs const &coi_logs)
 {
     const int i = sample;
-    const bool was_mono = m[i] == 1;
-    m[i] = 1;
+    const int base = lineage_base(i);
+    const bool was_mono = m[i] == base;
+    m[i] = base;
     r[i] = rng.sample_beta(params.r_alpha, params.r_beta, min_sampled,
                            1.0f - std::numeric_limits<float>::epsilon());
     if constexpr (!Parallel)
@@ -1253,8 +1269,10 @@ void Chain::eff_coi_commit_mono_with(int sample, Rng &rng,
             const float obs =
                 obs_log_likelihood(i, static_cast<int>(l),
                                    latent_genotypes_new[l][i]);
-            const float tx =
-                static_cast<float>(es.f_offset[l] + std::log(es.f[l][0]));
+            // Every locus at exactly `base` lineages. A one-allele locus
+            // without founders keeps only its d = 1 entry, and has base 1.
+            const float tx = static_cast<float>(
+                es.f_offset[l] + std::log(es.f[l][base - 1]));
             if constexpr (!Parallel)
             {
                 set_genotype_term(row_base + l, tx, obs);
@@ -1321,6 +1339,19 @@ int Chain::eff_coi_locus_factors_with(int sample, bool full_rows,
                 founder_buf, founder_mismatch_rate, row, es.f_offset[l]);
             es.f_offset_sum += es.f_offset[l];
         }
+        const int base = lineage_base(sample);
+        if (base > 1)
+        {
+            es.loglik_mono = 0.0;
+            for (std::size_t l = 0; l < num_loci; ++l)
+            {
+                if (!es.f[l].empty())
+                {
+                    es.loglik_mono +=
+                        es.f_offset[l] + std::log(es.f[l][base - 1]);
+                }
+            }
+        }
         const int max_coi = params.max_coi;
         es.generic.clear();
         es.geo_loci.clear();
@@ -1378,6 +1409,22 @@ int Chain::eff_coi_locus_factors_with(int sample, bool full_rows,
             &log_frequency_table(sample, static_cast<int>(l)));
         es.f_offset_sum += es.f_offset[l];
     }
+    // The atom of a sample carrying several clones is at one lineage per
+    // clone, not one: its log likelihood reads the factors there. Such a
+    // sample has a founder row at every observed locus.
+    const int base = lineage_base(sample);
+    if (base > 1)
+    {
+        es.loglik_mono = 0.0;
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            if (!es.f[l].empty())
+            {
+                es.loglik_mono +=
+                    es.f_offset[l] + std::log(es.f[l][base - 1]);
+            }
+        }
+    }
     const int max_coi = params.max_coi;
     es.generic.clear();
     es.geo_loci.clear();
@@ -1427,19 +1474,22 @@ int Chain::eff_coi_locus_factors(int sample, bool full_rows)
 
 double Chain::eff_coi_log_marginal_with(
     int sample, float e, int min_m, EffCoiTerms &out, EcoiScratch &es,
-    TransmissionProcess &tp, Sampler::BetaLogTerms const &r_prior,
+    Sampler::BetaLogTerms const &r_prior,
     Sampler::ZtpoisLogs const &coi_logs) const
 {
     const int max_coi = params.max_coi;
     out.log_rest.assign(max_coi, -std::numeric_limits<double>::infinity());
 
     out.r.assign(max_coi, 0.0f);
-    out.log_mass.assign(max_coi, 0.0);
-    const int num_founders = carried_count(sample);
+    // Each clone's strain is a lineage of its own: d = base + Binom(m -
+    // base, q), so at COI m the independent-draw probability is
+    // q = (e - base) / (m - base) and the Jacobian 1 / (m - base).
+    const int base = lineage_base(sample);
+    out.base = base;
     out.offset = es.f_offset;
     out.generic = es.generic;
     out.geo_u = es.geo_u;
-    out.e_minus_1 = static_cast<double>(e) - 1.0;
+    out.e_minus_base = static_cast<double>(e) - base;
     const std::size_t num_generic = es.generic.size();
     out.lik.assign(static_cast<std::size_t>(max_coi) * num_generic, 0.0);
     es.w.resize(max_coi);
@@ -1448,12 +1498,14 @@ double Chain::eff_coi_log_marginal_with(
     // m must reach e for r to be non-negative.
     const int first_m = std::max(min_m, static_cast<int>(std::ceil(e)));
     out.first_m = first_m;
-    const double e_minus_1 = static_cast<double>(e) - 1.0;
+    const double e_minus_base = out.e_minus_base;
+    // No weight below the base; the sums below start there.
+    const int low_d = std::max(es.min_draw, base);
 
     for (int mm = first_m; mm <= max_coi; ++mm)
     {
         // q = 1 - r is the chance a strain is an independent draw.
-        const double q = e_minus_1 / (mm - 1);
+        const double q = e_minus_base / (mm - base);
         const double rr = 1.0 - q;
         if (!(rr > min_sampled) or !(q > 0.0))
         {
@@ -1462,7 +1514,7 @@ double Chain::eff_coi_log_marginal_with(
         // The weights are read only by the loci of several alleles.
         if (num_generic > 0)
         {
-            binomial_weights(mm - 1, q, es.w);
+            binomial_weights(mm - base, q, es.w.data() + (base - 1));
         }
 
         // Per-locus sums, and their log-product kept as a mantissa in
@@ -1471,13 +1523,13 @@ double Chain::eff_coi_log_marginal_with(
         if (num_generic > 0)
         {
             double left = 0.0;
-            for (int d = mm; d >= es.min_draw; --d)
+            for (int d = mm; d >= low_d; --d)
             {
                 es.w_tail[d - 1] = left;
                 left += es.w[d - 1];
             }
         }
-        for (int d = es.min_draw; num_generic > 0 and d <= mm; ++d)
+        for (int d = low_d; num_generic > 0 and d <= mm; ++d)
         {
             const double w = es.w[d - 1];
             const double *f = &es.f_by_draws[(d - 1) * num_generic];
@@ -1551,26 +1603,22 @@ double Chain::eff_coi_log_marginal_with(
         {
             continue;
         }
+        // A sample carrying clones has every observed locus generic (its
+        // founders make each a founder row), so the one-allele loci here
+        // belong to a sample of base 1.
         const double log_geo =
-            (mm - 1) * (std::log(geo_mantissa) + geo_exponent * log_two);
-        if (num_founders > 0)
-        {
-            out.log_mass[mm - 1] = tp.founder_log_mass(
-                LineageLaw::related_strains_by_rate(mm, q), num_founders,
-                founder_mismatch_rate);
-        }
+            (mm - base) * (std::log(geo_mantissa) + geo_exponent * log_two);
         const double total =
             es.f_offset_sum + (num_generic > 0 ? std::log(mantissa) : 0.0) +
-            exponent * log_two + log_geo -
-            static_cast<double>(num_generic) * out.log_mass[mm - 1];
+            exponent * log_two + log_geo;
 
         const float r_float = static_cast<float>(rr);
         out.r[mm - 1] = r_float;
         const double temp_term =
             sample_temp(sample) == 0.0f ? 0.0 : total * sample_temp(sample);
         out.log_rest[mm - 1] =
-            temp_term +
-            Sampler::log_dbeta_safe(r_float, r_prior) - log_int_[mm - 1];
+            temp_term + Sampler::log_dbeta_safe(r_float, r_prior) -
+            log_int_[mm - base];
         // The slot count follows m, so the slot term is part of the sum.
         if (params.clone_sharing)
         {
@@ -1589,7 +1637,7 @@ double Chain::eff_coi_log_marginal(int sample, float e, int min_m,
         sampler.beta_log_terms(params.r_alpha, params.r_beta);
     const Sampler::ZtpoisLogs coi_logs = sampler.ztpois_logs(coi_mean(sample));
     return eff_coi_log_marginal_with(sample, e, min_m, out, ecoi_scratch_,
-                                     transmission_, r_prior, coi_logs);
+                                     r_prior, coi_logs);
 }
 
 double Chain::eff_coi_log_sum_with(EffCoiTerms const &terms,
@@ -3505,10 +3553,13 @@ void Chain::add_effective_alleles(Tables &counts, int sample) const
     // Counting the clone's strain in every carrier pulled split-merge's
     // tables towards clone alleles and sharpened them, and its splits went
     // unaccepted even between well-separated populations.
-    const int fresh = m[sample] - carried_count(sample);
-    // The law's mean. Computed in float on the relatedness path, which is
-    // what LineageLaw::effective_coi does in double; keeping the float form
-    // here holds master's draws, and the two agree to rounding.
+    const int carried = carried_count(sample);
+    const int fresh = m[sample] - carried;
+    // The law's mean over the strains that are not clones. Computed in
+    // float on the relatedness path, which is what LineageLaw::effective_coi
+    // does in double; keeping the float form here holds master's draws, and
+    // the two agree to rounding. With a clone carried, the first lineage is
+    // a clone's, so every other strain adds one with probability 1 - r.
     float effective_coi = static_cast<float>(fresh);
     if (params.co_transmission)
     {
@@ -3520,7 +3571,9 @@ void Chain::add_effective_alleles(Tables &counts, int sample) const
     }
     else if (params.allow_relatedness)
     {
-        effective_coi = 1.0f + (effective_coi - 1.0f) * (1.0f - r[sample]);
+        effective_coi =
+            carried > 0 ? effective_coi * (1.0f - r[sample])
+                        : 1.0f + (effective_coi - 1.0f) * (1.0f - r[sample]);
     }
     for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
     {
@@ -5389,10 +5442,12 @@ void Chain::update_mean_coi_collapsed(int group, int iteration)
             log_ratio += jb_log_sum(jb_state_[i], prop_mean_coi) -
                          jb_log_sum(jb_state_[i], mean_coi[g]);
         }
-        else if (m[i] == 1)
+        else if (m[i] == lineage_base(i))
         {
-            log_ratio += sampler.get_coi_log_prior(1, prop_mean_coi) -
-                         sampler.get_coi_log_prior(1, mean_coi[g]);
+            // At the atom e is the base, which no other COI reaches.
+            const int base = lineage_base(i);
+            log_ratio += sampler.get_coi_log_prior(base, prop_mean_coi) -
+                         sampler.get_coi_log_prior(base, mean_coi[g]);
         }
         else
         {
@@ -5413,7 +5468,7 @@ void Chain::update_mean_coi_collapsed(int group, int iteration)
                 jb_commit(i, jb_state_[i], mean_coi[g],
                           jb_log_sum(jb_state_[i], mean_coi[g]));
             }
-            else if (m[i] == 1)
+            else if (m[i] == lineage_base(i))
             {
                 calculate_coi_likelihood(i);
                 save_coi_likelihood(i);

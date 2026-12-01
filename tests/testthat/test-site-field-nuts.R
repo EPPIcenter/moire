@@ -80,6 +80,40 @@ test_that("TransmissionProcess reverse-mode gradients match central finite diffe
     expect_lt(abs(res$log_lik - res$log_lik_float_ref), 1e-5)
     expect_lt(res$max_rel_err, 1e-7)
   }
+
+  # Clone-slot raised lineage law (ADR-0014 amended 2026-11-29): num_founders = 2, 3
+  # at m = 3, 4 (base = 1, trials = m - 1) and r = 0.4 (rate = 0.6), including
+  # exact boundary m == num_founders (where r drops out) and num_founders > m (-Inf).
+  raised_cases <- list(
+    list(latent = 0L, founders = c(0L, 2L), m = 3L),
+    list(latent = c(0L, 1L), founders = c(0L, 2L), m = 3L),
+    list(latent = c(0L, 1L, 2L), founders = c(0L, 2L), m = 4L),
+    list(latent = 0L, founders = c(0L, 1L, 2L), m = 3L),
+    list(latent = c(0L, 1L), founders = c(0L, 1L, 4L), m = 3L),
+    list(latent = c(0L, 1L, 2L), founders = c(0L, 1L, 4L), m = 4L)
+  )
+  for (rc in raised_cases) {
+    res <- moire:::transmission_grad_probe(
+      rc$latent, p, 1L, rc$m - 1L, 0.6, rc$founders, 0.1, eps = 1e-6
+    )
+    expect_lt(abs(res$log_lik - res$log_lik_float_ref), 1e-5)
+    expect_lt(res$max_rel_err, 1e-7)
+  }
+  # At m == |F|, changing r leaves the raised law (point mass at |F|) unchanged.
+  res_r1 <- moire:::transmission_grad_probe(
+    c(0L, 1L), p, 1L, 2L, 0.2, c(0L, 1L, 4L), 0.1, eps = 1e-6
+  )
+  res_r2 <- moire:::transmission_grad_probe(
+    c(0L, 1L), p, 1L, 2L, 0.8, c(0L, 1L, 4L), 0.1, eps = 1e-6
+  )
+  expect_equal(res_r1$log_lik, res_r2$log_lik, tolerance = 1e-14)
+  expect_equal(res_r1$grad_analytic, res_r2$grad_analytic, tolerance = 1e-14)
+  # More founders than max_lineages -> -Inf.
+  res_over <- moire:::transmission_grad_probe(
+    c(0L, 1L), p, 1L, 1L, 0.6, c(0L, 1L, 4L), 0.1, eps = 1e-6
+  )
+  expect_true(is.infinite(res_over$log_lik) && res_over$log_lik < 0)
+  expect_true(is.infinite(res_over$log_lik_float_ref) && res_over$log_lik_float_ref < 0)
 })
 
 test_that("UrnFounderLaw reverse-mode gradients match central finite differences", {
@@ -191,7 +225,7 @@ test_that("all three site_field NUTS potentials match finite differences and pos
     family_join_alpha = 5, family_join_beta = 1,
     descent_share = TRUE, descent_share_alpha = 5, descent_share_beta = 1,
     outsider_local_alpha = 1, outsider_local_beta = 5,
-    outcross = TRUE, outcross_concentration = 1.0,
+    outcross = TRUE, outcross_concentration = 0.3,
     parent_likeness_alpha = 2, parent_likeness_beta = 3,
     parent_sides = TRUE, member_side_alpha = 3, member_side_beta = 2,
     partial_side_alpha = 3, partial_side_beta = 2,

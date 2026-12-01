@@ -280,40 +280,20 @@ void SmcEngine::sample_latent_from_prior(Chain &chain, int sample, int locus,
             ? static_cast<double>(chain.founder_mismatch_rate)
             : 0.0;
 
+    // Each clone's strain is a lineage of its own (`with_clone_strains`,
+    // ADR-0014 amended 2026-11-29), so lineages >= |founders| >= |present|
+    // and every draw gives a valid latent genotype without rejection.
+    const LineageLaw law = chain.sample_law(sample).with_clone_strains(
+        static_cast<int>(founders.size()));
+    const int lineages =
+        law.base + sample_binomial(chain.sampler, law.trials, law.rate);
     std::vector<int> present;
     present.reserve(founders.size());
-    int lineages = 1;
-    // Draw (d, present founders) jointly given |present| <= d, matching
-    // TransmissionProcess::log_likelihood's exact divisor founder_log_mass.
-    for (;;)
+    for (const int f : founders)
     {
-        if (chain.params.co_transmission)
+        if (static_cast<double>(chain.sampler.sample_unif()) >= eta)
         {
-            lineages = chain.m[sample] +
-                       sample_binomial(chain.sampler, chain.b[sample],
-                                       static_cast<double>(chain.psi));
-        }
-        else if (chain.params.allow_relatedness)
-        {
-            lineages =
-                1 + sample_binomial(chain.sampler, chain.m[sample] - 1,
-                                    1.0 - static_cast<double>(chain.r[sample]));
-        }
-        else
-        {
-            lineages = chain.m[sample];
-        }
-        present.clear();
-        for (const int f : founders)
-        {
-            if (static_cast<double>(chain.sampler.sample_unif()) >= eta)
-            {
-                present.push_back(f);
-            }
-        }
-        if (static_cast<int>(present.size()) <= lineages)
-        {
-            break;
+            present.push_back(f);
         }
     }
 

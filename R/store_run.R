@@ -19,7 +19,8 @@ as_store_data_frame <- function(cols, n_rows) {
 
 # Compute `samples$effective_coi` from a flat Window buffer using the same
 # `sample_effective_coi()` helper that summaries use.
-window_samples_effective_coi <- function(smp_raw, rs_raw, model) {
+window_samples_effective_coi <- function(smp_raw, rs_raw, model,
+                                         sample_clones = NULL) {
   n_rows <- length(smp_raw$coi)
   if (identical(model$within_host, "co_transmission")) {
     psi_idx <- match(smp_raw$iteration, rs_raw$iteration)
@@ -37,6 +38,19 @@ window_samples_effective_coi <- function(smp_raw, rs_raw, model) {
     as.numeric(smp_raw$relatedness)
   }
   dummy <- list(coi = list(smp_raw$coi), relatedness = list(rel))
+  if (isTRUE(model$clone_sharing)) {
+    # Each row's clone count, from the window's sample_clones rows: one
+    # list entry per row, of the right length, is all lineage_base reads.
+    key <- paste(smp_raw$iteration, smp_raw$sample_idx)
+    held <- if (is.null(sample_clones) || !length(sample_clones$iteration)) {
+      integer(0)
+    } else {
+      table(paste(sample_clones$iteration, sample_clones$sample_idx))
+    }
+    counts <- as.integer(held[key])
+    counts[is.na(counts)] <- 0L
+    dummy$carried_clones <- list(lapply(counts, seq_len))
+  }
   as.numeric(sample_effective_coi(dummy, 1L, model))
 }
 
@@ -79,7 +93,9 @@ convert_window_tables <- function(step_tables, window, phase, model,
         sampler_args$max_coi
       )
     } else if (identical(tbl_name, "samples") && ("effective_coi" %in% col_names)) {
-      cols$effective_coi <- window_samples_effective_coi(raw, rs_raw, model)
+      cols$effective_coi <- window_samples_effective_coi(
+        raw, rs_raw, model, step_tables[["sample_clones"]]
+      )
     } else if (identical(tbl_name, "populations") && ("mean_coi" %in% col_names)) {
       cols$mean_coi <- coi_prior_mean(
         as.numeric(cols$lam_coi),

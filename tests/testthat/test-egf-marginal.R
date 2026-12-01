@@ -53,19 +53,18 @@ test_that("EgfMarginal matches brute-force enumeration across plain, edge, and f
                                  founders = integer(0), eta = 0.0) {
     A <- length(obs_calls)
     top <- base + trials
-    # Lineage weights P(d | law)
-    w_d <- numeric(top)
-    for (k in 0:trials) {
-      w_d[base + k] <- dbinom(k, trials, rate)
-    }
-    # Founder log mass Z
     f <- length(founders)
-    Z <- 1.0
-    if (f > base) {
-      Z <- 0.0
-      for (d in base:top) {
-        Z <- Z + w_d[d] * pbinom(d, f, 1.0 - eta)
-      }
+    if (f > top) {
+      return(list(log_likelihood = -Inf,
+                  cond_probs = rep(0, bitwShiftL(1L, A) - 1L)))
+    }
+    # Raised lineage law: each clone's strain is a lineage of its own
+    # (LineageLaw::with_clone_strains, ADR-0014 amended 2026-11-29).
+    eff_base <- max(base, f)
+    eff_trials <- top - eff_base
+    w_d <- numeric(top)
+    for (k in 0:eff_trials) {
+      w_d[eff_base + k] <- dbinom(k, eff_trials, rate)
     }
     # Spanning probability for subset g with covered set U at n fresh lineages:
     # n! [x^n] exp(r x) prod_{a in g \ U} (exp(p_a x) - 1)
@@ -107,7 +106,7 @@ test_that("EgfMarginal matches brute-force enumeration across plain, edge, and f
       if (p_obs == 0.0) next
       if (f == 0L) {
         cov_vec <- egf_g_cov(g, integer(0), top)
-        p_tx <- sum(w_d[base:top] * cov_vec[(base:top) + 1L])
+        p_tx <- sum(w_d[eff_base:top] * cov_vec[(eff_base:top) + 1L])
       } else {
         p_tx <- 0.0
         for (s in 0:(bitwShiftL(1L, f) - 1L)) {
@@ -119,11 +118,10 @@ test_that("EgfMarginal matches brute-force enumeration across plain, edge, and f
           w_s <- ((1.0 - eta)^t_sz) * (eta^(f - t_sz))
           if (w_s == 0.0) next
           cov_vec <- egf_g_cov(g, U, top - t_sz)
-          for (d in max(base, t_sz):top) {
+          for (d in max(eff_base, t_sz):top) {
             p_tx <- p_tx + w_s * w_d[d] * cov_vec[d - t_sz + 1L]
           }
         }
-        p_tx <- p_tx / Z
       }
       probs_g[mask] <- p_obs * p_tx
     }
@@ -178,7 +176,23 @@ test_that("EgfMarginal matches brute-force enumeration across plain, edge, and f
          obs = c(1L, 1L, 0L, 1L, 0L, 0L), p = c(0.25, 0.2, 0.18, 0.15, 0.12, 0.1),
          qp = 0.01, qn = 0.05, base = 1L, trials = 4L, rate = 0.65,
          founders = c(1L, 1L, 4L), eta = 0.08),
-    list(name = "4 founders hitting d=t=4 and t>d",
+    list(name = "2 founders at m=3 r=0.4",
+         obs = c(1L, 0L, 1L, 0L, 0L), p = c(0.32, 0.24, 0.20, 0.14, 0.10),
+         qp = 0.015, qn = 0.06, base = 1L, trials = 2L, rate = 0.6,
+         founders = c(1L, 3L), eta = 0.10),
+    list(name = "3 founders at m=3 boundary",
+         obs = c(1L, 1L, 0L, 1L, 0L), p = c(0.32, 0.24, 0.20, 0.14, 0.10),
+         qp = 0.015, qn = 0.06, base = 1L, trials = 2L, rate = 0.6,
+         founders = c(1L, 2L, 4L), eta = 0.10),
+    list(name = "3 founders at m=4 r=0.4",
+         obs = c(1L, 1L, 0L, 1L, 0L), p = c(0.32, 0.24, 0.20, 0.14, 0.10),
+         qp = 0.015, qn = 0.06, base = 1L, trials = 3L, rate = 0.6,
+         founders = c(1L, 2L, 4L), eta = 0.10),
+    list(name = "3 founders exceeding top=2",
+         obs = c(1L, 1L, 0L, 1L, 0L), p = c(0.32, 0.24, 0.20, 0.14, 0.10),
+         qp = 0.015, qn = 0.06, base = 1L, trials = 1L, rate = 0.6,
+         founders = c(1L, 2L, 4L), eta = 0.10),
+    list(name = "4 founders hitting d=t=4",
          obs = c(1L, 0L, 1L, 1L, 0L, 1L), p = c(0.25, 0.2, 0.18, 0.15, 0.12, 0.1),
          qp = 0.02, qn = 0.07, base = 1L, trials = 3L, rate = 0.7,
          founders = c(1L, 2L, 3L, 5L), eta = 0.15)
@@ -205,24 +219,28 @@ test_that("EgfMarginal matches brute-force enumeration across plain, edge, and f
                 label = cs$name)
     }
 
-    # Check locus_factors at every d = 1..max_coi (unnormalized M(d)).
+    # Check locus_factors at every admissible d = max(1, |F|)..max_coi.
     if (is.finite(ref$log_likelihood) && length(cs$founders) <= 2L) {
-      for (d in seq_len(max_coi)) {
-        ref_d <- brute_force_double(cs$obs, cs$p, cs$qp, cs$qn,
-                                    d, 0L, 0.0, cs$founders, cs$eta)$log_likelihood
-        # Unnormalize ref_d by adding founder_log_mass at d.
-        z_d <- if (length(cs$founders) > d) {
-          log(pbinom(d, length(cs$founders), 1.0 - cs$eta))
-        } else {
-          0.0
-        }
-        expected_log_m <- ref_d + z_d
+      d_lo <- max(1L, length(cs$founders))
+      for (d in seq(d_lo, max_coi)) {
+        expected_log_m <- brute_force_double(cs$obs, cs$p, cs$qp, cs$qn,
+                                             d, 0L, 0.0, cs$founders, cs$eta)$log_likelihood
         got_log_m <- if (got$factors[d] > 0) got$offset + log(got$factors[d]) else -Inf
         if (is.finite(expected_log_m)) {
           expect_lt(abs(got_log_m - expected_log_m), 1e-5,
                     label = sprintf("%s factor d=%d", cs$name, d))
         }
       }
+    }
+
+    # Check direct brute-force parity against MOIRE's own TransmissionProcess
+    # (brute_force_egf) for 0, 1, 2, 3 founders.
+    if (length(cs$obs) <= 6L && length(cs$founders) <= 3L && is.finite(ref$log_likelihood)) {
+      ref_tx <- brute_force_egf(cs$obs, cs$p, cs$qp, cs$qn,
+                                cs$base, cs$trials, cs$rate, max_coi,
+                                founders = cs$founders, mismatch_rate = cs$eta)
+      expect_lt(abs(got$log_likelihood - ref_tx$log_likelihood), 1e-5,
+                label = paste(cs$name, "vs brute_force_egf"))
     }
 
     # Check founder_row against direct calls for every allele a = 1..A.

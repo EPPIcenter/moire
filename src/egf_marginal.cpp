@@ -415,40 +415,6 @@ bool EgfMarginal::build_unobserved_poly(std::vector<int> const &obs_calls,
     return true;
 }
 
-double EgfMarginal::founder_log_mass(LineageLaw const &law, int num_founders,
-                                     double mismatch_rate)
-{
-    if (num_founders <= law.base)
-    {
-        return 0.0;
-    }
-    fill_weights(law);
-    const int top = law.max_lineages();
-    const double present = 1.0 - mismatch_rate;
-    founder_present_.assign(num_founders + 1, 0.0);
-    double choose = 1.0;
-    for (int t = 0; t <= num_founders; ++t)
-    {
-        founder_present_[t] = choose * std::pow(present, t) *
-                              std::pow(mismatch_rate, num_founders - t);
-        choose = choose * (num_founders - t) / (t + 1.0);
-    }
-    double lost = 0.0;
-    double kept = 0.0;
-    for (int d = law.base; d <= top; ++d)
-    {
-        double above = 0.0;
-        double within = 0.0;
-        for (int t = 0; t <= num_founders; ++t)
-        {
-            (t > d ? above : within) += founder_present_[t];
-        }
-        lost += weights_[d - 1] * above;
-        kept += weights_[d - 1] * within;
-    }
-    return lost < 0.5 ? std::log1p(-lost) : std::log(kept);
-}
-
 int EgfMarginal::convolve_allele(double const *curr, double *dst, int deg,
                                  double p, double psi0, double psi1,
                                  bool covered, bool &all_zero)
@@ -700,16 +666,20 @@ bool EgfMarginal::compute_founder_factors(
     for (int j = 0; j < f; ++j)
     {
         const int a = founders[j];
-        if (!is_founder_allele_[a])
+        if (a >= 0 and !is_founder_allele_[a])
         {
             is_founder_allele_[a] = 1;
             uniq_founders_.push_back(a);
         }
     }
     const int u = static_cast<int>(uniq_founders_.size());
-    founder_to_uniq_.resize(f);
+    founder_to_uniq_.assign(f, -1);
     for (int j = 0; j < f; ++j)
     {
+        if (founders[j] < 0)
+        {
+            continue;
+        }
         for (int r = 0; r < u; ++r)
         {
             if (uniq_founders_[r] == founders[j])
@@ -836,10 +806,16 @@ bool EgfMarginal::compute_founder_factors(
         int t = 0;
         int u_mask = 0;
         double w = 1.0;
+        bool possible = true;
         for (int j = 0; j < f; ++j)
         {
             if (s & (1u << j))
             {
+                if (founder_to_uniq_[j] < 0)
+                {
+                    possible = false;
+                    break;
+                }
                 ++t;
                 u_mask |= (1 << founder_to_uniq_[j]);
                 w *= (1.0 - mismatch_rate);
@@ -849,7 +825,7 @@ bool EgfMarginal::compute_founder_factors(
                 w *= mismatch_rate;
             }
         }
-        if (w > 0.0 and t <= top)
+        if (possible and w > 0.0 and t <= top)
         {
             subset_weights_[static_cast<std::size_t>(u_mask) * t_stride + t] += w;
         }
@@ -960,17 +936,24 @@ bool EgfMarginal::compute_founder_factors(
 double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
                                    std::vector<float> const &frequencies,
                                    double q_pos, double q_neg,
-                                   LineageLaw const &law,
+                                   LineageLaw const &law_over_strains,
                                    std::vector<int> const &founders,
                                    double mismatch_rate)
 {
     if (founders.empty())
     {
-        return log_likelihood(obs_calls, frequencies, q_pos, q_neg, law);
+        return log_likelihood(obs_calls, frequencies, q_pos, q_neg,
+                              law_over_strains);
     }
 
+    const int num_founders = static_cast<int>(founders.size());
+    const int top = law_over_strains.max_lineages();
+    if (num_founders > top)
+    {
+        return neg_inf;
+    }
+    const LineageLaw law = law_over_strains.with_clone_strains(num_founders);
     const int num_alleles = static_cast<int>(obs_calls.size());
-    const int top = law.max_lineages();
     freq_buf_.resize(num_alleles);
     for (int a = 0; a < num_alleles; ++a)
     {
@@ -982,19 +965,14 @@ double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
         obs_calls, freq_buf_.data(), num_alleles, q_pos, q_neg, founders,
         mismatch_rate, top, exp2);
 
-    const double log_mass =
-        founder_log_mass(law, static_cast<int>(founders.size()), mismatch_rate);
-
     if (law.trials == 0)
     {
         if (linear)
         {
             const double m_top = founder_m_[top - 1];
-            return m_top > 0.0 ? (std::log(m_top) + exp2 * log_two - log_mass)
-                               : neg_inf;
+            return m_top > 0.0 ? (std::log(m_top) + exp2 * log_two) : neg_inf;
         }
-        const double lm = founder_log_m_[top - 1];
-        return lm == neg_inf ? neg_inf : (lm - log_mass);
+        return founder_log_m_[top - 1];
     }
 
     fill_weights(law);
@@ -1007,7 +985,7 @@ double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
         }
         if (sum >= min_linear)
         {
-            return std::log(sum) + exp2 * log_two - log_mass;
+            return std::log(sum) + exp2 * log_two;
         }
         double res = neg_inf;
         for (int d = law.base; d <= top; ++d)
@@ -1018,7 +996,7 @@ double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
                                        std::log(founder_m_[d - 1]));
             }
         }
-        return res == neg_inf ? neg_inf : (res + exp2 * log_two - log_mass);
+        return res == neg_inf ? neg_inf : (res + exp2 * log_two);
     }
 
     double res = neg_inf;
@@ -1029,7 +1007,7 @@ double EgfMarginal::log_likelihood(std::vector<int> const &obs_calls,
             res = log_add(res, std::log(weights_[d - 1]) + founder_log_m_[d - 1]);
         }
     }
-    return res == neg_inf ? neg_inf : (res - log_mass);
+    return res;
 }
 
 double EgfMarginal::locus_factors(std::vector<int> const &obs_calls,
@@ -1147,27 +1125,39 @@ double EgfMarginal::locus_factors(std::vector<int> const &obs_calls,
 void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
                               std::vector<float> const &frequencies,
                               double q_pos, double q_neg,
-                              LineageLaw const &law,
+                              LineageLaw const &law_over_strains,
                               std::vector<int> const &founders,
                               double mismatch_rate,
                               std::vector<double> &row,
                               double &base)
 {
     const int num_alleles = static_cast<int>(obs_calls.size());
-    const int top = law.max_lineages();
+    const int top = law_over_strains.max_lineages();
     const int f0 = static_cast<int>(founders.size());
     row.assign(num_alleles, neg_inf);
 
+    if (f0 > top)
+    {
+        base = neg_inf;
+        return;
+    }
+    if (f0 + 1 > top)
+    {
+        base = log_likelihood(obs_calls, frequencies, q_pos, q_neg,
+                              law_over_strains, founders, mismatch_rate);
+        return;
+    }
+
     auto direct_fallback = [&]() {
-        base = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law,
-                              founders, mismatch_rate);
+        base = log_likelihood(obs_calls, frequencies, q_pos, q_neg,
+                              law_over_strains, founders, mismatch_rate);
         std::vector<int> ext(founders);
         ext.push_back(-1);
         for (int a = 0; a < num_alleles; ++a)
         {
             ext.back() = a;
-            row[a] = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law,
-                                    ext, mismatch_rate);
+            row[a] = log_likelihood(obs_calls, frequencies, q_pos, q_neg,
+                                    law_over_strains, ext, mismatch_rate);
         }
     };
 
@@ -1177,20 +1167,25 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         return;
     }
 
+    const LineageLaw law0 = law_over_strains.with_clone_strains(f0);
+    const LineageLaw law1 = law_over_strains.with_clone_strains(f0 + 1);
+    const bool same_law = law0.base == law1.base and law0.trials == law1.trials;
+
     freq_buf_.resize(num_alleles);
     for (int a = 0; a < num_alleles; ++a)
     {
         freq_buf_[a] = static_cast<double>(frequencies[a]);
     }
-    fill_weights(law);
-    const double log_z0 = founder_log_mass(law, f0, mismatch_rate);
-    const double log_z1 = founder_log_mass(law, f0 + 1, mismatch_rate);
 
     if (mismatch_rate >= 1.0)
     {
-        base = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law,
-                              founders, mismatch_rate);
-        std::fill(row.begin(), row.end(), base + log_z0 - log_z1);
+        base = log_likelihood(obs_calls, frequencies, q_pos, q_neg,
+                              law_over_strains, founders, mismatch_rate);
+        const double row_ll =
+            same_law ? base
+                     : log_likelihood(obs_calls, frequencies, q_pos, q_neg,
+                                      law1, founders, mismatch_rate);
+        std::fill(row.begin(), row.end(), row_ll);
         return;
     }
 
@@ -1268,7 +1263,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         if (compute_base_out)
         {
             double sum = 0.0;
-            for (int d = law.base; d <= top; ++d)
+            for (int d = law1.base; d <= top; ++d)
             {
                 sum += weights_[d - 1] * factorial_[d] * P_full[d];
             }
@@ -1279,7 +1274,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             else
             {
                 base_out = neg_inf;
-                for (int d = law.base; d <= top; ++d)
+                for (int d = law1.base; d <= top; ++d)
                 {
                     if (weights_[d - 1] > 0.0 and P_full[d] > 0.0)
                     {
@@ -1294,7 +1289,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
                     base_out += full_exp * log_two;
                 }
             }
-            log_L0 = base_out == neg_inf ? neg_inf : (base_out + log_z0);
+            log_L0 = base_out;
         }
 
         const double log_abs =
@@ -1357,7 +1352,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             const double log_p_term =
                 log_pres != neg_inf ? (log_one_minus_eta + log_pres) : neg_inf;
             const double comb = log_add(log_abs, log_p_term);
-            row[a] = comb == neg_inf ? neg_inf : (comb - log_z1);
+            row[a] = comb;
         }
 
         // 2. Score the tiny set of observed non-excluded alleles via exact
@@ -1409,7 +1404,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
                 const double log_p_term =
                     log_pres != neg_inf ? (log_one_minus_eta + log_pres) : neg_inf;
                 const double comb = log_add(log_abs, log_p_term);
-                row[a] = comb == neg_inf ? neg_inf : (comb - log_z1);
+                row[a] = comb;
 
                 if (idx > 0 and !adj_zero)
                 {
@@ -1450,7 +1445,8 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             {
                 ext_fallback.back() = a;
                 row[a] = log_likelihood(obs_calls, frequencies, q_pos, q_neg,
-                                        law, ext_fallback, mismatch_rate);
+                                        law_over_strains, ext_fallback,
+                                        mismatch_rate);
             }
         }
         return true;
@@ -1458,11 +1454,17 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
 
     if (f0 == 0)
     {
+        if (!same_law)
+        {
+            direct_fallback();
+            return;
+        }
+        fill_weights(law1);
         target_w_buf_.assign(b_len, 0.0);
         for (int m = 0; m <= deg_b; ++m)
         {
             const int d = m + 1;
-            if (d >= law.base)
+            if (d >= law1.base)
             {
                 target_w_buf_[m] = weights_[d - 1] * factorial_[m];
             }
@@ -1488,7 +1490,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         else
         {
             double sum = 0.0;
-            for (int d = law.base; d <= top; ++d)
+            for (int d = law1.base; d <= top; ++d)
             {
                 sum += weights_[d - 1] * factorial_[d] * L_A[d];
             }
@@ -1499,7 +1501,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             else
             {
                 base = neg_inf;
-                for (int d = law.base; d <= top; ++d)
+                for (int d = law1.base; d <= top; ++d)
                 {
                     if (weights_[d - 1] > 0.0 and L_A[d] > 0.0)
                     {
@@ -1567,7 +1569,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             const double log_p_term =
                 log_pres != neg_inf ? (log_one_minus_eta + log_pres) : neg_inf;
             const double comb = log_add(log_abs, log_p_term);
-            row[a] = comb == neg_inf ? neg_inf : (comb - log_z1);
+            row[a] = comb;
 
             if (a > 0 and !adj_zero)
             {
@@ -1604,6 +1606,14 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
 
     // f0 >= 1 existing founders. Keep local copies because the nested
     // log_likelihood calls below reuse EgfMarginal's founder scratch buffers.
+    for (int j = 0; j < f0; ++j)
+    {
+        if (founders[j] < 0)
+        {
+            direct_fallback();
+            return;
+        }
+    }
     std::vector<unsigned char> local_is_founder(num_alleles, 0);
     std::vector<int> local_uniq_founders;
     local_uniq_founders.reserve(f0);
@@ -1630,9 +1640,12 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         }
     }
 
-    base = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law, founders,
-                          mismatch_rate);
-    const double log_L0 = base == neg_inf ? neg_inf : (base + log_z0);
+    base = log_likelihood(obs_calls, frequencies, q_pos, q_neg,
+                          law_over_strains, founders, mismatch_rate);
+    const double log_L0 =
+        same_law ? base
+                 : log_likelihood(obs_calls, frequencies, q_pos, q_neg, law1,
+                                  founders, mismatch_rate);
 
     // Evaluate the u <= 4 alleles already in F_uniq directly.
     {
@@ -1641,8 +1654,8 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         for (const int a : local_uniq_founders)
         {
             ext.back() = a;
-            row[a] = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law,
-                                    ext, mismatch_rate);
+            row[a] = log_likelihood(obs_calls, frequencies, q_pos, q_neg,
+                                    law_over_strains, ext, mismatch_rate);
         }
     }
 
@@ -1740,7 +1753,8 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
     }
 
     // Combine all 2^u founder branches into a single boundary adjoint vector at
-    // the top of the non-founder chain.
+    // the top of the non-founder chain, under the raised law for f0 + 1 clones.
+    fill_weights(law1);
     std::vector<double> adj_top(b_len, 0.0);
     target_w_buf_.assign(b_len, 0.0);
     int adj_top_exp = max_exp;
@@ -1762,7 +1776,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
                 {
                     continue;
                 }
-                const int m_lo = std::max(0, law.base - t - 1);
+                const int m_lo = std::max(0, law1.base - t - 1);
                 const int m_hi = deg_b - t;
                 for (int m = m_lo; m <= m_hi; ++m)
                 {
@@ -1889,7 +1903,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         const double log_p_term =
             log_pres != neg_inf ? (log_one_minus_eta + log_pres) : neg_inf;
         const double comb = log_add(log_abs, log_p_term);
-        row[a] = comb == neg_inf ? neg_inf : (comb - log_z1);
+        row[a] = comb;
 
         if (idx > 0 and !adj_zero)
         {
@@ -2306,19 +2320,20 @@ bool EgfMarginal::grad_branch_power_sum(
 
 double EgfMarginal::log_likelihood_and_grad(
     std::vector<int> const &obs_calls, std::vector<double> const &frequencies,
-    double q_pos, double q_neg, LineageLaw const &law,
+    double q_pos, double q_neg, LineageLaw const &law_over_strains,
     std::vector<int> const &founders, double mismatch_rate,
     std::vector<double> &grad_p, double &grad_q_pos, double &grad_q_neg)
 {
     const int num_alleles = static_cast<int>(obs_calls.size());
-    const int top = law.max_lineages();
+    const int top = law_over_strains.max_lineages();
     grad_p.assign(num_alleles, 0.0);
     grad_q_pos = 0.0;
     grad_q_neg = 0.0;
-    fill_weights(law);
 
     if (founders.empty())
     {
+        const LineageLaw &law = law_over_strains;
+        fill_weights(law);
         const int stride = top + 1;
         target_w_buf_.assign(stride, 0.0);
         for (int d = law.base; d <= top; ++d)
@@ -2369,23 +2384,33 @@ double EgfMarginal::log_likelihood_and_grad(
     }
 
     // Founder-aware reverse-mode adjoint: combine posterior-weighted branches
-    // over distinct covered sets U <= F_uniq.
+    // over distinct covered sets U <= F_uniq under the raised law.
     const int f = static_cast<int>(founders.size());
+    if (f > top)
+    {
+        return neg_inf;
+    }
+    const LineageLaw law = law_over_strains.with_clone_strains(f);
+    fill_weights(law);
     is_founder_allele_.assign(num_alleles, 0);
     uniq_founders_.clear();
     for (int j = 0; j < f; ++j)
     {
         const int a = founders[j];
-        if (!is_founder_allele_[a])
+        if (a >= 0 and !is_founder_allele_[a])
         {
             is_founder_allele_[a] = 1;
             uniq_founders_.push_back(a);
         }
     }
     const int u = static_cast<int>(uniq_founders_.size());
-    founder_to_uniq_.resize(f);
+    founder_to_uniq_.assign(f, -1);
     for (int j = 0; j < f; ++j)
     {
+        if (founders[j] < 0)
+        {
+            continue;
+        }
         for (int r = 0; r < u; ++r)
         {
             if (uniq_founders_[r] == founders[j])
@@ -2404,10 +2429,16 @@ double EgfMarginal::log_likelihood_and_grad(
         int t = 0;
         int u_mask = 0;
         double w = 1.0;
+        bool possible = true;
         for (int j = 0; j < f; ++j)
         {
             if (s & (1u << j))
             {
+                if (founder_to_uniq_[j] < 0)
+                {
+                    possible = false;
+                    break;
+                }
                 ++t;
                 u_mask |= (1 << founder_to_uniq_[j]);
                 w *= (1.0 - mismatch_rate);
@@ -2417,7 +2448,7 @@ double EgfMarginal::log_likelihood_and_grad(
                 w *= mismatch_rate;
             }
         }
-        if (w > 0.0 and t <= top)
+        if (possible and w > 0.0 and t <= top)
         {
             subset_weights_[static_cast<std::size_t>(u_mask) * t_stride + t] += w;
         }
@@ -2542,8 +2573,7 @@ double EgfMarginal::log_likelihood_and_grad(
         }
     }
 
-    const double log_mass = founder_log_mass(law, f, mismatch_rate);
-    return log_L_total - log_mass;
+    return log_L_total;
 }
 
 void EgfMarginal::sample_latent_genotype_at_d(
@@ -2558,19 +2588,18 @@ void EgfMarginal::sample_latent_genotype_at_d(
 
 void EgfMarginal::sample_latent_genotype(
     std::vector<int> const &obs_calls, std::vector<float> const &frequencies,
-    double q_pos, double q_neg, LineageLaw const &law,
+    double q_pos, double q_neg, LineageLaw const &law_over_strains,
     std::vector<int> const &founders, double mismatch_rate,
     std::function<double()> const &next_u01, std::vector<int> &out)
 {
     out.clear();
     const int num_alleles = static_cast<int>(obs_calls.size());
-    const int top = law.max_lineages();
+    const int top = law_over_strains.max_lineages();
     freq_buf_.resize(num_alleles);
     for (int a = 0; a < num_alleles; ++a)
     {
         freq_buf_[a] = static_cast<double>(frequencies[a]);
     }
-    fill_weights(law);
 
     int fresh_m = 0;
     covered_buf_.assign(num_alleles, 0);
@@ -2578,6 +2607,8 @@ void EgfMarginal::sample_latent_genotype(
 
     if (founders.empty())
     {
+        const LineageLaw &law = law_over_strains;
+        fill_weights(law);
         bool all_zero = false;
         forward_plain(obs_calls, freq_buf_.data(), num_alleles, q_pos, q_neg,
                       top, true, nullptr, all_zero);
@@ -2603,21 +2634,31 @@ void EgfMarginal::sample_latent_genotype(
     else
     {
         const int f = static_cast<int>(founders.size());
+        if (f > top)
+        {
+            return;
+        }
+        const LineageLaw law = law_over_strains.with_clone_strains(f);
+        fill_weights(law);
         is_founder_allele_.assign(num_alleles, 0);
         uniq_founders_.clear();
         for (int j = 0; j < f; ++j)
         {
             const int a = founders[j];
-            if (!is_founder_allele_[a])
+            if (a >= 0 and !is_founder_allele_[a])
             {
                 is_founder_allele_[a] = 1;
                 uniq_founders_.push_back(a);
             }
         }
         const int u = static_cast<int>(uniq_founders_.size());
-        founder_to_uniq_.resize(f);
+        founder_to_uniq_.assign(f, -1);
         for (int j = 0; j < f; ++j)
         {
+            if (founders[j] < 0)
+            {
+                continue;
+            }
             for (int r = 0; r < u; ++r)
             {
                 if (uniq_founders_[r] == founders[j])
@@ -2636,10 +2677,16 @@ void EgfMarginal::sample_latent_genotype(
             int t = 0;
             int u_mask = 0;
             double w = 1.0;
+            bool possible = true;
             for (int j = 0; j < f; ++j)
             {
                 if (s & (1u << j))
                 {
+                    if (founder_to_uniq_[j] < 0)
+                    {
+                        possible = false;
+                        break;
+                    }
                     ++t;
                     u_mask |= (1 << founder_to_uniq_[j]);
                     w *= (1.0 - mismatch_rate);
@@ -2649,7 +2696,7 @@ void EgfMarginal::sample_latent_genotype(
                     w *= mismatch_rate;
                 }
             }
-            if (w > 0.0 and t <= top)
+            if (possible and w > 0.0 and t <= top)
             {
                 subset_weights_[static_cast<std::size_t>(u_mask) * t_stride + t] +=
                     w;

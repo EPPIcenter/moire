@@ -497,7 +497,7 @@ store_fit_view <- function(store, fields, model) {
   n_chains <- length(selected_chains)
 
   # Fields handled directly by the core reader (non-population, non-clone)
-  sample_scalar_fields <- intersect(fields, c("coi", "eps_pos", "eps_neg"))
+  sample_scalar_fields <- intersect(fields, c("coi", "eps_pos", "eps_neg", "effective_coi"))
   need_rel <- "relatedness" %in% fields
   rel_on_disk <- need_rel && !identical(model$within_host, "independent_strains")
   sample_disk_cols <- c(sample_scalar_fields, if (rel_on_disk) "relatedness")
