@@ -120,3 +120,127 @@ void SpanningSeries::by_subsets(std::vector<float> const &q, int max_n,
         out[n - 1] = std::min(1.0, full[n]);
     }
 }
+
+void SpanningSeries::forward_series(std::vector<double> const &q, int max_n,
+                                    std::vector<double> &series_out,
+                                    std::vector<double> &spanning_out)
+{
+    const int k = static_cast<int>(q.size());
+    const std::size_t stride = static_cast<std::size_t>(max_n) + 1;
+    grow(max_n);
+    series_out.assign(stride, 0.0);
+    spanning_out.assign(max_n, 0.0);
+    if (k == 0)
+    {
+        series_out[0] = 1.0;
+        std::fill(spanning_out.begin(), spanning_out.end(), 1.0);
+        return;
+    }
+    if (k > max_n)
+    {
+        return;
+    }
+    prefix_.assign(static_cast<std::size_t>(k + 1) * stride, 0.0);
+    kernels_.assign(static_cast<std::size_t>(k) * stride, 0.0);
+    prefix_[0] = 1.0;
+    for (int c = 0; c < k; ++c)
+    {
+        const double p = q[c];
+        double *ker = kernels_.data() + static_cast<std::size_t>(c) * stride;
+        ker[0] = 1.0;
+        for (int j = 1; j + c <= max_n; ++j)
+        {
+            ker[j] = ker[j - 1] * p * reciprocal_[j];
+        }
+        const double *prev =
+            prefix_.data() + static_cast<std::size_t>(c) * stride;
+        double *curr =
+            prefix_.data() + static_cast<std::size_t>(c + 1) * stride;
+        for (int j = 1; j + c <= max_n; ++j)
+        {
+            const double g = ker[j];
+            const double *src = prev + c;
+            double *dst = curr + c + j;
+            const int len = max_n - c - j + 1;
+            for (int i = 0; i < len; ++i)
+            {
+                dst[i] += g * src[i];
+            }
+        }
+    }
+    const double *full = prefix_.data() + static_cast<std::size_t>(k) * stride;
+    std::copy(full, full + stride, series_out.begin());
+    for (int n = 1; n <= max_n; ++n)
+    {
+        spanning_out[n - 1] = full[n] * factorial_[n];
+    }
+}
+
+void SpanningSeries::backward_adjoint(std::vector<double> const &q, int max_n,
+                                      std::vector<double> const &u,
+                                      std::vector<double> &grad_out)
+{
+    const int k = static_cast<int>(q.size());
+    grad_out.assign(k, 0.0);
+    if (k == 0 || k > max_n)
+    {
+        return;
+    }
+    const std::size_t stride = static_cast<std::size_t>(max_n) + 1;
+    const double *full = prefix_.data() + static_cast<std::size_t>(k) * stride;
+    double s_common = 0.0;
+    for (int d = k; d <= max_n; ++d)
+    {
+        s_common += u[d] * full[d - 1];
+    }
+    adj_.assign(max_n, 0.0);
+    adj_next_.assign(max_n, 0.0);
+    for (int m = k - 1; m < max_n; ++m)
+    {
+        adj_[m] = u[m + 1];
+    }
+    for (int c = k - 1; c >= 0; --c)
+    {
+        const double *pref_c =
+            prefix_.data() + static_cast<std::size_t>(c) * stride;
+        const int m_hi = max_n - (k - c);
+        double a_c = 0.0;
+        for (int m = c; m <= m_hi; ++m)
+        {
+            a_c += adj_[m] * pref_c[m];
+        }
+        grad_out[c] = s_common + a_c;
+        if (c > 0)
+        {
+            const double *ker =
+                kernels_.data() + static_cast<std::size_t>(c) * stride;
+            const int next_hi = m_hi - 1;
+            std::fill(adj_next_.begin() + (c - 1),
+                      adj_next_.begin() + next_hi + 1, 0.0);
+            const int max_j = m_hi - (c - 1);
+            for (int j = 1; j <= max_j; ++j)
+            {
+                const double g = ker[j];
+                for (int r = c - 1; r + j <= m_hi; ++r)
+                {
+                    adj_next_[r] += g * adj_[r + j];
+                }
+            }
+            adj_.swap(adj_next_);
+        }
+    }
+}
+
+void SpanningSeries::value_and_grad(std::vector<double> const &q, int max_n,
+                                    std::vector<double> &spanning_out,
+                                    std::vector<double> const &d_spanning,
+                                    std::vector<double> &grad_q)
+{
+    forward_series(q, max_n, series_scratch_, spanning_out);
+    u_scratch_.assign(static_cast<std::size_t>(max_n) + 1, 0.0);
+    for (int n = 1; n <= max_n; ++n)
+    {
+        u_scratch_[n] = factorial_[n] * d_spanning[n - 1];
+    }
+    backward_adjoint(q, max_n, u_scratch_, grad_q);
+}

@@ -429,6 +429,15 @@ class ChainProbe
             both("drift_prior", c.drift_prior_new, c.drift_prior_old, r.drift_prior_new);
             both("p_prior", c.p_prior_new, c.p_prior_old, r.p_prior_new);
         }
+        if (c.params.site_field)
+        {
+            e.add_fresh("site_field_prior",
+                        diff(c.site_field_prior_, r.site_field_prior_));
+            e.add_fresh("site_field_term",
+                        diff(c.site_field_.term, r.site_field_.term));
+            e.add_fresh("site_field_quad",
+                        diff(c.site_field_.quad, r.site_field_.quad));
+        }
         e.add_fresh("drift_hyper_prior",
                     diff(c.drift_hyper_prior_new, r.drift_hyper_prior_new));
         e.add_fresh("co_transmission_hyper_prior",

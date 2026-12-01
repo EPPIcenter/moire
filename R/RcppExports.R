@@ -149,6 +149,22 @@ stop_profiler <- function() {
     .Call(`_moire_stop_profiler`)
 }
 
+helmert_ilr_probe <- function(p_in, eps = 1e-6) {
+    .Call(`_moire_helmert_ilr_probe`, p_in, eps)
+}
+
+transmission_grad_probe <- function(latent_in, freq_in, base, trials, rate, founders_in, mismatch_rate, eps = 1e-6) {
+    .Call(`_moire_transmission_grad_probe`, latent_in, freq_in, base, trials, rate, founders_in, mismatch_rate, eps)
+}
+
+founder_law_grad_probe <- function(table_in, founders_in, parents, drift, mismatch, shares_in, fresh_in, outcross_in, likeness, sides_in, eps = 1e-6) {
+    .Call(`_moire_founder_law_grad_probe`, table_in, founders_in, parents, drift, mismatch, shares_in, fresh_in, outcross_in, likeness, sides_in, eps)
+}
+
+site_field_grad_probe <- function(args, sweeps_before = 5L, eps = 1e-6) {
+    .Call(`_moire_site_field_grad_probe`, args, sweeps_before, eps)
+}
+
 transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE, founders = integerVector(), mismatch_rate = 0.0) {
     .Call(`_moire_transmission_probe`, latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut, founders, mismatch_rate)
 }

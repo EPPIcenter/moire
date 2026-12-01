@@ -317,6 +317,78 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
         res.add("site_field_variance", mcmc.site_field_variance_store);
         res.add("site_field_length", mcmc.site_field_length_store);
         res.add("site_field_nugget", mcmc.site_field_nugget_store);
+        if (params.site_field_use_nuts)
+        {
+            auto const &sf = mcmc.chains[mcmc.swap_indices[0]].site_field();
+            auto summarize_one = [](block_nuts::BlockNutsState const &st) {
+                const double mean_acc =
+                    st.attempts > 0 ? st.accept_stat_sum / st.attempts : 0.0;
+                const double mean_steps =
+                    st.attempts > 0
+                        ? static_cast<double>(st.total_leapfrog_steps) /
+                              st.attempts
+                        : 0.0;
+                const double div_rate =
+                    st.attempts > 0
+                        ? static_cast<double>(st.divergences) / st.attempts
+                        : 0.0;
+                return Rcpp::List::create(
+                    Rcpp::Named("attempts") = st.attempts,
+                    Rcpp::Named("accepts") = st.accepts,
+                    Rcpp::Named("mean_accept_stat") = mean_acc,
+                    Rcpp::Named("divergences") = st.divergences,
+                    Rcpp::Named("divergence_rate") = div_rate,
+                    Rcpp::Named("warmup_divergences") = st.warmup_divergences,
+                    Rcpp::Named("mean_leapfrog_steps") = mean_steps,
+                    Rcpp::Named("max_depth_hits") = st.max_depth_hits,
+                    Rcpp::Named("step_size") = st.step_size);
+            };
+            auto summarize_vec =
+                [](std::vector<block_nuts::BlockNutsState> const &vec) {
+                    long long attempts = 0, accepts = 0, divs = 0, wdivs = 0;
+                    long long steps = 0, max_hits = 0;
+                    double acc_sum = 0.0;
+                    std::vector<double> eps(vec.size());
+                    for (std::size_t i = 0; i < vec.size(); ++i)
+                    {
+                        attempts += vec[i].attempts;
+                        accepts += vec[i].accepts;
+                        acc_sum += vec[i].accept_stat_sum;
+                        divs += vec[i].divergences;
+                        wdivs += vec[i].warmup_divergences;
+                        steps += vec[i].total_leapfrog_steps;
+                        max_hits += vec[i].max_depth_hits;
+                        eps[i] = vec[i].step_size;
+                    }
+                    const double mean_acc =
+                        attempts > 0 ? acc_sum / attempts : 0.0;
+                    const double mean_steps =
+                        attempts > 0 ? static_cast<double>(steps) / attempts
+                                     : 0.0;
+                    const double div_rate =
+                        attempts > 0 ? static_cast<double>(divs) / attempts
+                                     : 0.0;
+                    return Rcpp::List::create(
+                        Rcpp::Named("attempts") = static_cast<double>(attempts),
+                        Rcpp::Named("accepts") = static_cast<double>(accepts),
+                        Rcpp::Named("mean_accept_stat") = mean_acc,
+                        Rcpp::Named("divergences") = static_cast<double>(divs),
+                        Rcpp::Named("divergence_rate") = div_rate,
+                        Rcpp::Named("warmup_divergences") =
+                            static_cast<double>(wdivs),
+                        Rcpp::Named("mean_leapfrog_steps") = mean_steps,
+                        Rcpp::Named("max_depth_hits") =
+                            static_cast<double>(max_hits),
+                        Rcpp::Named("step_sizes") = eps);
+                };
+            res.add(
+                "site_field_nuts_diagnostics",
+                Rcpp::List::create(
+                    Rcpp::Named("joint") = summarize_one(sf.nuts_joint),
+                    Rcpp::Named("anc_held") = summarize_vec(sf.nuts_anc_held),
+                    Rcpp::Named("hyper_centered") =
+                        summarize_one(sf.nuts_hyper_centered)));
+        }
     }
     res.add("population_drift_mean", mcmc.drift_mean_store);
     res.add("population_drift_concentration", mcmc.drift_conc_store);

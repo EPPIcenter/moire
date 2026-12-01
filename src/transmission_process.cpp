@@ -29,6 +29,13 @@ TransmissionProcess::TransmissionProcess(int max_coi, bool point_mass_shortcut)
     {
         log_factorial_[i] = std::lgamma(i + 1);
     }
+    log_fact_double_.resize(max_coi + 1);
+    recip_double_.resize(max_coi + 1);
+    for (int i = 0; i <= max_coi; ++i)
+    {
+        log_fact_double_[i] = std::lgamma(static_cast<double>(i + 1));
+        recip_double_[i] = i == 0 ? 0.0 : 1.0 / static_cast<double>(i);
+    }
     log_terms_.assign(max_coi + 1, 0.0f);
     weights_.assign(max_coi + 1, 0.0);
     pow_total_.assign(max_coi + 1, 0.0);
@@ -795,4 +802,527 @@ double TransmissionProcess::locus_factors(std::vector<int> const &latent,
         row[d - 1] = std::exp(founder_log_f_[d - 1] - offset);
     }
     return founder_log_f_[0];
+}
+
+double TransmissionProcess::log_likelihood_and_grad(
+    std::vector<int> const &latent, std::vector<double> const &frequencies,
+    LineageLaw const &law, std::vector<double> &grad_frequencies, double weight)
+{
+    constexpr double neg_inf = -std::numeric_limits<double>::infinity();
+    const int k = static_cast<int>(latent.size());
+    const int top = law.max_lineages();
+    if (k > top || k == 0)
+    {
+        return k == 0 ? 0.0 : neg_inf;
+    }
+    if (k == 1)
+    {
+        const int a = latent[0];
+        const double t = frequencies[a];
+        if (!(t > 0.0))
+        {
+            return neg_inf;
+        }
+        double log_lik = law.base * std::log(t);
+        double d_t = law.base / t;
+        if (law.trials > 0)
+        {
+            const double delta = -law.rate * (1.0 - t);
+            const double denom = 1.0 + delta;
+            if (!(denom > 0.0))
+            {
+                return neg_inf;
+            }
+            log_lik += law.trials * std::log1p(delta);
+            d_t += law.trials * law.rate / denom;
+        }
+        grad_frequencies[a] += weight * d_t;
+        return log_lik;
+    }
+
+    double total = 0.0;
+    q_double_.resize(k);
+    for (int j = 0; j < k; ++j)
+    {
+        const double p_j = frequencies[latent[j]];
+        if (!(p_j > 0.0))
+        {
+            return neg_inf;
+        }
+        q_double_[j] = p_j;
+        total += p_j;
+    }
+    for (double &q : q_double_)
+    {
+        q /= total;
+    }
+
+    spanning_series_.forward_series(q_double_, top, series_double_,
+                                    spanning_double_);
+    fill_weights(law);
+
+    const int floor_d = std::max(law.base, k);
+    if (static_cast<int>(pow_total_.size()) <= top)
+    {
+        pow_total_.resize(top + 1);
+    }
+    pow_total_[0] = 1.0;
+    for (int i = 1; i <= top; ++i)
+    {
+        pow_total_[i] = pow_total_[i - 1] * total;
+    }
+    term_double_.assign(top + 1, 0.0);
+    double sum = 0.0;
+    for (int d = top; d >= floor_d; --d)
+    {
+        term_double_[d] =
+            weights_[d - 1] * spanning_double_[d - 1] * pow_total_[d];
+        sum += term_double_[d];
+    }
+
+    double log_lik = neg_inf;
+    u_double_.assign(top + 1, 0.0);
+    if (sum >= min_linear)
+    {
+        log_lik = std::log(sum);
+        const double inv_sum = 1.0 / sum;
+        for (int d = floor_d; d <= top; ++d)
+        {
+            if (term_double_[d] > 0.0 && series_double_[d] > 0.0)
+            {
+                u_double_[d] = (term_double_[d] * inv_sum) / series_double_[d];
+            }
+        }
+    }
+    else
+    {
+        const double log_total = std::log(total);
+        double peak = neg_inf;
+        for (int d = floor_d; d <= top; ++d)
+        {
+            if (weights_[d - 1] > 0.0 && spanning_double_[d - 1] > 0.0)
+            {
+                term_double_[d] = std::log(weights_[d - 1]) +
+                                  std::log(spanning_double_[d - 1]) +
+                                  d * log_total;
+                peak = std::max(peak, term_double_[d]);
+            }
+            else
+            {
+                term_double_[d] = neg_inf;
+            }
+        }
+        if (peak == neg_inf)
+        {
+            return neg_inf;
+        }
+        double sum_exp = 0.0;
+        for (int d = floor_d; d <= top; ++d)
+        {
+            if (term_double_[d] != neg_inf)
+            {
+                term_double_[d] = std::exp(term_double_[d] - peak);
+                sum_exp += term_double_[d];
+            }
+            else
+            {
+                term_double_[d] = 0.0;
+            }
+        }
+        log_lik = peak + std::log(sum_exp);
+        const double inv_sum = 1.0 / sum_exp;
+        for (int d = floor_d; d <= top; ++d)
+        {
+            if (term_double_[d] > 0.0 && series_double_[d] > 0.0)
+            {
+                u_double_[d] = (term_double_[d] * inv_sum) / series_double_[d];
+            }
+        }
+    }
+
+    spanning_series_.backward_adjoint(q_double_, top, u_double_,
+                                      grad_q_double_);
+    const double scale = weight / total;
+    for (int j = 0; j < k; ++j)
+    {
+        grad_frequencies[latent[j]] += scale * grad_q_double_[j];
+    }
+    return log_lik;
+}
+
+double TransmissionProcess::log_likelihood_and_grad(
+    std::vector<int> const &latent, std::vector<double> const &frequencies,
+    LineageLaw const &law, std::vector<int> const &founders,
+    double mismatch_rate, std::vector<double> &grad_frequencies, double weight)
+{
+    if (founders.empty())
+    {
+        return log_likelihood_and_grad(latent, frequencies, law,
+                                       grad_frequencies, weight);
+    }
+    constexpr double neg_inf = -std::numeric_limits<double>::infinity();
+    const int k = static_cast<int>(latent.size());
+    const int top = law.max_lineages();
+    if (k > top || k == 0)
+    {
+        return k == 0 ? 0.0 : neg_inf;
+    }
+    if (top >= static_cast<int>(log_fact_double_.size()))
+    {
+        const int old_sz = static_cast<int>(log_fact_double_.size());
+        log_fact_double_.resize(top + 1);
+        recip_double_.resize(top + 1);
+        for (int i = old_sz; i <= top; ++i)
+        {
+            log_fact_double_[i] = std::lgamma(static_cast<double>(i + 1));
+            recip_double_[i] = i == 0 ? 0.0 : 1.0 / static_cast<double>(i);
+        }
+    }
+
+    const int num_founders = static_cast<int>(founders.size());
+    const double log_z_norm = founder_log_mass(law, num_founders, mismatch_rate);
+    fill_weights(law);
+
+    if (k == 1)
+    {
+        const int a = latent[0];
+        const double mass = frequencies[a];
+        if (!(mass > 0.0))
+        {
+            return neg_inf;
+        }
+        const double log_mass = std::log(mass);
+        const int at_allele = static_cast<int>(
+            std::count(founders.begin(), founders.end(), a));
+        const int max_t = std::min(at_allele, top);
+        double peak = neg_inf;
+        mono_grad_terms_.clear();
+        double choose = 1.0;
+        for (int t = 0; t <= max_t; ++t)
+        {
+            double w_mask = choose;
+            for (int f = 0; f < num_founders; ++f)
+            {
+                w_mask *= f < t ? (1.0 - mismatch_rate) : mismatch_rate;
+            }
+            choose = choose * (at_allele - t) / (t + 1);
+            if (!(w_mask > 0.0))
+            {
+                continue;
+            }
+            const double log_w_mask = std::log(w_mask);
+            for (int d = std::max(law.base, std::max(t, 1)); d <= top; ++d)
+            {
+                if (!(weights_[d - 1] > 0.0))
+                {
+                    continue;
+                }
+                const int fresh = d - t;
+                const double lt =
+                    std::log(weights_[d - 1]) + log_w_mask + fresh * log_mass;
+                mono_grad_terms_.push_back({fresh, lt});
+                peak = std::max(peak, lt);
+            }
+        }
+        if (peak == neg_inf)
+        {
+            return neg_inf;
+        }
+        double sum_exp = 0.0;
+        double fresh_num = 0.0;
+        for (const auto &mt : mono_grad_terms_)
+        {
+            const double e = std::exp(mt.log_val - peak);
+            sum_exp += e;
+            fresh_num += mt.fresh * e;
+        }
+        const double log_lik = peak + std::log(sum_exp) - log_z_norm;
+        grad_frequencies[a] += weight * (fresh_num / (sum_exp * mass));
+        return log_lik;
+    }
+
+    double total = 0.0;
+    q_double_.resize(k);
+    for (int j = 0; j < k; ++j)
+    {
+        const double p_j = frequencies[latent[j]];
+        if (!(p_j > 0.0))
+        {
+            return neg_inf;
+        }
+        q_double_[j] = p_j;
+        total += p_j;
+    }
+    for (double &q : q_double_)
+    {
+        q /= total;
+    }
+    const double log_total = std::log(total);
+
+    founder_position_.assign(num_founders, -1);
+    for (int f = 0; f < num_founders; ++f)
+    {
+        for (int j = 0; j < k; ++j)
+        {
+            if (latent[j] == founders[f])
+            {
+                founder_position_[f] = j;
+                break;
+            }
+        }
+    }
+
+    mask_grad_entries_.clear();
+    cov_grad_used_ = 0;
+    const unsigned num_masks = 1u << num_founders;
+    cov_grad_tmp_.assign(k, 0);
+    for (unsigned present = 0; present < num_masks; ++present)
+    {
+        int num_present = 0;
+        bool possible = true;
+        double w_mask = 1.0;
+        for (int f = 0; f < num_founders; ++f)
+        {
+            if (present & (1u << f))
+            {
+                ++num_present;
+                possible = possible && founder_position_[f] >= 0;
+                w_mask *= (1.0 - mismatch_rate);
+            }
+            else
+            {
+                w_mask *= mismatch_rate;
+            }
+        }
+        if (!possible || !(w_mask > 0.0) || num_present > top)
+        {
+            continue;
+        }
+        std::fill(cov_grad_tmp_.begin(), cov_grad_tmp_.end(), 0);
+        for (int f = 0; f < num_founders; ++f)
+        {
+            if (present & (1u << f))
+            {
+                cov_grad_tmp_[founder_position_[f]] = 1;
+            }
+        }
+        int g_idx = -1;
+        for (std::size_t g = 0; g < cov_grad_used_; ++g)
+        {
+            if (cov_grad_groups_[g].covered == cov_grad_tmp_)
+            {
+                g_idx = static_cast<int>(g);
+                break;
+            }
+        }
+        const int max_fresh = top - num_present;
+        if (g_idx < 0)
+        {
+            g_idx = static_cast<int>(cov_grad_used_);
+            if (cov_grad_used_ == cov_grad_groups_.size())
+            {
+                cov_grad_groups_.emplace_back();
+            }
+            auto &cg = cov_grad_groups_[cov_grad_used_++];
+            cg.covered = cov_grad_tmp_;
+            cg.uncov.clear();
+            cg.max_fresh = max_fresh;
+            for (int j = 0; j < k; ++j)
+            {
+                if (!cov_grad_tmp_[j])
+                {
+                    cg.uncov.push_back(j);
+                }
+            }
+        }
+        else if (max_fresh > cov_grad_groups_[g_idx].max_fresh)
+        {
+            cov_grad_groups_[g_idx].max_fresh = max_fresh;
+        }
+        mask_grad_entries_.push_back({g_idx, num_present, std::log(w_mask)});
+    }
+
+    if (mask_grad_entries_.empty())
+    {
+        return neg_inf;
+    }
+
+    // Build forward ordinary power series Q_g(x) = e^{r x} prod_{j in uncov}
+    // (e^{q_j x} - 1) for each distinct covered set.
+    for (std::size_t gi = 0; gi < cov_grad_used_; ++gi)
+    {
+        auto &cg = cov_grad_groups_[gi];
+        const int n_max = cg.max_fresh;
+        const int u_cnt = static_cast<int>(cg.uncov.size());
+        const std::size_t stride = static_cast<std::size_t>(n_max) + 1;
+        cg.prefix.assign(static_cast<std::size_t>(u_cnt + 1) * stride, 0.0);
+        cg.kernels.assign(static_cast<std::size_t>(u_cnt) * stride, 0.0);
+        double r = 0.0;
+        for (int j = 0; j < k; ++j)
+        {
+            if (cg.covered[j])
+            {
+                r += q_double_[j];
+            }
+        }
+        cg.prefix[0] = 1.0;
+        for (int m = 1; m <= n_max; ++m)
+        {
+            cg.prefix[m] = cg.prefix[m - 1] * r * recip_double_[m];
+        }
+        for (int c = 0; c < u_cnt; ++c)
+        {
+            const double qc = q_double_[cg.uncov[c]];
+            double *ker =
+                cg.kernels.data() + static_cast<std::size_t>(c) * stride;
+            ker[0] = 1.0;
+            for (int j = 1; j + c <= n_max; ++j)
+            {
+                ker[j] = ker[j - 1] * qc * recip_double_[j];
+            }
+            const double *prev =
+                cg.prefix.data() + static_cast<std::size_t>(c) * stride;
+            double *curr =
+                cg.prefix.data() + static_cast<std::size_t>(c + 1) * stride;
+            for (int j = 1; j + c <= n_max; ++j)
+            {
+                const double g_val = ker[j];
+                const int len = n_max - c - j + 1;
+                const double *src = prev + c;
+                double *dst = curr + c + j;
+                for (int i = 0; i < len; ++i)
+                {
+                    dst[i] += g_val * src[i];
+                }
+            }
+        }
+        cg.u.assign(stride, 0.0);
+    }
+
+    eval_grad_terms_.clear();
+    double peak = neg_inf;
+    for (const auto &me : mask_grad_entries_)
+    {
+        const auto &cg = cov_grad_groups_[me.cov_idx];
+        const int u_cnt = static_cast<int>(cg.uncov.size());
+        const std::size_t stride = static_cast<std::size_t>(cg.max_fresh) + 1;
+        const double *q_full =
+            cg.prefix.data() + static_cast<std::size_t>(u_cnt) * stride;
+        for (int d = std::max(law.base, std::max(me.num_present, 1)); d <= top;
+             ++d)
+        {
+            if (!(weights_[d - 1] > 0.0))
+            {
+                continue;
+            }
+            const int fresh = d - me.num_present;
+            const double q_n = q_full[fresh];
+            if (!(q_n > 0.0))
+            {
+                continue;
+            }
+            const double lt = std::log(weights_[d - 1]) + me.log_weight +
+                              log_fact_double_[fresh] + std::log(q_n) +
+                              fresh * log_total;
+            eval_grad_terms_.push_back({me.cov_idx, fresh, lt});
+            peak = std::max(peak, lt);
+        }
+    }
+    if (peak == neg_inf)
+    {
+        return neg_inf;
+    }
+
+    double sum_exp = 0.0;
+    for (const auto &et : eval_grad_terms_)
+    {
+        sum_exp += std::exp(et.log_val - peak);
+    }
+    const double log_lik = peak + std::log(sum_exp) - log_z_norm;
+    const double inv_sum = 1.0 / sum_exp;
+
+    for (const auto &et : eval_grad_terms_)
+    {
+        if (et.fresh >= 1)
+        {
+            auto &cg = cov_grad_groups_[et.cov_idx];
+            const int u_cnt = static_cast<int>(cg.uncov.size());
+            const std::size_t stride =
+                static_cast<std::size_t>(cg.max_fresh) + 1;
+            const double q_n =
+                cg.prefix[static_cast<std::size_t>(u_cnt) * stride + et.fresh];
+            cg.u[et.fresh] += (std::exp(et.log_val - peak) * inv_sum) / q_n;
+        }
+    }
+
+    const double scale = weight / total;
+    for (std::size_t gi = 0; gi < cov_grad_used_; ++gi)
+    {
+        const auto &cg = cov_grad_groups_[gi];
+        const int n_max = cg.max_fresh;
+        if (n_max < 1)
+        {
+            continue;
+        }
+        const int u_cnt = static_cast<int>(cg.uncov.size());
+        const std::size_t stride = static_cast<std::size_t>(n_max) + 1;
+        const double *q_full =
+            cg.prefix.data() + static_cast<std::size_t>(u_cnt) * stride;
+        double s_common = 0.0;
+        for (int n = std::max(1, u_cnt); n <= n_max; ++n)
+        {
+            s_common += cg.u[n] * q_full[n - 1];
+        }
+        if (s_common != 0.0)
+        {
+            for (int j = 0; j < k; ++j)
+            {
+                if (cg.covered[j])
+                {
+                    grad_frequencies[latent[j]] += scale * s_common;
+                }
+            }
+        }
+        if (u_cnt == 0 || n_max < u_cnt)
+        {
+            continue;
+        }
+        adj_double_.assign(n_max, 0.0);
+        adj_next_double_.assign(n_max, 0.0);
+        for (int m = u_cnt - 1; m < n_max; ++m)
+        {
+            adj_double_[m] = cg.u[m + 1];
+        }
+        for (int c = u_cnt - 1; c >= 0; --c)
+        {
+            const double *pref_c =
+                cg.prefix.data() + static_cast<std::size_t>(c) * stride;
+            const int m_hi = n_max - (u_cnt - c);
+            double a_c = 0.0;
+            for (int m = c; m <= m_hi; ++m)
+            {
+                a_c += adj_double_[m] * pref_c[m];
+            }
+            grad_frequencies[latent[cg.uncov[c]]] += scale * (s_common + a_c);
+            if (c > 0)
+            {
+                const double *ker =
+                    cg.kernels.data() + static_cast<std::size_t>(c) * stride;
+                const int next_hi = m_hi - 1;
+                std::fill(adj_next_double_.begin() + (c - 1),
+                          adj_next_double_.begin() + next_hi + 1, 0.0);
+                const int max_j = m_hi - (c - 1);
+                for (int j = 1; j <= max_j; ++j)
+                {
+                    const double g_val = ker[j];
+                    for (int r = c - 1; r + j <= m_hi; ++r)
+                    {
+                        adj_next_double_[r] += g_val * adj_double_[r + j];
+                    }
+                }
+                adj_double_.swap(adj_next_double_);
+            }
+        }
+    }
+    return log_lik;
 }

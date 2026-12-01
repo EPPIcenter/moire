@@ -153,9 +153,15 @@
 // SiteField (src/site_field.h, active when params.site_field)
 //   State: variance, length, nugget, g, pcn_beta, pcn_accept, pcn_attempt,
 //     hyper_sd[2][3], hyper_accept[2][3], hyper_attempt[2][3], anc_sd[2],
-//     anc_accept[2], anc_attempt[2].
+//     anc_accept[2], anc_attempt[2]; plus (when params.site_field_use_nuts)
+//     nuts_joint, nuts_anc_held, nuts_hyper_centered.
 //   Caches (rebuilt by Chain::refresh_site_field()): precision_g, quad, term,
 //     lower, precision, precision_ones, ones_quad, log_det.
+//   Scratch (non-state): nuts_scratch, nuts_q, nuts_v_anc, nuts_p_anc,
+//     nuts_grad_v_anc, nuts_grad_w_anc, nuts_tables, nuts_grad_tables,
+//     nuts_grad_x, nuts_u_buf, nuts_g_buf, nuts_gx_buf, nuts_gu_buf,
+//     nuts_grad_fresh, nuts_h_vals, nuts_d_log_p, nuts_lower, nuts_exp_d,
+//     nuts_grad_lower, nuts_grad_r.
 //   Constant: num_sites, dist, length_min, length_max.
 //
 // WithinHostEvenness (src/observation_state.h, active when obs_.has_evenness())
@@ -316,6 +322,12 @@ Rcpp::List Chain::save_state() const
             w.put(("site_field.anc_accept" + at).c_str(), f.anc_accept[held]);
             w.put(("site_field.anc_attempt" + at).c_str(), f.anc_attempt[held]);
         }
+        if (params.site_field_use_nuts)
+        {
+            w.put("site_field.nuts_joint", f.nuts_joint);
+            w.put("site_field.nuts_anc_held", f.nuts_anc_held);
+            w.put("site_field.nuts_hyper_centered", f.nuts_hyper_centered);
+        }
     }
     if (obs_.has_evenness())
     {
@@ -361,6 +373,12 @@ void Chain::load_state(Rcpp::List state)
             in.get(("site_field.anc_sd" + at).c_str(), f.anc_sd[held]);
             in.get(("site_field.anc_accept" + at).c_str(), f.anc_accept[held]);
             in.get(("site_field.anc_attempt" + at).c_str(), f.anc_attempt[held]);
+        }
+        if (params.site_field_use_nuts)
+        {
+            in.get("site_field.nuts_joint", f.nuts_joint);
+            in.get("site_field.nuts_anc_held", f.nuts_anc_held);
+            in.get("site_field.nuts_hyper_centered", f.nuts_hyper_centered);
         }
     }
     if (obs_.has_evenness())
