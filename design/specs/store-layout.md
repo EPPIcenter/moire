@@ -630,13 +630,15 @@ Every field is checked against current `HEAD` (`src/mcmc.h`, `src/chain.h`,
      `eps_pos_var`, `eps_neg`, `eps_neg_accept`, `eps_neg_var`, `sample_accept`.
    - **Co-transmission:** `b`, `omega`, `omega_var`, `omega_accept`, `psi`,
      `psi_var`, `psi_accept`.
-   - **Allele frequencies, F-model & populations:** `p`, `p_prop_var`,
-     `p_accept`, `p_attempt`, `p_anc`, `p_anc_var`, `p_anc_accept`,
+   - **Allele frequencies, F-model & populations:** `log_p`, `p_prop_var`,
+     `p_accept`, `p_attempt`, `log_p_anc`, `p_anc_var`, `p_anc_accept`,
      `p_anc_attempt`, `drift`, `drift_var`, `drift_accept`, `drift_a`,
      `drift_b`, `drift_mean_var`, `drift_conc_var`, `drift_mean_accept`,
-     `drift_conc_accept`, `z`, `pi`, `membership`, `label_accept`,
+     `drift_conc_accept`, `z`, `log_pi`, `membership`, `label_accept`,
      `label_attempt`, `split_attempt`, `split_accept`, `split_blocked`,
-     `merge_attempt`, `merge_accept`.
+     `merge_attempt`, `merge_accept`. (The linear `float` views `p`, `p_anc`,
+     and `pi` are derived from `log_p`, `log_p_anc`, and `log_pi` via
+     `sync_linear_from_log()` inside `Chain::canonicalize()`, ADR-0028.)
    - **Shared clones & related groups (raw slots, dead entries included):**
      `carried_clones`, `clone_founders`, `clones_` (all `CloneMeta` fields:
      `carriers`, `population`, `family`, `descent`, `outcross`, `side`,
@@ -696,6 +698,8 @@ Every field is checked against current `HEAD` (`src/mcmc.h`, `src/chain.h`,
 Both `Chain::load_state()` and every live Window close (full or partial) call
 `Chain::canonicalize()`:
 - Save `tx_evals_` locally.
+- `sync_linear_from_log();` (derives `p`, `p_anc`, and `pi` from canonical
+  `double` `log_p`, `log_p_anc`, and `log_pi`, ADR-0028).
 - `latent_genotypes_old = latent_genotypes_new;`
 - `transmission_.clear_memos();`, `egf_marginal_.clear_memos();`, and the same
   for every per-thread slot in `worker_scratch_` (ADR-0027).
@@ -703,7 +707,7 @@ Both `Chain::load_state()` and every live Window close (full or partial) call
 - `count_clone_carriers();` -> `count_family_clones();` -> `collect_family_members();` (strict order: `count_family_clones()` clears invalid clone families and resizes `families_` before `collect_family_members()` populates `family_members_`, which `calculate_founder_prior()` inside `initialize_likelihood()` reads).
 - `calculate_co_transmission_hyper_prior();`
 - `calculate_drift_hyper_prior();`
-- `initialize_likelihood();` (when `params.site_field`, calls `refresh_site_field()` to rebuild the kernel and recompute `p` from `(p_anc, g)`; rebuilds `genotyping_llik_new`, `obs_` terms, `llik`, `prior`, and saved/old copies; intra-sweep caches like `founder_terms_`, `OriginTables`, `ecoi_state_`, and `jb_state_` are initialized before read by their moves).
+- `initialize_likelihood();` (when `params.site_field`, calls `refresh_site_field()` to rebuild the kernel and recompute `log_p`/`p` from `(log_p_anc, g)`; rebuilds `genotyping_llik_new`, `obs_` terms, `llik`, `prior`, and saved/old copies; intra-sweep caches like `founder_terms_`, `OriginTables`, `ecoi_state_`, and `jb_state_` are initialized before read by their moves).
 - `sampler.reset_carried_state();`
 - Restore `tx_evals_` to its saved value.
 

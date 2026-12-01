@@ -176,7 +176,8 @@ class UrnFounderLaw
                               std::vector<int> const *outcross = nullptr,
                               double likeness = 0.0,
                               std::vector<int> const *sides = nullptr,
-                              SidePredictives *side_predictives = nullptr) const;
+                              SidePredictives *side_predictives = nullptr,
+                              std::vector<double> const *log_table = nullptr) const;
     /// Double-precision collapsed_log_mass and reverse-mode gradient with
     /// respect to `table` (accumulated into `grad_table`, sized to
     /// `table.size()`) and optionally `fresh` (accumulated into `*grad_fresh`,
@@ -207,7 +208,8 @@ class UrnFounderLaw
                                std::vector<double> const *shares,
                                std::vector<double> const *fresh,
                                std::vector<int> const *outcross = nullptr,
-                               std::vector<double> *predictive = nullptr) const;
+                               std::vector<double> *predictive = nullptr,
+                               std::vector<double> const *log_table = nullptr) const;
     /// The founders' log mass at a locus under the two readings of two
     /// parents, one genome (`alike`) and separate draws (`apart`, with the
     /// founders' `sides`), each summed over the parents for one founder
@@ -216,7 +218,8 @@ class UrnFounderLaw
     void readings(std::vector<float> const &table, std::vector<int> const &founders,
                   std::vector<double> const *shares, std::vector<double> const *fresh,
                   std::vector<int> const *outcross, double &alike, double &apart,
-                  std::vector<int> const *sides = nullptr) const;
+                  std::vector<int> const *sides = nullptr,
+                  std::vector<double> const *log_table = nullptr) const;
     /// The parents' part of the predictive `predictive` (of a founder at
     /// 1 - mismatch) of an allele whose normalised table mass is `pa`: the
     /// chance that a parent's allele, chosen uniformly, is it.
@@ -235,12 +238,14 @@ class UrnFounderLaw
     /// table + counts of `founders`); returns its log density.
     double draw_table(Sampler &sampler, std::vector<float> const &table,
                       std::vector<int> const &founders,
-                      std::vector<double> &log_table) const;
+                      std::vector<double> &log_table,
+                      std::vector<double> const *log_p_table = nullptr) const;
     /// log density of the group table `log_table` under Dirichlet(theta
     /// table + counts of `founders`).
     double table_log_density(std::vector<float> const &table,
                              std::vector<int> const &founders,
-                             std::vector<double> const &log_table) const;
+                             std::vector<double> const &log_table,
+                             std::vector<double> const *log_p_table = nullptr) const;
 
     /// log of the joint prior of `founders`, the founders at `locus` of
     /// clones of `family` (all or all but one), under `table`: while held,
@@ -256,7 +261,8 @@ class UrnFounderLaw
                           std::vector<int> const *outcross = nullptr,
                           double likeness = 0.0,
                           std::vector<int> const *sides = nullptr,
-                          SidePredictives *side_predictives = nullptr);
+                          SidePredictives *side_predictives = nullptr,
+                          std::vector<double> const *log_table = nullptr);
     /// log of the founder mass at a locus of two clones whose carriers'
     /// summed tempered rows are `rows_a` and `rows_b`, taken as one new
     /// family under `table`, its founders summed out. The clone
@@ -267,7 +273,8 @@ class UrnFounderLaw
     /// near-identical pieces and pieces would almost never merge.
     double pieces_locus_log_mass(std::vector<float> const &table,
                                  std::vector<double> const &rows_a,
-                                 std::vector<double> const &rows_b) const;
+                                 std::vector<double> const &rows_b,
+                                 std::vector<double> const *log_table = nullptr) const;
     /// The families' classes at `locus` of a family group whose parts'
     /// classes are in `out.parts`: one per family.
     void family_group_classes(FamilyGroupLayout const &layout, int locus,
@@ -285,7 +292,8 @@ class UrnFounderLaw
                            std::vector<float> const &table,
                            FamilyGroupClasses const &classes,
                            FamilyGroupScore const &score, Sampler &sampler,
-                           std::vector<std::vector<int>> &clone_founders);
+                           std::vector<std::vector<int>> &clone_founders,
+                           std::vector<double> const *log_table = nullptr);
 
    private:
     /// collapsed_log_mass under the parents: the sum over the parents'
@@ -298,7 +306,8 @@ class UrnFounderLaw
                             std::vector<double> const *fresh,
                             std::vector<int> const *outcross,
                             std::vector<int> const *sides = nullptr,
-                            SidePredictives *side_predictives = nullptr) const;
+                            SidePredictives *side_predictives = nullptr,
+                            std::vector<double> const *log_table = nullptr) const;
     /// collapsed_log_mass with two parents at parent likeness `likeness`.
     double mixed_log_mass(std::vector<float> const &table,
                           std::vector<int> const &founders,
@@ -307,7 +316,8 @@ class UrnFounderLaw
                           std::vector<double> const *fresh,
                           std::vector<int> const *outcross, double likeness,
                           std::vector<int> const *sides,
-                          SidePredictives *side_predictives) const;
+                          SidePredictives *side_predictives,
+                          std::vector<double> const *log_table = nullptr) const;
     /// The outcrosses of `outcross` over the founders' classes in shown_of_
     /// (k alleles shown, then "other"): each founder's outcross, or -1,
     /// into outcross_index_, and each outcross's G at a parent's allele of

@@ -453,12 +453,13 @@ double Chain::place_clone(int clone, int k, CarrierRows const &tx, int family,
         // The chosen option's log founder prior: a family's log predictive
         // at the side, a new family's log table.
         const auto &table = p[k][l];
+        const auto &log_table = log_p[k][l];
         terms.resize(table.size());
         if (options[option] == new_family_option)
         {
             for (std::size_t a = 0; a < table.size(); ++a)
             {
-                terms[a] = std::log(static_cast<double>(table[a])) + tx[l][a];
+                terms[a] = log_table[a] + tx[l][a];
             }
         }
         else

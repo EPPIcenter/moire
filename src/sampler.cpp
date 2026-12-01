@@ -1,6 +1,7 @@
 
 #include "sampler.h"
 
+#include "math_fast.h"
 #include "mcmc_utils.h"
 
 #include <Rcpp.h>
@@ -309,21 +310,54 @@ float Sampler::dbeta_truncated(float x, float alpha, float beta, float lower,
     return R::dbeta(x, alpha, beta, 1) - std::log(std::max(mass, 1e-30));
 }
 
-std::vector<float> Sampler::sample_dirichlet(std::vector<float> const &shape_vec,
-                                             float min_value)
+void Sampler::sample_log_dirichlet(std::vector<double> const &shape_vec,
+                                   std::vector<double> &log_out)
 {
-    std::vector<float> res = rdirichlet(shape_vec);
-    float total = 0.0f;
-    for (float &v : res)
+    const std::size_t n = shape_vec.size();
+    if (n == 0)
     {
-        v = std::max(v, min_value);
-        total += v;
+        throw std::invalid_argument(
+            "Sampler::sample_log_dirichlet requires non-empty shape vector");
     }
-    for (float &v : res)
+    log_out.resize(n);
+    for (std::size_t i = 0; i < n; ++i)
     {
-        v /= total;
+        log_out[i] = sample_log_gamma(shape_vec[i]);
     }
-    return res;
+    math_fast::normalize_log_simplex(log_out);
+}
+
+void Sampler::sample_log_dirichlet(std::vector<float> const &shape_vec,
+                                   std::vector<double> &log_out)
+{
+    const std::size_t n = shape_vec.size();
+    if (n == 0)
+    {
+        throw std::invalid_argument(
+            "Sampler::sample_log_dirichlet requires non-empty shape vector");
+    }
+    log_out.resize(n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        log_out[i] = sample_log_gamma(static_cast<double>(shape_vec[i]));
+    }
+    math_fast::normalize_log_simplex(log_out);
+}
+
+std::vector<double> Sampler::sample_log_dirichlet(
+    std::vector<double> const &shape_vec)
+{
+    std::vector<double> out;
+    sample_log_dirichlet(shape_vec, out);
+    return out;
+}
+
+std::vector<double> Sampler::sample_log_dirichlet(
+    std::vector<float> const &shape_vec)
+{
+    std::vector<double> out;
+    sample_log_dirichlet(shape_vec, out);
+    return out;
 }
 
 float Sampler::get_dirichlet_log_prior(std::vector<float> const &x,
@@ -530,17 +564,28 @@ float Sampler::sample_gamma(float shape, float scale)
 
 double Sampler::sample_log_gamma(double shape)
 {
+    if (!(shape > 0.0) || !std::isfinite(shape))
+    {
+        throw std::invalid_argument(
+            "Sampler::sample_log_gamma requires positive finite shape");
+    }
     // Below shape 1, Gamma(a) is Gamma(a + 1) U^(1 / a) (Marsaglia and Tsang
-    // 2000), taken in logs.
-    std::gamma_distribution<double> gamma(shape < 1.0 ? shape + 1.0 : shape, 1.0);
-    const double log_g = std::log(gamma(eng));
+    // 2000), taken in logs. Guard G > 0 and U > 0 strictly so log is finite.
+    const double gamma_shape = shape < 1.0 ? shape + 1.0 : shape;
+    std::gamma_distribution<double> gamma(gamma_shape, 1.0);
+    double g = gamma(eng);
+    while (!(g > 0.0))
+    {
+        g = gamma(eng);
+    }
+    const double log_g = std::log(g);
     if (shape >= 1.0)
     {
         return log_g;
     }
     std::uniform_real_distribution<double> unif(0.0, 1.0);
-    double u = 0.0;
-    while (u == 0.0)
+    double u = unif(eng);
+    while (!(u > 0.0))
     {
         u = unif(eng);
     }

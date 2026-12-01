@@ -243,7 +243,16 @@ class WithinHostNutsProbe
         for (int l = 0; l < num_loci; ++l)
         {
             Rcpp::NumericVector table = freqs[l];
-            c.p[0][l].assign(table.begin(), table.end());
+            c.log_p[0][l].resize(table.size());
+            for (R_xlen_t a = 0; a < table.size(); ++a)
+            {
+                const double v = table[a];
+                c.log_p[0][l][a] =
+                    v > 0.0 ? std::log(v)
+                            : -std::numeric_limits<double>::infinity();
+            }
+            math_fast::normalize_log_simplex(c.log_p[0][l]);
+            c.sync_p_locus_from_log_p(0, l);
         }
 
         Rcpp::NumericVector lam = start["coi_rate"];

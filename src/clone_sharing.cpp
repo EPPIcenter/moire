@@ -431,13 +431,12 @@ int Chain::new_clone_from_tables(int population)
     const int id = claim_clone_id(population);
     for (std::size_t l = 0; l < num_loci; ++l)
     {
-        const auto &table = p[population][l];
-        clone_log_weights_.resize(table.size());
-        for (std::size_t a = 0; a < table.size(); ++a)
+        const auto &log_table = log_p[population][l];
+        clone_log_weights_.resize(log_table.size());
+        for (std::size_t a = 0; a < log_table.size(); ++a)
         {
             clone_log_weights_[a] = static_cast<float>(
-                std::log(static_cast<double>(table[a])) +
-                tx_temp() * clone_with_[l][a]);
+                log_table[a] + tx_temp() * clone_with_[l][a]);
         }
         clone_founders[id][l] =
             sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
@@ -553,8 +552,7 @@ double Chain::family_founder_term(int family, int locus)
 
 double Chain::lone_founder_term(int clone, int locus) const
 {
-    const auto &table = p[clones_[clone].population][locus];
-    return std::log(static_cast<double>(table[clone_founders[clone][locus]]));
+    return log_p[clones_[clone].population][locus][clone_founders[clone][locus]];
 }
 
 void Chain::index_founder_terms(int locus)
@@ -631,7 +629,8 @@ double Chain::family_founder_term_with(int family, int locus,
                                        FamilyLawInputScratch &in) const
 {
     auto const &members = family_members_[family];
-    auto const &table = p[clones_[members[0]].population][locus];
+    const int origin = clones_[members[0]].population;
+    auto const &table = p[origin][locus];
     bool partial = false;
     bool crossed = false;
     bool sided = false;
@@ -641,7 +640,7 @@ double Chain::family_founder_term_with(int family, int locus,
         family, locus, table, in.founders, nullptr,
         partial ? &in.shares : nullptr, partial ? &in.fresh : nullptr,
         crossed ? &in.outcross : nullptr, likeness_of(family),
-        sided ? &in.sides : nullptr, nullptr);
+        sided ? &in.sides : nullptr, nullptr, &log_p[origin][locus]);
 }
 
 double Chain::founder_prior_sum_with(int locus, UrnFounderLaw &law,
@@ -1052,21 +1051,7 @@ void Chain::update_clone_slots(int iteration)
         }
         else
         {
-            slot_log_tables_.resize(p.size());
-            for (std::size_t k = 0; k < p.size(); ++k)
-            {
-                slot_log_tables_[k].resize(num_loci);
-                for (std::size_t l = 0; l < num_loci; ++l)
-                {
-                    auto const &table = p[k][l];
-                    auto &logs = slot_log_tables_[k][l];
-                    logs.resize(table.size());
-                    for (std::size_t a = 0; a < table.size(); ++a)
-                    {
-                        logs[a] = std::log(static_cast<double>(table[a]));
-                    }
-                }
-            }
+            slot_log_tables_ = log_p;
         }
 
         // A slot's options (clone_choices_) and their log weights
@@ -1328,6 +1313,7 @@ void Chain::update_founders(int iteration)
         for (int l = 0; l < num_loci; ++l)
         {
             const auto &table = p[clones_[c].population][l];
+            const auto &log_table = log_p[clones_[c].population][l];
             weights.resize(table.size());
             if (clone_in_outcross(c))
             {
@@ -1374,7 +1360,7 @@ void Chain::update_founders(int iteration)
             {
                 for (std::size_t a = 0; a < table.size(); ++a)
                 {
-                    weights[a] = std::log(static_cast<double>(table[a]));
+                    weights[a] = log_table[a];
                 }
             }
             for (const int i : holders[c])
@@ -1816,6 +1802,7 @@ double Chain::group_locus_log_weights(CloneGroup const &group,
 {
     const int num_clones = static_cast<int>(group.clones.size());
     const auto &table = p[k][locus];
+    const auto &log_table = log_p[k][locus];
     // Each class's log table mass; the rest class is represented by any
     // of its alleles, absent in every carrier.
     auto &log_mass = group_log_mass_;
@@ -1825,16 +1812,21 @@ double Chain::group_locus_log_weights(CloneGroup const &group,
         log_mass[q].clear();
         for (const int a : classes.alleles[q])
         {
-            log_mass[q].push_back(std::log(static_cast<double>(table[a])));
+            log_mass[q].push_back(log_table[a]);
         }
         if (!classes.rest[q].empty())
         {
-            double mass = 0.0;
+            double mx = -std::numeric_limits<double>::infinity();
             for (const int a : classes.rest[q])
             {
-                mass += table[a];
+                mx = std::max(mx, log_table[a]);
             }
-            log_mass[q].push_back(std::log(mass));
+            double sum = 0.0;
+            for (const int a : classes.rest[q])
+            {
+                sum += std::exp(log_table[a] - mx);
+            }
+            log_mass[q].push_back(mx + std::log(sum));
         }
     }
     carrier_class_terms(group.samples, held, classes, locus, table);
@@ -1894,7 +1886,7 @@ int Chain::move_clone_group(CloneGroup const &group, std::vector<float> &probs)
         double w = 0.0;
         for (const int i : group.samples)
         {
-            w += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k);
+            w += log_pi[k] + label_log_prior(i, k);
         }
         for (int l = 0; l < num_loci; ++l)
         {
@@ -1922,11 +1914,11 @@ int Chain::move_clone_group(CloneGroup const &group, std::vector<float> &probs)
             }
             else
             {
-                const auto &table = p[k_new][l];
+                const auto &log_table = log_p[k_new][l];
                 clone_log_weights_.clear();
                 for (const int a : cl.rest[q])
                 {
-                    clone_log_weights_.push_back(std::log(table[a]));
+                    clone_log_weights_.push_back(static_cast<float>(log_table[a]));
                 }
                 founder = cl.rest[q][sampler.sample_categorical_log(
                     clone_log_weights_, clone_probs_)];
@@ -1953,17 +1945,17 @@ int Chain::move_clone_group_fixed_founders(CloneGroup const &group,
             {
                 if (!genotyping_data.is_missing(l, i))
                 {
-                    tx += static_cast<double>(sample_transmission(i, l, p[k][l]));
+                    tx += static_cast<double>(
+                        sample_transmission(i, l, p[k][l], &log_p[k][l]));
                 }
             }
-            w += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k) +
-                 sample_temp(i) * tx;
+            w += log_pi[k] + label_log_prior(i, k) + sample_temp(i) * tx;
         }
         for (const int c : group.clones)
         {
             for (int l = 0; l < num_loci; ++l)
             {
-                w += std::log(static_cast<double>(p[k][l][clone_founders[c][l]]));
+                w += log_p[k][l][clone_founders[c][l]];
             }
         }
         lw[k] = w;

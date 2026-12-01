@@ -219,9 +219,9 @@ class MCMC
     void swap_chains(SwapMode mode);
     void finalize() const;
     void adapt_temp();
-    float get_llik();
-    float get_prior();
-    float get_posterior();
+    double get_llik();
+    double get_prior();
+    double get_posterior();
     int get_hot_chain();
 
     MCMC(GenotypingData genotyping_data, Parameters params);

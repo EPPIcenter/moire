@@ -130,7 +130,8 @@ Rcpp::List det_rng_probe(int n = 50000, int seed = 42)
     Rcpp::NumericMatrix dir_m(n, 3);
 
     bool float_strictly_lt_one = true;
-    const std::vector<float> dir_alpha = {1.0f, 2.0f, 3.0f};
+    const std::vector<double> dir_alpha = {1.0, 2.0, 3.0};
+    std::vector<double> log_dv(3, 0.0);
     for (int i = 0; i < n; ++i)
     {
         unif_d[i] = rng.uniform01();
@@ -145,10 +146,10 @@ Rcpp::List det_rng_probe(int n = 50000, int seed = 42)
         gamma_gt1[i] = static_cast<double>(rng.sample_gamma(3.5f, 2.0f));
         beta_v[i] = static_cast<double>(
             rng.sample_beta(2.0f, 5.0f, 1e-30f, 1.0f - 1e-7f));
-        const auto dv = rng.sample_dirichlet(dir_alpha, 1e-12f);
-        dir_m(i, 0) = dv[0];
-        dir_m(i, 1) = dv[1];
-        dir_m(i, 2) = dv[2];
+        rng.sample_log_dirichlet(dir_alpha, log_dv);
+        dir_m(i, 0) = std::exp(log_dv[0]);
+        dir_m(i, 1) = std::exp(log_dv[1]);
+        dir_m(i, 2) = std::exp(log_dv[2]);
     }
 
     // mh_reject guards on -inf and NaN.

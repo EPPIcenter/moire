@@ -111,7 +111,7 @@ class Chain
         int new_nonfinite{0};
         bool has_nan{false};
 
-        void add_term(float old_val, float new_val) noexcept
+        void add_term(double old_val, double new_val) noexcept
         {
             const bool of = std::isfinite(old_val);
             const bool nf = std::isfinite(new_val);
@@ -129,8 +129,7 @@ class Chain
             }
             if (of && nf)
             {
-                sum += static_cast<double>(new_val) -
-                       static_cast<double>(old_val);
+                sum += new_val - old_val;
             }
         }
 
@@ -196,10 +195,9 @@ class Chain
     // params.marginalize_latents is true.
     mutable EgfMarginal egf_marginal_;
     // Scratch for the allele-frequency proposals.
-    std::vector<float> p_logit_{};
-    std::vector<float> p_prop_{};
+    std::vector<double> log_p_prop_{};
+    std::vector<double> log_p_prev_{};
     std::vector<float> p_prev_{};
-    UtilFunctions::LogitSumScratch logit_sum_scratch_{};
     // The per-sample moves (m, eff-COI, (J, B), error rates, evenness, the
     // joint sample move) visit samples in index order. Each update reads and
     // writes only its own sample's terms, so the order does not change the
@@ -463,9 +461,11 @@ class Chain
         block_nuts::BlockNutsScratch nuts_scratch{};
         std::vector<double> q{};
         std::vector<double> v_anc{};
+        std::vector<double> log_p_anc{};
         std::vector<double> p_anc{};
         std::vector<double> grad_v_anc{};
         std::vector<double> grad_w_anc{};
+        std::vector<std::vector<double>> log_tables{};
         std::vector<std::vector<double>> tables{};
         std::vector<std::vector<double>> grad_tables{};
         std::vector<std::vector<double>> grad_x{};
@@ -479,7 +479,9 @@ class Chain
         std::vector<double> log_anc0{};
         std::vector<double> anc_d{};
         std::vector<double> w_raw{};
+        std::vector<double> proposal_log{};
         std::vector<float> proposal{};
+        std::vector<std::vector<double>> saved_log_tables{};
         std::vector<std::vector<float>> saved_tables{};
     };
 
@@ -496,11 +498,9 @@ class Chain
         std::vector<Observation> obs_row{};
         std::vector<int> latent_prop{};
         std::vector<int> founder_scratch{};
-        std::vector<float> p_logit{};
-        std::vector<float> p_prop{};
+        std::vector<double> log_p_prop{};
+        std::vector<double> log_p_prev{};
         std::vector<float> p_prev{};
-        UtilFunctions::LogitSumScratch logit_sum_scratch{};
-        std::vector<float> dirichlet_alpha_scratch{};
         std::vector<LocusMemberTerms> p_member_terms{};
         std::vector<EgfMarginal::PowerSumSalt> p_egf_salt{};
         std::vector<std::vector<float>> z_tx_scratch{};
@@ -655,11 +655,11 @@ class Chain
     void resync_llik_totals();
 
     void founders_at_into(int sample, int locus, std::vector<int> &out) const;
-    float sample_transmission_with(int sample, int locus,
-                                   std::vector<float> const &table,
-                                   TransmissionProcess &tp, EgfMarginal &egf,
-                                   std::vector<int> &founder_buf,
-                                   long long &tx_counter) const;
+    float sample_transmission_with(
+        int sample, int locus, std::vector<float> const &table,
+        TransmissionProcess &tp, EgfMarginal &egf,
+        std::vector<int> &founder_buf, long long &tx_counter,
+        std::vector<double> const *log_table = nullptr) const;
     float marginalized_locus_llik_with(int sample, int locus,
                                        std::vector<float> const &table,
                                        LineageLaw const &law,
@@ -696,10 +696,6 @@ class Chain
     double founder_prior_for_pop_with(int locus, int population,
                                       UrnFounderLaw &law,
                                       FamilyLawInputScratch &in);
-    void f_model_concentration_into(int pop, int locus,
-                                    std::vector<float> &out) const;
-    float dirichlet_log_prior_const(std::vector<float> const &x,
-                                    std::vector<float> const &alpha) const;
 
     // Unified single per-unit kernels (used by both serial Sampler and
     // parallel DetRng paths).
@@ -834,10 +830,9 @@ class Chain
                                  std::vector<LocusMemberTerms> const &member_terms);
     template <typename Rng, bool Parallel>
     void update_p_locus(int pop, int j, int iteration, Rng &rng,
-                        std::vector<float> &p_logit, std::vector<float> &p_prop,
+                        std::vector<double> &log_p_prop,
+                        std::vector<double> &log_p_prev,
                         std::vector<float> &p_prev,
-                        UtilFunctions::LogitSumScratch &logit_sum_sc,
-                        std::vector<float> &dirichlet_alpha_sc,
                         std::vector<LocusMemberTerms> &member_terms,
                         std::vector<EgfMarginal::PowerSumSalt> &egf_salt,
                         TransmissionProcess &tp, EgfMarginal &egf,
@@ -846,11 +841,13 @@ class Chain
 
     template <typename Rng, bool Parallel>
     void update_p_anc_locus(int j, int iteration, Rng &rng,
-                            std::vector<float> &dirichlet_alpha_sc);
+                            std::vector<double> &log_anc_prop,
+                            std::vector<double> &log_anc_prev);
 
     // Site-field unified per-locus kernels (src/site_field.cpp).
     template <typename Rng, bool Parallel>
     void site_field_site_locus(int d, int l, int iteration, Rng &rng,
+                               std::vector<double> &log_p_prev,
                                std::vector<float> &p_prev,
                                std::vector<LocusMemberTerms> &member_terms,
                                std::vector<EgfMarginal::PowerSumSalt> &egf_salt,
@@ -859,17 +856,19 @@ class Chain
                                std::vector<int> &founder_buf,
                                long long &tx_counter, double &field_prior_delta);
     template <typename Rng, bool Parallel>
-    void site_field_pcn_locus(int l, int iteration, Rng &rng,
-                              std::vector<std::vector<float>> &saved_tables,
-                              std::vector<double> &z_buf,
-                              TransmissionProcess &tp, EgfMarginal &egf,
-                              UrnFounderLaw &law, FamilyLawInputScratch &fi,
-                              std::vector<int> &founder_buf,
-                              long long &tx_counter, double &field_prior_delta);
+    void site_field_pcn_locus(
+        int l, int iteration, Rng &rng,
+        std::vector<std::vector<double>> &saved_log_tables,
+        std::vector<std::vector<float>> &saved_tables,
+        std::vector<double> &z_buf, TransmissionProcess &tp, EgfMarginal &egf,
+        UrnFounderLaw &law, FamilyLawInputScratch &fi,
+        std::vector<int> &founder_buf, long long &tx_counter,
+        double &field_prior_delta);
     template <typename Rng, bool Parallel>
     void site_field_ancestor_locus(
         int l, int iteration, bool hold_tables, Rng &rng,
-        std::vector<float> &proposal,
+        std::vector<double> &proposal_log,
+        std::vector<std::vector<double>> &saved_log_tables,
         std::vector<std::vector<float>> &saved_tables, TransmissionProcess &tp,
         EgfMarginal &egf, UrnFounderLaw &law, FamilyLawInputScratch &fi,
         std::vector<int> &founder_buf, long long &tx_counter,
@@ -893,7 +892,8 @@ class Chain
     // F-model NUTS unified per-locus kernels (src/f_model_nuts.cpp).
     double eval_pop_summary_samples_with(
         int locus, FModelNutsScratch::PopLocusSummary const &summary,
-        std::vector<double> const &table, std::vector<double> &grad_table,
+        std::vector<double> const &log_table, std::vector<double> const &table,
+        std::vector<double> &grad_table, std::vector<double> &d_log_table,
         bool count_tx, TransmissionProcess &tp, std::vector<int> &founder_tmp,
         long long &tx_counter) const;
     double eval_family_founder_grad_with(
@@ -912,8 +912,7 @@ class Chain
         long long &tx_counter) const;
     double freq_nuts_p_anc_potential_with(
         int locus, const double *w_anc, double *grad_u, bool include_empty,
-        FModelNutsScratch &sc,
-        std::vector<std::vector<std::vector<double>>> const &all_tables_d) const;
+        FModelNutsScratch &sc) const;
     template <typename Rng, bool Parallel>
     void update_joint_locus_nuts_unit(int l, int iteration, Rng &rng,
                                       FModelNutsScratch &sc,
@@ -931,10 +930,8 @@ class Chain
                             std::vector<int> &founder_buf,
                             long long &tx_counter);
     template <typename Rng, bool Parallel>
-    bool update_p_anc_nuts_unit(
-        int l, int iteration, Rng &rng, FModelNutsScratch &sc,
-        std::vector<std::vector<std::vector<double>>> const &all_tables_d,
-        std::vector<float> &dirichlet_alpha_sc);
+    bool update_p_anc_nuts_unit(int l, int iteration, Rng &rng,
+                                FModelNutsScratch &sc);
 
     // Scratch for read-count within-host dense-mass NUTS
     // (src/within_host_nuts.cpp, non-state, never serialized).
@@ -978,8 +975,9 @@ class Chain
     /// from `table` (its population's, or one the label moves try) with
     /// the founders of the clones it carries, which do not depend on the
     /// table.
-    float sample_transmission(int sample, int locus,
-                              std::vector<float> const &table);
+    float sample_transmission(
+        int sample, int locus, std::vector<float> const &table,
+        std::vector<double> const *log_table = nullptr);
     /// Per-allele false-positive and false-negative rates for sample at locus.
     void binary_per_allele_rates(int sample, int locus, double &q_pos,
                                  double &q_neg) const;
@@ -1017,10 +1015,8 @@ class Chain
     /// only the samples currently labelled with that population.
     void update_p_for_population(int pop, int iteration);
 
-    /// Writes offset + theta_pop * p_anc[locus] into dirichlet_alpha_scratch_.
-    void f_model_concentration(int pop, int locus);
-    /// log Dirichlet(p[pop][locus] | offset + theta_pop * p_anc[locus]) into
-    /// p_prior_new. No-op without the F-model.
+    /// log Dirichlet(log_p[pop][locus] | offset + theta_pop * p_anc[locus])
+    /// into p_prior_new. No-op without the F-model.
     void calculate_p_prior(int pop, int locus);
     /// Sum of the Dirichlet and drift prior terms; zero without the F-model.
     double calc_f_model_prior();
@@ -1030,8 +1026,6 @@ class Chain
     void draw_empty_population_from_prior(int pop);
     void save_p_prior(int pop, int locus);
     void restore_p_prior(int pop, int locus);
-    /// Scratch for Dirichlet concentration vectors.
-    std::vector<float> dirichlet_alpha_scratch_{};
     /// Empirical allele frequencies at `locus` over `samples`, with a
     /// pseudocount of one per allele.
     std::vector<float> empirical_allele_frequencies(
@@ -1039,6 +1033,7 @@ class Chain
 
     // Split-merge move helpers. Tables here are [locus][allele].
     using Tables = std::vector<std::vector<float>>;
+    using LogTables = std::vector<std::vector<double>>;
     /// Effective allele counts over `samples`: each sample spreads its
     /// effective COI over the alleles of its current latent genotype at each
     /// locus, missing loci skipped, and each shared clone they carry adds
@@ -1048,11 +1043,11 @@ class Chain
     void add_effective_alleles(Tables &counts, int sample) const;
     /// One count per locus at each of `clones`' founders.
     void add_founder_alleles(Tables &counts, std::vector<int> const &clones) const;
-    /// Dirichlet shape 1 + theta p_anc + counts, the near-conjugate
-    /// conditional of a population's tables given its members.
-    Tables table_proposal_shape(Tables const &counts, float theta) const;
-    Tables sample_tables(Tables const &shape);
-    float log_tables_density(Tables const &tables, Tables const &shape);
+    /// Dirichlet shape for split-merge table proposals, max(offset + theta p_anc + counts, 0.5).
+    LogTables table_proposal_shape(Tables const &counts, float theta) const;
+    LogTables sample_log_tables(LogTables const &shape);
+    double log_tables_density(LogTables const &log_tables,
+                              LogTables const &shape) const;
     /// Transmission log-likelihood of `sample` under `tables`, given its
     /// current latent genotypes, COI and relatedness. Missing loci skipped.
     float transmission_llik(int sample, Tables const &tables);
@@ -1098,18 +1093,28 @@ class Chain
     /// rescored, and on rejection the clones are restored to it.
     bool accept_split_merge(int k, int k2, std::vector<int> const &affected,
                             std::vector<int> const &new_labels,
-                            Tables p_k_new, Tables p_k2_new, float drift_k2_new,
+                            LogTables log_p_k_new, LogTables log_p_k2_new,
+                            float drift_k2_new,
                             std::vector<float> const &params_k2_new,
-                            std::vector<float> pi_new, float log_q_ratio,
+                            std::vector<double> log_pi_new, double log_q_ratio,
                             CloneState *clones_before = nullptr);
     /// Beta shape of a population's co-transmission fraction given its
     /// members' (J, B); the prior's with no members.
     std::pair<float, float> omega_shape(std::vector<int> const &members) const;
     float log_omega_density(float x, std::pair<float, float> const &shape);
-    float log_pi_proposal_density(std::vector<float> const &pi_value,
-                                  std::vector<int> const &counts);
+    double log_pi_proposal_density(std::vector<double> const &log_pi_value,
+                                   std::vector<int> const &counts) const;
     std::vector<int> population_counts() const;
-    std::vector<float> pi_proposal_shape(std::vector<int> const &counts) const;
+    std::vector<double> pi_proposal_shape(std::vector<int> const &counts) const;
+    /// Compute the exact F-model Dirichlet log prior at (pop, locus) from log_p
+    /// and log_p_anc (thread-safe, const).
+    double f_model_p_log_prior(int pop, int locus) const;
+    /// Draw a normalized log-simplex from the F-model prior at (theta, locus).
+    void sample_f_model_log_p_locus(double theta, int locus,
+                                    std::vector<double> &log_out,
+                                    Sampler &rng) const;
+    void sample_f_model_log_p_locus(double theta, int locus,
+                                    std::vector<double> &log_out);
     float drift_to_theta(float drift_value) const
     {
         return (1.0f - drift_value) / drift_value;
@@ -1136,18 +1141,85 @@ class Chain
         return p[params.num_populations > 1 ? z[sample] : 0][locus];
     }
 
+    const std::vector<double> &log_frequency_table(int sample, int locus) const
+    {
+        return log_p[params.num_populations > 1 ? z[sample] : 0][locus];
+    }
+
+    // Sync derived linear float views (p, p_anc, pi) from canonical double log
+    // state (log_p, log_p_anc, log_pi).
+    void sync_p_locus_from_log_p(int pop, int locus)
+    {
+        auto const &src = log_p[pop][locus];
+        auto &dst = p[pop][locus];
+        dst.resize(src.size());
+        for (std::size_t a = 0; a < src.size(); ++a)
+        {
+            dst[a] = static_cast<float>(std::exp(src[a]));
+        }
+    }
+    void sync_p_pop_from_log_p(int pop)
+    {
+        p[pop].resize(log_p[pop].size());
+        for (std::size_t l = 0; l < log_p[pop].size(); ++l)
+        {
+            sync_p_locus_from_log_p(pop, static_cast<int>(l));
+        }
+    }
+    void sync_p_from_log_p()
+    {
+        p.resize(log_p.size());
+        for (std::size_t pop = 0; pop < log_p.size(); ++pop)
+        {
+            sync_p_pop_from_log_p(static_cast<int>(pop));
+        }
+    }
+    void sync_p_anc_locus_from_log_p_anc(int locus)
+    {
+        auto const &src = log_p_anc[locus];
+        auto &dst = p_anc[locus];
+        dst.resize(src.size());
+        for (std::size_t a = 0; a < src.size(); ++a)
+        {
+            dst[a] = static_cast<float>(std::exp(src[a]));
+        }
+    }
+    void sync_p_anc_from_log_p_anc()
+    {
+        p_anc.resize(log_p_anc.size());
+        for (std::size_t l = 0; l < log_p_anc.size(); ++l)
+        {
+            sync_p_anc_locus_from_log_p_anc(static_cast<int>(l));
+        }
+    }
+    void sync_pi_from_log_pi()
+    {
+        pi.resize(log_pi.size());
+        for (std::size_t k = 0; k < log_pi.size(); ++k)
+        {
+            pi[k] = static_cast<float>(std::exp(log_pi[k]));
+        }
+    }
+    void sync_linear_from_log()
+    {
+        sync_p_from_log_p();
+        sync_p_anc_from_log_p_anc();
+        sync_pi_from_log_pi();
+    }
+
     // The site field (ADR-0017, step 4), in site_field.cpp: with known
     // sites and params.site_field, a Gaussian-process prior across the
-    // sites on their tables, in place of the F-model. p[site] is derived
-    // from site_field_.g and p_anc.
+    // sites on their tables, in place of the F-model. log_p[site] and p[site]
+    // are derived from site_field_.g and log_p_anc.
     void initialize_site_field();
     /// Rebuild the kernel, the cached terms and the tables from the state.
     void refresh_site_field();
     void update_site_field(int iteration);
-    /// Site `site`'s table at `locus` into `out`; false if an entry is
-    /// below the floor.
-    bool site_field_table(int site, int locus, std::vector<float> &out) const;
-    /// Every site's table at `locus` into p; false if any is below the floor.
+    /// Site `site`'s table at `locus` into `log_out` and `out`; false only on
+    /// non-finite arithmetic.
+    bool site_field_table(int site, int locus, std::vector<double> &log_out,
+                          std::vector<float> &out) const;
+    /// Every site's table at `locus` into log_p and p; false only on non-finite.
     bool site_field_locus_tables(int locus);
     void site_field_sites(int iteration);
     void site_field_pcn(int iteration);
@@ -1185,7 +1257,8 @@ class Chain
     void collect_locus_families(std::vector<int> &out) const;
     double eval_pop_summary_samples(
         int locus, FModelNutsScratch::PopLocusSummary const &summary,
-        std::vector<double> const &table, std::vector<double> &grad_table,
+        std::vector<double> const &log_table, std::vector<double> const &table,
+        std::vector<double> &grad_table, std::vector<double> &d_log_table,
         bool count_tx);
     double eval_family_founder_grad(
         int fam, int locus, std::vector<std::vector<double>> const &tables,
@@ -1895,13 +1968,14 @@ class Chain
         double sum{0.0};
         int nonfinite{0};
 
-        void set(std::vector<float> &terms, std::size_t idx, float value)
+        template <typename T>
+        void set(std::vector<T> &terms, std::size_t idx, T value)
         {
-            remove(terms[idx]);
-            add(value);
+            remove(static_cast<double>(terms[idx]));
+            add(static_cast<double>(value));
             terms[idx] = value;
         }
-        void add(float value)
+        void add(double value)
         {
             if (std::isfinite(value))
             {
@@ -1912,7 +1986,7 @@ class Chain
                 ++nonfinite;
             }
         }
-        void remove(float value)
+        void remove(double value)
         {
             if (std::isfinite(value))
             {
@@ -1923,13 +1997,14 @@ class Chain
                 --nonfinite;
             }
         }
-        void reset(const std::vector<float> &terms)
+        template <typename T>
+        void reset(const std::vector<T> &terms)
         {
             sum = 0.0;
             nonfinite = 0;
-            for (const float t : terms)
+            for (const T t : terms)
             {
-                add(t);
+                add(static_cast<double>(t));
             }
         }
         double value() const
@@ -2808,6 +2883,7 @@ class Chain
         {
             int site;
             int locus;
+            std::vector<double> log_table;
             std::vector<float> table;
         };
         std::vector<Entry> entries;
@@ -2821,7 +2897,7 @@ class Chain
     void add_kin_shift(std::vector<KinShift> &shifts, int clone, int site,
                        double amount) const;
     /// Apply the shifts to the field, its cached terms and the tables,
-    /// saving what they change; false if a table entry falls below the floor.
+    /// saving what they change; false only on non-finite table values.
     bool shift_site_field(std::vector<KinShift> const &shifts, FieldSave &save);
     void restore_site_field(FieldSave &save);
     /// Forget what is cached from the tables of the sites whose tables
@@ -2829,12 +2905,8 @@ class Chain
     /// their log tables (kin_log_table) and their copy in origin_tables_.
     void forget_shifted_tables(FieldSave const &save);
     /// log of a site's table, [locus][allele], for the pair kind's
-    /// founders at its clone's origin: filled on first use in a call of
-    /// update_kin_tables, and again after a shift or its restore changes
-    /// the site's table (forget_shifted_tables). Reads p.
+    /// founders at its clone's origin (canonical double log_p).
     std::vector<std::vector<double>> const &kin_log_table(int site);
-    std::vector<std::vector<std::vector<double>>> kin_log_tables_{};
-    std::vector<char> kin_log_filled_{};
     /// The samples at the given sites.
     std::vector<int> kin_affected(std::vector<int> sites) const;
     /// What an attempt changes of the clone state, so that a rejected one
@@ -3080,6 +3152,9 @@ class Chain
     std::vector<float> eff_coi_var{};
 
     // Allele Frequencies, indexed [population][locus][allele].
+    // Canonical state is double log_p (normalized via log-sum-exp = 0);
+    // p is the derived linear float view synced via sync_p_* helpers.
+    std::vector<std::vector<std::vector<double>>> log_p{};
     std::vector<std::vector<std::vector<float>>> p{};
     std::vector<float> prop_p{};
     std::vector<std::vector<std::vector<float>>> p_prop_var{};
@@ -3089,10 +3164,12 @@ class Chain
     // Correlated allele frequencies (F-model), active when
     // num_populations > 1: p[k][l] ~ Dirichlet(offset + theta_k * p_anc[l])
     // with theta_k = (1 - drift[k]) / drift[k] and offset
-    // params.ancestral_offset (1 by default; 0 is Falush et al.'s form).
-    // Ancestral table, indexed [locus][allele]. Initialised at the pooled
-    // observed allele frequencies; sampled under a flat Dirichlet prior when
-    // params.sample_ancestral, otherwise fixed. See initialize_p.
+    // params.ancestral_offset (0 by default, Falush et al.'s form).
+    // Ancestral table, indexed [locus][allele]. Canonical state is double
+    // log_p_anc; p_anc is the derived linear float view. Initialised at the
+    // pooled observed allele frequencies; sampled under a flat Dirichlet prior
+    // when params.sample_ancestral, otherwise fixed. See initialize_p.
+    std::vector<std::vector<double>> log_p_anc{};
     std::vector<std::vector<float>> p_anc{};
     std::vector<std::vector<float>> p_anc_var{};
     std::vector<std::vector<int>> p_anc_accept{};
@@ -3114,9 +3191,9 @@ class Chain
     int drift_conc_accept{0};
     // log hyperprior of (mu, kappa); 0 when fixed
     float drift_hyper_prior_new{0.0f};
-    // log Dirichlet(p[k][l] | offset + theta_k p_anc[l]), indexed [population][locus]
-    std::vector<std::vector<float>> p_prior_new{};
-    std::vector<std::vector<float>> p_prior_old{};
+    // log Dirichlet(log_p[k][l] | offset + theta_k p_anc[l]), indexed [population][locus]
+    std::vector<std::vector<double>> p_prior_new{};
+    std::vector<std::vector<double>> p_prior_old{};
     // log Beta(drift[k] | drift_alpha, drift_beta), indexed [population]
     std::vector<float> drift_prior_new{};
     std::vector<float> drift_prior_old{};
@@ -3124,7 +3201,9 @@ class Chain
     // Population structure
     // Label per sample, in [0, num_populations)
     std::vector<int> z{};
-    // Mixing weights, indexed [population]
+    // Mixing weights, indexed [population]. Canonical state is double log_pi;
+    // pi is the derived linear float view.
+    std::vector<double> log_pi{};
     std::vector<float> pi{};
     // Rao-Blackwellized P(z_i = k | rest) from the most recent label update,
     // indexed [sample][population]. All ones when num_populations == 1.
@@ -3377,9 +3456,9 @@ class Chain
     /// (F-model with params.sample_ancestral only).
     void update_p_anc(int iteration);
     void initialize_parameters();
-    float get_llik();
-    float get_prior();
-    float get_posterior();
+    double get_llik();
+    double get_prior();
+    double get_posterior();
     float get_llik(int sample);
     float get_prior(int sample);
     float get_posterior(int sample);

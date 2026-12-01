@@ -119,10 +119,10 @@ test_that("finite-difference gradient parity <= 1e-7 for CountObservationModel",
     burnin = 10, seed = 11L
   )
   for (s in 1:6) {
-    # Optimal central-FD step h ~ (M * eps_double)^(1/3) ~ 3e-5 when
+    # Optimal central-FD step h ~ (M * eps_double)^(1/3) ~ 1e-4 when
     # lgamma(depth + 1) reaches ~1e4.
     g <- moire:::within_host_nuts_gradient_probe(
-      args, sample_1based = s, eps_fd = 3e-5, warmup_sweeps = 5L
+      args, sample_1based = s, eps_fd = 1e-4, warmup_sweeps = 5L
     )
     expect_lt(g$count_sample$max_rel_err, 1e-7)
   }

@@ -250,6 +250,58 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// log_dirichlet_probe
+Rcpp::List log_dirichlet_probe(Rcpp::NumericVector alpha, int n_draws, int seed);
+RcppExport SEXP _moire_log_dirichlet_probe(SEXP alphaSEXP, SEXP n_drawsSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< int >::type n_draws(n_drawsSEXP);
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(log_dirichlet_probe(alpha, n_draws, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// helmert_log_ilr_probe
+Rcpp::List helmert_log_ilr_probe(Rcpp::NumericVector w_in);
+RcppExport SEXP _moire_helmert_log_ilr_probe(SEXP w_inSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type w_in(w_inSEXP);
+    rcpp_result_gen = Rcpp::wrap(helmert_log_ilr_probe(w_in));
+    return rcpp_result_gen;
+END_RCPP
+}
+// f_model_extreme_grad_probe
+Rcpp::List f_model_extreme_grad_probe(Rcpp::NumericVector log_p_in, Rcpp::NumericVector log_p_anc_in, double drift, double ancestral_offset, double eps);
+RcppExport SEXP _moire_f_model_extreme_grad_probe(SEXP log_p_inSEXP, SEXP log_p_anc_inSEXP, SEXP driftSEXP, SEXP ancestral_offsetSEXP, SEXP epsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type log_p_in(log_p_inSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type log_p_anc_in(log_p_anc_inSEXP);
+    Rcpp::traits::input_parameter< double >::type drift(driftSEXP);
+    Rcpp::traits::input_parameter< double >::type ancestral_offset(ancestral_offsetSEXP);
+    Rcpp::traits::input_parameter< double >::type eps(epsSEXP);
+    rcpp_result_gen = Rcpp::wrap(f_model_extreme_grad_probe(log_p_in, log_p_anc_in, drift, ancestral_offset, eps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// extreme_rare_allele_probe
+Rcpp::List extreme_rare_allele_probe(Rcpp::List args, double rare_log_p, int n_sweeps);
+RcppExport SEXP _moire_extreme_rare_allele_probe(SEXP argsSEXP, SEXP rare_log_pSEXP, SEXP n_sweepsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< double >::type rare_log_p(rare_log_pSEXP);
+    Rcpp::traits::input_parameter< int >::type n_sweeps(n_sweepsSEXP);
+    rcpp_result_gen = Rcpp::wrap(extreme_rare_allele_probe(args, rare_log_p, n_sweeps));
+    return rcpp_result_gen;
+END_RCPP
+}
 // checkpoint_trace_probe
 Rcpp::List checkpoint_trace_probe(Rcpp::List args, int sweeps, int checkpoint_every, int resume_at);
 RcppExport SEXP _moire_checkpoint_trace_probe(SEXP argsSEXP, SEXP sweepsSEXP, SEXP checkpoint_everySEXP, SEXP resume_atSEXP) {
@@ -1044,6 +1096,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_f_model_nuts_grad_probe", (DL_FUNC) &_moire_f_model_nuts_grad_probe, 3},
     {"_moire_f_model_nuts_potential_probe", (DL_FUNC) &_moire_f_model_nuts_potential_probe, 2},
     {"_moire_math_fast_probe", (DL_FUNC) &_moire_math_fast_probe, 1},
+    {"_moire_log_dirichlet_probe", (DL_FUNC) &_moire_log_dirichlet_probe, 3},
+    {"_moire_helmert_log_ilr_probe", (DL_FUNC) &_moire_helmert_log_ilr_probe, 1},
+    {"_moire_f_model_extreme_grad_probe", (DL_FUNC) &_moire_f_model_extreme_grad_probe, 5},
+    {"_moire_extreme_rare_allele_probe", (DL_FUNC) &_moire_extreme_rare_allele_probe, 3},
     {"_moire_checkpoint_trace_probe", (DL_FUNC) &_moire_checkpoint_trace_probe, 4},
     {"_moire_checkpoint_canonicalize_probe", (DL_FUNC) &_moire_checkpoint_canonicalize_probe, 2},
     {"_moire_checkpoint_load_probe", (DL_FUNC) &_moire_checkpoint_load_probe, 3},

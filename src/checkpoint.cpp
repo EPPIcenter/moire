@@ -28,11 +28,12 @@
 //     Co-transmission:
 //       b; omega, omega_var, omega_accept; psi, psi_var, psi_accept.
 //     Allele frequencies, F-model & populations:
-//       p, p_prop_var, p_accept, p_attempt; p_anc, p_anc_var, p_anc_accept,
-//       p_anc_attempt; drift, drift_var, drift_accept, drift_a, drift_b,
-//       drift_mean_var, drift_conc_var, drift_mean_accept, drift_conc_accept;
-//       z, pi, membership; label_accept, label_attempt; split_attempt,
-//       split_accept, split_blocked, merge_attempt, merge_accept.
+//       log_p, p_prop_var, p_accept, p_attempt; log_p_anc, p_anc_var,
+//       p_anc_accept, p_anc_attempt; drift, drift_var, drift_accept, drift_a,
+//       drift_b, drift_mean_var, drift_conc_var, drift_mean_accept,
+//       drift_conc_accept; z, log_pi, membership; label_accept, label_attempt;
+//       split_attempt, split_accept, split_blocked, merge_attempt,
+//       merge_accept.
 //     Shared clones & related groups (raw slots, dead entries & order kept):
 //       carried_clones, clone_founders, clones_ (CloneMeta), families_
 //       (FamilyMeta); clone_fill_rate, clone_concentration,
@@ -58,8 +59,11 @@
 //       last).
 //     Note: some saved fields are also refreshed by canonicalize()
 //     (clones_[c].carriers, clones_[c].population without free_origin,
-//     families_[g].clones, families_[g].population, and p under site_field).
+//     families_[g].clones, families_[g].population, and log_p under
+//     site_field).
 //   Caches (rebuilt by Chain::canonicalize() from primary state):
+//     p, p_anc, pi (derived linear float views synced from log_p, log_p_anc,
+//     log_pi via sync_linear_from_log());
 //     latent_genotypes_old; obs_'s live_ and saved_ observation terms;
 //     genotyping_llik_new/old, genotyping_tx_part_new/old,
 //     genotyping_obs_part_new/old, genotyping_llik_total_,
@@ -95,14 +99,14 @@
 //     worker_scratch_ (per-thread memos cleared in canonicalize()),
 //     coi_prior_logs_, z_stats_, ecoi_scratch_, serial_family_inputs_,
 //     serial_sf_nuts_scratch_, serial_count_nuts_scratch_,
-//     p_logit_, p_prop_, p_prev_, logit_sum_scratch_, p_member_terms_,
+//     log_p_prop_, log_p_prev_, p_prev_, p_member_terms_,
 //     p_egf_salt_, egf_marginal_'s scratch vectors,
 //     lineage_weights_.{pow_rate_, pow_comp_}, ecoi_f_, ecoi_generic_,
 //     ecoi_f_by_draws_, ecoi_min_draw_, ecoi_geo_u_, ecoi_geo_loci_,
 //     ecoi_f_offset_, ecoi_min_draws_, ecoi_max_latent_, ecoi_loglik_mono_,
 //     ecoi_f_offset_sum_, ecoi_w_, ecoi_w_tail_, ecoi_state_, ecoi_sum_terms_,
 //     ecoi_prop_, jb_state_, jb_scratch_, psi_factors_, allele_index_generator_,
-//     z_tx_scratch_, z_obs_scratch_, z_log_weights_, dirichlet_alpha_scratch_,
+//     z_tx_scratch_, z_obs_scratch_, z_log_weights_,
 //     prop_p, latent_prop_, obs_.row_, transmission_'s scratch vectors,
 //     founder_scratch_, founder_plus_, clone_with_, clone_base_,
 //     group_classes_, group_held_, group_log_weights_, group_log_mass_,
@@ -133,7 +137,7 @@
 //     family_table_totals_, side_terms_, side_weights_, side_block_,
 //     family_shares_, family_fresh_, origin_tables_, origin_weights_,
 //     origin_by_site_, outsider_units_, origin_draw_, origin_probs_,
-//     phase_pairs_, kin_log_tables_, kin_log_filled_, kin_founder_prior_,
+//     phase_pairs_, kin_founder_prior_,
 //     kin_founder_change_, kin_founder_proposed_, outcross_targets_,
 //     outcross_weights_, outcross_joined_, outcross_side_weights_,
 //     outcross_saved_clones_, freq_nuts_scratch_, within_host_nuts_scratch_,
@@ -242,12 +246,12 @@ void check_dimension(state_io::Reader &in, const char *name, long long expected)
     X(eps_pos) X(eps_pos_accept) X(eps_pos_var)                                \
     X(eps_neg) X(eps_neg_accept) X(eps_neg_var)                                \
     X(b) X(omega) X(omega_var) X(omega_accept) X(psi) X(psi_var) X(psi_accept) \
-    X(p) X(p_prop_var) X(p_accept) X(p_attempt)                                \
-    X(p_anc) X(p_anc_var) X(p_anc_accept) X(p_anc_attempt)                     \
+    X(log_p) X(p_prop_var) X(p_accept) X(p_attempt)                            \
+    X(log_p_anc) X(p_anc_var) X(p_anc_accept) X(p_anc_attempt)                 \
     X(drift) X(drift_var) X(drift_accept) X(drift_a) X(drift_b)                \
     X(drift_mean_var) X(drift_conc_var) X(drift_mean_accept)                   \
     X(drift_conc_accept)                                                       \
-    X(z) X(pi) X(membership)                                                   \
+    X(z) X(log_pi) X(membership)                                               \
     X(label_accept) X(label_attempt)                                           \
     X(split_attempt) X(split_accept) X(split_blocked)                          \
     X(merge_attempt) X(merge_accept)                                           \
@@ -289,6 +293,7 @@ void check_dimension(state_io::Reader &in, const char *name, long long expected)
 void Chain::canonicalize()
 {
     const long long saved_tx_evals = tx_evals_;
+    sync_linear_from_log();
     latent_genotypes_old = latent_genotypes_new;
     transmission_.clear_memos();
     egf_marginal_.clear_memos();

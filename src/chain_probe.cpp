@@ -99,13 +99,12 @@ class ChainProbe
                     sc.tables_d[other].resize(k);
                     for (int a = 0; a < k; ++a)
                     {
-                        sc.tables_d[other][a] =
-                            static_cast<double>(c.p[other][l][a]);
+                        sc.tables_d[other][a] = std::exp(c.log_p[other][l][a]);
                     }
                 }
                 std::vector<double> w0(k - 1);
-                helmert_ilr::simplex_to_ilr(sc.tables_d[pop].data(), k,
-                                            w0.data());
+                helmert_ilr::log_simplex_to_ilr(c.log_p[pop][l].data(), k,
+                                                w0.data());
                 Rcpp::List r = fd_check(w0, [&](const double *w, double *g) {
                     return c.freq_nuts_p_potential(pop, l, w, g, false);
                 });
@@ -125,18 +124,6 @@ class ChainProbe
             return out;
         }
 
-        // Cache double tables & ancestral tables for F-model probes.
-        sc.all_p_anc_d.resize(num_loci);
-        for (int l = 0; l < num_loci; ++l)
-        {
-            const int k = c.genotyping_data.num_alleles[l];
-            sc.all_p_anc_d[l].resize(k);
-            for (int a = 0; a < k; ++a)
-            {
-                sc.all_p_anc_d[l][a] = static_cast<double>(c.p_anc[l][a]);
-            }
-        }
-        sc.all_tables_d.resize(num_pops);
         sc.pop_occupied.assign(num_pops, 0);
         bool all_occupied = true;
         for (int pop = 0; pop < num_pops; ++pop)
@@ -146,17 +133,6 @@ class ChainProbe
             if (!sc.pop_occupied[pop])
             {
                 all_occupied = false;
-            }
-            sc.all_tables_d[pop].resize(num_loci);
-            for (int l = 0; l < num_loci; ++l)
-            {
-                const int k = c.genotyping_data.num_alleles[l];
-                sc.all_tables_d[pop][l].resize(k);
-                for (int a = 0; a < k; ++a)
-                {
-                    sc.all_tables_d[pop][l][a] =
-                        static_cast<double>(c.p[pop][l][a]);
-                }
             }
         }
 
@@ -169,8 +145,8 @@ class ChainProbe
             {
                 const int k = c.genotyping_data.num_alleles[l];
                 std::vector<double> w0(k - 1);
-                helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k,
-                                            w0.data());
+                helmert_ilr::log_simplex_to_ilr(c.log_p_anc[l].data(), k,
+                                                w0.data());
                 Rcpp::List r = fd_check(w0, [&](const double *w, double *g) {
                     return c.freq_nuts_p_anc_potential(l, w, g, false);
                 });
@@ -199,12 +175,12 @@ class ChainProbe
                     }
                     std::vector<double> q0(
                         static_cast<std::size_t>(1 + num_pops) * d);
-                    helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k,
-                                                q0.data());
+                    helmert_ilr::log_simplex_to_ilr(c.log_p_anc[l].data(), k,
+                                                    q0.data());
                     for (int pop = 0; pop < num_pops; ++pop)
                     {
-                        helmert_ilr::simplex_to_ilr(
-                            sc.all_tables_d[pop][l].data(), k,
+                        helmert_ilr::log_simplex_to_ilr(
+                            c.log_p[pop][l].data(), k,
                             q0.data() + static_cast<std::size_t>(pop + 1) * d);
                     }
                     Rcpp::List r = fd_check(q0, [&](const double *q, double *g) {
@@ -264,8 +240,8 @@ class ChainProbe
             const int d = k - 1;
             sc.all_summaries[l].resize(num_pops);
             sc.nc_w_anc[l].resize(d);
-            helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k,
-                                        sc.nc_w_anc[l].data());
+            helmert_ilr::log_simplex_to_ilr(c.log_p_anc[l].data(), k,
+                                            sc.nc_w_anc[l].data());
             for (int pop = 0; pop < num_pops; ++pop)
             {
                 if (!sc.pop_occupied[pop])
@@ -275,8 +251,8 @@ class ChainProbe
                 c.build_pop_locus_summary(pop, l, sc.all_summaries[l][pop],
                                           false);
                 sc.nc_u[pop][l].resize(d);
-                helmert_ilr::simplex_to_ilr(sc.all_tables_d[pop][l].data(), k,
-                                            sc.nc_u[pop][l].data());
+                helmert_ilr::log_simplex_to_ilr(c.log_p[pop][l].data(), k,
+                                                sc.nc_u[pop][l].data());
                 const double inv_sf =
                     1.0 / std::sqrt(static_cast<double>(c.drift[pop]));
                 for (int j = 0; j < d; ++j)
@@ -349,30 +325,29 @@ class ChainProbe
                     sc.tables_d[other].resize(k);
                     for (int a = 0; a < k; ++a)
                     {
-                        sc.tables_d[other][a] =
-                            static_cast<double>(c.p[other][l][a]);
+                        sc.tables_d[other][a] = std::exp(c.log_p[other][l][a]);
                     }
                 }
-                std::vector<double> w1(d), w2(d), g(d), v(k), p1(k), p2(k);
-                helmert_ilr::simplex_to_ilr(sc.tables_d[pop].data(), k, w1.data());
+                std::vector<double> w1(d), w2(d), g(d), lp1(k), lp2(k);
+                helmert_ilr::log_simplex_to_ilr(c.log_p[pop][l].data(), k,
+                                                w1.data());
                 for (int j = 0; j < d; ++j)
                 {
                     w2[j] = w1[j] + 0.08 * ((j % 2 == 0) ? 1.0 : -1.0);
                 }
                 const double slp1 =
-                    helmert_ilr::ilr_to_simplex(w1.data(), k, v.data(), p1.data());
+                    helmert_ilr::ilr_to_log_simplex(w1.data(), k, lp1.data());
                 const double slp2 =
-                    helmert_ilr::ilr_to_simplex(w2.data(), k, v.data(), p2.data());
+                    helmert_ilr::ilr_to_log_simplex(w2.data(), k, lp2.data());
                 const double u1 = c.freq_nuts_p_potential(pop, l, w1.data(), g.data(), false);
                 const double u2 = c.freq_nuts_p_potential(pop, l, w2.data(), g.data(), false);
 
                 Chain c1 = c;
                 Chain c2 = c;
-                for (int a = 0; a < k; ++a)
-                {
-                    c1.p[pop][l][a] = static_cast<float>(p1[a]);
-                    c2.p[pop][l][a] = static_cast<float>(p2[a]);
-                }
+                c1.log_p[pop][l] = lp1;
+                c2.log_p[pop][l] = lp2;
+                c1.sync_p_locus_from_log_p(pop, l);
+                c2.sync_p_locus_from_log_p(pop, l);
                 const double f1 = fresh(c1) + helmert_ilr::ilr_log_det_jacobian(slp1, k);
                 const double f2 = fresh(c2) + helmert_ilr::ilr_log_det_jacobian(slp2, k);
                 p_max_err = std::max(p_max_err, std::abs((u1 - u2) + (f1 - f2)));
@@ -384,17 +359,6 @@ class ChainProbe
             return out;
         }
 
-        sc.all_p_anc_d.resize(num_loci);
-        for (int l = 0; l < num_loci; ++l)
-        {
-            const int k = c.genotyping_data.num_alleles[l];
-            sc.all_p_anc_d[l].resize(k);
-            for (int a = 0; a < k; ++a)
-            {
-                sc.all_p_anc_d[l][a] = static_cast<double>(c.p_anc[l][a]);
-            }
-        }
-        sc.all_tables_d.resize(num_pops);
         sc.pop_occupied.assign(num_pops, 0);
         bool all_occupied = true;
         for (int pop = 0; pop < num_pops; ++pop)
@@ -403,16 +367,6 @@ class ChainProbe
             if (!sc.pop_occupied[pop])
             {
                 all_occupied = false;
-            }
-            sc.all_tables_d[pop].resize(num_loci);
-            for (int l = 0; l < num_loci; ++l)
-            {
-                const int k = c.genotyping_data.num_alleles[l];
-                sc.all_tables_d[pop][l].resize(k);
-                for (int a = 0; a < k; ++a)
-                {
-                    sc.all_tables_d[pop][l][a] = static_cast<double>(c.p[pop][l][a]);
-                }
             }
         }
 
@@ -429,25 +383,25 @@ class ChainProbe
             {
                 const int k = c.genotyping_data.num_alleles[l];
                 const int d = k - 1;
-                std::vector<double> w1(d), w2(d), g(d), v(k), p1(k), p2(k);
-                helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k, w1.data());
+                std::vector<double> w1(d), w2(d), g(d), lp1(k), lp2(k);
+                helmert_ilr::log_simplex_to_ilr(c.log_p_anc[l].data(), k,
+                                                w1.data());
                 for (int j = 0; j < d; ++j)
                 {
                     w2[j] = w1[j] + 0.06 * ((j % 2 == 0) ? 1.0 : -1.0);
                 }
                 const double sl1 =
-                    helmert_ilr::ilr_to_simplex(w1.data(), k, v.data(), p1.data());
+                    helmert_ilr::ilr_to_log_simplex(w1.data(), k, lp1.data());
                 const double sl2 =
-                    helmert_ilr::ilr_to_simplex(w2.data(), k, v.data(), p2.data());
+                    helmert_ilr::ilr_to_log_simplex(w2.data(), k, lp2.data());
                 const double u1 = c.freq_nuts_p_anc_potential(l, w1.data(), g.data(), true);
                 const double u2 = c.freq_nuts_p_anc_potential(l, w2.data(), g.data(), true);
                 Chain c1 = c;
                 Chain c2 = c;
-                for (int a = 0; a < k; ++a)
-                {
-                    c1.p_anc[l][a] = static_cast<float>(p1[a]);
-                    c2.p_anc[l][a] = static_cast<float>(p2[a]);
-                }
+                c1.log_p_anc[l] = lp1;
+                c2.log_p_anc[l] = lp2;
+                c1.sync_p_anc_locus_from_log_p_anc(l);
+                c2.sync_p_anc_locus_from_log_p_anc(l);
                 const double f1 = fresh(c1) + helmert_ilr::ilr_log_det_jacobian(sl1, k);
                 const double f2 = fresh(c2) + helmert_ilr::ilr_log_det_jacobian(sl2, k);
                 anc_err = std::max(anc_err, std::abs((u1 - u2) + (f1 - f2)));
@@ -459,11 +413,12 @@ class ChainProbe
                 }
                 const int jdim = (1 + num_pops) * d;
                 std::vector<double> q1(jdim), q2(jdim), gj(jdim);
-                helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k, q1.data());
+                helmert_ilr::log_simplex_to_ilr(c.log_p_anc[l].data(), k,
+                                                q1.data());
                 for (int pop = 0; pop < num_pops; ++pop)
                 {
-                    helmert_ilr::simplex_to_ilr(
-                        sc.all_tables_d[pop][l].data(), k,
+                    helmert_ilr::log_simplex_to_ilr(
+                        c.log_p[pop][l].data(), k,
                         q1.data() + static_cast<std::size_t>(pop + 1) * d);
                 }
                 for (int i = 0; i < jdim; ++i)
@@ -477,31 +432,29 @@ class ChainProbe
                 double jac1 = 0.0;
                 double jac2 = 0.0;
                 jac1 += helmert_ilr::ilr_log_det_jacobian(
-                    helmert_ilr::ilr_to_simplex(q1.data(), k, v.data(), p1.data()), k);
+                    helmert_ilr::ilr_to_log_simplex(q1.data(), k,
+                                                    jc1.log_p_anc[l].data()),
+                    k);
                 jac2 += helmert_ilr::ilr_log_det_jacobian(
-                    helmert_ilr::ilr_to_simplex(q2.data(), k, v.data(), p2.data()), k);
-                for (int a = 0; a < k; ++a)
-                {
-                    jc1.p_anc[l][a] = static_cast<float>(p1[a]);
-                    jc2.p_anc[l][a] = static_cast<float>(p2[a]);
-                }
+                    helmert_ilr::ilr_to_log_simplex(q2.data(), k,
+                                                    jc2.log_p_anc[l].data()),
+                    k);
+                jc1.sync_p_anc_locus_from_log_p_anc(l);
+                jc2.sync_p_anc_locus_from_log_p_anc(l);
                 for (int pop = 0; pop < num_pops; ++pop)
                 {
                     jac1 += helmert_ilr::ilr_log_det_jacobian(
-                        helmert_ilr::ilr_to_simplex(
+                        helmert_ilr::ilr_to_log_simplex(
                             q1.data() + static_cast<std::size_t>(pop + 1) * d, k,
-                            v.data(), p1.data()),
+                            jc1.log_p[pop][l].data()),
                         k);
                     jac2 += helmert_ilr::ilr_log_det_jacobian(
-                        helmert_ilr::ilr_to_simplex(
+                        helmert_ilr::ilr_to_log_simplex(
                             q2.data() + static_cast<std::size_t>(pop + 1) * d, k,
-                            v.data(), p2.data()),
+                            jc2.log_p[pop][l].data()),
                         k);
-                    for (int a = 0; a < k; ++a)
-                    {
-                        jc1.p[pop][l][a] = static_cast<float>(p1[a]);
-                        jc2.p[pop][l][a] = static_cast<float>(p2[a]);
-                    }
+                    jc1.sync_p_locus_from_log_p(pop, l);
+                    jc2.sync_p_locus_from_log_p(pop, l);
                 }
                 const double jf1 = fresh(jc1) + jac1;
                 const double jf2 = fresh(jc2) + jac2;
@@ -581,15 +534,15 @@ class ChainProbe
                 total_ilr_dim += d;
                 sc.all_summaries[l].resize(num_pops);
                 sc.nc_w_anc[l].resize(d);
-                helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k,
-                                            sc.nc_w_anc[l].data());
+                helmert_ilr::log_simplex_to_ilr(c.log_p_anc[l].data(), k,
+                                                sc.nc_w_anc[l].data());
                 for (int pop = 0; pop < num_pops; ++pop)
                 {
                     c.build_pop_locus_summary(pop, l, sc.all_summaries[l][pop],
                                               false);
                     sc.nc_u[pop][l].resize(d);
-                    helmert_ilr::simplex_to_ilr(sc.all_tables_d[pop][l].data(),
-                                                k, sc.nc_u[pop][l].data());
+                    helmert_ilr::log_simplex_to_ilr(c.log_p[pop][l].data(), k,
+                                                    sc.nc_u[pop][l].data());
                     const double inv_sf =
                         1.0 / std::sqrt(static_cast<double>(c.drift[pop]));
                     for (int j = 0; j < d; ++j)
@@ -617,18 +570,15 @@ class ChainProbe
                     {
                         const int k = c.genotyping_data.num_alleles[l];
                         const int d = k - 1;
-                        std::vector<double> wl(d), vl(k), pl(k);
+                        std::vector<double> wl(d);
                         for (int j = 0; j < d; ++j)
                         {
                             wl[j] = sc.nc_w_anc[l][j] + sf * sc.nc_u[pop][l][j];
                         }
-                        const double slp =
-                            helmert_ilr::ilr_to_simplex(wl.data(), k, vl.data(), pl.data());
+                        const double slp = helmert_ilr::ilr_to_log_simplex(
+                            wl.data(), k, cp.log_p[pop][l].data());
+                        cp.sync_p_locus_from_log_p(pop, l);
                         log_jac += helmert_ilr::ilr_log_det_jacobian(slp, k);
-                        for (int a = 0; a < k; ++a)
-                        {
-                            cp.p[pop][l][a] = static_cast<float>(pl[a]);
-                        }
                     }
                 }
                 if (inc_h)
@@ -683,6 +633,7 @@ class ChainProbe
     /// from its state.
     static Chain rescored(Chain copy)
     {
+        copy.sync_linear_from_log();
         copy.index_samples_by_population();
         copy.calculate_co_transmission_hyper_prior();
         copy.calculate_drift_hyper_prior();
@@ -709,8 +660,8 @@ class ChainProbe
                 {
                     continue;
                 }
-                const double tx =
-                    r.sample_transmission(i, l, r.frequency_table(i, l));
+                const double tx = r.sample_transmission(
+                    i, l, r.frequency_table(i, l), &r.log_frequency_table(i, l));
                 const double obs =
                     r.obs_log_likelihood(i, l, r.latent_genotypes_new[l][i]);
                 llik += r.temper_obs_only()
@@ -770,7 +721,7 @@ class ChainProbe
                 // The joint carries log pi[z_i]; the move's ratio does not,
                 // pi being its proposal.
                 const double exact = fresh_with_label(i, k_new) - base -
-                                     (std::log(c.pi[k_new]) - std::log(c.pi[k]));
+                                     (c.log_pi[k_new] - c.log_pi[k]);
                 err = std::max(err, std::abs(c.label_mh_log_ratio(i, k_new) - exact));
             }
         }
@@ -1175,6 +1126,81 @@ class ChainProbe
         e.add_fresh("samples_by_population", mismatch(members == r.samples_by_population_));
         e.add_saved("latent_genotypes",
                     mismatch(c.latent_genotypes_old == c.latent_genotypes_new));
+        // Log-simplex canonical state and linear float-view sync invariants.
+        constexpr double log_norm_tol = 1e-12;
+        bool log_p_ok = c.log_p.size() == c.p.size();
+        for (std::size_t pop = 0; log_p_ok && pop < c.log_p.size(); ++pop)
+        {
+            log_p_ok = c.log_p[pop].size() == c.p[pop].size();
+            for (std::size_t l = 0; log_p_ok && l < c.log_p[pop].size(); ++l)
+            {
+                auto const &lp = c.log_p[pop][l];
+                auto const &lin = c.p[pop][l];
+                log_p_ok = lp.size() == lin.size() && !lp.empty();
+                if (!log_p_ok)
+                {
+                    break;
+                }
+                const double lse = math_fast::log_sum_exp(lp.data(), lp.size());
+                log_p_ok = std::isfinite(lse) && std::abs(lse) <= log_norm_tol;
+                for (std::size_t a = 0; log_p_ok && a < lp.size(); ++a)
+                {
+                    const bool entry_ok =
+                        c.params.fixed_site_freqs
+                            ? (!std::isnan(lp[a]) && lp[a] <= 1e-9)
+                            : std::isfinite(lp[a]);
+                    log_p_ok = entry_ok &&
+                               lin[a] == static_cast<float>(std::exp(lp[a]));
+                }
+            }
+        }
+        e.add_fresh("log_p_sync", mismatch(log_p_ok));
+        if (c.uses_f_model() || c.params.site_field)
+        {
+            bool log_p_anc_ok = c.log_p_anc.size() == c.p_anc.size() &&
+                                c.log_p_anc.size() == c.genotyping_data.num_loci;
+            for (std::size_t l = 0; log_p_anc_ok && l < c.log_p_anc.size(); ++l)
+            {
+                auto const &lp = c.log_p_anc[l];
+                auto const &lin = c.p_anc[l];
+                log_p_anc_ok = lp.size() == lin.size() && !lp.empty();
+                if (!log_p_anc_ok)
+                {
+                    break;
+                }
+                const double lse = math_fast::log_sum_exp(lp.data(), lp.size());
+                log_p_anc_ok =
+                    std::isfinite(lse) && std::abs(lse) <= log_norm_tol;
+                for (std::size_t a = 0; log_p_anc_ok && a < lp.size(); ++a)
+                {
+                    log_p_anc_ok =
+                        std::isfinite(lp[a]) &&
+                        lin[a] == static_cast<float>(std::exp(lp[a]));
+                }
+            }
+            e.add_fresh("log_p_anc_sync", mismatch(log_p_anc_ok));
+        }
+        {
+            bool log_pi_ok = c.log_pi.size() == c.pi.size() &&
+                             c.log_pi.size() ==
+                                 static_cast<std::size_t>(c.params.num_populations);
+            if (log_pi_ok && c.params.num_populations > 1)
+            {
+                const double lse =
+                    math_fast::log_sum_exp(c.log_pi.data(), c.log_pi.size());
+                log_pi_ok = std::isfinite(lse) && std::abs(lse) <= log_norm_tol;
+            }
+            for (std::size_t k = 0; log_pi_ok && k < c.log_pi.size(); ++k)
+            {
+                const bool entry_ok =
+                    c.params.fixed_labels
+                        ? !std::isnan(c.log_pi[k])
+                        : std::isfinite(c.log_pi[k]);
+                log_pi_ok = entry_ok &&
+                            c.pi[k] == static_cast<float>(std::exp(c.log_pi[k]));
+            }
+            e.add_fresh("log_pi_sync", mismatch(log_pi_ok));
+        }
         const int num_samples = static_cast<int>(c.z.size());
         for (int i = 0; i < num_samples; ++i)
         {
@@ -1833,13 +1859,38 @@ class ChainProbe
                 }
             }
         }
+        auto set_log_from_linear = [](Rcpp::NumericVector const &src,
+                                      std::vector<double> &dst) {
+            dst.resize(src.size());
+            for (R_xlen_t a = 0; a < src.size(); ++a)
+            {
+                const double v = src[a];
+                dst[a] = v > 0.0 ? std::log(v)
+                                 : -std::numeric_limits<double>::infinity();
+            }
+            math_fast::normalize_log_simplex(dst);
+        };
         if (c.params.num_populations == 1)
         {
+            const bool has_log_freqs = start.containsElementNamed("log_freqs");
+            Rcpp::List log_freqs =
+                has_log_freqs ? Rcpp::as<Rcpp::List>(start["log_freqs"])
+                              : Rcpp::List();
             for (int l = 0; l < num_loci; ++l)
             {
-                Rcpp::NumericVector table = freqs[l];
-                c.p[0][l].assign(table.begin(), table.end());
+                if (has_log_freqs)
+                {
+                    Rcpp::NumericVector lt = log_freqs[l];
+                    c.log_p[0][l].assign(lt.begin(), lt.end());
+                    math_fast::normalize_log_simplex(c.log_p[0][l]);
+                }
+                else
+                {
+                    Rcpp::NumericVector table = freqs[l];
+                    set_log_from_linear(table, c.log_p[0][l]);
+                }
             }
+            c.sync_linear_from_log();
         }
         else
         {
@@ -1850,23 +1901,61 @@ class ChainProbe
             Rcpp::NumericVector drift = start["drift"];
             Rcpp::List p_anc = start["p_anc"];
             Rcpp::List tables = start["tables"];
+            const bool has_log_pi = start.containsElementNamed("log_pi");
+            const bool has_log_p_anc = start.containsElementNamed("log_p_anc");
+            const bool has_log_tables = start.containsElementNamed("log_tables");
+            Rcpp::List log_p_anc_in =
+                has_log_p_anc ? Rcpp::as<Rcpp::List>(start["log_p_anc"])
+                              : Rcpp::List();
+            Rcpp::List log_tables_in =
+                has_log_tables ? Rcpp::as<Rcpp::List>(start["log_tables"])
+                               : Rcpp::List();
             c.z.assign(z.begin(), z.end());
-            c.pi.assign(pi.begin(), pi.end());
+            if (has_log_pi)
+            {
+                Rcpp::NumericVector lpi = start["log_pi"];
+                c.log_pi.assign(lpi.begin(), lpi.end());
+                math_fast::normalize_log_simplex(c.log_pi);
+            }
+            else
+            {
+                set_log_from_linear(pi, c.log_pi);
+            }
             for (int k = 0; k < c.params.num_populations; ++k)
             {
                 c.drift[k] = static_cast<float>(drift[k]);
-                Rcpp::List by_locus = tables[k];
+                Rcpp::List by_locus =
+                    has_log_tables ? Rcpp::as<Rcpp::List>(log_tables_in[k])
+                                   : Rcpp::as<Rcpp::List>(tables[k]);
                 for (int l = 0; l < num_loci; ++l)
                 {
                     Rcpp::NumericVector table = by_locus[l];
-                    c.p[k][l].assign(table.begin(), table.end());
+                    if (has_log_tables)
+                    {
+                        c.log_p[k][l].assign(table.begin(), table.end());
+                        math_fast::normalize_log_simplex(c.log_p[k][l]);
+                    }
+                    else
+                    {
+                        set_log_from_linear(table, c.log_p[k][l]);
+                    }
                 }
             }
             for (int l = 0; l < num_loci; ++l)
             {
-                Rcpp::NumericVector table = p_anc[l];
-                c.p_anc[l].assign(table.begin(), table.end());
+                if (has_log_p_anc)
+                {
+                    Rcpp::NumericVector lt = log_p_anc_in[l];
+                    c.log_p_anc[l].assign(lt.begin(), lt.end());
+                    math_fast::normalize_log_simplex(c.log_p_anc[l]);
+                }
+                else
+                {
+                    Rcpp::NumericVector table = p_anc[l];
+                    set_log_from_linear(table, c.log_p_anc[l]);
+                }
             }
+            c.sync_linear_from_log();
             c.index_samples_by_population();
         }
         c.mean_coi.assign(c.mean_coi.size(), static_cast<float>(Rcpp::as<double>(start["coi_rate"])));
@@ -2176,6 +2265,77 @@ class ChainProbe
     /// The moves against the exact joint of COI, latent genotypes and the
     /// clone state; see coi_slot_probe.
     Rcpp::List coi_state_draws(int draws, std::vector<std::string> const &moves);
+
+    /// Inject an extreme rare allele (log_p == rare_log_p, where float p == 0)
+    /// into every locus/population table (and ancestral table if present),
+    /// rescore, and check eff_coi_log_marginal, founder_prior, NUTS gradients,
+    /// and a sequence of full sweeps for finite state and zero state_error.
+    Rcpp::List inject_rare_allele_and_check(double rare_log_p)
+    {
+        const int num_pops = c.params.num_populations;
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        // Set the last allele at every locus to rare_log_p and renormalize
+        // the remaining alleles so log_sum_exp == 0.
+        auto inject_vec = [&](std::vector<double> &lp) {
+            const std::size_t k = lp.size();
+            if (k < 2)
+            {
+                return;
+            }
+            const double log_rem = std::log1p(-std::exp(rare_log_p));
+            const double lse_rest =
+                math_fast::log_sum_exp(lp.data(), k - 1);
+            for (std::size_t a = 0; a < k - 1; ++a)
+            {
+                lp[a] += log_rem - lse_rest;
+            }
+            lp[k - 1] = rare_log_p;
+            math_fast::normalize_log_simplex(lp);
+        };
+        if (c.uses_f_model() || c.params.site_field)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                inject_vec(c.log_p_anc[l]);
+                c.sync_p_anc_locus_from_log_p_anc(l);
+            }
+        }
+        for (int pop = 0; pop < num_pops; ++pop)
+        {
+            for (int l = 0; l < num_loci; ++l)
+            {
+                inject_vec(c.log_p[pop][l]);
+                c.sync_p_locus_from_log_p(pop, l);
+            }
+        }
+        c.canonicalize();
+
+        // Check eff_coi_log_marginal across all samples.
+        bool ecoi_finite = true;
+        Chain::EffCoiTerms terms;
+        for (int i = 0; i < static_cast<int>(c.genotyping_data.num_samples);
+             ++i)
+        {
+            const int min_m = c.eff_coi_locus_factors(i, false);
+            const double val =
+                c.eff_coi_log_marginal(i, 1.5f, min_m, terms);
+            ecoi_finite = ecoi_finite && std::isfinite(val);
+        }
+        const bool llik_finite = std::isfinite(c.get_llik());
+        const bool prior_finite = std::isfinite(c.get_prior());
+        const auto err = state_error();
+        return Rcpp::List::create(
+            Rcpp::Named("ecoi_finite") = ecoi_finite,
+            Rcpp::Named("llik_finite") = llik_finite,
+            Rcpp::Named("prior_finite") = prior_finite,
+            Rcpp::Named("min_float_p") =
+                static_cast<double>(c.p[0][0].back()),
+            Rcpp::Named("min_log_p") = c.log_p[0][0].back(),
+            Rcpp::Named("fresh_err") = err.fresh,
+            Rcpp::Named("fresh_field") = err.fresh_field,
+            Rcpp::Named("saved_err") = err.saved,
+            Rcpp::Named("saved_field") = err.saved_field);
+    }
 
     Chain &c;
 
@@ -4172,7 +4332,20 @@ Rcpp::List group_label_probe(Rcpp::List args, Rcpp::IntegerVector coi,
         for (int l = 0; l < static_cast<int>(by_locus.size()); ++l)
         {
             Rcpp::NumericVector table = by_locus[l];
-            c.p[k][l].assign(table.begin(), table.end());
+            c.log_p[k][l].resize(table.size());
+            c.p[k][l].resize(table.size());
+            for (R_xlen_t a = 0; a < table.size(); ++a)
+            {
+                const double v = table[a];
+                c.log_p[k][l][a] =
+                    v > 0.0 ? std::log(v)
+                            : -std::numeric_limits<double>::infinity();
+            }
+            math_fast::normalize_log_simplex(c.log_p[k][l]);
+            for (std::size_t a = 0; a < c.log_p[k][l].size(); ++a)
+            {
+                c.p[k][l][a] = static_cast<float>(std::exp(c.log_p[k][l][a]));
+            }
         }
     }
     return probe.group_label_draws(carried, family, draws);
@@ -5110,4 +5283,267 @@ Rcpp::List math_fast_probe(Rcpp::NumericVector xs)
     }
     return Rcpp::List::create(Rcpp::Named("lg_rel_err") = lg_err,
                               Rcpp::Named("dg_rel_err") = dg_err);
+}
+
+/// Draw `n_draws` normalized log-Dirichlet vectors from Sampler::sample_log_dirichlet.
+// [[Rcpp::export]]
+Rcpp::List log_dirichlet_probe(Rcpp::NumericVector alpha, int n_draws = 5000,
+                               int seed = 1)
+{
+    const int k = static_cast<int>(alpha.size());
+    std::vector<double> alpha_v(alpha.begin(), alpha.end());
+    Sampler sampler(static_cast<std::uint32_t>(seed));
+    Rcpp::NumericMatrix draws(n_draws, k);
+    std::vector<double> buf;
+    double max_lse_err = 0.0;
+    bool all_fin = true;
+    for (int i = 0; i < n_draws; ++i)
+    {
+        sampler.sample_log_dirichlet(alpha_v, buf);
+        const double lse = math_fast::log_sum_exp(buf.data(), buf.size());
+        if (!std::isfinite(lse))
+        {
+            all_fin = false;
+        }
+        else
+        {
+            max_lse_err = std::max(max_lse_err, std::abs(lse));
+        }
+        for (int a = 0; a < k; ++a)
+        {
+            if (!std::isfinite(buf[a]))
+            {
+                all_fin = false;
+            }
+            draws(i, a) = buf[a];
+        }
+    }
+    return Rcpp::List::create(Rcpp::Named("draws") = draws,
+                              Rcpp::Named("all_finite") = all_fin,
+                              Rcpp::Named("max_lse_err") = max_lse_err);
+}
+
+/// Round-trip Helmert ILR in log-space: w -> (log_p, p) -> w_rt.
+// [[Rcpp::export]]
+Rcpp::List helmert_log_ilr_probe(Rcpp::NumericVector w_in)
+{
+    const int d = static_cast<int>(w_in.size());
+    const int k = d + 1;
+    std::vector<double> w(w_in.begin(), w_in.end());
+    std::vector<double> log_p(k, 0.0);
+    std::vector<double> p(k, 0.0);
+    std::vector<double> w_rt(d, 0.0);
+    const double sum_log_p =
+        helmert_ilr::ilr_to_log_simplex(w.data(), k, log_p.data(), p.data());
+    helmert_ilr::log_simplex_to_ilr(log_p.data(), k, w_rt.data());
+    const double lse = math_fast::log_sum_exp(log_p.data(), k);
+    double max_abs_err = 0.0;
+    double max_rel_err = 0.0;
+    for (int j = 0; j < d; ++j)
+    {
+        const double ae = std::abs(w_rt[j] - w[j]);
+        max_abs_err = std::max(max_abs_err, ae);
+        max_rel_err = std::max(max_rel_err, ae / std::max(1.0, std::abs(w[j])));
+    }
+    return Rcpp::List::create(Rcpp::Named("log_p") = log_p,
+                              Rcpp::Named("p") = p,
+                              Rcpp::Named("w_rt") = w_rt,
+                              Rcpp::Named("sum_log_p") = sum_log_p,
+                              Rcpp::Named("lse") = lse,
+                              Rcpp::Named("max_abs_err") = max_abs_err,
+                              Rcpp::Named("max_rel_err") = max_rel_err);
+}
+
+/// Finite-difference verification of the log-space F-model Dirichlet density
+/// and gradients (w.r.t. ILR w_p, ILR w_anc, and drift F) at extreme log_p /
+/// log_p_anc values (down to -800) for both ancestral_offset == 0 and > 0.
+// [[Rcpp::export]]
+Rcpp::List f_model_extreme_grad_probe(Rcpp::NumericVector log_p_in,
+                                      Rcpp::NumericVector log_p_anc_in,
+                                      double drift, double ancestral_offset,
+                                      double eps = 1e-6)
+{
+    const int k = static_cast<int>(log_p_in.size());
+    const int d = k - 1;
+    std::vector<double> lp0(log_p_in.begin(), log_p_in.end());
+    std::vector<double> la0(log_p_anc_in.begin(), log_p_anc_in.end());
+    math_fast::normalize_log_simplex(lp0);
+    math_fast::normalize_log_simplex(la0);
+
+    std::vector<double> wp0(d), wa0(d);
+    helmert_ilr::log_simplex_to_ilr(lp0.data(), k, wp0.data());
+    helmert_ilr::log_simplex_to_ilr(la0.data(), k, wa0.data());
+
+    auto eval_all = [&](std::vector<double> const &wp,
+                        std::vector<double> const &wa, double fk,
+                        std::vector<double> *g_wp, std::vector<double> *g_wa,
+                        double *g_f) -> double {
+        std::vector<double> lp(k), pv(k), la(k), pa(k);
+        const double slp =
+            helmert_ilr::ilr_to_log_simplex(wp.data(), k, lp.data(), pv.data());
+        const double sla =
+            helmert_ilr::ilr_to_log_simplex(wa.data(), k, la.data(), pa.data());
+        const double theta = (1.0 - fk) / fk;
+        const double log_theta = std::log(theta);
+        double alpha_sum = 0.0;
+        for (int a = 0; a < k; ++a)
+        {
+            alpha_sum += ancestral_offset + theta * pa[a];
+        }
+        double r_sum = 0.0;
+        double d_sum = 0.0;
+        math_fast::stirling_residuals_pos(alpha_sum, r_sum, d_sum);
+        const double log_alpha_sum = std::log(alpha_sum);
+        const double psi_alpha_sum = d_sum + log_alpha_sum;
+        double val = sla + r_sum - 0.5 * log_alpha_sum;
+        std::vector<double> gv_p(k, 0.0);
+        std::vector<double> d_log_anc(k, 0.0);
+        double d_log_theta = 0.0;
+        for (int a = 0; a < k; ++a)
+        {
+            double log_alpha_a = 0.0;
+            double alpha_a = 0.0;
+            double w_a = 1.0;
+            if (ancestral_offset == 0.0)
+            {
+                log_alpha_a = log_theta + la[a];
+                alpha_a = std::exp(log_alpha_a);
+            }
+            else
+            {
+                const double tp_anc = theta * pa[a];
+                alpha_a = ancestral_offset + tp_anc;
+                log_alpha_a = std::log(alpha_a);
+                w_a = tp_anc / alpha_a;
+            }
+            double lt = 0.0;
+            double g_la = 0.0;
+            math_fast::dirichlet_term_and_grad_log_alpha(
+                log_alpha_a, alpha_a, lp[a], pv[a], alpha_sum, log_alpha_sum,
+                psi_alpha_sum, d_sum, lt, g_la);
+            val += lt;
+            gv_p[a] = alpha_a - alpha_sum * pv[a];
+            d_log_anc[a] = w_a * g_la;
+            d_log_theta += w_a * g_la;
+        }
+        (void)slp;
+        if (g_wp != nullptr)
+        {
+            g_wp->resize(d);
+            helmert_ilr::helmert_adj(gv_p.data(), k, g_wp->data());
+        }
+        if (g_wa != nullptr)
+        {
+            std::vector<double> gv_a(k, 0.0);
+            double sum_da = 0.0;
+            for (int a = 0; a < k; ++a)
+            {
+                sum_da += d_log_anc[a];
+            }
+            for (int a = 0; a < k; ++a)
+            {
+                gv_a[a] = d_log_anc[a] - pa[a] * sum_da;
+            }
+            helmert_ilr::add_ilr_jacobian_grad_clr(pa.data(), k, gv_a.data());
+            g_wa->resize(d);
+            helmert_ilr::helmert_adj(gv_a.data(), k, g_wa->data());
+        }
+        if (g_f != nullptr)
+        {
+            *g_f = (-1.0 / (fk * (1.0 - fk))) * d_log_theta;
+        }
+        return val;
+    };
+
+    std::vector<double> g_wp, g_wa;
+    double g_f = 0.0;
+    const double val0 = eval_all(wp0, wa0, drift, &g_wp, &g_wa, &g_f);
+    const double prior0 = math_fast::f_model_dirichlet_log_prior(
+        lp0, la0, (1.0 - drift) / drift, ancestral_offset);
+
+    double wp_max_rel = 0.0;
+    double wa_max_rel = 0.0;
+    std::vector<double> wp = wp0;
+    std::vector<double> wa = wa0;
+    for (int j = 0; j < d; ++j)
+    {
+        wp[j] = wp0[j] + eps;
+        const double vp = eval_all(wp, wa0, drift, nullptr, nullptr, nullptr);
+        wp[j] = wp0[j] - eps;
+        const double vm = eval_all(wp, wa0, drift, nullptr, nullptr, nullptr);
+        wp[j] = wp0[j];
+        const double fd = (vp - vm) / (2.0 * eps);
+        const double err = std::abs(g_wp[j] - fd) /
+                           std::max(1.0, std::max(std::abs(g_wp[j]), std::abs(fd)));
+        wp_max_rel = std::max(wp_max_rel, err);
+
+        wa[j] = wa0[j] + eps;
+        const double ap = eval_all(wp0, wa, drift, nullptr, nullptr, nullptr);
+        wa[j] = wa0[j] - eps;
+        const double am = eval_all(wp0, wa, drift, nullptr, nullptr, nullptr);
+        wa[j] = wa0[j];
+        const double fda = (ap - am) / (2.0 * eps);
+        const double erra =
+            std::abs(g_wa[j] - fda) /
+            std::max(1.0, std::max(std::abs(g_wa[j]), std::abs(fda)));
+        wa_max_rel = std::max(wa_max_rel, erra);
+    }
+    const double df_eps = std::min(eps, 0.1 * std::min(drift, 1.0 - drift));
+    const double fp =
+        eval_all(wp0, wa0, drift + df_eps, nullptr, nullptr, nullptr);
+    const double fm =
+        eval_all(wp0, wa0, drift - df_eps, nullptr, nullptr, nullptr);
+    const double fdf = (fp - fm) / (2.0 * df_eps);
+    const double f_rel =
+        std::abs(g_f - fdf) /
+        std::max(1.0, std::max(std::abs(g_f), std::abs(fdf)));
+
+    return Rcpp::List::create(Rcpp::Named("val") = val0,
+                              Rcpp::Named("prior") = prior0,
+                              Rcpp::Named("wp_max_rel") = wp_max_rel,
+                              Rcpp::Named("wa_max_rel") = wa_max_rel,
+                              Rcpp::Named("f_rel") = f_rel,
+                              Rcpp::Named("all_finite") =
+                                  std::isfinite(val0) && std::isfinite(prior0) &&
+                                  std::isfinite(g_f));
+}
+
+/// Inject an extreme rare allele (where float p == 0.0f) into a chain and run
+/// eff_coi, NUTS/SALT, split-merge, and state_error checks.
+// [[Rcpp::export]]
+Rcpp::List extreme_rare_allele_probe(Rcpp::List args, double rare_log_p = -120.0,
+                                     int n_sweeps = 6)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    ChainProbe probe(mcmc.chains[0]);
+    Rcpp::List before = probe.inject_rare_allele_and_check(rare_log_p);
+    Rcpp::List grads = Rcpp::List::create();
+    if (params.freq_use_nuts)
+    {
+        grads = probe.freq_nuts_grad_check(1e-6);
+    }
+    for (int s = 0; s < n_sweeps; ++s)
+    {
+        const bool sm = params.split_merge_interval > 0 &&
+                        (s % params.split_merge_interval == 0);
+        mcmc.sweep(mcmc.chains[0], s, MCMC::SweepPhase::Burnin, sm);
+    }
+    const auto after_err = probe.state_error();
+    return Rcpp::List::create(
+        Rcpp::Named("before") = before,
+        Rcpp::Named("grads") = grads,
+        Rcpp::Named("after_fresh_err") = after_err.fresh,
+        Rcpp::Named("after_fresh_field") = after_err.fresh_field,
+        Rcpp::Named("after_saved_err") = after_err.saved,
+        Rcpp::Named("after_saved_field") = after_err.saved_field,
+        Rcpp::Named("after_llik_finite") =
+            std::isfinite(mcmc.chains[0].get_llik()),
+        Rcpp::Named("after_prior_finite") =
+            std::isfinite(mcmc.chains[0].get_prior()));
 }

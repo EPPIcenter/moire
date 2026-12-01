@@ -84,7 +84,6 @@ void Chain::update_kin_tables(int iteration)
     // The cache serves the founder prior of an attempt that shifts a
     // table, which is summed afresh.
     FamilyPredictiveScope predictive_scope(*this);
-    kin_log_filled_.assign(p.size(), 0);
     if (params.free_origin)
     {
         origin_tables_.fill(p);
@@ -215,7 +214,8 @@ bool Chain::shift_site_field(std::vector<KinShift> const &shifts, FieldSave &sav
             });
         if (!has_table)
         {
-            save.tables.push_back({s.site, s.locus, p[s.site][s.locus]});
+            save.tables.push_back(
+                {s.site, s.locus, log_p[s.site][s.locus], p[s.site][s.locus]});
         }
     }
     for (auto const &s : shifts)
@@ -232,15 +232,18 @@ bool Chain::shift_site_field(std::vector<KinShift> const &shifts, FieldSave &sav
     }
     for (auto const &e : save.entries)
     {
-        const double term =
-            f.log_density(f.quad[e.locus][e.allele], f.scale(p_anc[e.locus][e.allele]));
+        const double term = f.log_density(
+            f.quad[e.locus][e.allele],
+            f.scale(std::exp(log_p_anc[e.locus][e.allele])));
         site_field_prior_ += term - f.term[e.locus][e.allele];
         f.term[e.locus][e.allele] = term;
     }
     bool ok = true;
     for (auto const &t : save.tables)
     {
-        ok = site_field_table(t.site, t.locus, p[t.site][t.locus]) and ok;
+        ok = site_field_table(t.site, t.locus, log_p[t.site][t.locus],
+                              p[t.site][t.locus]) and
+             ok;
     }
     forget_shifted_tables(save);
     return ok;
@@ -256,7 +259,6 @@ void Chain::forget_shifted_tables(FieldSave const &save)
             continue;  // a site's tables are saved together
         }
         last = t.site;
-        kin_log_filled_[t.site] = 0;
         if (params.free_origin)
         {
             origin_tables_.refill_site(p, t.site);
@@ -297,6 +299,7 @@ void Chain::restore_site_field(FieldSave &save)
     }
     for (auto &t : save.tables)
     {
+        log_p[t.site][t.locus] = std::move(t.log_table);
         p[t.site][t.locus] = std::move(t.table);
     }
     site_field_prior_ = save.prior;
@@ -305,23 +308,7 @@ void Chain::restore_site_field(FieldSave &save)
 
 std::vector<std::vector<double>> const &Chain::kin_log_table(int site)
 {
-    kin_log_tables_.resize(p.size());
-    auto &logs = kin_log_tables_[site];
-    if (!kin_log_filled_[site])
-    {
-        logs.resize(p[site].size());
-        for (std::size_t l = 0; l < logs.size(); ++l)
-        {
-            auto const &table = p[site][l];
-            logs[l].resize(table.size());
-            for (std::size_t x = 0; x < table.size(); ++x)
-            {
-                logs[l][x] = std::log(static_cast<double>(table[x]));
-            }
-        }
-        kin_log_filled_[site] = 1;
-    }
-    return logs;
+    return log_p[site];
 }
 
 std::vector<int> Chain::kin_affected(std::vector<int> sites) const
