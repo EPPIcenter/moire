@@ -186,9 +186,10 @@ the size of the output object significantly.}
 \item{marginalize_latents}{Logical. Sum out latent genotypes exactly at each
 locus under the binary observation model using positive-term exponential
 generating functions, skipping the latent-genotype and joint sample moves.
-Cannot be combined with \code{count_observation = TRUE}, or with explicit
-\code{freq_sampler = "nuts"} or \code{site_field_sampler = "nuts"} (when those sampler
-arguments are omitted, they fall back silently to \code{"salt"} and \code{"rw"}). When
+Cannot be combined with \code{count_observation = TRUE}, with explicit
+\code{freq_sampler = "nuts"}, or (when \code{site_field = TRUE}) with explicit
+\code{site_field_sampler = "nuts"}; when those sampler arguments are omitted,
+they fall back silently to \code{"salt"} and \code{"rw"}. When
 \code{record_latent_genotypes = TRUE}, conditional latent genotypes are drawn on
 demand via backward dynamic programming at recorded sweeps. Default \code{FALSE}.}
 
@@ -417,7 +418,8 @@ false-negative rate, and within-host evenness): \code{"nuts"} updates those
 three coordinates jointly per sample with dense-mass dynamic multinomial
 NUTS, followed by the exact conjugate Gibbs update for the within-host
 evenness hierarchy; \code{"rw"} runs the opt-in random-walk fallback. Only used
-with \code{count_observation = TRUE}.}
+with \code{count_observation = TRUE}. Diagnostics are recorded per chain in
+\code{chain$within_host_nuts_diagnostics} (not yet aggregated by \code{check_fit()}).}
 
 \item{clone_sharing}{Logical. Let samples carry shared clones: strains
 that other samples also carry, spread by recent transmission. Each
@@ -676,10 +678,13 @@ uses Helmert-ILR No-U-Turn sampling on allele and ancestral frequencies
 and dense-mass centered/non-centered NUTS on the drift hierarchy; \code{"salt"}
 runs MOIRE's opt-in single-allele logit random walk (SALT) and scalar drift
 Metropolis fallback. Cannot be combined explicitly with \code{site_field = TRUE}
-or \code{marginalize_latents = TRUE}; when omitted alongside \code{site_field = TRUE},
-\code{site_freqs}, or \code{marginalize_latents = TRUE}, it falls back silently
-(\code{"salt"} under \code{marginalize_latents = TRUE}, disabled under
-\code{site_field = TRUE} or \code{site_freqs}).}
+or \code{marginalize_latents = TRUE}; when omitted alongside \code{site_field = TRUE}
+or \code{marginalize_latents = TRUE}, it falls back silently (\code{"salt"} under
+\code{marginalize_latents = TRUE}, disabled under \code{site_field = TRUE}). Under
+\code{site_freqs}, the default \code{"nuts"} (omitted or explicit) is silently
+disabled while explicit \code{"salt"} warns as unused. Diagnostics are recorded
+per chain in \code{chain$freq_nuts_diagnostics} (not yet aggregated by
+\code{check_fit()}).}
 
 \item{site_field}{Logical, or \code{NULL}. With \code{population_labels}, give the
 sites' tables a prior that lets nearby sites agree, in place of each
@@ -708,7 +713,8 @@ mixes the field's hyperparameters and ancestral frequencies faster; \code{"rw"}
 runs the opt-in random-walk and Crank-Nicolson fallback. Cannot be combined
 explicitly with \code{marginalize_latents = TRUE}; when omitted alongside
 \code{marginalize_latents = TRUE}, it falls back silently to \code{"rw"}. Only used
-with \code{site_field = TRUE}.}
+with \code{site_field = TRUE}. Diagnostics are recorded per chain in
+\code{chain$site_field_nuts_diagnostics} (not yet aggregated by \code{check_fit()}).}
 
 \item{kin_table_moves}{Logical, \code{TRUE} by default. With clone sharing,
 moves that form or dissolve kin in one step: a sample joins or leaves a

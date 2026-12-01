@@ -57,9 +57,10 @@
 #' @param marginalize_latents Logical. Sum out latent genotypes exactly at each
 #'  locus under the binary observation model using positive-term exponential
 #'  generating functions, skipping the latent-genotype and joint sample moves.
-#'  Cannot be combined with `count_observation = TRUE`, or with explicit
-#'  `freq_sampler = "nuts"` or `site_field_sampler = "nuts"` (when those sampler
-#'  arguments are omitted, they fall back silently to `"salt"` and `"rw"`). When
+#'  Cannot be combined with `count_observation = TRUE`, with explicit
+#'  `freq_sampler = "nuts"`, or (when `site_field = TRUE`) with explicit
+#'  `site_field_sampler = "nuts"`; when those sampler arguments are omitted,
+#'  they fall back silently to `"salt"` and `"rw"`. When
 #'  `record_latent_genotypes = TRUE`, conditional latent genotypes are drawn on
 #'  demand via backward dynamic programming at recorded sweeps. Default `FALSE`.
 #' @param num_chains Total number of chains to run, possibly simultaneously
@@ -223,7 +224,8 @@
 #'  three coordinates jointly per sample with dense-mass dynamic multinomial
 #'  NUTS, followed by the exact conjugate Gibbs update for the within-host
 #'  evenness hierarchy; `"rw"` runs the opt-in random-walk fallback. Only used
-#'  with `count_observation = TRUE`.
+#'  with `count_observation = TRUE`. Diagnostics are recorded per chain in
+#'  `chain$within_host_nuts_diagnostics` (not yet aggregated by `check_fit()`).
 #' @param kappa_sigma_shape,kappa_sigma_scale Inverse-gamma prior on the
 #'  variance of log \eqn{\kappa} across samples.
 #' @param co_transmission Logical. Model within-host relatedness through the
@@ -476,10 +478,13 @@
 #'  and dense-mass centered/non-centered NUTS on the drift hierarchy; `"salt"`
 #'  runs MOIRE's opt-in single-allele logit random walk (SALT) and scalar drift
 #'  Metropolis fallback. Cannot be combined explicitly with `site_field = TRUE`
-#'  or `marginalize_latents = TRUE`; when omitted alongside `site_field = TRUE`,
-#'  `site_freqs`, or `marginalize_latents = TRUE`, it falls back silently
-#'  (`"salt"` under `marginalize_latents = TRUE`, disabled under
-#'  `site_field = TRUE` or `site_freqs`).
+#'  or `marginalize_latents = TRUE`; when omitted alongside `site_field = TRUE`
+#'  or `marginalize_latents = TRUE`, it falls back silently (`"salt"` under
+#'  `marginalize_latents = TRUE`, disabled under `site_field = TRUE`). Under
+#'  `site_freqs`, the default `"nuts"` (omitted or explicit) is silently
+#'  disabled while explicit `"salt"` warns as unused. Diagnostics are recorded
+#'  per chain in `chain$freq_nuts_diagnostics` (not yet aggregated by
+#'  `check_fit()`).
 #' @param site_field Logical, or `NULL`. With `population_labels`, give the
 #'  sites' tables a prior that lets nearby sites agree, in place of each
 #'  site's independent drift from the ancestral table: each site's log allele
@@ -504,7 +509,8 @@
 #'  runs the opt-in random-walk and Crank-Nicolson fallback. Cannot be combined
 #'  explicitly with `marginalize_latents = TRUE`; when omitted alongside
 #'  `marginalize_latents = TRUE`, it falls back silently to `"rw"`. Only used
-#'  with `site_field = TRUE`.
+#'  with `site_field = TRUE`. Diagnostics are recorded per chain in
+#'  `chain$site_field_nuts_diagnostics` (not yet aggregated by `check_fit()`).
 #' @param kin_table_moves Logical, `TRUE` by default. With clone sharing,
 #'  moves that form or dissolve kin in one step: a sample joins or leaves a
 #'  shared clone, gains or drops a clone of a related group, two samples

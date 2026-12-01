@@ -2,6 +2,17 @@
 
 ## Breaking Changes
 
+* `run_mcmc()` now uses log-space allele frequencies with no `1e-12` simplex
+  floor (ADR-0028) and defaults to No-U-Turn Sampling (NUTS) for continuous
+  parameter blocks (ADR-0029): `freq_sampler = "nuts"` (was `"salt"`),
+  `site_field_sampler = "nuts"` (was `"rw"`), and `within_host_sampler = "nuts"`
+  (was `"rw"`). Fits for a given `seed` differ from earlier versions, and
+  old checkpoints written before ADR-0028 cannot be resumed. Pass
+  `freq_sampler = "salt"`, `site_field_sampler = "rw"`, or
+  `within_host_sampler = "rw"` to use the legacy random-walk / SALT transition
+  kernels. When `freq_sampler` or `site_field_sampler` is omitted alongside
+  `site_field = TRUE` or `marginalize_latents = TRUE`, it falls back silently.
+
 * The sampler's random number engine is now `std::ranlux24`. The engine used
   before (`std::ranlux24_base`) left a small bias in one Gibbs step. Fits for
   a given `seed` differ from those of earlier versions.

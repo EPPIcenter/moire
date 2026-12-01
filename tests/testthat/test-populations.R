@@ -457,13 +457,17 @@ test_that("the allele-frequency update targets its prior", {
   # from the flat Dirichlet prior and each frequency is marginally
   # Beta(1, A - 1). A wrong Jacobian in the logit random walk (as in
   # versions through 3.7.0) drives frequencies to the boundary instead.
+  # Check both the default NUTS sampler and the opt-in SALT fallback.
   sim <- two_population_data(n_loci = 6, n_per_pop = 4)
   sim$data$is_missing[] <- TRUE
-  res <- run_pops(sim$data, burnin = 200, samples_per_chain = 400)
-  freqs <- unlist(res$chains[[1]]$allele_freqs[[1]])
-  expect_equal(mean(freqs), 0.25, tolerance = 0.1)
-  expect_equal(mean(freqs < 0.01), 1 - 0.99^3, tolerance = 0.5)
-  expect_lt(mean(freqs < 1e-6), 0.005)
+  for (fs in c("nuts", "salt")) {
+    res <- run_pops(sim$data, burnin = 200, samples_per_chain = 400,
+                    freq_sampler = fs)
+    freqs <- unlist(res$chains[[1]]$allele_freqs[[1]])
+    expect_equal(mean(freqs), 0.25, tolerance = 0.1, info = fs)
+    expect_equal(mean(freqs < 0.01), 1 - 0.99^3, tolerance = 0.5, info = fs)
+    expect_lt(mean(freqs < 1e-6), 0.005, label = paste(fs, "freqs < 1e-6"))
+  }
 })
 
 test_that("a thinned fit relabels against a recorded allocation", {

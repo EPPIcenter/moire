@@ -19,8 +19,8 @@ posteriors:
 
 1. `site_field_sampler = "nuts"` for the spatial site field and its
    hyperparameters (`site_field = TRUE`, ADR-0022).
-2. `freq_sampler = "nuts"` for single-population allele frequencies, ancestral
-   tables, and the Falush F-model drift hierarchy (ADR-0023).
+2. `freq_sampler = "nuts"` for single- and multi-population allele frequencies,
+   ancestral tables, and the Falush F-model drift hierarchy (ADR-0023).
 3. `within_host_sampler = "nuts"` for each sample's read-count observation
    parameters $(\epsilon^+_i, \epsilon^-_i, \kappa_i)$ alongside exact
    conjugate Gibbs for the within-host evenness hierarchy
@@ -33,8 +33,12 @@ were resolved. [ADR-0028](0028-log-space-allele-frequencies.md) replaced linear
 (`log_p`, `log_p_anc`, `log_pi`) and removed the `1e-12` simplex floor across
 every sampler and checkpoint, cutting multi-population F-model NUTS divergences
 by 5×–111× with zero `infeasible_starts`. With that blocker removed, the NUTS
-samplers consistently outperform the legacy `"salt"` and `"rw"` kernels on
-effective draws per second across every model regime.
+samplers substantially improve effective draws per second on continuous
+parameters (`p`, `p_anc`, `site_field` hyperparameters, `F_k`, `eps_neg`,
+`kappa`) across tested single-population, structured F-model, spatial, and
+read-count regimes (while discrete `coi` stays roughly neutral at 1.01×–1.23×
+and small structured F-model panels take ~11% more wall time than SALT; see
+also the near-panmictic known-site caveat below).
 
 At the same time, `design/status.md` still organized shipped and exploratory
 features around an older Paper 1 / Paper 2 split that no longer reflects the
@@ -63,15 +67,26 @@ single unified model.
      `site_field_sampler` omitted:** silently falls back to `"salt"`
      (`freq_use_nuts = FALSE`) and, when `site_field = TRUE`, to `"rw"`
      (`site_field_use_nuts = FALSE`) with zero errors or warnings. Passing
-     `freq_sampler = "nuts"` or `site_field_sampler = "nuts"` **explicitly**
+     `freq_sampler = "nuts"` (even alongside `site_freqs`) or (when
+     `site_field = TRUE`) `site_field_sampler = "nuts"` **explicitly**
      alongside `marginalize_latents = TRUE` still errors.
    - **Inactive layers:** when `site_field = FALSE`, `count_observation = FALSE`,
-     or `site_freqs` fixes tables, omitting the corresponding sampler option
-     emits no warning and sets its `*_use_nuts` flag to `FALSE`; setting the
-     option away from its `"nuts"` default (`"rw"` / `"salt"`) emits the
-     standard unused-option warning.
+     or `site_freqs` fixes tables, the default `"nuts"` (whether omitted or
+     passed explicitly, since unused-option warnings fire only on non-default
+     values) emits no warning and sets its `*_use_nuts` flag to `FALSE`;
+     setting the option away from its `"nuts"` default (`"rw"` / `"salt"`)
+     emits the standard unused-option warning.
    - **`resume_mcmc()`** preserves all resolved `*_use_nuts` flags through
-     `analysis$sampler_args`.
+     `analysis$sampler_args`. Note that replaying `do.call(run_mcmc, fit$args)`
+     on a `site_field = TRUE` or `marginalize_latents = TRUE` fit forwards
+     `freq_sampler = "nuts"` explicitly and triggers the explicit
+     incompatibility check; wrappers forwarding `fit$args` should omit inactive
+     sampler defaults or use `resume_mcmc()`.
+   - **Divergence diagnostics:** `check_fit()` does not yet aggregate NUTS
+     diagnostics; users inspecting divergence rates should read
+     `chain$freq_nuts_diagnostics`, `chain$site_field_nuts_diagnostics`, and
+     `chain$within_host_nuts_diagnostics` directly (surfacing these in
+     `check_fit()` is tracked as follow-up work).
 
 3. **Unchanged defaults:**
    - `marginalize_latents = FALSE` (ADR-0025; opt-in, slower per sweep on
@@ -142,12 +157,19 @@ Paired ESS/s benchmark (4 seeds/arm, 4-site structured panel with `N = 48`,
 | 4-site F-model + `clone_families` + read counts | `legacy_salt_rw` | 10.83 | 0.000 | 0 | 9.74 | 6.32 | 1.77 | 14.07 | 9.97 | 14.44 |
 
 *Caveat on near-panmictic known-site F-model fits:* when known sites have
-almost no empirical differentiation ($F_k \approx 5 \times 10^{-4}$–$5 \times 10^{-3}$,
-$\theta_k \approx 200$–$2000$), `joint_locus` shares a single frozen step size
-across `(p_anc, p_0..p_{K-1})` after burn-in and can exhibit elevated
-divergences if any site visits $F_k < 10^{-3}$ post-burn-in. In that regime,
-`site_field = TRUE` (which remains at `< 0.01%` divergences) or the opt-in
-`freq_sampler = "salt"` fallback remains available.
+almost no empirical differentiation ($F_k < 10^{-3}$, $\theta_k > 10^3$),
+`joint_locus` shares a single frozen step size across `(p_anc, p_0..p_{K-1})`
+after burn-in while $\theta_k = (1 - F_k)/F_k$ can vary by orders of magnitude
+post-burn-in. On a simulated panmictic 4-site panel (`N = 48`, `L = 12`,
+`A_l = 8`, identical frequencies across all 4 sites, 4 seeds, `burnin = 500`,
+`samples_per_chain = 1000`, where $F_{\text{med}} \approx 0.0002$–$0.0004$ and
+$F_{\min}$ hits `1e-6`), F-model NUTS recorded **`17.85%–32.39%` divergences**
+(mean `23.09%`, `2543–4616 / 14250`), whereas `site_field = TRUE` (NUTS) on the
+same data recorded **`0.000%–0.036%`** (mean `0.018%`, `0–5 / 14000`). Because
+`check_fit()` does not yet aggregate `freq_nuts_diagnostics`, users fitting
+known-site F-model runs with very low empirical differentiation should inspect
+`chain$freq_nuts_diagnostics` and use `site_field = TRUE` or the opt-in
+`freq_sampler = "salt"` fallback if divergences are high.
 
 ### Verification gates
 
@@ -161,21 +183,26 @@ divergences if any site visits $F_k < 10^{-3}$ post-burn-in. In that regime,
   `count_obs_co_transmission_extend` extend 100 → 200,
   `namibia_subset_two_chains` 1 kill point).
 - **Checkpoint reload Geweke (`data-raw/checkpoint_checks/geweke_reload.R`):**
-  - Default run (6 chains × 20,000 sweeps, `RELOAD=5`, `START=exact`,
-    `SEED_OFF=100`): no-reload `max |z| = 2.496`, reload `max |z| = 3.661`
-    (`founder_mismatch_rate`, 6-chain $t_5$ tail draw), reload vs no-reload
-    `max |z| = 3.234`.
-  - Independent 12-chain confirmation (12 chains × 10,000 sweeps, `RELOAD=5`,
-    `START=exact`, `SEED_OFF=200`): no-reload `max |z| = 1.992`, reload
-    `max |z| = 1.034`, reload vs no-reload `max |z| = 1.710`
-    (`founder_mismatch_rate` `z_reload = -0.420`, `z_arms = +0.068`).
+  `data-raw/shared_clone_checks/geweke.R` now defaults to
+  `FREQ_SAMPLER="nuts"` (matching `run_mcmc()`). Under `FREQ_SAMPLER=nuts`,
+  12 chains × 10,000 sweeps, `RELOAD=5`, `START=exact`, `SEED_OFF=300` ($K = 1$
+  binary + `clone_families`): no-reload `max |z| = 1.987` (`families_2plus`),
+  reload `max |z| = 1.555` (`once_in_families_2plus`), reload vs no-reload
+  `max |z| = 1.578` (`once_in_families_2plus`). Site-field and within-host NUTS
+  checkpoint/Parquet reload bit-identity are separately verified in
+  `tests/testthat/test-site-field-nuts.R` and
+  `tests/testthat/test-within-host-nuts.R`.
 
 ## Consequences
 
 - Default `run_mcmc()` draws change RNG streams relative to pre-ADR-0029
-  `"salt"` / `"rw"` runs while targeting the exact same posterior; callers
-  needing legacy transitions pass `freq_sampler = "salt"`,
-  `site_field_sampler = "rw"`, or `within_host_sampler = "rw"` explicitly.
+  `"salt"` / `"rw"` runs while targeting the exact same posterior (recorded in
+  `NEWS.md` under Breaking Changes); callers needing legacy transitions pass
+  `freq_sampler = "salt"`, `site_field_sampler = "rw"`, or
+  `within_host_sampler = "rw"` explicitly.
+- Existing benchmark scripts under `data-raw/transmission_sim/paper1_*` do not
+  pin sampler arguments, so re-running them after this change uses NUTS by
+  default unless legacy samplers are passed explicitly.
 - Internal SMC observation-only tempering probes (`smc_oracle_probe`,
   `smc_prior_invariance_probe`) explicitly refuse NUTS and therefore pass
   `freq_sampler = "salt"` / `"rw"` in `tests/testthat/test-smc-oracle*.R`.

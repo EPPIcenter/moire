@@ -1,5 +1,5 @@
 ---
-status: proposed (exploratory, Paper 2)
+status: proposed (exploratory)
 date: 2026-12-01
 ---
 

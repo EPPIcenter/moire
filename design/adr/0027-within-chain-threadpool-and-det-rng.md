@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted (opt-in)
 date: 2026-12-01
 ---
 
