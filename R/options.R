@@ -375,9 +375,17 @@ option_layers <- list(
     without = "the count observation model",
     options = c(
       "detection_reads", "kappa_mu_mean", "kappa_mu_sd",
-      "kappa_sigma_shape", "kappa_sigma_scale"
+      "kappa_sigma_shape", "kappa_sigma_scale", "within_host_sampler"
     ),
     resolve = function(args, data) {
+      wh_sampler <- args$within_host_sampler
+      if (!is.character(wh_sampler) || length(wh_sampler) != 1L ||
+          is.na(wh_sampler) || !wh_sampler %in% c("rw", "nuts")) {
+        stop('`within_host_sampler` must be "rw" or "nuts"', call. = FALSE)
+      }
+      args$within_host_sampler <- wh_sampler
+      args$within_host_use_nuts <- identical(wh_sampler, "nuts") &&
+        isTRUE(args$count_observation)
       for (nm in c(
         "kappa_mu_mean", "kappa_mu_sd", "kappa_sigma_shape", "kappa_sigma_scale"
       )) {

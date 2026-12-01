@@ -1664,11 +1664,12 @@ Rcpp::List smc_oracle_probe(
 
     Parameters params(args);
     if (params.marginalize_latents or params.freq_use_nuts or
-        params.site_field_use_nuts)
+        params.site_field_use_nuts or params.within_host_use_nuts)
     {
         Rcpp::stop("SMC observation-only tempering does not support "
-                   "`marginalize_latents`, `freq_sampler = \"nuts\"`, or "
-                   "`site_field_sampler = \"nuts\"`");
+                   "`marginalize_latents`, `freq_sampler = \"nuts\"`, "
+                   "`site_field_sampler = \"nuts\"`, or "
+                   "`within_host_sampler = \"nuts\"`");
     }
     GenotypingData genotyping_data(args);
 
@@ -2228,11 +2229,12 @@ Rcpp::List smc_prior_invariance_probe(Rcpp::List args, int num_particles = 256,
     }
     Parameters params(args);
     if (params.marginalize_latents or params.freq_use_nuts or
-        params.site_field_use_nuts)
+        params.site_field_use_nuts or params.within_host_use_nuts)
     {
         Rcpp::stop("SMC observation-only tempering does not support "
-                   "`marginalize_latents`, `freq_sampler = \"nuts\"`, or "
-                   "`site_field_sampler = \"nuts\"`");
+                   "`marginalize_latents`, `freq_sampler = \"nuts\"`, "
+                   "`site_field_sampler = \"nuts\"`, or "
+                   "`within_host_sampler = \"nuts\"`");
     }
     GenotypingData genotyping_data(args);
     return SmcEngine::run_prior_invariance(genotyping_data, params,

@@ -55,6 +55,10 @@ Parameters::Parameters(const Rcpp::List &args)
     psi_alpha = UtilFunctions::r_to_float(args["psi_alpha"]);
     psi_beta = UtilFunctions::r_to_float(args["psi_beta"]);
     fixed_psi = UtilFunctions::r_to_bool(args["fixed_psi"]);
+    within_host_use_nuts =
+        count_observation and
+        args.containsElementNamed("within_host_use_nuts") and
+        UtilFunctions::r_to_bool(args["within_host_use_nuts"]);
 
     clone_sharing = UtilFunctions::r_to_bool(args["clone_sharing"]);
     max_shared_clones = UtilFunctions::r_to_int(args["max_shared_clones"]);

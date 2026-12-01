@@ -122,6 +122,12 @@ this file when a feature changes state.
   kept opt-in while default `"salt"` stays bit-identical and while rare-allele
   boundary divergences under unlabelled mixtures with `ancestral_offset = 0`
   are evaluated.
+- Dense-mass NUTS for per-sample read-count observation parameters
+  (`within_host_sampler = "nuts"`, default `"rw"`, active only with
+  `count_observation = TRUE`; ADR-0024): updates false-positive rate,
+  false-negative rate, and within-host evenness jointly per sample with
+  zero-allocation 3D NUTS (`src/block_nuts.h`, `src/within_host_nuts.cpp`)
+  and keeps the exact conjugate Gibbs update for the evenness hierarchy.
 - Exact EGF latent-genotype marginalization (`marginalize_latents = TRUE`;
   ADR-0025): binary observation model only (`count_observation = FALSE`),
   opt-in (`FALSE` default). Analytically sums out all $2^{A_l} - 1$

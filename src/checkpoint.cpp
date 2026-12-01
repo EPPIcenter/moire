@@ -52,7 +52,10 @@
 //       across canonicalize()); site_field_ (SiteField state when
 //       params.site_field); freq_nuts_ (FModelNutsState when
 //       params.freq_use_nuts); obs_.evenness() (WithinHostEvenness when
-//       obs_.has_evenness()); sampler.eng (Sampler engine, restored last).
+//       obs_.has_evenness()); read-count within-host NUTS state
+//       (count_sample_nuts_, when obs_.has_evenness() and
+//       params.within_host_use_nuts); sampler.eng (Sampler engine, restored
+//       last).
 //     Note: some saved fields are also refreshed by canonicalize()
 //     (clones_[c].carriers, clones_[c].population without free_origin,
 //     families_[g].clones, families_[g].population, and p under site_field).
@@ -129,7 +132,9 @@
 //     phase_pairs_, kin_log_tables_, kin_log_filled_, kin_founder_prior_,
 //     kin_founder_change_, kin_founder_proposed_, outcross_targets_,
 //     outcross_weights_, outcross_joined_, outcross_side_weights_,
-//     outcross_saved_clones_, freq_nuts_scratch_, force_accept_ &
+//     outcross_saved_clones_, freq_nuts_scratch_, within_host_nuts_scratch_,
+//     count_eval_cache_, count_obs_row_, count_latent_row_, nuts_q_,
+//     probe_drop_eps_neg_jacobian_, force_accept_ &
 //     last_split_merge_log_ratio_ (probe-only).
 //
 // Chain::CloneMeta (src/chain.h)
@@ -344,6 +349,10 @@ Rcpp::List Chain::save_state() const
 #define MOIRE_PUT(field) w.put("evenness." #field, e.field);
         MOIRE_EVENNESS_STATE(MOIRE_PUT)
 #undef MOIRE_PUT
+        if (params.within_host_use_nuts)
+        {
+            w.put("within_host_nuts.count_sample", count_sample_nuts_);
+        }
     }
     if (params.freq_use_nuts)
     {
@@ -405,6 +414,10 @@ void Chain::load_state(Rcpp::List state)
 #define MOIRE_GET(field) in.get("evenness." #field, e.field);
         MOIRE_EVENNESS_STATE(MOIRE_GET)
 #undef MOIRE_GET
+        if (params.within_host_use_nuts)
+        {
+            in.get("within_host_nuts.count_sample", count_sample_nuts_);
+        }
     }
     if (params.freq_use_nuts)
     {

@@ -62,6 +62,7 @@ run_mcmc(
   kappa_mu_sd = 1,
   kappa_sigma_shape = 2,
   kappa_sigma_scale = 0.5,
+  within_host_sampler = "rw",
   clone_sharing = FALSE,
   max_shared_clones = 4L,
   clone_fill_alpha = 1,
@@ -394,6 +395,15 @@ uneven host whose second strain is a minority, with a unit log sd.}
 
 \item{kappa_sigma_shape, kappa_sigma_scale}{Inverse-gamma prior on the
 variance of log \eqn{\kappa} across samples.}
+
+\item{within_host_sampler}{Character, \code{"rw"} (default) or \code{"nuts"}. Selects
+the transition kernel for each sample's continuous observation parameters
+under the read-count observation model (false-positive rate,
+false-negative rate, and within-host evenness): \code{"rw"} runs the default
+random-walk updates; \code{"nuts"} updates those three coordinates jointly per
+sample with dense-mass dynamic multinomial NUTS, followed by the exact
+conjugate Gibbs update for the within-host evenness hierarchy. Only used
+with \code{count_observation = TRUE}.}
 
 \item{clone_sharing}{Logical. Let samples carry shared clones: strains
 that other samples also carry, spread by recent transmission. Each

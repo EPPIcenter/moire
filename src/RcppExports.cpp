@@ -771,6 +771,65 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// within_host_nuts_gradient_probe
+Rcpp::List within_host_nuts_gradient_probe(Rcpp::List args, int sample_1based, double eps_fd, int warmup_sweeps);
+RcppExport SEXP _moire_within_host_nuts_gradient_probe(SEXP argsSEXP, SEXP sample_1basedSEXP, SEXP eps_fdSEXP, SEXP warmup_sweepsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sample_1based(sample_1basedSEXP);
+    Rcpp::traits::input_parameter< double >::type eps_fd(eps_fdSEXP);
+    Rcpp::traits::input_parameter< int >::type warmup_sweeps(warmup_sweepsSEXP);
+    rcpp_result_gen = Rcpp::wrap(within_host_nuts_gradient_probe(args, sample_1based, eps_fd, warmup_sweeps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// within_host_nuts_potential_probe
+Rcpp::List within_host_nuts_potential_probe(Rcpp::List args, int sample_1based, int warmup_sweeps);
+RcppExport SEXP _moire_within_host_nuts_potential_probe(SEXP argsSEXP, SEXP sample_1basedSEXP, SEXP warmup_sweepsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sample_1based(sample_1basedSEXP);
+    Rcpp::traits::input_parameter< int >::type warmup_sweeps(warmup_sweepsSEXP);
+    rcpp_result_gen = Rcpp::wrap(within_host_nuts_potential_probe(args, sample_1based, warmup_sweeps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// block_nuts_gaussian_probe
+Rcpp::List block_nuts_gaussian_probe(Rcpp::NumericVector mu, Rcpp::NumericMatrix prec, int burnin, int draws, int seed);
+RcppExport SEXP _moire_block_nuts_gaussian_probe(SEXP muSEXP, SEXP precSEXP, SEXP burninSEXP, SEXP drawsSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type prec(precSEXP);
+    Rcpp::traits::input_parameter< int >::type burnin(burninSEXP);
+    Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(block_nuts_gaussian_probe(mu, prec, burnin, draws, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// within_host_geweke_probe
+Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, Rcpp::List start, bool redraw_obs, bool drop_logit_jacobian);
+RcppExport SEXP _moire_within_host_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP startSEXP, SEXP redraw_obsSEXP, SEXP drop_logit_jacobianSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type burn(burnSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    Rcpp::traits::input_parameter< int >::type thin(thinSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type start(startSEXP);
+    Rcpp::traits::input_parameter< bool >::type redraw_obs(redraw_obsSEXP);
+    Rcpp::traits::input_parameter< bool >::type drop_logit_jacobian(drop_logit_jacobianSEXP);
+    rcpp_result_gen = Rcpp::wrap(within_host_geweke_probe(args, burn, sweeps, thin, start, redraw_obs, drop_logit_jacobian));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
@@ -825,6 +884,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_smc_prior_invariance_probe", (DL_FUNC) &_moire_smc_prior_invariance_probe, 4},
     {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 9},
     {"_moire_mcmc_samplers", (DL_FUNC) &_moire_mcmc_samplers, 1},
+    {"_moire_within_host_nuts_gradient_probe", (DL_FUNC) &_moire_within_host_nuts_gradient_probe, 4},
+    {"_moire_within_host_nuts_potential_probe", (DL_FUNC) &_moire_within_host_nuts_potential_probe, 3},
+    {"_moire_block_nuts_gaussian_probe", (DL_FUNC) &_moire_block_nuts_gaussian_probe, 5},
+    {"_moire_within_host_geweke_probe", (DL_FUNC) &_moire_within_host_geweke_probe, 7},
     {NULL, NULL, 0}
 };
 

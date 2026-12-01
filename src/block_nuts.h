@@ -28,7 +28,7 @@ inline constexpr double da_kappa = 0.75;
 
 // Warmup schedule fractions and minimum sizes: initial step-size buffer,
 // expanding mass-adaptation windows, and terminal step-size buffer.
-inline constexpr int min_warmup_for_windows = 50;
+inline constexpr int min_burnin_for_windows = 50;
 inline constexpr double init_buffer_fraction = 0.15;
 inline constexpr double term_buffer_fraction = 0.15;
 inline constexpr int min_init_buffer = 15;
@@ -52,6 +52,8 @@ inline constexpr int dense_block_samples_per_dim = 4;
 inline constexpr double dense_block_corr_shrink_per_dim = 2.0;
 
 // Leapfrog and energy guards.
+inline constexpr double default_min_step_size = 1e-5;
+inline constexpr double default_max_step_size = 5.0;
 inline constexpr double default_divergence_threshold = 1000.0;
 inline constexpr double max_exp_delta_h = 700.0;
 inline constexpr int max_step_search_iters = 30;
@@ -597,7 +599,7 @@ struct BlockNutsConfig
 struct BlockNutsState
 {
     int dim{0};
-    int warmup_steps{0};
+    int burnin_steps{0};
     bool initialized{false};
     bool frozen{false};
 
@@ -615,12 +617,12 @@ struct BlockNutsState
     std::vector<double> welford_m2{};
     BlockMassMatrix metric{};
 
-    // Sampling & warmup diagnostics.
+    // Sampling & burn-in diagnostics.
     int attempts{0};
     int accepts{0};
     double accept_stat_sum{0.0};
     int divergences{0};
-    int warmup_divergences{0};
+    int burnin_divergences{0};
     int infeasible_starts{0};
     long long total_leapfrog_steps{0};
     int max_depth_hits{0};
@@ -630,9 +632,9 @@ struct BlockNutsState
               double initial_step = 0.1)
     {
         dim = d;
-        warmup_steps = std::max(0, burnin);
+        burnin_steps = std::max(0, burnin);
         initialized = false;
-        frozen = (warmup_steps == 0);
+        frozen = (burnin_steps == 0);
 
         step_size = initial_step;
         mu_da = std::log(10.0 * initial_step);
@@ -642,16 +644,16 @@ struct BlockNutsState
 
         init_buffer = 0;
         window_ends.clear();
-        if (warmup_steps >= min_warmup_for_windows)
+        if (burnin_steps >= min_burnin_for_windows)
         {
             init_buffer = std::max(
                 min_init_buffer,
-                static_cast<int>(init_buffer_fraction * warmup_steps));
+                static_cast<int>(init_buffer_fraction * burnin_steps));
             const int term_buffer = std::max(
                 min_term_buffer,
-                static_cast<int>(term_buffer_fraction * warmup_steps));
+                static_cast<int>(term_buffer_fraction * burnin_steps));
             const int mass_end =
-                std::max(init_buffer + 10, warmup_steps - term_buffer);
+                std::max(init_buffer + 10, burnin_steps - term_buffer);
             int cur = init_buffer;
             int win = initial_mass_window;
             while (cur < mass_end)
@@ -677,7 +679,7 @@ struct BlockNutsState
         accepts = 0;
         accept_stat_sum = 0.0;
         divergences = 0;
-        warmup_divergences = 0;
+        burnin_divergences = 0;
         infeasible_starts = 0;
         total_leapfrog_steps = 0;
         max_depth_hits = 0;
@@ -1062,7 +1064,7 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
                     : std::exp(sub.log_sum_weight - log_sum_w);
             if (uniform01() < p_accept_tree)
             {
-                std::swap(q, sub.q_prop);
+                std::copy_n(sub.q_prop.data(), d, q.data());
                 u = sub.u_prop;
                 moved = true;
             }
@@ -1125,7 +1127,7 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
     {
         if (div)
         {
-            ++state.warmup_divergences;
+            ++state.burnin_divergences;
         }
         ++state.da_iter;
         const double eta = 1.0 / (static_cast<double>(state.da_iter) + da_t0);

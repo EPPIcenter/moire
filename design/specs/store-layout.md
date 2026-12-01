@@ -672,6 +672,17 @@ Every field is checked against current `HEAD` (`src/mcmc.h`, `src/chain.h`,
    - **Count observation (`WithinHostEvenness`, `src/observation_state.h`, when
      `obs_.has_evenness()`):**
      `kappa`, `proposal_var`, `accept`, `mu`, `sigma`.
+   - **Read-count within-host NUTS (`count_sample_nuts_`, `src/block_nuts.h`,
+     when `obs_.has_evenness()` and `params.within_host_use_nuts`, ADR-0024):**
+     per-sample `BlockNutsState` list (`within_host_nuts.count_sample`):
+     `dim`, `burnin_steps`, `initialized`, `frozen`, `step_size`, `mu_da`,
+     `log_step_bar`, `h_bar`, `da_iter`, `init_buffer`, `window_ends`,
+     `win_ptr`, `welford_n`, `welford_mean`, `welford_m2`, `metric.dim`,
+     `metric.diag_idx`, `metric.inv_mass_diag`, `metric.sqrt_mass_diag`,
+     `metric.blocks` (`idx`, `inv_m`, `chol`, `w_mean`, `w_cmat`, `is_dense`),
+     `attempts`, `accepts`, `accept_stat_sum`, `divergences`,
+     `burnin_divergences`, `total_leapfrog_steps`, `max_depth_hits`,
+     `infeasible_starts`.
    - **RNG (`Sampler`, `src/sampler.h`):**
      `sampler.eng` (`std::ranlux24` state string serialized under
      `std::locale::classic()`, restored last so nothing in rebuild draws from

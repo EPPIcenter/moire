@@ -369,12 +369,21 @@ unless `"auto"` with K > 1).
 ADR-0023): named list over the six NUTS updates of tempered chain 0 (`p`, `p_anc`,
 `joint_locus`, `drift_centered`, `drift_nc`, `drift_hyper`). Scalar updates hold
 `dim`, `step_size`, `frozen`, `attempts`, `accepts`, `mean_accept_stat`,
-`divergences`, `warmup_divergences`, `infeasible_starts`, `mean_leapfrog_steps`,
+`divergences`, `burnin_divergences`, `infeasible_starts`, `mean_leapfrog_steps`,
 and `max_depth_hits`; vector updates (`p`, `p_anc`, `joint_locus`) aggregate the
 counts across active elements and report `blocks` and `step_sizes`. `attempts`,
 `accepts`, `divergences`, `mean_accept_stat`, `mean_leapfrog_steps`, and
 `max_depth_hits` accumulate during sampling only; `infeasible_starts` counts
 any call whose initial point or gradient was non-finite (burn-in or sampling).
+
+`within_host_nuts_diagnostics` (present on the chain only when
+`count_observation = TRUE` and `within_host_sampler = "nuts"`, ADR-0024):
+a list with one entry `count_sample` summarizing the cold chain's per-sample
+3D NUTS transitions across samples: post-burn-in `attempts`, `accepts`,
+`mean_accept_stat`, `divergences`, `divergence_rate`, `mean_leapfrog_steps`,
+and `max_depth_hits`, plus `burnin_divergences`, `infeasible_starts` (counted
+across both burn-in and post-burn-in transitions, unlike `attempts`), and
+`step_sizes` (numeric vector over samples).
 
 ## How summaries tell which model was fit
 

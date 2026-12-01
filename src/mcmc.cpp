@@ -281,9 +281,17 @@ void MCMC::sweep_chain(Chain &chain, Parameters const &params,
             run("start_families", [&] { chain.start_families(step); });
         }
     }
-    run("eps_neg", [&] { chain.update_eps_neg(step); });
-    run("eps_pos", [&] { chain.update_eps_pos(step); });
-    run("kappa", [&] { chain.update_kappa(step); });
+    if (params.count_observation and params.within_host_use_nuts)
+    {
+        run("within_host_count_nuts",
+            [&] { chain.update_within_host_count_nuts(step); });
+    }
+    else
+    {
+        run("eps_neg", [&] { chain.update_eps_neg(step); });
+        run("eps_pos", [&] { chain.update_eps_pos(step); });
+        run("kappa", [&] { chain.update_kappa(step); });
+    }
     // Known tables (site_freqs) stay put, and so does what only they inform.
     if (!params.fixed_site_freqs)
     {

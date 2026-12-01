@@ -209,3 +209,19 @@ mcmc_samplers <- function(args) {
     .Call(`_moire_mcmc_samplers`, args)
 }
 
+within_host_nuts_gradient_probe <- function(args, sample_1based = 1L, eps_fd = 3e-5, warmup_sweeps = 5L) {
+    .Call(`_moire_within_host_nuts_gradient_probe`, args, sample_1based, eps_fd, warmup_sweeps)
+}
+
+within_host_nuts_potential_probe <- function(args, sample_1based = 1L, warmup_sweeps = 5L) {
+    .Call(`_moire_within_host_nuts_potential_probe`, args, sample_1based, warmup_sweeps)
+}
+
+block_nuts_gaussian_probe <- function(mu, prec, burnin = 600L, draws = 2000L, seed = 42L) {
+    .Call(`_moire_block_nuts_gaussian_probe`, mu, prec, burnin, draws, seed)
+}
+
+within_host_geweke_probe <- function(args, burn, sweeps, thin, start, redraw_obs = TRUE, drop_logit_jacobian = FALSE) {
+    .Call(`_moire_within_host_geweke_probe`, args, burn, sweeps, thin, start, redraw_obs, drop_logit_jacobian)
+}
+

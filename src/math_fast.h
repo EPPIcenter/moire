@@ -12,7 +12,9 @@ namespace math_fast
 {
 
 inline constexpr double half_log_2pi = 0.91893853320467274178032973640562;
-// Shift threshold ensuring Stirling truncation error stays below 1e-16.
+// Shift threshold for Stirling's asymptotic series: shifting x >= 7 with a
+// 7-term Bernoulli expansion achieves ~1e-14 relative accuracy at x = 7 and
+// improves rapidly for larger x.
 inline constexpr double stirling_threshold = 7.0;
 
 // Simultaneous log(Gamma(x)) and psi(x) = d/dx log(Gamma(x)) for x > 0.
@@ -152,6 +154,41 @@ inline double log_ratio_minus_rel(double num, double den) noexcept
         return std::log1p(r) - r;
     }
     return std::log(num) - std::log(den) - r;
+}
+
+// Numerically stable logistic sigmoid and log-probabilities on R.
+inline double sigmoid(double u) noexcept
+{
+    if (u >= 0.0)
+    {
+        const double ez = std::exp(-u);
+        return 1.0 / (1.0 + ez);
+    }
+    const double ez = std::exp(u);
+    return ez / (1.0 + ez);
+}
+
+inline double log_sigmoid(double u) noexcept
+{
+    if (u >= 0.0)
+    {
+        return -std::log1p(std::exp(-u));
+    }
+    return u - std::log1p(std::exp(u));
+}
+
+inline double log1m_sigmoid(double u) noexcept
+{
+    if (u >= 0.0)
+    {
+        return -u - std::log1p(std::exp(-u));
+    }
+    return -std::log1p(std::exp(u));
+}
+
+inline double logit(double p) noexcept
+{
+    return std::log(p) - std::log1p(-p);
 }
 
 }  // namespace math_fast

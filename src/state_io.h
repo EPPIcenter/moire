@@ -584,7 +584,7 @@ struct Codec<block_nuts::BlockNutsState>
     {
         Writer w;
         w.put("dim", st.dim);
-        w.put("warmup_steps", st.warmup_steps);
+        w.put("burnin_steps", st.burnin_steps);
         w.put("initialized", st.initialized);
         w.put("frozen", st.frozen);
         w.put("step_size", st.step_size);
@@ -620,10 +620,10 @@ struct Codec<block_nuts::BlockNutsState>
         w.put("accepts", st.accepts);
         w.put("accept_stat_sum", st.accept_stat_sum);
         w.put("divergences", st.divergences);
-        w.put("warmup_divergences", st.warmup_divergences);
-        w.put("infeasible_starts", st.infeasible_starts);
+        w.put("burnin_divergences", st.burnin_divergences);
         w.put("total_leapfrog_steps", st.total_leapfrog_steps);
         w.put("max_depth_hits", st.max_depth_hits);
+        w.put("infeasible_starts", st.infeasible_starts);
         return w.list();
     }
 
@@ -636,7 +636,7 @@ struct Codec<block_nuts::BlockNutsState>
         }
         Reader r(Rcpp::List(x), name);
         r.get("dim", st.dim);
-        r.get("warmup_steps", st.warmup_steps);
+        r.get("burnin_steps", st.burnin_steps);
         r.get("initialized", st.initialized);
         r.get("frozen", st.frozen);
         r.get("step_size", st.step_size);
@@ -683,10 +683,10 @@ struct Codec<block_nuts::BlockNutsState>
         r.get("accepts", st.accepts);
         r.get("accept_stat_sum", st.accept_stat_sum);
         r.get("divergences", st.divergences);
-        r.get("warmup_divergences", st.warmup_divergences);
-        r.get("infeasible_starts", st.infeasible_starts);
+        r.get("burnin_divergences", st.burnin_divergences);
         r.get("total_leapfrog_steps", st.total_leapfrog_steps);
         r.get("max_depth_hits", st.max_depth_hits);
+        r.get("infeasible_starts", st.infeasible_starts);
         r.finish();
     }
 };
@@ -720,7 +720,6 @@ struct Codec<std::vector<block_nuts::BlockNutsState>>
         }
     }
 };
-
 template <>
 struct Codec<std::vector<std::vector<block_nuts::BlockNutsState>>>
 {

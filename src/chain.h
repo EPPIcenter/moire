@@ -8,8 +8,10 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include "block_nuts.h"
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
+#include "count_observation_model.h"
 #include "egf_marginal.h"
 #include "family_founder_law.h"
 #include "f_model_nuts.h"
@@ -62,6 +64,7 @@ class Chain
     // check the moves' ratios and running totals against it.
     friend class ChainProbe;
     friend class SiteFieldNutsProbe;
+    friend class WithinHostNutsProbe;
     // Adaptive-tempering SMC validation oracle (src/smc.cpp): draws particles
     // from the exact generative prior and updates latent genotypes from it.
     friend class SmcEngine;
@@ -321,6 +324,25 @@ class Chain
     std::vector<std::vector<float>> z_tx_scratch_{};
     std::vector<float> z_obs_scratch_{};
     std::vector<float> z_log_weights_{};
+
+    // Scratch for read-count within-host dense-mass NUTS
+    // (src/within_host_nuts.cpp, non-state, never serialized).
+    // count_eval_cache_ summarizes one sample's non-missing observations and
+    // current latent_genotypes_new[l][sample] via prepare_count_eval_cache();
+    // it is valid only across that sample's single NUTS transition.
+    block_nuts::BlockNutsScratch within_host_nuts_scratch_{};
+    CountSampleEvalCache count_eval_cache_{};
+    std::vector<Observation> count_obs_row_{};
+    std::vector<const std::vector<int> *> count_latent_row_{};
+    std::vector<double> nuts_q_{};
+    // Probe-only flag (never set in production run_mcmc) to verify that the
+    // Geweke check detects a missing logit Jacobian on eps_neg.
+    bool probe_drop_eps_neg_jacobian_{false};
+
+    void initialize_within_host_nuts();
+    void prepare_count_eval_cache(int sample);
+    double count_sample_potential_and_grad(int sample, const double *q,
+                                           double *grad_u);
 
     void initialize_latent_genotypes();
     void initialize_p();
@@ -2598,6 +2620,17 @@ class Chain
     void update_kappa(int iteration);
     // Conjugate draws for the lognormal hierarchy's mean and scale.
     void update_kappa_hyper();
+    /// Dense-mass NUTS for per-sample read-count observation parameters
+    /// (logit false-positive rate, logit false-negative rate, log within-host
+    /// evenness), followed by the exact conjugate Gibbs update for the
+    /// evenness hierarchy.
+    void update_within_host_count_nuts(int iteration);
+
+    // Primary state of per-sample read-count NUTS blocks (serialized in
+    // checkpoint.cpp when params.count_observation and
+    // params.within_host_use_nuts are active).
+    std::vector<block_nuts::BlockNutsState> count_sample_nuts_{};
+
     void update_samples(int iteration);
     void update_mean_coi(int iteration);
     /// Gibbs or Metropolized update of every sample's population label.

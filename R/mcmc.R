@@ -204,6 +204,14 @@
 #' @param kappa_mu_mean,kappa_mu_sd Normal prior on the log of the mean
 #'  within-host evenness. The default centres \eqn{\kappa} near 0.5, an
 #'  uneven host whose second strain is a minority, with a unit log sd.
+#' @param within_host_sampler Character, `"rw"` (default) or `"nuts"`. Selects
+#'  the transition kernel for each sample's continuous observation parameters
+#'  under the read-count observation model (false-positive rate,
+#'  false-negative rate, and within-host evenness): `"rw"` runs the default
+#'  random-walk updates; `"nuts"` updates those three coordinates jointly per
+#'  sample with dense-mass dynamic multinomial NUTS, followed by the exact
+#'  conjugate Gibbs update for the within-host evenness hierarchy. Only used
+#'  with `count_observation = TRUE`.
 #' @param kappa_sigma_shape,kappa_sigma_scale Inverse-gamma prior on the
 #'  variance of log \eqn{\kappa} across samples.
 #' @param co_transmission Logical. Model within-host relatedness through the
@@ -874,6 +882,7 @@ run_mcmc <-
            kappa_mu_sd = 1,
            kappa_sigma_shape = 2,
            kappa_sigma_scale = 0.5,
+           within_host_sampler = "rw",
            clone_sharing = FALSE,
            max_shared_clones = 4L,
            clone_fill_alpha = 1,
