@@ -24,6 +24,7 @@ Parameters::Parameters(const Rcpp::List &args)
     temp_adapt_steps = UtilFunctions::r_to_int(args["temp_adapt_steps"]);
     max_initialization_tries = UtilFunctions::r_to_int(args["max_initialization_tries"]);
     record_latent_genotypes = UtilFunctions::r_to_bool(args["record_latent_genotypes"]);
+    marginalize_latents = UtilFunctions::r_to_bool(args["marginalize_latents"]);
     max_runtime = UtilFunctions::r_to_float(args["max_runtime"]);
 
     // Model

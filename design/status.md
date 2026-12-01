@@ -122,6 +122,19 @@ this file when a feature changes state.
   kept opt-in while default `"salt"` stays bit-identical and while rare-allele
   boundary divergences under unlabelled mixtures with `ancestral_offset = 0`
   are evaluated.
+- Exact EGF latent-genotype marginalization (`marginalize_latents = TRUE`;
+  ADR-0025): binary observation model only (`count_observation = FALSE`),
+  opt-in (`FALSE` default). Analytically sums out all $2^{A_l} - 1$
+  non-empty latent genotypes via positive-term EGFs with a power-sum
+  formal-`exp` shortcut, inductive cancellation guard, `PowerSumSalt` cache
+  in `update_p` and `site_field_sites`, and fixed-founder Gibbs fallback for
+  capped $K > 1$ clone groups. Validated against 60-digit arithmetic
+  ($\le 4 \times 10^{-15}$), state/label/checkpoint probes, exact-start
+  Geweke (including $K = 2, A_l = 24$), and paired `same_posterior` checks;
+  delivers faster unlabelled population mixing (`z(pi)` 3.26× ESS/s on
+  Zambezi $K = 3$), zero initialization failures on ill-conditioned starts, and exact reverse-mode
+  gradients (`log_likelihood_and_grad`), while remaining slower per sweep
+  than explicit latent genotypes on routine binary fits (`0.56×–0.87×`).
 
 ## Parked
 

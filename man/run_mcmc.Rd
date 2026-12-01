@@ -25,6 +25,7 @@ run_mcmc(
   max_eps_neg = 2,
   max_coi = 20,
   record_latent_genotypes = FALSE,
+  marginalize_latents = FALSE,
   num_chains = 1,
   num_cores = 1,
   pt_chains = 1,
@@ -179,6 +180,13 @@ flags a sample whose COI reaches it.}
 \item{record_latent_genotypes}{Logical indicating whether or not to record
 the latent genotypes at each step of the MCMC. WARNING: This will increase
 the size of the output object significantly.}
+
+\item{marginalize_latents}{Logical. Sum out latent genotypes exactly at each
+locus under the binary observation model using positive-term exponential
+generating functions, skipping the latent-genotype and joint sample moves.
+Cannot be combined with \code{count_observation = TRUE}. When
+\code{record_latent_genotypes = TRUE}, conditional latent genotypes are drawn on
+demand via backward dynamic programming at recorded sweeps. Default \code{FALSE}.}
 
 \item{num_chains}{Total number of chains to run, possibly simultaneously}
 

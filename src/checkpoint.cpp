@@ -69,7 +69,9 @@
 //     site_field_prior_ and SiteField's kernel/precision_g/quad/term;
 //     samples_by_population_, family_members_; llik, prior;
 //     transmission_'s spanning, coverage and weight memos (cleared by
-//     TransmissionProcess::clear_memos()); sampler's distribution carried
+//     TransmissionProcess::clear_memos()); egf_marginal_'s weight and
+//     Bernoulli-cumulant memos (cleared by EgfMarginal::clear_memos());
+//     sampler's distribution carried
 //     state and ztpois/log-Beta memos (reset by Sampler::reset_carried_state());
 //     deterministic single-rate log memos (descent_prior_logs_,
 //     outsider_prior_logs_, member_side_logs_, partial_side_logs_,
@@ -84,6 +86,7 @@
 //     length_max}, sampler.{lgamma_lut, coi_cap_}.
 //   Scratch (written before read within a move or intra-sweep sequence):
 //     p_logit_, p_prop_, p_prev_, logit_sum_scratch_, p_member_terms_,
+//     p_egf_salt_, egf_marginal_'s scratch vectors,
 //     lineage_weights_.{pow_rate_, pow_comp_}, ecoi_f_, ecoi_generic_,
 //     ecoi_f_by_draws_, ecoi_min_draw_, ecoi_geo_u_, ecoi_geo_loci_,
 //     ecoi_f_offset_, ecoi_min_draws_, ecoi_max_latent_, ecoi_loglik_mono_,
@@ -110,7 +113,8 @@
 //     founder_terms_, slot_families_limited_, slot_family_allowed_,
 //     slot_family_score_, slot_family_locus_, slot_family_candidates_,
 //     slot_family_ranked_, slot_latent_, clone_groups_seen_,
-//     clone_group_probs_, likeness_alike_, likeness_apart_, family_outcross_,
+//     clone_group_probs_, clone_group_fixed_founders_, likeness_alike_,
+//     likeness_apart_, family_outcross_,
 //     level_fresh_base_, level_products_, level_scale_, level_log_total_,
 //     level_base_, level_base_log_, level_fresh_, level_fresh_site_,
 //     level_parts_, outsider_weights_, lone_masses_, lone_member_log_,
@@ -272,6 +276,7 @@ void Chain::canonicalize()
     const long long saved_tx_evals = tx_evals_;
     latent_genotypes_old = latent_genotypes_new;
     transmission_.clear_memos();
+    egf_marginal_.clear_memos();
     index_samples_by_population();
     count_clone_carriers();
     count_family_clones();

@@ -805,13 +805,17 @@ void WindowBuffer::record_clones(const Chain &cold, double iter,
 
 void WindowBuffer::record_latent_genotypes(const Chain &cold, double iter)
 {
+    std::vector<int> drawn;
+    const long long iter_i = static_cast<long long>(iter);
     for (std::size_t i = 0; i < num_samples_; ++i)
     {
         for (std::size_t l = 0; l < num_loci_; ++l)
         {
             const int n_alleles = num_alleles_[l];
             std::string bits(static_cast<std::size_t>(n_alleles), '0');
-            for (const int a : cold.latent_genotypes_new[l][i])
+            cold.sample_conditional_latent_genotype(
+                static_cast<int>(i), static_cast<int>(l), iter_i, drawn);
+            for (const int a : drawn)
             {
                 if (a >= 0 && a < n_alleles)
                 {

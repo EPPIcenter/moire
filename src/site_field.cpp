@@ -403,6 +403,10 @@ void Chain::site_field_sites(int iteration)
         sampler.shuffle_vec(loci);
         for (const int l : loci)
         {
+            if (params.marginalize_latents)
+            {
+                prepare_member_terms(d, l);
+            }
             const int k = static_cast<int>(p[d][l].size());
             for (int rep = 0; rep < k; ++rep)
             {
@@ -424,32 +428,64 @@ void Chain::site_field_sites(int iteration)
                     p[d][l] = p_prev_;
                     continue;
                 }
-                for (const int i : members)
+                // Moving one entry g[l][a][d] rescales every other allele in
+                // p[d][l] by a common softmax factor, matching SALT's
+                // structure. Under marginalize_latents, score via PowerSumSalt
+                // and leave live terms untouched on rejection.
+                bool written = false;
+                double new_llik = 0.0;
+                if (params.marginalize_latents)
                 {
-                    calculate_genotype_likelihood(i, l);
+                    const double change = score_member_terms(d, l, a);
+                    written = std::isnan(change);
+                    new_llik = calc_new_likelihood() + change;
+                    if (written)
+                    {
+                        write_member_terms(d, l);
+                        new_llik = calc_new_likelihood();
+                    }
+                }
+                else
+                {
+                    for (const int i : members)
+                    {
+                        calculate_genotype_likelihood(i, l);
+                    }
+                    written = true;
+                    new_llik = calc_new_likelihood();
                 }
                 calculate_founder_prior(l, d);
                 site_field_prior_ += term_new - term_old;
-                const double new_llik = calc_new_likelihood();
                 const double new_prior = calc_new_prior();
                 if (mh_reject(tempered_llik_change(new_llik) + new_prior - prior))
                 {
                     x[d] -= eps;
                     p[d][l] = p_prev_;
                     site_field_prior_ -= term_new - term_old;
-                    for (const int i : members)
+                    if (written)
                     {
-                        restore_genotype_likelihood(i, l);
+                        for (const int i : members)
+                        {
+                            restore_genotype_likelihood(i, l);
+                        }
                     }
                     restore_founder_prior(l);
                 }
                 else
                 {
-                    accept_llik(new_llik);
+                    if (!written)
+                    {
+                        write_member_terms(d, l);
+                    }
+                    accept_llik(calc_new_likelihood());
                     prior = new_prior;
                     for (const int i : members)
                     {
                         save_genotype_likelihood(i, l);
+                    }
+                    if (params.marginalize_latents)
+                    {
+                        refresh_member_terms(d, l, a);
                     }
                     save_founder_prior(l);
                     keep_founder_terms(l);

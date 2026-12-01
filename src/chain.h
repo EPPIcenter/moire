@@ -10,6 +10,7 @@
 #include <limits>
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
+#include "egf_marginal.h"
 #include "family_founder_law.h"
 #include "f_model_nuts.h"
 #include "genotyping_data.h"
@@ -89,6 +90,10 @@ class Chain
     // How likely a latent genotype is given a frequency table and a
     // lineage-count law (src/transmission_process.h).
     TransmissionProcess transmission_;
+    // Exact positive-term EGF marginalizer for latent genotypes under the
+    // binary observation model (src/egf_marginal.h). Active when
+    // params.marginalize_latents is true.
+    mutable EgfMarginal egf_marginal_;
     // Scratch for the allele-frequency proposals.
     std::vector<float> p_logit_{};
     std::vector<float> p_prop_{};
@@ -134,6 +139,11 @@ class Chain
         }
     };
     std::vector<LocusMemberTerms> p_member_terms_{};
+    // Per-member power-sum SALT caches used inside update_p and
+    // site_field_sites when params.marginalize_latents is true. Holds the
+    // member's unobserved-allele power sums and observed-allele product;
+    // valid only within one locus's SALT loop.
+    std::vector<EgfMarginal::PowerSumSalt> p_egf_salt_{};
     void prepare_member_terms(int pop, int locus);
     void refresh_member_terms(int pop, int locus, int allele);
     double score_member_terms(int pop, int locus, int allele);
@@ -334,6 +344,15 @@ class Chain
     /// table.
     float sample_transmission(int sample, int locus,
                               std::vector<float> const &table);
+    /// Per-allele false-positive and false-negative rates for sample at locus.
+    void binary_per_allele_rates(int sample, int locus, double &q_pos,
+                                 double &q_neg) const;
+    /// Marginalized log-likelihood P(y_{sample,locus} | law, founders, table,
+    /// q_pos, q_neg) via EgfMarginal.
+    float marginalized_locus_llik(int sample, int locus,
+                                  std::vector<float> const &table,
+                                  LineageLaw const &law,
+                                  std::vector<int> const &founders);
 
     std::vector<float> calc_obs_genotype_lliks(
         std::vector<int> const &obs_genotype,
@@ -1357,10 +1376,13 @@ class Chain
     /// the chosen one. K > 1 only.
     void update_clone_groups(int iteration);
     // Left by update_clone_groups for the label-kernel probe: the groups,
-    // and each one's conditional over populations (empty when it had too
-    // many founder classes to sum and stayed put).
+    // each one's conditional over populations (empty when it had too many
+    // founder classes to sum and stayed put), and whether that conditional
+    // held current founders fixed (capped fallback under
+    // marginalize_latents).
     std::vector<CloneGroup> clone_groups_seen_{};
     std::vector<std::vector<double>> clone_group_probs_{};
+    std::vector<unsigned char> clone_group_fixed_founders_{};
     int clone_group_moves{0};
     // Groups the move has visited, and those it left in place because a
     // locus had more than max_group_founder_classes classes.
@@ -1370,6 +1392,12 @@ class Chain
     /// returns the population chosen, or -1 when a locus has too many
     /// classes; its conditional over populations goes into `probs`.
     int move_clone_group(CloneGroup const &group, std::vector<float> &probs);
+    /// Exact Gibbs draw of a clone group's population holding its current
+    /// founders fixed; used as the fallback when collapsed founder
+    /// enumeration exceeds max_group_founder_classes under
+    /// params.marginalize_latents.
+    int move_clone_group_fixed_founders(CloneGroup const &group,
+                                        std::vector<float> &probs);
     /// Exact draw of rho from its Beta conditional.
     void update_clone_fill(int iteration);
     /// Escobar and West's auxiliary-variable draw of gamma.
@@ -2420,6 +2448,15 @@ class Chain
     }
 
     std::vector<int> sample_accept{};
+
+    /// Exact conditional latent-genotype draw via backward DP when
+    /// params.marginalize_latents is true (for record_latent_genotypes = TRUE).
+    /// Stateless RNG seeded from (params.seed, iteration, sample, locus) so
+    /// recording never perturbs the MCMC stream and is bit-identical across
+    /// checkpoint reloads.
+    void sample_conditional_latent_genotype(int sample, int locus,
+                                            long long iteration,
+                                            std::vector<int> &out) const;
 
     Chain(GenotypingData genotyping_data, Parameters params, float temp,
           std::uint32_t seed);

@@ -968,21 +968,25 @@ class ChainProbe
         {
             auto const &group = c.clone_groups_seen_[g];
             const auto &probs = c.clone_group_probs_[g];
+            const bool fixed_founders =
+                families or
+                (g < c.clone_group_fixed_founders_.size() and
+                 c.clone_group_fixed_founders_[g] != 0);
             int size = 1;
             for (std::size_t q = 0; q < group.clones.size() and size <= max_enumerated; ++q)
             {
                 size *= *std::max_element(c.genotyping_data.num_alleles.begin(),
                                           c.genotyping_data.num_alleles.end());
             }
-            if (probs.empty() or (!families and size > max_enumerated))
+            if (probs.empty() or (!fixed_founders and size > max_enumerated))
             {
                 continue;
             }
             ++checked;
             for (int k = 0; k < num_populations; ++k)
             {
-                lw[k] = families ? fresh_group_given_founders(group, k)
-                                 : fresh_group_marginal(group, k);
+                lw[k] = fixed_founders ? fresh_group_given_founders(group, k)
+                                       : fresh_group_marginal(group, k);
             }
             const double mx = *std::max_element(lw.begin(), lw.end());
             double total = 0.0;
@@ -1205,9 +1209,17 @@ class ChainProbe
             Rcpp::List by_locus = latent[i];
             for (int l = 0; l < num_loci; ++l)
             {
-                Rcpp::IntegerVector alleles = by_locus[l];
-                c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
-                c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+                if (c.params.marginalize_latents)
+                {
+                    c.latent_genotypes_new[l][i].clear();
+                    c.latent_genotypes_old[l][i].clear();
+                }
+                else
+                {
+                    Rcpp::IntegerVector alleles = by_locus[l];
+                    c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
+                    c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+                }
             }
         }
         c.index_samples_by_population();
@@ -1515,9 +1527,64 @@ class ChainProbe
                 const double fn = c.eps_neg[i] * c.params.max_eps_neg / num_alleles;
                 const double fp = c.eps_pos[i] * c.params.max_eps_pos / num_alleles;
                 present.assign(num_alleles, 0);
-                for (const int a : c.latent_genotypes_new[l][i])
+                if (c.params.marginalize_latents)
                 {
-                    present[a] = 1;
+                    // Draw a fresh latent genotype from the generative model
+                    // P(g | law, founders, eta, table), conditioned on
+                    // |S| <= d so the draw matches the Z-normalized founder
+                    // transmission law.
+                    const LineageLaw law = c.sample_law(i);
+                    const auto &founders = c.founders_at(i, l);
+                    const int f = static_cast<int>(founders.size());
+                    const double eta = c.founder_mismatch_rate;
+                    int d = law.base;
+                    int t = 0;
+                    unsigned pres_mask = 0u;
+                    while (true)
+                    {
+                        d = law.base;
+                        for (int tr = 0; tr < law.trials; ++tr)
+                        {
+                            if (c.sampler.sample_unif() < law.rate)
+                            {
+                                ++d;
+                            }
+                        }
+                        t = 0;
+                        pres_mask = 0u;
+                        for (int j = 0; j < f; ++j)
+                        {
+                            if (c.sampler.sample_unif() >= eta)
+                            {
+                                pres_mask |= (1u << j);
+                                ++t;
+                            }
+                        }
+                        if (t <= d)
+                        {
+                            break;
+                        }
+                    }
+                    for (int j = 0; j < f; ++j)
+                    {
+                        if (pres_mask & (1u << j))
+                        {
+                            present[founders[j]] = 1;
+                        }
+                    }
+                    const auto &table = c.frequency_table(i, l);
+                    for (int draw = 0; draw < d - t; ++draw)
+                    {
+                        const int a = c.sampler.sample_categorical(table);
+                        present[a] = 1;
+                    }
+                }
+                else
+                {
+                    for (const int a : c.latent_genotypes_new[l][i])
+                    {
+                        present[a] = 1;
+                    }
                 }
                 auto &called = GenotypingData::observed_alleles[l][i];
                 int count = 0;
@@ -1749,9 +1816,17 @@ class ChainProbe
             Rcpp::List by_locus = latent[i];
             for (int l = 0; l < num_loci; ++l)
             {
-                Rcpp::IntegerVector alleles = by_locus[l];
-                c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
-                c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+                if (c.params.marginalize_latents)
+                {
+                    c.latent_genotypes_new[l][i].clear();
+                    c.latent_genotypes_old[l][i].clear();
+                }
+                else
+                {
+                    Rcpp::IntegerVector alleles = by_locus[l];
+                    c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
+                    c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+                }
             }
         }
         if (c.params.num_populations == 1)

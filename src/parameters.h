@@ -27,6 +27,10 @@ class Parameters
     float max_runtime;
 
     bool record_latent_genotypes;
+    // Exact EGF marginalization of latent genotypes under the binary
+    // observation model (src/egf_marginal.h). Skips update_latent_genotypes
+    // and update_samples; incompatible with count_observation.
+    bool marginalize_latents;
 
     // Model Parameters
     // Complexity of Infection

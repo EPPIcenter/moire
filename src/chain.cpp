@@ -62,7 +62,7 @@ void Chain::initialize_latent_genotypes()
             // proposing one would add a term for an unconstrained variable to
             // every COI move's ratio.
             std::vector<int> latent{};
-            if (!genotyping_data.is_missing(jj, ii))
+            if (!params.marginalize_latents and !genotyping_data.is_missing(jj, ii))
             {
                 SampleErrorState init_state = error_state(ii);
                 init_state.eps_neg = .2f;
@@ -442,6 +442,10 @@ float Chain::latent_reverse_log_density(int sample, int lo_bound)
 
 void Chain::update_latent_genotypes(int iteration)
 {
+    if (params.marginalize_latents)
+    {
+        return;
+    }
     const std::size_t num_loci = genotyping_data.num_loci;
     for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
     {
@@ -517,8 +521,10 @@ void Chain::update_m(int iteration)
                 params.co_transmission ? prop_m + prop_b : prop_m);
             // Reverse-proposal density of the current latents at the
             // current bound, before it moves, over the loci about to be
-            // redrawn.
-            float adj_ratio = latent_reverse_log_density(ii, lo_bound);
+            // redrawn. Zero when latent genotypes are marginalized out.
+            float adj_ratio = params.marginalize_latents
+                                  ? 0.0f
+                                  : latent_reverse_log_density(ii, lo_bound);
 
             const float prev_m = m[ii];
             const int prev_b = b[ii];
@@ -540,7 +546,7 @@ void Chain::update_m(int iteration)
                 {
                     continue;
                 }
-                if (redraw_locus(ii, jj, lo_bound))
+                if (!params.marginalize_latents and redraw_locus(ii, jj, lo_bound))
                 {
                     adj_ratio -= sample_latent_proposal(
                         ii, static_cast<int>(jj), sample_law(ii).max_lineages(),
@@ -893,6 +899,53 @@ int Chain::eff_coi_locus_factors(int sample, bool full_rows)
     ecoi_loglik_mono_ = 0.0;
     ecoi_f_offset_sum_ = 0.0;
     int min_m = 2;
+
+    if (params.marginalize_latents)
+    {
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            auto &row = ecoi_f_[l];
+            row.clear();
+            if (genotyping_data.is_missing(l, sample))
+            {
+                continue;
+            }
+            double q_pos = 0.0;
+            double q_neg = 0.0;
+            binary_per_allele_rates(sample, static_cast<int>(l), q_pos, q_neg);
+            ecoi_loglik_mono_ += egf_marginal_.locus_factors(
+                genotyping_data.get_observed_alleles(l, sample),
+                frequency_table(sample, static_cast<int>(l)), q_pos, q_neg,
+                founders_at(sample, static_cast<int>(l)), founder_mismatch_rate,
+                row, ecoi_f_offset_[l]);
+            ecoi_f_offset_sum_ += ecoi_f_offset_[l];
+        }
+        const int max_coi = params.max_coi;
+        ecoi_generic_.clear();
+        ecoi_geo_loci_.clear();
+        ecoi_geo_u_.assign(num_loci, -1.0);
+        for (std::size_t l = 0; l < num_loci; ++l)
+        {
+            if (!ecoi_f_[l].empty())
+            {
+                ecoi_generic_.push_back(static_cast<int>(l));
+            }
+        }
+        const std::size_t num_generic = ecoi_generic_.size();
+        ecoi_f_by_draws_.assign(
+            static_cast<std::size_t>(max_coi) * num_generic, 0.0);
+        ecoi_min_draw_ = num_generic > 0 ? 1 : max_coi;
+        for (std::size_t g = 0; g < num_generic; ++g)
+        {
+            const int l = ecoi_generic_[g];
+            const auto &row = ecoi_f_[l];
+            for (int d = 1; d <= max_coi; ++d)
+            {
+                ecoi_f_by_draws_[(d - 1) * num_generic + g] = row[d - 1];
+            }
+        }
+        return std::max(min_m, carried_count(sample));
+    }
 
     for (std::size_t l = 0; l < num_loci; ++l)
     {
@@ -1773,6 +1826,36 @@ void Chain::prepare_member_terms(int pop, int locus)
     }
     const int num_alleles = genotyping_data.num_alleles[locus];
     const auto &table = p[pop][locus];
+    if (params.marginalize_latents)
+    {
+        // Build per-member power-sum SALT caches so each single-allele move
+        // evaluates in O(deg^2) rather than O(A * deg^2).
+        if (p_egf_salt_.size() < members.size())
+        {
+            p_egf_salt_.resize(members.size());
+        }
+        for (std::size_t m_i = 0; m_i < members.size(); ++m_i)
+        {
+            const int ii = members[m_i];
+            auto &t = p_member_terms_[m_i];
+            t.fast = false;
+            t.obs = 0.0f;
+            t.missing = genotyping_data.is_missing(locus, ii);
+            if (t.missing or
+                (params.clone_sharing and !carried_clones[ii].empty()))
+            {
+                continue;
+            }
+            double q_pos = 0.0;
+            double q_neg = 0.0;
+            binary_per_allele_rates(ii, locus, q_pos, q_neg);
+            egf_marginal_.power_sum_salt_build(
+                p_egf_salt_[m_i], genotyping_data.get_observed_alleles(locus, ii),
+                table, q_pos, q_neg, sample_law(ii));
+            t.fast = p_egf_salt_[m_i].valid;
+        }
+        return;
+    }
     for (std::size_t m_i = 0; m_i < members.size(); ++m_i)
     {
         const int ii = members[m_i];
@@ -1810,6 +1893,34 @@ void Chain::refresh_member_terms(int pop, int locus, int allele)
 {
     const auto &members = samples_by_population_[pop];
     const auto &table = p[pop][locus];
+    if (params.marginalize_latents)
+    {
+        for (std::size_t m_i = 0; m_i < members.size(); ++m_i)
+        {
+            auto &t = p_member_terms_[m_i];
+            if (!t.fast)
+            {
+                continue;
+            }
+            auto &cache = p_egf_salt_[m_i];
+            if (cache.prop_ready)
+            {
+                egf_marginal_.power_sum_salt_commit(cache);
+            }
+            else
+            {
+                const int ii = members[m_i];
+                double q_pos = 0.0;
+                double q_neg = 0.0;
+                binary_per_allele_rates(ii, locus, q_pos, q_neg);
+                egf_marginal_.power_sum_salt_build(
+                    cache, genotyping_data.get_observed_alleles(locus, ii), table,
+                    q_pos, q_neg, sample_law(ii));
+                t.fast = cache.valid;
+            }
+        }
+        return;
+    }
     for (std::size_t m_i = 0; m_i < members.size(); ++m_i)
     {
         auto &t = p_member_terms_[m_i];
@@ -1837,6 +1948,56 @@ double Chain::score_member_terms(int pop, int locus, int allele)
     const std::size_t num_loci = genotyping_data.num_loci;
     double change = 0.0;
     bool finite = true;
+    if (params.marginalize_latents)
+    {
+        // Minimum total mass outside the moving allele required to compute the
+        // SALT rescaling factor alpha = sum_new / sum_old without division by zero.
+        constexpr double min_salt_complement_mass = 1e-9;
+        double sum_old = 0.0;
+        double sum_new = 0.0;
+        const int k = static_cast<int>(table.size());
+        for (int a = 0; a < k; ++a)
+        {
+            if (a != allele)
+            {
+                sum_old += static_cast<double>(p_prev_[a]);
+                sum_new += static_cast<double>(table[a]);
+            }
+        }
+        const double alpha =
+            sum_old > min_salt_complement_mass ? (sum_new / sum_old) : 0.0;
+        const double new_p_allele = static_cast<double>(table[allele]);
+        for (std::size_t m_i = 0; m_i < members.size(); ++m_i)
+        {
+            const int ii = members[m_i];
+            auto &t = p_member_terms_[m_i];
+            if (t.missing)
+            {
+                continue;
+            }
+            float tx = std::numeric_limits<float>::quiet_NaN();
+            if (t.fast)
+            {
+                const double val = egf_marginal_.power_sum_salt_eval(
+                    p_egf_salt_[m_i], allele, new_p_allele, alpha);
+                if (!std::isnan(val))
+                {
+                    ++tx_evals_;
+                    tx = static_cast<float>(val);
+                }
+            }
+            if (std::isnan(tx))
+            {
+                tx = sample_transmission(ii, locus, table);
+            }
+            t.new_tx = tx;
+            const float before = genotyping_llik_new[ii * num_loci + locus];
+            const float after = tx;
+            finite = finite and std::isfinite(before) and std::isfinite(after);
+            change += static_cast<double>(after) - before;
+        }
+        return finite ? change : std::numeric_limits<double>::quiet_NaN();
+    }
     for (std::size_t m_i = 0; m_i < members.size(); ++m_i)
     {
         const int ii = members[m_i];
@@ -2576,6 +2737,28 @@ void Chain::add_effective_alleles(Tables &counts, int sample) const
     {
         if (genotyping_data.is_missing(l, sample))
         {
+            continue;
+        }
+        if (params.marginalize_latents)
+        {
+            const auto &obs = genotyping_data.get_observed_alleles(l, sample);
+            int n_obs = 0;
+            for (const int call : obs)
+            {
+                n_obs += (call & 1);
+            }
+            if (n_obs == 0)
+            {
+                continue;
+            }
+            const float share = effective_coi / static_cast<float>(n_obs);
+            for (std::size_t a = 0; a < obs.size(); ++a)
+            {
+                if (obs[a] & 1)
+                {
+                    counts[l][a] += share;
+                }
+            }
             continue;
         }
         const auto &latent = latent_genotypes_new[l][sample];
@@ -3539,6 +3722,10 @@ void Chain::update_kappa_hyper()
 
 void Chain::update_samples(int iteration)
 {
+    if (params.marginalize_latents)
+    {
+        return;
+    }
     const auto &indices = samples_in_order();
 
     for (const auto ii : indices)
@@ -3920,9 +4107,87 @@ float Chain::calc_transmission_process(
                                         law, founders, founder_mismatch_rate);
 }
 
+void Chain::binary_per_allele_rates(int sample, int locus, double &q_pos,
+                                    double &q_neg) const
+{
+    const double inv_alleles =
+        1.0 / static_cast<double>(genotyping_data.num_alleles[locus]);
+    q_pos = static_cast<double>(eps_pos[sample]) *
+            static_cast<double>(params.max_eps_pos) * inv_alleles;
+    q_neg = static_cast<double>(eps_neg[sample]) *
+            static_cast<double>(params.max_eps_neg) * inv_alleles;
+}
+
+float Chain::marginalized_locus_llik(int sample, int locus,
+                                     std::vector<float> const &table,
+                                     LineageLaw const &law,
+                                     std::vector<int> const &founders)
+{
+    ++tx_evals_;
+    double q_pos = 0.0;
+    double q_neg = 0.0;
+    binary_per_allele_rates(sample, locus, q_pos, q_neg);
+    return static_cast<float>(egf_marginal_.log_likelihood(
+        genotyping_data.get_observed_alleles(locus, sample), table, q_pos,
+        q_neg, law, founders, founder_mismatch_rate));
+}
+
+void Chain::sample_conditional_latent_genotype(int sample, int locus,
+                                               long long iteration,
+                                               std::vector<int> &out) const
+{
+    out.clear();
+    if (genotyping_data.is_missing(locus, sample))
+    {
+        return;
+    }
+    if (!params.marginalize_latents)
+    {
+        out = latent_genotypes_new[locus][sample];
+        return;
+    }
+    double q_pos = 0.0;
+    double q_neg = 0.0;
+    binary_per_allele_rates(sample, locus, q_pos, q_neg);
+    std::vector<int> founders;
+    if (params.clone_sharing)
+    {
+        founders.reserve(carried_clones[sample].size());
+        for (const int c : carried_clones[sample])
+        {
+            founders.push_back(clone_founders[c][locus]);
+        }
+    }
+    // SplitMix64 mixing of (seed, iteration, sample, locus) for a stateless,
+    // checkpoint-invariant conditional draw stream.
+    auto mix64 = [](std::uint64_t x) {
+        x += 0x9e3779b97f4a7c15ull;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+        return x ^ (x >> 31);
+    };
+    std::uint64_t state = mix64(static_cast<std::uint64_t>(params.seed));
+    state = mix64(state ^ static_cast<std::uint64_t>(iteration));
+    state = mix64(state ^ static_cast<std::uint64_t>(sample));
+    state = mix64(state ^ static_cast<std::uint64_t>(locus));
+    auto next_u01 = [&state, &mix64]() {
+        state = mix64(state);
+        return static_cast<double>(state >> 11) * (1.0 / 9007199254740992.0);
+    };
+    egf_marginal_.sample_latent_genotype(
+        genotyping_data.get_observed_alleles(locus, sample),
+        frequency_table(sample, locus), q_pos, q_neg, sample_law(sample),
+        founders, founder_mismatch_rate, next_u01, out);
+}
+
 float Chain::sample_transmission(int sample, int locus,
                                  std::vector<float> const &table)
 {
+    if (params.marginalize_latents)
+    {
+        return marginalized_locus_llik(sample, locus, table, sample_law(sample),
+                                       founders_at(sample, locus));
+    }
     return calc_transmission_process(latent_genotypes_new[locus][sample],
                                      table, sample_law(sample),
                                      founders_at(sample, locus));
@@ -3974,6 +4239,10 @@ void Chain::compute_obs_terms(int sample)
 float Chain::obs_log_likelihood(int sample, int locus,
                                 std::vector<int> const &latent) const
 {
+    if (params.marginalize_latents)
+    {
+        return 0.0f;
+    }
     return obs_.log_likelihood(sample, observation_at(locus, sample), latent);
 }
 
@@ -4185,6 +4454,11 @@ void Chain::rescore_observation(int sample, int locus)
 {
     if (genotyping_data.is_missing(locus, sample))
     {
+        return;
+    }
+    if (params.marginalize_latents)
+    {
+        calculate_genotype_likelihood(sample, locus);
         return;
     }
     const std::size_t idx =
@@ -4830,7 +5104,8 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
       sampler(seed),
       obs_(make_observation_model(params, GenotypingData::has_reads)),
       transmission_(params.max_coi,
-                    params.co_transmission or !params.allow_relatedness)
+                    params.co_transmission or !params.allow_relatedness),
+      egf_marginal_(params.max_coi)
 {
     sampler.set_coi_cap(params.max_coi);
     lineage_weights_.resize(params.max_coi);

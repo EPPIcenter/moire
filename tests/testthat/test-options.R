@@ -523,4 +523,14 @@ test_that("freq_sampler is validated in option_layers$freq_sampler and warns wit
     "`freq_sampler` has no effect"
   )
   expect_false(r_fixed$args$freq_use_nuts)
+
+  expect_error(
+    resolve(data, marginalize_latents = TRUE, freq_sampler = "nuts"),
+    '`marginalize_latents = TRUE` cannot be combined with `freq_sampler = "nuts"`'
+  )
+  expect_error(
+    resolve(data, population_labels = sites, site_coordinates = coords,
+            marginalize_latents = TRUE, site_field_sampler = "nuts"),
+    '`marginalize_latents = TRUE` cannot be combined with `site_field_sampler = "nuts"`'
+  )
 })

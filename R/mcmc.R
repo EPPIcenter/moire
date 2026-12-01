@@ -54,6 +54,12 @@
 #' @param record_latent_genotypes Logical indicating whether or not to record
 #' the latent genotypes at each step of the MCMC. WARNING: This will increase
 #' the size of the output object significantly.
+#' @param marginalize_latents Logical. Sum out latent genotypes exactly at each
+#'  locus under the binary observation model using positive-term exponential
+#'  generating functions, skipping the latent-genotype and joint sample moves.
+#'  Cannot be combined with `count_observation = TRUE`. When
+#'  `record_latent_genotypes = TRUE`, conditional latent genotypes are drawn on
+#'  demand via backward dynamic programming at recorded sweeps. Default `FALSE`.
 #' @param num_chains Total number of chains to run, possibly simultaneously
 #' @param num_cores How many independent chains to run at once, passed to
 #'  [parallel::mclapply()] as `mc.cores`. `num_cores * pt_num_threads` should
@@ -831,6 +837,7 @@ run_mcmc <-
            max_eps_neg = 2,
            max_coi = 20,
            record_latent_genotypes = FALSE,
+           marginalize_latents = FALSE,
            num_chains = 1,
            num_cores = 1,
            pt_chains = 1,
