@@ -621,6 +621,7 @@ struct Codec<block_nuts::BlockNutsState>
         w.put("accept_stat_sum", st.accept_stat_sum);
         w.put("divergences", st.divergences);
         w.put("warmup_divergences", st.warmup_divergences);
+        w.put("infeasible_starts", st.infeasible_starts);
         w.put("total_leapfrog_steps", st.total_leapfrog_steps);
         w.put("max_depth_hits", st.max_depth_hits);
         return w.list();
@@ -683,6 +684,7 @@ struct Codec<block_nuts::BlockNutsState>
         r.get("accept_stat_sum", st.accept_stat_sum);
         r.get("divergences", st.divergences);
         r.get("warmup_divergences", st.warmup_divergences);
+        r.get("infeasible_starts", st.infeasible_starts);
         r.get("total_leapfrog_steps", st.total_leapfrog_steps);
         r.get("max_depth_hits", st.max_depth_hits);
         r.finish();

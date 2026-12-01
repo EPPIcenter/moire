@@ -2,8 +2,9 @@
 #   1. 100% bit-identity of default `freq_sampler = "salt"` against the
 #      unmodified base build (`lib_base`).
 #   2. Prior-only Dirichlet check (`A_l = 2, 5, 12, 30`) under `"nuts"`.
-#   3. Exact-prior Geweke checks (`START = exact`, 24 chains) for K = 1 and
-#      K = 3 F-model (`hierarchical_drift = TRUE`, `sample_ancestral = TRUE`).
+#   3. Exact-prior Geweke checks (`START = exact`, 16 chains) for K = 1
+#      (clone_sharing + related strains) and K = 2 F-model (clone_sharing +
+#      clone_families).
 #   4. Posterior equivalence (`same_posterior`) between `"salt"` and `"nuts"`
 #      for K = 1 (matching `same_posterior.R`) and K = 3 F-model (4 chains).
 #

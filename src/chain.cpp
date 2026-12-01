@@ -41,12 +41,6 @@
 #include <map>
 #include <numeric>
 
-// Floor on the drift F_k. Below this the tables are pinned to the ancestor
-// (their s.d. is below 5e-4) and theta = (1 - F) / F is about 1e6. Letting F
-// reach min_sampled gives theta ~ 1e38, at which libc++'s gamma sampler
-// overflows internally and never returns.
-constexpr float min_drift = 1e-6f;
-
 namespace
 {
 const MeanCoiParameter mean_coi_parameter{};
@@ -4453,7 +4447,8 @@ void Chain::calculate_drift_hyper_prior()
         drift_hyper_prior_new = 0.0f;
         return;
     }
-    drift_hyper_prior_new = sampler.dgamma(drift_a + drift_b, 2.0f, 10.0f, true);
+    drift_hyper_prior_new =
+        sampler.dgamma(drift_a + drift_b, drift_conc_shape, drift_conc_scale, true);
 }
 
 /*
@@ -4495,8 +4490,8 @@ void Chain::update_drift_hyper(int iteration)
     {
         const float kappa = drift_a + drift_b;
         const float mu = drift_a / kappa;
-        const auto prop_adj =
-            sampler.sample_constrained(mu, drift_mean_var, 1e-3f, 1.0f - 1e-3f);
+        const auto prop_adj = sampler.sample_constrained(
+            mu, drift_mean_var, drift_mean_min, drift_mean_max);
         const float prop_mu = std::get<0>(prop_adj);
         const float a = prop_mu * kappa;
         const float b = (1.0f - prop_mu) * kappa;
@@ -4521,10 +4516,10 @@ void Chain::update_drift_hyper(int iteration)
         const float b = (1.0f - mu) * prop_kappa;
         const float ratio =
             log_occupied(a, b) - log_occupied(drift_a, drift_b) +
-            sampler.dgamma(prop_kappa, 2.0f, 10.0f, true) -
-            sampler.dgamma(kappa, 2.0f, 10.0f, true) +
+            sampler.dgamma(prop_kappa, drift_conc_shape, drift_conc_scale, true) -
+            sampler.dgamma(kappa, drift_conc_shape, drift_conc_scale, true) +
             std::log(prop_kappa) - std::log(kappa);
-        if (prop_kappa > 1e-3f and !mh_reject(ratio))
+        if (prop_kappa > drift_conc_min and !mh_reject(ratio))
         {
             drift_a = a;
             drift_b = b;

@@ -9,10 +9,11 @@
 //   update_drift_hyper_nuts  centered 2D dense-mass NUTS on
 //                            (drift_mean, drift_conc)
 //
-// Support bounds (table_floor = 1e-12 on simplex entries, [min_drift,
-// max_population_drift] on drifts, (drift_mean_min, 1 - drift_mean_min) on
-// drift mean, and drift_conc > drift_conc_min) are enforced by returning +inf
-// potential energy rather than clamping before prior evaluation.
+// Support bounds (freq_table_floor_nuts_f = 9.9e-13f on float-stored simplex
+// entries, [min_drift, max_population_drift] on drifts, (drift_mean_min,
+// drift_mean_max) on drift mean, and drift_conc > drift_conc_min) are enforced
+// by returning +inf potential energy rather than clamping before prior
+// evaluation.
 
 #include "chain.h"
 #include "helmert_ilr.h"
@@ -27,25 +28,32 @@
 
 namespace
 {
-// Floor matching SALT's simplex support boundary (chain.cpp).
-constexpr double freq_table_floor = 1e-12;
-// Lower bound on drift F_k, matching chain.cpp's min_drift.
-constexpr double freq_min_drift = 1e-6;
-// Support bounds for hierarchical drift hyperparameters, matching
-// Chain::update_drift_hyper (chain.cpp).
-constexpr double drift_mean_min = 1e-3;
-constexpr double drift_mean_max = 1.0 - 1e-3;
-constexpr double drift_conc_min = 1e-3;
-// Gamma(shape = 2, scale = 10) hyperprior on drift concentration.
-constexpr double drift_conc_shape = 2.0;
-constexpr double drift_conc_scale = 10.0;
+// Floor on simplex entries enforced by NUTS in binary32 storage precision.
+// sample_dirichlet(..., 1e-12f) clamps to float(1e-12) = 9.99999996e-13f and
+// divides by a float sum near 1.0f, so its draws stay above 9.99e-13f; checking
+// static_cast<float>(p[a]) >= freq_table_floor_nuts_f (9.9e-13f) guarantees
+// that (1) every sample_dirichlet(..., 1e-12f) draw is strictly interior, and
+// (2) any accepted NUTS proposal committed as float survives double-precision
+// simplex_to_ilr -> ilr_to_simplex round-tripping on the next sweep without
+// falling below the floor (a half float-ULP margin of ~6e-8 relative vs ~1e-14
+// ILR round-trip error).
+constexpr float freq_table_floor_nuts_f = 9.9e-13f;
+// Double-precision aliases for F-model bounds and hyperpriors from chain.h.
+constexpr double freq_min_drift = static_cast<double>(min_drift);
+constexpr double freq_drift_mean_min = static_cast<double>(drift_mean_min);
+constexpr double freq_drift_mean_max = static_cast<double>(drift_mean_max);
+constexpr double freq_drift_conc_min = static_cast<double>(drift_conc_min);
+constexpr double freq_drift_conc_shape = static_cast<double>(drift_conc_shape);
+constexpr double freq_drift_conc_scale = static_cast<double>(drift_conc_scale);
 // Upper guard on z_kappa = log(kappa - drift_conc_min) preventing exp overflow
 // (exp(18) ~ 6.6e7, where Gamma(2, 10) log-density is below -6e6).
 constexpr double max_log_drift_conc = 18.0;
 // Minimum retained Beta truncation mass before returning +inf potential.
 constexpr double min_trunc_beta_mass = 1e-25;
-// Relative central-difference step for d/da and d/db of log Beta truncation mass.
+// Relative central-difference step and maximum parameter fraction for d/da and
+// d/db of log Beta truncation mass.
 constexpr double trunc_beta_fd_rel_step = 1e-5;
+constexpr double trunc_beta_fd_max_frac = 0.25;
 // Margin when inverting bounded-logit coordinates at the start of a NUTS step.
 constexpr double bounded_logit_margin = 1e-12;
 
@@ -111,8 +119,8 @@ inline bool simplex_in_support(const double *p, int k) noexcept
 {
     for (int a = 0; a < k; ++a)
     {
-        if (!(p[a] >= freq_table_floor) || !std::isfinite(p[a]) ||
-            !(static_cast<float>(p[a]) >= static_cast<float>(freq_table_floor)))
+        if (!std::isfinite(p[a]) ||
+            !(static_cast<float>(p[a]) >= freq_table_floor_nuts_f))
         {
             return false;
         }
@@ -145,8 +153,10 @@ inline bool log_beta_trunc_norm_and_grad(double a, double b, double lo,
     {
         return false;
     }
-    const double ha = std::min(trunc_beta_fd_rel_step * std::max(1.0, a), 0.25 * a);
-    const double hb = std::min(trunc_beta_fd_rel_step * std::max(1.0, b), 0.25 * b);
+    const double ha = std::min(trunc_beta_fd_rel_step * std::max(1.0, a),
+                               trunc_beta_fd_max_frac * a);
+    const double hb = std::min(trunc_beta_fd_rel_step * std::max(1.0, b),
+                               trunc_beta_fd_max_frac * b);
     double lp = 0.0;
     double lm = 0.0;
     if (!eval_log_mass(a + ha, b, lp) || !eval_log_mass(a - ha, b, lm))
@@ -186,6 +196,30 @@ bool Chain::freq_nuts_uses_joint_locus(int locus) const
     const int joint_dim = (1 + params.num_populations) * (k_alleles - 1);
     return k_alleles >= 2 && params.num_populations <= nuts_joint_block_max_pops &&
            joint_dim <= nuts_joint_max_dim;
+}
+
+bool Chain::pop_is_empty_for_f_model(int pop) const
+{
+    if (!samples_by_population_[pop].empty())
+    {
+        return false;
+    }
+    if (params.free_origin && params.clone_sharing)
+    {
+        for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
+        {
+            if (!clones_[c].is_live())
+            {
+                continue;
+            }
+            if (clones_[c].population == pop ||
+                clones_[c].outsider == pop)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 void Chain::initialize_freq_nuts()
@@ -783,7 +817,7 @@ double Chain::freq_nuts_p_anc_potential(int locus, const double *w_anc,
 
     for (int pop = 0; pop < num_pops; ++pop)
     {
-        if (!include_empty && samples_by_population_[pop].empty())
+        if (!include_empty && pop_is_empty_for_f_model(pop))
         {
             continue;
         }
@@ -860,13 +894,13 @@ double Chain::freq_nuts_drift_centered_potential(const double *q,
             return pos_inf;
         }
         s_mu = sigmoid(z_mu);
-        const double span_mu = drift_mean_max - drift_mean_min;
-        mu = drift_mean_min + span_mu * s_mu;
+        const double span_mu = freq_drift_mean_max - freq_drift_mean_min;
+        mu = freq_drift_mean_min + span_mu * s_mu;
         exp_zk = std::exp(z_kappa);
-        kappa = drift_conc_min + exp_zk;
-        if (!(mu > drift_mean_min && mu < drift_mean_max) ||
-            !(kappa > drift_conc_min && std::isfinite(kappa)) ||
-            !(static_cast<float>(kappa) > static_cast<float>(drift_conc_min)))
+        kappa = freq_drift_conc_min + exp_zk;
+        if (!(mu > freq_drift_mean_min && mu < freq_drift_mean_max) ||
+            !(kappa > freq_drift_conc_min && std::isfinite(kappa)) ||
+            !(static_cast<float>(kappa) >= drift_conc_min))
         {
             return pos_inf;
         }
@@ -878,10 +912,10 @@ double Chain::freq_nuts_drift_centered_potential(const double *q,
         }
         // Hyperprior: mu ~ Uniform, kappa ~ Gamma(shape 2, scale 10), plus
         // bounded-logit Jacobian on mu and shifted-log Jacobian on kappa.
-        log_post += (drift_conc_shape - 1.0) * std::log(kappa) -
-                    kappa / drift_conc_scale -
-                    std::lgamma(drift_conc_shape) -
-                    drift_conc_shape * std::log(drift_conc_scale);
+        log_post += (freq_drift_conc_shape - 1.0) * std::log(kappa) -
+                    kappa / freq_drift_conc_scale -
+                    std::lgamma(freq_drift_conc_shape) -
+                    freq_drift_conc_shape * std::log(freq_drift_conc_scale);
         log_post += std::log(span_mu) + log_sigmoid(z_mu) + log_sigmoid(-z_mu);
         log_post += z_kappa;
     }
@@ -991,11 +1025,11 @@ double Chain::freq_nuts_drift_centered_potential(const double *q,
 
     if (include_hyper)
     {
-        const double span_mu = drift_mean_max - drift_mean_min;
+        const double span_mu = freq_drift_mean_max - freq_drift_mean_min;
         const double d_mu = kappa * (d_a - d_b);
         const double d_kappa = mu * d_a + (1.0 - mu) * d_b +
-                               (drift_conc_shape - 1.0) / kappa -
-                               1.0 / drift_conc_scale;
+                               (freq_drift_conc_shape - 1.0) / kappa -
+                               1.0 / freq_drift_conc_scale;
         const double d_log_post_dz_mu =
             d_mu * span_mu * s_mu * (1.0 - s_mu) + (1.0 - 2.0 * s_mu);
         const double d_log_post_dz_kappa = d_kappa * exp_zk + 1.0;
@@ -1035,13 +1069,13 @@ double Chain::freq_nuts_drift_nc_potential(const double *q, double *grad_u,
             return pos_inf;
         }
         s_mu = sigmoid(z_mu);
-        const double span_mu = drift_mean_max - drift_mean_min;
-        mu = drift_mean_min + span_mu * s_mu;
+        const double span_mu = freq_drift_mean_max - freq_drift_mean_min;
+        mu = freq_drift_mean_min + span_mu * s_mu;
         exp_zk = std::exp(z_kappa);
-        kappa = drift_conc_min + exp_zk;
-        if (!(mu > drift_mean_min && mu < drift_mean_max) ||
-            !(kappa > drift_conc_min && std::isfinite(kappa)) ||
-            !(static_cast<float>(kappa) > static_cast<float>(drift_conc_min)))
+        kappa = freq_drift_conc_min + exp_zk;
+        if (!(mu > freq_drift_mean_min && mu < freq_drift_mean_max) ||
+            !(kappa > freq_drift_conc_min && std::isfinite(kappa)) ||
+            !(static_cast<float>(kappa) >= drift_conc_min))
         {
             return pos_inf;
         }
@@ -1051,10 +1085,10 @@ double Chain::freq_nuts_drift_nc_potential(const double *q, double *grad_u,
         {
             return pos_inf;
         }
-        log_post += (drift_conc_shape - 1.0) * std::log(kappa) -
-                    kappa / drift_conc_scale -
-                    std::lgamma(drift_conc_shape) -
-                    drift_conc_shape * std::log(drift_conc_scale);
+        log_post += (freq_drift_conc_shape - 1.0) * std::log(kappa) -
+                    kappa / freq_drift_conc_scale -
+                    std::lgamma(freq_drift_conc_shape) -
+                    freq_drift_conc_shape * std::log(freq_drift_conc_scale);
         log_post += std::log(span_mu) + log_sigmoid(z_mu) + log_sigmoid(-z_mu);
         log_post += z_kappa;
     }
@@ -1265,11 +1299,11 @@ double Chain::freq_nuts_drift_nc_potential(const double *q, double *grad_u,
 
     if (include_hyper)
     {
-        const double span_mu = drift_mean_max - drift_mean_min;
+        const double span_mu = freq_drift_mean_max - freq_drift_mean_min;
         const double d_mu = kappa * (d_a - d_b);
         const double d_kappa = mu * d_a + (1.0 - mu) * d_b +
-                               (drift_conc_shape - 1.0) / kappa -
-                               1.0 / drift_conc_scale;
+                               (freq_drift_conc_shape - 1.0) / kappa -
+                               1.0 / freq_drift_conc_scale;
         const double d_log_post_dz_mu =
             d_mu * span_mu * s_mu * (1.0 - s_mu) + (1.0 - 2.0 * s_mu);
         const double d_log_post_dz_kappa = d_kappa * exp_zk + 1.0;
@@ -1294,13 +1328,13 @@ double Chain::freq_nuts_drift_hyper_potential(const double *z, double *grad_u)
         return pos_inf;
     }
     const double s_mu = sigmoid(z_mu);
-    const double span_mu = drift_mean_max - drift_mean_min;
-    const double mu = drift_mean_min + span_mu * s_mu;
+    const double span_mu = freq_drift_mean_max - freq_drift_mean_min;
+    const double mu = freq_drift_mean_min + span_mu * s_mu;
     const double exp_zk = std::exp(z_kappa);
-    const double kappa = drift_conc_min + exp_zk;
-    if (!(mu > drift_mean_min && mu < drift_mean_max) ||
-        !(kappa > drift_conc_min && std::isfinite(kappa)) ||
-        !(static_cast<float>(kappa) > static_cast<float>(drift_conc_min)))
+    const double kappa = freq_drift_conc_min + exp_zk;
+    if (!(mu > freq_drift_mean_min && mu < freq_drift_mean_max) ||
+        !(kappa > freq_drift_conc_min && std::isfinite(kappa)) ||
+        !(static_cast<float>(kappa) >= drift_conc_min))
     {
         return pos_inf;
     }
@@ -1327,10 +1361,10 @@ double Chain::freq_nuts_drift_hyper_potential(const double *z, double *grad_u)
     math_fast::lgamma_digamma_pos(a + b, lg_ab, dg_ab);
     const double log_beta_norm = lg_ab - lg_a - lg_b - log_z_trunc;
 
-    double log_post = (drift_conc_shape - 1.0) * std::log(kappa) -
-                      kappa / drift_conc_scale -
-                      std::lgamma(drift_conc_shape) -
-                      drift_conc_shape * std::log(drift_conc_scale);
+    double log_post = (freq_drift_conc_shape - 1.0) * std::log(kappa) -
+                      kappa / freq_drift_conc_scale -
+                      std::lgamma(freq_drift_conc_shape) -
+                      freq_drift_conc_shape * std::log(freq_drift_conc_scale);
     log_post += std::log(span_mu) + log_sigmoid(z_mu) + log_sigmoid(-z_mu);
     log_post += z_kappa;
 
@@ -1352,8 +1386,8 @@ double Chain::freq_nuts_drift_hyper_potential(const double *z, double *grad_u)
 
     const double d_mu = kappa * (d_a - d_b);
     const double d_kappa = mu * d_a + (1.0 - mu) * d_b +
-                           (drift_conc_shape - 1.0) / kappa -
-                           1.0 / drift_conc_scale;
+                           (freq_drift_conc_shape - 1.0) / kappa -
+                           1.0 / freq_drift_conc_scale;
     grad_u[0] = -(d_mu * span_mu * s_mu * (1.0 - s_mu) + (1.0 - 2.0 * s_mu));
     grad_u[1] = -(d_kappa * exp_zk + 1.0);
     return -log_post;
@@ -1374,7 +1408,7 @@ void Chain::update_p_nuts(int iteration)
     {
         for (int pop = 0; pop < num_pops; ++pop)
         {
-            if (samples_by_population_[pop].empty())
+            if (pop_is_empty_for_f_model(pop))
             {
                 draw_empty_population_from_prior(pop);
             }
@@ -1511,7 +1545,7 @@ void Chain::update_p_nuts(int iteration)
 
     for (int pop = 0; pop < num_pops; ++pop)
     {
-        if (samples_by_population_[pop].empty())
+        if (pop_is_empty_for_f_model(pop))
         {
             continue;
         }
@@ -1592,7 +1626,7 @@ void Chain::update_p_anc_nuts(int iteration)
     bool any_empty = false;
     for (int pop = 0; pop < num_pops; ++pop)
     {
-        if (samples_by_population_[pop].empty())
+        if (pop_is_empty_for_f_model(pop))
         {
             any_empty = true;
             continue;
@@ -1662,7 +1696,7 @@ void Chain::update_p_anc_nuts(int iteration)
         }
         for (int pop = 0; pop < num_pops; ++pop)
         {
-            if (!samples_by_population_[pop].empty())
+            if (!pop_is_empty_for_f_model(pop))
             {
                 calculate_p_prior(pop, l);
                 save_p_prior(pop, l);
@@ -1676,7 +1710,7 @@ void Chain::update_p_anc_nuts(int iteration)
         {
             for (int pop = 0; pop < num_pops; ++pop)
             {
-                if (samples_by_population_[pop].empty())
+                if (pop_is_empty_for_f_model(pop))
                 {
                     draw_empty_population_from_prior(pop);
                 }
@@ -1705,7 +1739,7 @@ void Chain::update_drift_nuts(int iteration)
     bool any_empty = false;
     for (int pop = 0; pop < num_pops; ++pop)
     {
-        if (samples_by_population_[pop].empty())
+        if (pop_is_empty_for_f_model(pop))
         {
             any_empty = true;
         }
@@ -1768,9 +1802,9 @@ void Chain::update_drift_nuts(int iteration)
                 static_cast<double>(drift_a) + static_cast<double>(drift_b);
             const double mu = static_cast<double>(drift_a) / kappa;
             sc.q[num_pops] =
-                bounded_logit(mu, drift_mean_min, drift_mean_max);
-            sc.q[num_pops + 1] =
-                std::log(std::max(kappa - drift_conc_min, bounded_logit_margin));
+                bounded_logit(mu, freq_drift_mean_min, freq_drift_mean_max);
+            sc.q[num_pops + 1] = std::log(
+                std::max(kappa - freq_drift_conc_min, bounded_logit_margin));
         }
     };
 
@@ -1792,10 +1826,11 @@ void Chain::update_drift_nuts(int iteration)
             if (include_hyper)
             {
                 const double mu =
-                    drift_mean_min +
-                    (drift_mean_max - drift_mean_min) * sigmoid(sc.q[num_pops]);
+                    freq_drift_mean_min +
+                    (freq_drift_mean_max - freq_drift_mean_min) *
+                        sigmoid(sc.q[num_pops]);
                 const double kappa =
-                    drift_conc_min + std::exp(sc.q[num_pops + 1]);
+                    freq_drift_conc_min + std::exp(sc.q[num_pops + 1]);
                 drift_a = static_cast<float>(mu * kappa);
                 drift_b = static_cast<float>((1.0 - mu) * kappa);
                 ++drift_mean_accept;
@@ -1908,9 +1943,10 @@ void Chain::update_drift_nuts(int iteration)
     if (include_hyper)
     {
         const double mu =
-            drift_mean_min +
-            (drift_mean_max - drift_mean_min) * sigmoid(sc.q[num_pops]);
-        const double kappa = drift_conc_min + std::exp(sc.q[num_pops + 1]);
+            freq_drift_mean_min +
+            (freq_drift_mean_max - freq_drift_mean_min) *
+                sigmoid(sc.q[num_pops]);
+        const double kappa = freq_drift_conc_min + std::exp(sc.q[num_pops + 1]);
         drift_a = static_cast<float>(mu * kappa);
         drift_b = static_cast<float>((1.0 - mu) * kappa);
         ++drift_mean_accept;
@@ -1989,14 +2025,9 @@ void Chain::update_drift_hyper_nuts(int iteration)
     const int num_pops = params.num_populations;
     sc.pop_occupied.assign(num_pops, 0);
     bool any_occupied = false;
-    bool any_empty = false;
     for (int pop = 0; pop < num_pops; ++pop)
     {
-        if (samples_by_population_[pop].empty())
-        {
-            any_empty = true;
-        }
-        else
+        if (!pop_is_empty_for_f_model(pop))
         {
             sc.pop_occupied[pop] = 1;
             any_occupied = true;
@@ -2011,8 +2042,9 @@ void Chain::update_drift_hyper_nuts(int iteration)
         static_cast<double>(drift_a) + static_cast<double>(drift_b);
     const double mu = static_cast<double>(drift_a) / kappa;
     sc.q.resize(2);
-    sc.q[0] = bounded_logit(mu, drift_mean_min, drift_mean_max);
-    sc.q[1] = std::log(std::max(kappa - drift_conc_min, bounded_logit_margin));
+    sc.q[0] = bounded_logit(mu, freq_drift_mean_min, freq_drift_mean_max);
+    sc.q[1] =
+        std::log(std::max(kappa - freq_drift_conc_min, bounded_logit_margin));
 
     auto normal01 = [&]() -> double {
         return static_cast<double>(sampler.sample_normal(0.0f, 1.0f));
@@ -2037,8 +2069,9 @@ void Chain::update_drift_hyper_nuts(int iteration)
     }
 
     const double new_mu =
-        drift_mean_min + (drift_mean_max - drift_mean_min) * sigmoid(sc.q[0]);
-    const double new_kappa = drift_conc_min + std::exp(sc.q[1]);
+        freq_drift_mean_min +
+        (freq_drift_mean_max - freq_drift_mean_min) * sigmoid(sc.q[0]);
+    const double new_kappa = freq_drift_conc_min + std::exp(sc.q[1]);
     drift_a = static_cast<float>(new_mu * new_kappa);
     drift_b = static_cast<float>((1.0 - new_mu) * new_kappa);
     ++drift_mean_accept;

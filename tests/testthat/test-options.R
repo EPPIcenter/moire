@@ -488,3 +488,39 @@ test_that("thin and window are validated in option_layers$run$resolve", {
     "`window`.*`thin`"
   )
 })
+
+test_that("freq_sampler is validated in option_layers$freq_sampler and warns with site_freqs", {
+  data <- options_data()
+  r_def <- resolve(data)
+  expect_identical(r_def$args$freq_sampler, "salt")
+  expect_false(r_def$args$freq_use_nuts)
+
+  r_nuts <- resolve(data, freq_sampler = "nuts")
+  expect_identical(r_nuts$args$freq_sampler, "nuts")
+  expect_true(r_nuts$args$freq_use_nuts)
+
+  for (bad in list("hmc", "", NA_character_, 1L, c("salt", "nuts"), NULL)) {
+    expect_error(
+      resolve(data, freq_sampler = bad),
+      '`freq_sampler` must be "salt" or "nuts"'
+    )
+  }
+
+  sites <- rep(c("a", "b"), each = 6)
+  coords <- cbind(c(0, 10), c(0, 0))
+  rownames(coords) <- c("a", "b")
+  expect_error(
+    resolve(data, population_labels = sites, site_coordinates = coords,
+            freq_sampler = "nuts"),
+    '`freq_sampler = "nuts"` cannot be combined with `site_field = TRUE`'
+  )
+
+  # Fixed site_freqs makes freq_sampler unused: warn and turn freq_use_nuts off.
+  sf <- replicate(2, replicate(3, rep(0.25, 4), simplify = FALSE), simplify = FALSE)
+  expect_warning(
+    r_fixed <- resolve(data, population_labels = sites, site_freqs = sf,
+                       freq_sampler = "nuts"),
+    "`freq_sampler` has no effect"
+  )
+  expect_false(r_fixed$args$freq_use_nuts)
+})

@@ -340,6 +340,7 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
                 Rcpp::Named("mean_accept_stat") = mean_accept,
                 Rcpp::Named("divergences") = st.divergences,
                 Rcpp::Named("warmup_divergences") = st.warmup_divergences,
+                Rcpp::Named("infeasible_starts") = st.infeasible_starts,
                 Rcpp::Named("mean_leapfrog_steps") = mean_steps,
                 Rcpp::Named("max_depth_hits") = st.max_depth_hits);
         };
@@ -348,6 +349,7 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
             int accepts = 0;
             int divergences = 0;
             int warmup_divergences = 0;
+            int infeasible_starts = 0;
             int max_depth_hits = 0;
             long long total_steps = 0;
             double accept_stat_sum = 0.0;
@@ -362,6 +364,7 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
                 accepts += st.accepts;
                 divergences += st.divergences;
                 warmup_divergences += st.warmup_divergences;
+                infeasible_starts += st.infeasible_starts;
                 max_depth_hits += st.max_depth_hits;
                 total_steps += st.total_leapfrog_steps;
                 accept_stat_sum += st.accept_stat_sum;
@@ -377,6 +380,7 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
                                  : NA_REAL,
                 Rcpp::Named("divergences") = divergences,
                 Rcpp::Named("warmup_divergences") = warmup_divergences,
+                Rcpp::Named("infeasible_starts") = infeasible_starts,
                 Rcpp::Named("mean_leapfrog_steps") =
                     attempts > 0 ? static_cast<double>(total_steps) /
                                        static_cast<double>(attempts)

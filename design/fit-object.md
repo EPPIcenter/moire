@@ -94,6 +94,7 @@ Where the two differ:
 | `pt_chains` | as passed, count or ladder | the starting ladder; the final one is `chain$temp_gradient` |
 | `population_labels` | as passed, may be `NULL`, named, character or factor | integer 1..K in sample order, or `NULL`; also `sites` (the site names, population order: factor levels or sorted values), `fixed_labels`, and `initial_population_labels`, `split_merge_interval` (0) and `label_gibbs_auto` (`FALSE`) set to match |
 | `detection_reads`, `kappa_*` | as passed | numeric; plus `floor_fraction`, `floor_reads` from `args$data$detection_floor` |
+| `freq_sampler` | `"salt"` (default) or `"nuts"` | same; plus `freq_use_nuts` (`TRUE` when `"nuts"` and `site_freqs` is `NULL`) |
 
 ## Chain fields
 
@@ -358,6 +359,17 @@ and nothing for κ, ω, ψ or the per-locus latent-genotype move.
 `label_schedule[[r]]`: named numeric, `gibbs_interval` (the **Gibbs label
 pass** cadence in force after burn-in: 1, 10, or the fixed
 `label_gibbs_interval`; 1 when K = 1), `velocity_gibbs`, `velocity_mixed`,
+
+`freq_nuts_diagnostics` (present only when `sampler_args$freq_use_nuts` is `TRUE`;
+ADR-0023): named list over the six NUTS blocks of tempered chain 0 (`p`, `p_anc`,
+`joint_locus`, `drift_centered`, `drift_nc`, `drift_hyper`). Scalar blocks hold
+`dim`, `step_size`, `frozen`, `attempts`, `accepts`, `mean_accept_stat`,
+`divergences`, `warmup_divergences`, `infeasible_starts`, `mean_leapfrog_steps`,
+and `max_depth_hits`; vector blocks (`p`, `p_anc`, `joint_locus`) aggregate the
+counts across active blocks and report `blocks` and `step_sizes`. `attempts`,
+`accepts`, `divergences`, `mean_accept_stat`, `mean_leapfrog_steps`, and
+`max_depth_hits` accumulate during sampling only; `infeasible_starts` counts
+any call whose initial point or gradient was non-finite (burn-in or sampling).
 `switches_gibbs`, `switches_mh`, `cost_gibbs`, `cost_mh`, `cost_other` (NaN
 unless `"auto"` with K > 1).
 

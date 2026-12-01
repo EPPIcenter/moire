@@ -434,4 +434,88 @@ test_that("prior-only F-model drift recovery works under freq_sampler = 'nuts'",
   b2 <- split(f2, cut(seq_along(f2), 20))
   se2 <- sd(vapply(b2, mean, numeric(1))) / sqrt(20)
   expect_lt(abs(mean(f2) - 0.2) / se2, 3.5)
+  dg <- ch$freq_nuts_diagnostics
+  for (nm in names(dg)) {
+    expect_identical(dg[[nm]]$infeasible_starts, 0L, info = nm)
+  }
+})
+
+test_that("spare-population reoccupation has zero infeasible starts and no frozen occupied tables", {
+  # Unlabelled K = 4 on a 1-population simulation with 16 alleles per locus and
+  # ancestral_offset = 0 so empty-population prior draws routinely hit the
+  # 1e-12f floor in sample_dirichlet(). When a spare population is later
+  # reoccupied, NUTS must never stall at an infeasible initial point.
+  set.seed(901L)
+  sim <- moire::simulate_data(
+    coi_rate = 2.0, num_samples = 24,
+    locus_freq_alphas = replicate(6, rep(1, 16), simplify = FALSE),
+    epsilon_pos = 0.01, epsilon_neg = 0.05
+  )
+  fit <- moire::run_mcmc(
+    sim, is_missing = sim$is_missing, num_populations = 4,
+    population_concentration = 0.25, hierarchical_drift = TRUE,
+    sample_ancestral = TRUE, ancestral_offset = 0,
+    burnin = 150, samples_per_chain = 200, thin = 1,
+    pt_chains = 1, max_coi = 8, seed = 902L, verbose = FALSE,
+    freq_sampler = "nuts"
+  )
+  ch <- fit$chains[[1]]
+  dg <- ch$freq_nuts_diagnostics
+  for (nm in names(dg)) {
+    expect_identical(dg[[nm]]$infeasible_starts, 0L,
+                     info = paste("infeasible_starts in", nm))
+  }
+  expect_gt(dg$p$accepts, 0L)
+  expect_gt(dg$drift_centered$accepts, 0L)
+  expect_gt(dg$drift_nc$attempts, 0L)
+  expect_gt(dg$drift_nc$accepts, 0L)
+
+  # Check every population that held samples for >= 10 steps has non-frozen
+  # tables at every locus (no allele stuck constant across its occupied steps).
+  z_mat <- do.call(rbind, ch$population_labels)
+  for (k in seq_len(4L)) {
+    occ_steps <- which(colSums(z_mat == k) > 0L)
+    if (length(occ_steps) < 10L) next
+    for (l in seq_along(ch$allele_freqs[[k]])) {
+      m <- do.call(rbind, ch$allele_freqs[[k]][[l]])[occ_steps, , drop = FALSE]
+      col_vars <- apply(m, 2, var)
+      expect_true(all(col_vars > 0),
+                  info = sprintf("pop %d locus %d had frozen allele(s)", k, l))
+    }
+  }
+})
+
+test_that("unlabelled K > 1 prior-only F-model passes with zero infeasible starts", {
+  set.seed(951L)
+  sim <- moire::simulate_data(
+    coi_rate = 1, num_samples = 6,
+    locus_freq_alphas = replicate(4, rep(1, 5), simplify = FALSE),
+    epsilon_pos = 0.01, epsilon_neg = 0.05
+  )
+  sim$is_missing[] <- TRUE
+  fit <- moire::run_mcmc(
+    sim, is_missing = sim$is_missing, num_populations = 3,
+    population_concentration = 1, hierarchical_drift = FALSE,
+    drift_alpha = 2, drift_beta = 8, ancestral_offset = 1,
+    sample_ancestral = TRUE, verbose = FALSE,
+    burnin = 300, samples_per_chain = 1500, thin = 2,
+    pt_chains = 1, max_coi = 6, seed = 952L, freq_sampler = "nuts"
+  )
+  ch <- fit$chains[[1]]
+  dg <- ch$freq_nuts_diagnostics
+  for (nm in names(dg)) {
+    expect_identical(dg[[nm]]$infeasible_starts, 0L,
+                     info = paste("prior-only unlabelled infeasible_starts in", nm))
+  }
+  # Label-invariant checks: pooled drift mean across K = 3 populations should
+  # equal Beta(2, 8) mean 0.2, and ancestral allele 1 mean should equal 1 / 5.
+  f_bar <- Reduce(`+`, ch$population_drift) / 3
+  bf <- split(f_bar, cut(seq_along(f_bar), 20))
+  sef <- sd(vapply(bf, mean, numeric(1))) / sqrt(20)
+  expect_lt(abs(mean(f_bar) - 0.2) / sef, 3.5)
+
+  anc1 <- vapply(ch$ancestral_freqs[[1]], `[`, numeric(1), 1L)
+  ba <- split(anc1, cut(seq_along(anc1), 20))
+  sea <- sd(vapply(ba, mean, numeric(1))) / sqrt(20)
+  expect_lt(abs(mean(anc1) - 0.2) / sea, 3.5)
 })

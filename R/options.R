@@ -80,6 +80,8 @@ chain_args <- function(resolved, i) {
   if (!is.null(interrupt_after)) {
     args$interrupt_after <- interrupt_after
   }
+  # Developer-only ablation toggles for `freq_sampler = "nuts"` benchmarking
+  # (not part of the public run_mcmc() API; default TRUE for both).
   freq_nuts_joint <- getOption("moire.freq_nuts_joint")
   if (!is.null(freq_nuts_joint)) {
     args$freq_nuts_joint_locus <- isTRUE(freq_nuts_joint)
@@ -116,13 +118,6 @@ validate_shape_options <- function(args, supplied = character(0)) {
     stop("`kin_table_shift` must be a single number, 0 or more", call. = FALSE)
   }
   args$kin_table_shift <- as.numeric(shift)
-  freq_sampler <- args$freq_sampler
-  if (!is.character(freq_sampler) || length(freq_sampler) != 1L ||
-      is.na(freq_sampler) || !freq_sampler %in% c("salt", "nuts")) {
-    stop('`freq_sampler` must be "salt" or "nuts"', call. = FALSE)
-  }
-  args$freq_sampler <- freq_sampler
-  args$freq_use_nuts <- identical(freq_sampler, "nuts")
   args
 }
 
@@ -550,6 +545,22 @@ option_layers <- list(
         return(args)
       }
       resolve_site_field(args)
+    }
+  ),
+  freq_sampler = list(
+    used = function(model) !model$site_field && !model$fixed_site_freqs,
+    without = "sampled allele-frequency tables (disabled when `site_freqs` fixes the tables)",
+    options = c("freq_sampler"),
+    resolve = function(args, data) {
+      freq_sampler <- args$freq_sampler
+      if (!is.character(freq_sampler) || length(freq_sampler) != 1L ||
+          is.na(freq_sampler) || !freq_sampler %in% c("salt", "nuts")) {
+        stop('`freq_sampler` must be "salt" or "nuts"', call. = FALSE)
+      }
+      args$freq_sampler <- freq_sampler
+      args$freq_use_nuts <- identical(freq_sampler, "nuts") &&
+        is.null(args$site_freqs)
+      args
     }
   )
 )

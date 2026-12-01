@@ -40,6 +40,18 @@ inline constexpr float max_fraction =
     1.0f - std::numeric_limits<float>::epsilon();
 // COI means live on (min_mean_coi, max_coi).
 inline constexpr float min_mean_coi = 1e-5f;
+// Floor on the F-model drift F_k. Below this the tables are pinned to the
+// ancestor (their s.d. is below 5e-4) and theta = (1 - F) / F is about 1e6.
+// Letting F reach min_sampled gives theta ~ 1e38, at which libc++'s gamma
+// sampler overflows internally and never returns.
+inline constexpr float min_drift = 1e-6f;
+// Support bounds and Gamma(shape, scale) hyperprior for the hierarchical
+// F-model drift prior, shared by SALT (chain.cpp) and NUTS (f_model_nuts.cpp).
+inline constexpr float drift_mean_min = 1e-3f;
+inline constexpr float drift_mean_max = 1.0f - drift_mean_min;
+inline constexpr float drift_conc_min = 1e-3f;
+inline constexpr float drift_conc_shape = 2.0f;
+inline constexpr float drift_conc_scale = 10.0f;
 
 // Defined in chain.cpp (indexed at its top). The test hook ChainProbe is in
 // chain_probe.cpp.
@@ -494,6 +506,7 @@ class Chain
     // params.freq_use_nuts is true.
     void initialize_freq_nuts();
     bool freq_nuts_uses_joint_locus(int locus) const;
+    bool pop_is_empty_for_f_model(int pop) const;
     void build_pop_locus_summary(int pop, int locus,
                                  FModelNutsScratch::PopLocusSummary &out,
                                  bool collect_families) const;
