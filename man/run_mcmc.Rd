@@ -658,11 +658,11 @@ log-uniform between them. The default runs from half the shortest
 distance between two sites to twice the longest.}
 
 \item{site_field_sampler}{Character, \code{"rw"} (default) or \code{"nuts"}. Selects
-the transition kernel for the site field: \code{"rw"} runs random-walk
-Metropolis-Hastings and Crank-Nicolson steps; \code{"nuts"} runs dynamic
-multinomial NUTS on whitened fields, Helmert ILR ancestral frequencies and
-dense-mass hyperparameter blocks targeting the same posterior. Only used
-with \code{site_field = TRUE}.}
+the sampler for the site field and its hyperparameters: \code{"rw"} uses
+random-walk and Crank-Nicolson moves; \code{"nuts"} uses Hamiltonian
+(No-U-Turn) moves targeting the same posterior, which mixes the field's
+hyperparameters and ancestral frequencies faster. Only used with
+\code{site_field = TRUE}.}
 
 \item{kin_table_moves}{Logical, \code{TRUE} by default. With clone sharing,
 moves that form or dissolve kin in one step: a sample joins or leaves a

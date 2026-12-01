@@ -161,8 +161,8 @@ founder_law_grad_probe <- function(table_in, founders_in, parents, drift, mismat
     .Call(`_moire_founder_law_grad_probe`, table_in, founders_in, parents, drift, mismatch, shares_in, fresh_in, outcross_in, likeness, sides_in, eps)
 }
 
-site_field_grad_probe <- function(args, sweeps_before = 5L, eps = 1e-6) {
-    .Call(`_moire_site_field_grad_probe`, args, sweeps_before, eps)
+site_field_grad_probe <- function(args, sweeps_before = 5L, eps = 1e-6, temperature = 1.0) {
+    .Call(`_moire_site_field_grad_probe`, args, sweeps_before, eps, temperature)
 }
 
 transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE, founders = integerVector(), mismatch_rate = 0.0) {

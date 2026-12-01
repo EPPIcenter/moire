@@ -16,6 +16,25 @@
 
 namespace
 {
+double sigmoid_p(double z) noexcept
+{
+    if (z >= 0.0)
+    {
+        return 1.0 / (1.0 + std::exp(-z));
+    }
+    const double ez = std::exp(z);
+    return ez / (1.0 + ez);
+}
+
+double log_sigmoid_p(double z) noexcept
+{
+    if (z >= 0.0)
+    {
+        return -std::log1p(std::exp(-z));
+    }
+    return z - std::log1p(std::exp(z));
+}
+
 double logit_p(double x) noexcept { return std::log(x) - std::log1p(-x); }
 
 double bounded_logit_p(double x, double lo, double hi) noexcept
@@ -172,11 +191,296 @@ class SiteFieldNutsProbe
             return c.site_field_joint_potential(q, g);
         });
 
+        // 4. Live clone/family coverage diagnostics so tests verify non-empty
+        //    parent-law terms (families, partial members, cross-site outsiders).
+        int num_live_clones = 0;
+        int num_families = 0;
+        int num_partial = 0;
+        int num_outsiders = 0;
+        int num_outcross = 0;
+        if (c.params.clone_sharing)
+        {
+            for (std::size_t cid = 0; cid < c.clones_.size(); ++cid)
+            {
+                if (c.clones_[cid].is_live())
+                {
+                    ++num_live_clones;
+                }
+            }
+            if (c.params.clone_families)
+            {
+                for (auto const &members : c.family_members_)
+                {
+                    if (members.size() >= 2)
+                    {
+                        ++num_families;
+                    }
+                    if (members.empty())
+                    {
+                        continue;
+                    }
+                    const int origin = c.clones_[members[0]].population;
+                    for (const int cid : members)
+                    {
+                        if (c.clones_[cid].is_partial())
+                        {
+                            ++num_partial;
+                            if (c.two_origins() &&
+                                c.clones_[cid].outsider != origin)
+                            {
+                                ++num_outsiders;
+                            }
+                        }
+                        if (c.clones_[cid].in_outcross())
+                        {
+                            ++num_outcross;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Potential-vs-posterior assembly checks after actual Chain write-back:
+        //    verify U(q2) - U(q1) == -[(temp * llik + prior + log_jac)(q2)
+        //                            - (temp * llik + prior + log_jac)(q1)]
+        //    for all three potentials (joint, anc_held, hyper_centered).
+        const int num_samples = static_cast<int>(c.genotyping_data.num_samples);
+        auto write_joint_and_score = [&](std::vector<double> const &q) -> double {
+            const int h_off = static_cast<int>(q.size()) - 3;
+            const double v_new = sigmoid_p(q[h_off]);
+            const double s_len = sigmoid_p(q[h_off + 1]);
+            const double len_new =
+                std::exp(log_lmin + s_len * (log_lmax - log_lmin));
+            const double nu_new = sigmoid_p(q[h_off + 2]);
+            if (!f.build_kernel(len_new, nu_new))
+            {
+                Rcpp::stop("assembly probe: build_kernel failed");
+            }
+            f.variance = v_new;
+
+            double log_jac =
+                (log_sigmoid_p(q[h_off]) + log_sigmoid_p(-q[h_off])) +
+                (std::log(len_new) + log_sigmoid_p(q[h_off + 1]) +
+                 log_sigmoid_p(-q[h_off + 1])) +
+                (log_sigmoid_p(q[h_off + 2]) + log_sigmoid_p(-q[h_off + 2]));
+            const double log_det_l = dense::log_det_chol(f.lower, n);
+
+            int off = 0;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const int k = static_cast<int>(c.p_anc[l].size());
+                const int u_dim = n * k;
+                const double *q_u = q.data() + off;
+                const double *q_w = q_u + u_dim;
+                off += u_dim + (k - 1);
+
+                std::vector<double> v_anc(k), p_anc_d(k);
+                const double sum_log_anc = helmert_ilr::ilr_to_simplex(
+                    q_w, k, v_anc.data(), p_anc_d.data());
+                log_jac += sum_log_anc;
+                for (int a = 0; a < k; ++a)
+                {
+                    c.p_anc[l][a] = static_cast<float>(p_anc_d[a]);
+                    const double s_a = f.scale(c.p_anc[l][a]);
+                    const double root_s = std::sqrt(s_a);
+                    log_jac += 0.5 * n * std::log(s_a) + log_det_l;
+                    const double *u_a = q_u + static_cast<std::size_t>(a) * n;
+                    for (int d = 0; d < n; ++d)
+                    {
+                        double lv = 0.0;
+                        for (int col = 0; col <= d; ++col)
+                        {
+                            lv += f.lower[static_cast<std::size_t>(d) * n + col] *
+                                  u_a[col];
+                        }
+                        f.g[l][a][d] = root_s * lv;
+                    }
+                }
+                if (!c.site_field_locus_tables(l))
+                {
+                    Rcpp::stop("assembly probe: table below floor");
+                }
+            }
+            double total_sf = f.hyper_log_prior();
+            for (int l = 0; l < num_loci; ++l)
+            {
+                for (std::size_t a = 0; a < f.g[l].size(); ++a)
+                {
+                    f.refresh(l, static_cast<int>(a));
+                    f.term[l][a] =
+                        f.log_density(f.quad[l][a], f.scale(c.p_anc[l][a]));
+                    total_sf += f.term[l][a];
+                }
+                for (int i = 0; i < num_samples; ++i)
+                {
+                    c.calculate_genotype_likelihood(i, l);
+                    c.save_genotype_likelihood(i, l);
+                }
+                c.calculate_founder_prior(l);
+                c.save_founder_prior(l);
+            }
+            c.site_field_prior_ = total_sf;
+            const double ll = c.calc_new_likelihood();
+            c.accept_llik(ll);
+            c.prior = c.calc_new_prior();
+            return c.tempered_llik(ll) + c.prior + log_jac;
+        };
+
+        std::vector<double> g_tmp(q_joint.size(), 0.0);
+        std::vector<double> q_joint2 = q_joint;
+        const int h_off = static_cast<int>(q_joint2.size()) - 3;
+        for (int i = 0; i < h_off; ++i)
+        {
+            q_joint2[i] += ((i % 2 == 0) ? 0.04 : -0.04);
+        }
+        q_joint2[h_off] += 0.08;
+        q_joint2[h_off + 1] -= 0.07;
+        q_joint2[h_off + 2] += 0.06;
+
+        const double u_j1 = c.site_field_joint_potential(q_joint.data(), g_tmp.data());
+        const double u_j2 = c.site_field_joint_potential(q_joint2.data(), g_tmp.data());
+        const double lp_j1 = write_joint_and_score(q_joint);
+        const double lp_j2 = write_joint_and_score(q_joint2);
+        write_joint_and_score(q_joint);  // restore q1
+        const double joint_assembly_err =
+            std::abs((u_j2 - u_j1) + (lp_j2 - lp_j1));
+
+        // Ancestral-held assembly check on locus 0 (tables held fixed).
+        double anc_held_assembly_err = 0.0;
+        {
+            const int l = 0;
+            const int k = static_cast<int>(c.p_anc[l].size());
+            std::vector<double> ones_pg(k, 0.0), log_anc0(k), anc_d(k);
+            double s_anc = 0.0;
+            for (int a = 0; a < k; ++a)
+            {
+                anc_d[a] = static_cast<double>(c.p_anc[l][a]);
+                s_anc += anc_d[a];
+                log_anc0[a] = std::log(anc_d[a]);
+                for (int d = 0; d < n; ++d)
+                {
+                    ones_pg[a] += f.precision_g[l][a][d];
+                }
+            }
+            for (int a = 0; a < k; ++a)
+            {
+                anc_d[a] /= s_anc;
+            }
+            std::vector<double> w1(k - 1), w2(k - 1), gw(k - 1);
+            helmert_ilr::simplex_to_ilr(anc_d.data(), k, w1.data());
+            for (int j = 0; j < k - 1; ++j)
+            {
+                w2[j] = w1[j] + ((j % 2 == 0) ? 0.05 : -0.05);
+            }
+            const double u_a1 = c.site_field_anc_held_potential(
+                l, ones_pg, log_anc0, w1.data(), gw.data());
+            const double u_a2 = c.site_field_anc_held_potential(
+                l, ones_pg, log_anc0, w2.data(), gw.data());
+            const auto saved_g0 = f.g[l];
+            const auto saved_anc0 = c.p_anc[l];
+            const double saved_sf_prior = c.site_field_prior_;
+            auto score_anc_held = [&](std::vector<double> const &w) -> double {
+                std::vector<double> va(k), pa(k);
+                const double sl = helmert_ilr::ilr_to_simplex(
+                    w.data(), k, va.data(), pa.data());
+                double prior_delta = 0.0;
+                for (int a = 0; a < k; ++a)
+                {
+                    const float new_anc = static_cast<float>(pa[a]);
+                    const double shift =
+                        std::log(static_cast<double>(new_anc)) - log_anc0[a];
+                    c.p_anc[l][a] = new_anc;
+                    for (int d = 0; d < n; ++d)
+                    {
+                        f.g[l][a][d] = saved_g0[a][d] - shift;
+                    }
+                    f.refresh(l, a);
+                    const double term_new =
+                        f.log_density(f.quad[l][a], f.scale(c.p_anc[l][a]));
+                    prior_delta += term_new - f.term[l][a];
+                }
+                c.site_field_prior_ = saved_sf_prior + prior_delta;
+                return c.calc_new_prior() + sl;
+            };
+            const double lp_a1 = score_anc_held(w1);
+            const double lp_a2 = score_anc_held(w2);
+            // Restore locus 0 cleanly.
+            f.g[l] = saved_g0;
+            c.p_anc[l] = saved_anc0;
+            for (int a = 0; a < k; ++a)
+            {
+                f.refresh(l, a);
+                f.term[l][a] = f.log_density(f.quad[l][a], f.scale(c.p_anc[l][a]));
+            }
+            c.site_field_prior_ = saved_sf_prior;
+            c.prior = c.calc_new_prior();
+            anc_held_assembly_err =
+                std::abs((u_a2 - u_a1) + (lp_a2 - lp_a1));
+        }
+
+        // Hyper-centered assembly check (g and tables held fixed).
+        double hyper_centered_assembly_err = 0.0;
+        {
+            std::vector<double> z2 = {z0[0] + 0.08, z0[1] - 0.07, z0[2] + 0.06};
+            std::vector<double> gz(3, 0.0);
+            const double u_h1 = c.site_field_hyper_centered_potential(
+                sg, total_alleles, z0.data(), gz.data());
+            const double u_h2 = c.site_field_hyper_centered_potential(
+                sg, total_alleles, z2.data(), gz.data());
+            const double old_v = f.variance;
+            const double old_l = f.length;
+            const double old_nu = f.nugget;
+            auto score_hyper = [&](std::vector<double> const &z) -> double {
+                const double v_n = sigmoid_p(z[0]);
+                const double s_l = sigmoid_p(z[1]);
+                const double len_n =
+                    std::exp(log_lmin + s_l * (log_lmax - log_lmin));
+                const double nu_n = sigmoid_p(z[2]);
+                f.build_kernel(len_n, nu_n);
+                f.variance = v_n;
+                double tot = f.hyper_log_prior();
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    for (std::size_t a = 0; a < f.g[l].size(); ++a)
+                    {
+                        f.refresh(l, static_cast<int>(a));
+                        f.term[l][a] =
+                            f.log_density(f.quad[l][a], f.scale(c.p_anc[l][a]));
+                        tot += f.term[l][a];
+                    }
+                }
+                c.site_field_prior_ = tot;
+                const double lj =
+                    (log_sigmoid_p(z[0]) + log_sigmoid_p(-z[0])) +
+                    (std::log(len_n) + log_sigmoid_p(z[1]) +
+                     log_sigmoid_p(-z[1])) +
+                    (log_sigmoid_p(z[2]) + log_sigmoid_p(-z[2]));
+                return c.calc_new_prior() + lj;
+            };
+            const double lp_h1 = score_hyper(z0);
+            const double lp_h2 = score_hyper(z2);
+            f.build_kernel(old_l, old_nu);
+            f.variance = old_v;
+            score_hyper(z0);
+            c.prior = c.calc_new_prior();
+            hyper_centered_assembly_err =
+                std::abs((u_h2 - u_h1) + (lp_h2 - lp_h1));
+        }
+
         return Rcpp::List::create(
             Rcpp::Named("joint") = joint_res,
             Rcpp::Named("anc_held_max_abs_err") = anc_max_abs,
             Rcpp::Named("anc_held_max_rel_err") = anc_max_rel,
-            Rcpp::Named("hyper_centered") = centered_res);
+            Rcpp::Named("hyper_centered") = centered_res,
+            Rcpp::Named("num_live_clones") = num_live_clones,
+            Rcpp::Named("num_families") = num_families,
+            Rcpp::Named("num_partial") = num_partial,
+            Rcpp::Named("num_outsiders") = num_outsiders,
+            Rcpp::Named("num_outcross") = num_outcross,
+            Rcpp::Named("joint_assembly_err") = joint_assembly_err,
+            Rcpp::Named("anc_held_assembly_err") = anc_held_assembly_err,
+            Rcpp::Named("hyper_centered_assembly_err") =
+                hyper_centered_assembly_err);
     }
 };
 
@@ -502,7 +806,7 @@ Rcpp::List founder_law_grad_probe(
 
 // [[Rcpp::export]]
 Rcpp::List site_field_grad_probe(Rcpp::List args, int sweeps_before = 5,
-                                 double eps = 1e-6)
+                                 double eps = 1e-6, double temperature = 1.0)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -510,6 +814,10 @@ Rcpp::List site_field_grad_probe(Rcpp::List args, int sweeps_before = 5,
     if (mcmc.initialization_failed)
     {
         Rcpp::stop("initialization failed");
+    }
+    if (temperature > 0.0 && temperature != 1.0)
+    {
+        mcmc.chains[0].temp = static_cast<float>(temperature);
     }
     for (int s = 0; s < sweeps_before; ++s)
     {

@@ -574,15 +574,16 @@ BEGIN_RCPP
 END_RCPP
 }
 // site_field_grad_probe
-Rcpp::List site_field_grad_probe(Rcpp::List args, int sweeps_before, double eps);
-RcppExport SEXP _moire_site_field_grad_probe(SEXP argsSEXP, SEXP sweeps_beforeSEXP, SEXP epsSEXP) {
+Rcpp::List site_field_grad_probe(Rcpp::List args, int sweeps_before, double eps, double temperature);
+RcppExport SEXP _moire_site_field_grad_probe(SEXP argsSEXP, SEXP sweeps_beforeSEXP, SEXP epsSEXP, SEXP temperatureSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
     Rcpp::traits::input_parameter< int >::type sweeps_before(sweeps_beforeSEXP);
     Rcpp::traits::input_parameter< double >::type eps(epsSEXP);
-    rcpp_result_gen = Rcpp::wrap(site_field_grad_probe(args, sweeps_before, eps));
+    Rcpp::traits::input_parameter< double >::type temperature(temperatureSEXP);
+    rcpp_result_gen = Rcpp::wrap(site_field_grad_probe(args, sweeps_before, eps, temperature));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -658,7 +659,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_helmert_ilr_probe", (DL_FUNC) &_moire_helmert_ilr_probe, 2},
     {"_moire_transmission_grad_probe", (DL_FUNC) &_moire_transmission_grad_probe, 8},
     {"_moire_founder_law_grad_probe", (DL_FUNC) &_moire_founder_law_grad_probe, 11},
-    {"_moire_site_field_grad_probe", (DL_FUNC) &_moire_site_field_grad_probe, 3},
+    {"_moire_site_field_grad_probe", (DL_FUNC) &_moire_site_field_grad_probe, 4},
     {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 9},
     {"_moire_mcmc_samplers", (DL_FUNC) &_moire_mcmc_samplers, 1},
     {NULL, NULL, 0}

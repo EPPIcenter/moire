@@ -462,11 +462,11 @@
 #'  log-uniform between them. The default runs from half the shortest
 #'  distance between two sites to twice the longest.
 #' @param site_field_sampler Character, `"rw"` (default) or `"nuts"`. Selects
-#'  the transition kernel for the site field: `"rw"` runs random-walk
-#'  Metropolis-Hastings and Crank-Nicolson steps; `"nuts"` runs dynamic
-#'  multinomial NUTS on whitened fields, Helmert ILR ancestral frequencies and
-#'  dense-mass hyperparameter blocks targeting the same posterior. Only used
-#'  with `site_field = TRUE`.
+#'  the sampler for the site field and its hyperparameters: `"rw"` uses
+#'  random-walk and Crank-Nicolson moves; `"nuts"` uses Hamiltonian
+#'  (No-U-Turn) moves targeting the same posterior, which mixes the field's
+#'  hyperparameters and ancestral frequencies faster. Only used with
+#'  `site_field = TRUE`.
 #' @param kin_table_moves Logical, `TRUE` by default. With clone sharing,
 #'  moves that form or dissolve kin in one step: a sample joins or leaves a
 #'  shared clone, gains or drops a clone of a related group, two samples

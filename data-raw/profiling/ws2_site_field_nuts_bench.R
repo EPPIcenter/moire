@@ -1,10 +1,11 @@
-# WS2 benchmark & posterior-equivalence script comparing
+# Benchmark & posterior-equivalence script comparing
 # site_field_sampler = "rw" vs "nuts" on an optimized installed build
 # (R CMD INSTALL --preclean -l <lib> .).
 #
 # Usage (from package root):
 #   Rscript data-raw/profiling/ws2_site_field_nuts_bench.R <lib> bench \
-#     [--burnin=1000] [--draws=2000] [--seeds=2] [--out=<rds>]
+#     [--burnin=1000] [--draws=2000] [--rw-burnin=<n>] [--rw-draws=<n>] \
+#     [--seeds=4] [--plain=false] [--out=<rds>]
 #   Rscript data-raw/profiling/ws2_site_field_nuts_bench.R <lib> equiv \
 #     [--burnin=600] [--draws=2000] [--seeds=4] [--out=<rds>]
 #   Rscript data-raw/profiling/ws2_site_field_nuts_bench.R <lib> moves \
@@ -46,6 +47,27 @@ safe_ess <- function(v) {
   } else {
     NA_real_
   }
+}
+
+# Split Gelman-Rubin R-hat across chains for one scalar trace list.
+split_rhat <- function(chains_vec) {
+  if (length(chains_vec) < 2L) return(NA_real_)
+  halves <- unlist(lapply(chains_vec, function(v) {
+    n <- length(v)
+    h <- floor(n / 2)
+    if (h < 10L) return(list())
+    list(v[seq_len(h)], v[seq_len(h) + h])
+  }), recursive = FALSE)
+  if (length(halves) < 4L) return(NA_real_)
+  m <- length(halves)
+  n <- length(halves[[1]])
+  means <- vapply(halves, mean, numeric(1))
+  vars <- vapply(halves, stats::var, numeric(1))
+  w <- mean(vars)
+  if (!is.finite(w) || w <= 0) return(NA_real_)
+  b <- n * stats::var(means)
+  var_hat <- ((n - 1) / n) * w + b / n
+  sqrt(var_hat / w)
 }
 
 if (mode == "run_bench") {
@@ -116,23 +138,18 @@ if (mode == "run_bench") {
     )
   }
 
-  # Track ancestral frequencies (top 3 alleles at every locus) and site
-  # frequencies (top 2 alleles across all sites at 6 representative loci).
+  # Track ESS across ALL ancestral frequencies (every locus x every allele)
+  # and ALL site frequencies (every site x every locus x every allele).
   n_loci <- length(ch$ancestral_freqs)
   anc_ess <- unlist(lapply(seq_len(n_loci), function(l) {
     m <- do.call(rbind, ch$ancestral_freqs[[l]])
-    ord <- order(colMeans(m), decreasing = TRUE)
-    pick <- ord[seq_len(min(3L, ncol(m)))]
-    vapply(pick, function(a) safe_ess(m[, a]), numeric(1))
+    vapply(seq_len(ncol(m)), function(a) safe_ess(m[, a]), numeric(1))
   }))
   n_sites <- length(ch$allele_freqs)
-  loci_pick <- unique(round(seq(1, n_loci, length.out = min(8L, n_loci))))
   site_freq_ess <- unlist(lapply(seq_len(n_sites), function(d) {
-    lapply(loci_pick, function(l) {
+    lapply(seq_len(n_loci), function(l) {
       m <- do.call(rbind, ch$allele_freqs[[d]][[l]])
-      ord <- order(colMeans(m), decreasing = TRUE)
-      pick <- ord[seq_len(min(3L, ncol(m)))]
-      vapply(pick, function(a) safe_ess(m[, a]), numeric(1))
+      vapply(seq_len(ncol(m)), function(a) safe_ess(m[, a]), numeric(1))
     })
   }))
 
@@ -140,11 +157,14 @@ if (mode == "run_bench") {
   saveRDS(list(
     sampler = sampler,
     seed = seed,
+    burnin = burnin,
+    draws = draws,
     cpu_sec = as.numeric(t1[["user.self"]] + t1[["sys.self"]]),
     wall_sec = as.numeric(t1[["elapsed"]]),
     ms_per_sweep = 1000 * as.numeric(t1[["user.self"]] + t1[["sys.self"]]) / (burnin + draws),
     scalar_ess = scalar_ess,
     scalar_means = colMeans(scalars, na.rm = TRUE),
+    scalar_traces = scalars,
     anc_ess = anc_ess,
     site_freq_ess = site_freq_ess,
     nuts_diag = ch$site_field_nuts_diagnostics
@@ -248,16 +268,20 @@ script <- sub("--file=", "", grep("--file=", commandArgs(FALSE), value = TRUE))
 if (mode == "bench") {
   burnin <- as.integer(opt("burnin", "1000"))
   draws <- as.integer(opt("draws", "2000"))
-  seeds <- as.integer(opt("seeds", "2"))
+  rw_burnin <- as.integer(opt("rw-burnin", as.character(burnin)))
+  rw_draws <- as.integer(opt("rw-draws", as.character(draws)))
+  seeds <- as.integer(opt("seeds", "4"))
   plain_flag <- opt("plain", "false")
   jobs <- expand.grid(
     sampler = c("rw", "nuts"), seed = seq_len(seeds), stringsAsFactors = FALSE
   )
   jobs$file <- vapply(seq_len(nrow(jobs)), function(i) tempfile(fileext = ".rds"), "")
   for (i in seq_len(nrow(jobs))) {
+    b_i <- if (jobs$sampler[i] == "rw") rw_burnin else burnin
+    d_i <- if (jobs$sampler[i] == "rw") rw_draws else draws
     system2("Rscript", c(
       script, lib, "run_bench", jobs$sampler[i], jobs$seed[i], jobs$file[i],
-      paste0("--burnin=", burnin), paste0("--draws=", draws),
+      paste0("--burnin=", b_i), paste0("--draws=", d_i),
       paste0("--plain=", plain_flag)
     ), wait = FALSE)
   }
@@ -272,9 +296,14 @@ if (mode == "bench") {
     ms <- mean(vapply(sub, `[[`, numeric(1), "ms_per_sweep"))
     sc_ess <- colMeans(do.call(rbind, lapply(sub, `[[`, "scalar_ess")), na.rm = TRUE)
     sc_means <- colMeans(do.call(rbind, lapply(sub, `[[`, "scalar_means")), na.rm = TRUE)
+    sc_names <- names(sub[[1]]$scalar_traces)
+    sc_rhat <- vapply(sc_names, function(nm) {
+      split_rhat(lapply(sub, function(x) x$scalar_traces[[nm]]))
+    }, numeric(1))
     anc_med <- mean(vapply(sub, function(x) stats::median(x$anc_ess, na.rm = TRUE), numeric(1)))
     anc_min <- mean(vapply(sub, function(x) min(x$anc_ess, na.rm = TRUE), numeric(1)))
     sf_med <- mean(vapply(sub, function(x) stats::median(x$site_freq_ess, na.rm = TRUE), numeric(1)))
+    sf_p05 <- mean(vapply(sub, function(x) as.numeric(stats::quantile(x$site_freq_ess, 0.05, na.rm = TRUE)), numeric(1)))
     sf_min <- mean(vapply(sub, function(x) min(x$site_freq_ess, na.rm = TRUE), numeric(1)))
     hyper_min <- min(sc_ess[c("variance", "length", "nugget")])
     ess_all <- c(
@@ -283,10 +312,14 @@ if (mode == "bench") {
       anc_median = anc_med,
       anc_min = anc_min,
       site_freq_median = sf_med,
+      site_freq_p05 = sf_p05,
       site_freq_min = sf_min
     )
     list(cpu = cpu, ms = ms, ess = ess_all, ess_per_sec = ess_all / cpu,
-         means = sc_means, sub = sub)
+         means = sc_means, rhat = sc_rhat,
+         n_anc = length(sub[[1]]$anc_ess),
+         n_site_freq = length(sub[[1]]$site_freq_ess),
+         sub = sub)
   }
 
   rw <- summarize_sampler("rw")
@@ -301,17 +334,19 @@ if (mode == "bench") {
     row.names = NULL
   )
   cat(sprintf(
-    "\nZambezi WS2 benchmark (burnin=%d, draws=%d, seeds=%d, plain=%s)\n",
-    burnin, draws, seeds, plain_flag
+    "\nZambezi site_field benchmark (RW=%d+%d, NUTS=%d+%d, seeds=%d, plain=%s, anc=%d, site_freq=%d)\n",
+    rw_burnin, rw_draws, burnin, draws, seeds, plain_flag, rw$n_anc, rw$n_site_freq
   ))
   cat(sprintf("  RW  : %.1f CPU s (%.2f ms/sweep)\n", rw$cpu, rw$ms))
   cat(sprintf("  NUTS: %.1f CPU s (%.2f ms/sweep)\n\n", nu$cpu, nu$ms))
   print(tbl, row.names = FALSE)
-  cat("\nPosterior means (RW vs NUTS):\n")
+  cat("\nPosterior means and split R-hat (RW vs NUTS):\n")
   print(data.frame(
     quantity = names(rw$means),
-    rw = signif(rw$means, 4),
-    nuts = signif(nu$means, 4),
+    rw_mean = signif(rw$means, 4),
+    nuts_mean = signif(nu$means, 4),
+    rw_rhat = round(rw$rhat, 3),
+    nuts_rhat = round(nu$rhat, 3),
     row.names = NULL
   ), row.names = FALSE)
   cat("\nNUTS diagnostics (averaged over seeds):\n")

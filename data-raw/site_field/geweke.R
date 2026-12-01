@@ -49,7 +49,8 @@
 # SEED_OFF in the environment shifts the chains' seeds (default 100), so
 # that runs saved to out.rds can be pooled. SLOT_GROUP_LIMIT=<k> limits the
 # slot move's new clone to k related groups (`slot_group_limit`) in the
-# clone modes.
+# clone modes. SITE_FIELD_SAMPLER=rw|nuts selects `site_field_sampler`
+# (default "rw").
 #
 # Several independent chains (4 by default, run in parallel): a summary's
 # z uses the spread of the chains' means, which is honest about the slow
@@ -63,6 +64,7 @@ mode <- if (length(a) >= 3) a[3] else "plain"
 clone_sharing <- mode %in% c("clones", "kin", "descent", "outcross")
 descent <- mode %in% c("descent", "outcross")
 outcross_concentration <- as.numeric(Sys.getenv("OUTCROSS_CONCENTRATION", "1"))
+site_field_sampler <- Sys.getenv("SITE_FIELD_SAMPLER", "rw")
 num_chains <- if (length(a) >= 4) as.integer(a[4]) else 4L
 likeness_prior <- c(2, 3)
 member_side_prior <- c(2, 3)
@@ -115,7 +117,8 @@ if (clone_sharing && nzchar(Sys.getenv("SLOT_GROUP_LIMIT"))) {
 chains <- parallel::mclapply(seq_len(num_chains), function(i) {
   args <- do.call(probe_args, c(list(data,
     population_labels = labels, site_field = TRUE, site_coordinates = coords,
-    site_field_length_range = range, burnin = 2000,
+    site_field_length_range = range, site_field_sampler = site_field_sampler,
+    burnin = 2000,
     seed = as.integer(Sys.getenv("SEED_OFF", "100")) + i), extra))
   res <- moire:::geweke_probe(args, burn = 2000L, sweeps = steps, thin = 5L, skip = skip)
   list(field = as.data.frame(res$site_field), summaries = as.data.frame(res$summaries))

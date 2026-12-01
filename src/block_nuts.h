@@ -26,7 +26,8 @@ inline constexpr double da_gamma = 0.05;
 inline constexpr double da_t0 = 10.0;
 inline constexpr double da_kappa = 0.75;
 
-// Warmup window schedule fractions and minimum sizes (Stan three-phase).
+// Warmup schedule fractions and minimum sizes: initial step-size buffer,
+// expanding mass-adaptation windows, and terminal step-size buffer.
 inline constexpr int min_warmup_for_windows = 50;
 inline constexpr double init_buffer_fraction = 0.15;
 inline constexpr double term_buffer_fraction = 0.15;
@@ -44,12 +45,20 @@ inline constexpr double max_inv_mass = 1e4;
 inline constexpr double max_abs_block_corr = 0.95;
 inline constexpr double chol_diag_floor = 1e-12;
 inline constexpr double var_denom_floor = 1e-18;
+// Minimum window draws before enabling off-diagonal correlations in an
+// m-dimensional dense block, and correlation shrinkage toward diagonal.
+inline constexpr int min_dense_block_samples = 25;
+inline constexpr int dense_block_samples_per_dim = 4;
+inline constexpr double dense_block_corr_shrink_per_dim = 2.0;
 
 // Leapfrog and energy guards.
 inline constexpr double default_divergence_threshold = 1000.0;
 inline constexpr double max_exp_delta_h = 700.0;
 inline constexpr int max_step_search_iters = 30;
 inline constexpr double step_search_accept_target = 0.5;
+// Cap on the initial step-size heuristic so early warmup starts at a moderate
+// leapfrog scale before dual averaging settles.
+inline constexpr double step_search_max_step = 2.0;
 
 inline double log_add_exp(double a, double b) noexcept
 {
@@ -249,12 +258,15 @@ struct BlockMassMatrix
             }
             // Enable dense off-diagonals once the window holds enough draws
             // to estimate m * (m - 1) / 2 correlations reliably.
-            const bool enable_dense = (n >= std::max(25, 4 * m));
+            const bool enable_dense =
+                (n >= std::max(min_dense_block_samples,
+                               dense_block_samples_per_dim * m));
             bool chol_ok = false;
             if (enable_dense)
             {
                 const double corr_shrink =
-                    nd / (nd + 2.0 * static_cast<double>(m));
+                    nd / (nd + dense_block_corr_shrink_per_dim *
+                                   static_cast<double>(m));
                 for (int i = 0; i < m; ++i)
                 {
                     blk.inv_m[static_cast<std::size_t>(i) * m + i] = vars[i];
@@ -511,6 +523,64 @@ struct BlockMassMatrix
         }
         return (dot_plus <= 0.0) || (dot_minus <= 0.0);
     }
+
+    // Generalized NUTS U-turn check for momentum sum (rho_a + p_b), used for
+    // cross-boundary subtree checks without allocating a summed momentum buffer.
+    bool check_uturn_sum(const double *rho_a, const double *p_b,
+                         const double *p_minus, const double *p_plus,
+                         std::vector<double> &rb) const noexcept
+    {
+        double dot_plus = 0.0;
+        double dot_minus = 0.0;
+        for (const int d : diag_idx)
+        {
+            const double v_rho = inv_mass_diag[d] * (rho_a[d] + p_b[d]);
+            dot_plus += v_rho * p_plus[d];
+            dot_minus += v_rho * p_minus[d];
+        }
+        for (const auto &blk : blocks)
+        {
+            const int m = static_cast<int>(blk.idx.size());
+            if (!blk.is_dense)
+            {
+                for (int i = 0; i < m; ++i)
+                {
+                    const int d = blk.idx[i];
+                    const double v_rho =
+                        blk.inv_m[static_cast<std::size_t>(i) * m + i] *
+                        (rho_a[d] + p_b[d]);
+                    dot_plus += v_rho * p_plus[d];
+                    dot_minus += v_rho * p_minus[d];
+                }
+            }
+            else
+            {
+                if (static_cast<int>(rb.size()) < m)
+                {
+                    rb.resize(m);
+                }
+                for (int i = 0; i < m; ++i)
+                {
+                    const int d = blk.idx[i];
+                    rb[i] = rho_a[d] + p_b[d];
+                }
+                for (int i = 0; i < m; ++i)
+                {
+                    const double *row =
+                        blk.inv_m.data() + static_cast<std::size_t>(i) * m;
+                    double v_rho = 0.0;
+                    for (int j = 0; j < m; ++j)
+                    {
+                        v_rho += row[j] * rb[j];
+                    }
+                    const int d = blk.idx[i];
+                    dot_plus += v_rho * p_plus[d];
+                    dot_minus += v_rho * p_minus[d];
+                }
+            }
+        }
+        return (dot_plus <= 0.0) || (dot_minus <= 0.0);
+    }
 };
 
 struct BlockNutsConfig
@@ -616,7 +686,7 @@ struct TreeState
 {
     std::vector<double> q_minus, p_minus, g_minus;
     std::vector<double> q_plus, p_plus, g_plus;
-    std::vector<double> q_prop, g_prop;
+    std::vector<double> q_prop;
     double u_prop{0.0};
     std::vector<double> rho;
     double log_sum_weight{-std::numeric_limits<double>::infinity()};
@@ -624,9 +694,23 @@ struct TreeState
     int n_proposals{0};
     bool stop{false};
     bool diverging{false};
+
+    void ensure_size(int d)
+    {
+        q_minus.resize(d);
+        p_minus.resize(d);
+        g_minus.resize(d);
+        q_plus.resize(d);
+        p_plus.resize(d);
+        g_plus.resize(d);
+        q_prop.resize(d);
+        rho.resize(d);
+    }
 };
 
 // Reusable scratch buffers for BlockNuts::step (non-state, never serialized).
+// tree_stack holds max_tree_depth + 1 preallocated TreeState slots so
+// build_tree and step perform zero heap allocations during leapfrog integration.
 struct BlockNutsScratch
 {
     std::vector<double> g0, p0;
@@ -635,6 +719,30 @@ struct BlockNutsScratch
     std::vector<double> rho;
     std::vector<double> search_p0, search_q1, search_p1, search_g1;
     std::vector<double> blk_buf1, blk_buf2;
+    std::vector<TreeState> tree_stack{};
+
+    void ensure_buffers(int max_depth, int d)
+    {
+        g0.resize(d);
+        p0.resize(d);
+        q_minus.resize(d);
+        p_minus.resize(d);
+        g_minus.resize(d);
+        q_plus.resize(d);
+        p_plus.resize(d);
+        g_plus.resize(d);
+        rho.resize(d);
+        const std::size_t needed =
+            static_cast<std::size_t>(std::max(0, max_depth)) + 1;
+        if (tree_stack.size() < needed)
+        {
+            tree_stack.resize(needed);
+        }
+        for (std::size_t level = 0; level < needed; ++level)
+        {
+            tree_stack[level].ensure_size(d);
+        }
+    }
 };
 
 template <typename EvalFn, typename NormalFn>
@@ -702,9 +810,14 @@ inline double find_reasonable_step_size(const double *q, const double *g,
         }
         dh = leapfrog_dh(eps);
     }
-    return std::clamp(eps, cfg.min_step_size, std::min(cfg.max_step_size, 2.0));
+    return std::clamp(eps, cfg.min_step_size,
+                      std::min(cfg.max_step_size, step_search_max_step));
 }
 
+// Recursive binary subtree builder using depth-indexed scratch slots:
+// build_tree(depth, out) writes only to `out` and `sc.tree_stack[0..depth-1]`.
+// The caller passes `out` outside that range, so every recursive call operates
+// on disjoint preallocated buffers with zero heap allocations.
 template <typename EvalFn, typename UniformFn>
 inline void build_tree(EvalFn &&eval_fn, UniformFn &&uniform01,
                        const double *q_in, const double *p_in,
@@ -716,9 +829,6 @@ inline void build_tree(EvalFn &&eval_fn, UniformFn &&uniform01,
     const int d = metric.dim;
     if (depth == 0)
     {
-        out.q_minus.resize(d);
-        out.p_minus.resize(d);
-        out.g_minus.resize(d);
         const double eps = dir * step_size;
         const double half_eps = 0.5 * eps;
         for (int i = 0; i < d; ++i)
@@ -742,13 +852,12 @@ inline void build_tree(EvalFn &&eval_fn, UniformFn &&uniform01,
         const double k_new =
             grad_finite ? metric.kinetic_energy(out.p_minus.data(), sc.blk_buf1)
                         : std::numeric_limits<double>::infinity();
-        out.q_plus = out.q_minus;
-        out.p_plus = out.p_minus;
-        out.g_plus = out.g_minus;
-        out.q_prop = out.q_minus;
-        out.g_prop = out.g_minus;
+        std::copy_n(out.q_minus.data(), d, out.q_plus.data());
+        std::copy_n(out.p_minus.data(), d, out.p_plus.data());
+        std::copy_n(out.g_minus.data(), d, out.g_plus.data());
+        std::copy_n(out.q_minus.data(), d, out.q_prop.data());
         out.u_prop = u_new;
-        out.rho = out.p_minus;
+        std::copy_n(out.p_minus.data(), d, out.rho.data());
 
         const double h_new = u_new + k_new;
         const double delta_h = h_new - h0;
@@ -775,7 +884,7 @@ inline void build_tree(EvalFn &&eval_fn, UniformFn &&uniform01,
         return;
     }
 
-    TreeState sub;
+    TreeState &sub = sc.tree_stack[static_cast<std::size_t>(depth - 1)];
     if (dir == -1)
     {
         build_tree(eval_fn, uniform01, out.q_minus.data(), out.p_minus.data(),
@@ -796,10 +905,23 @@ inline void build_tree(EvalFn &&eval_fn, UniformFn &&uniform01,
         const double p_take = std::exp(sub.log_sum_weight - combined_log_w);
         if (uniform01() < p_take)
         {
-            out.q_prop = std::move(sub.q_prop);
-            out.g_prop = std::move(sub.g_prop);
+            std::swap(out.q_prop, sub.q_prop);
             out.u_prop = sub.u_prop;
         }
+    }
+
+    bool cross_uturn = false;
+    if (depth >= 2 && !out.diverging && !sub.diverging && !sub.stop)
+    {
+        TreeState const &left = (dir == 1) ? out : sub;
+        TreeState const &right = (dir == 1) ? sub : out;
+        cross_uturn =
+            metric.check_uturn_sum(left.rho.data(), right.p_minus.data(),
+                                   left.p_minus.data(), right.p_minus.data(),
+                                   sc.blk_buf1) ||
+            metric.check_uturn_sum(right.rho.data(), left.p_plus.data(),
+                                   left.p_plus.data(), right.p_plus.data(),
+                                   sc.blk_buf1);
     }
 
     for (int i = 0; i < d; ++i)
@@ -808,21 +930,21 @@ inline void build_tree(EvalFn &&eval_fn, UniformFn &&uniform01,
     }
     if (dir == -1)
     {
-        out.q_minus = std::move(sub.q_minus);
-        out.p_minus = std::move(sub.p_minus);
-        out.g_minus = std::move(sub.g_minus);
+        std::swap(out.q_minus, sub.q_minus);
+        std::swap(out.p_minus, sub.p_minus);
+        std::swap(out.g_minus, sub.g_minus);
     }
     else
     {
-        out.q_plus = std::move(sub.q_plus);
-        out.p_plus = std::move(sub.p_plus);
-        out.g_plus = std::move(sub.g_plus);
+        std::swap(out.q_plus, sub.q_plus);
+        std::swap(out.p_plus, sub.p_plus);
+        std::swap(out.g_plus, sub.g_plus);
     }
     out.log_sum_weight = combined_log_w;
     out.accept_stat_sum += sub.accept_stat_sum;
     out.n_proposals += sub.n_proposals;
     out.diverging = out.diverging || sub.diverging;
-    out.stop = out.diverging || sub.stop ||
+    out.stop = out.diverging || sub.stop || cross_uturn ||
                metric.check_uturn(out.rho.data(), out.p_minus.data(),
                                   out.p_plus.data(), sc.blk_buf1);
 }
@@ -854,7 +976,7 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
         state.frozen = true;
     }
 
-    sc.g0.resize(d);
+    sc.ensure_buffers(cfg.max_tree_depth, d);
     double u = eval_fn(q.data(), sc.g0.data());
     if (!std::isfinite(u))
     {
@@ -883,18 +1005,17 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
         state.initialized = true;
     }
 
-    sc.p0.resize(d);
     const double k0 = state.metric.sample_momentum(sc.p0.data(), normal01,
                                                    sc.blk_buf1, sc.blk_buf2);
     const double h0 = u + k0;
 
-    sc.q_minus = q;
-    sc.p_minus = sc.p0;
-    sc.g_minus = sc.g0;
-    sc.q_plus = q;
-    sc.p_plus = sc.p0;
-    sc.g_plus = sc.g0;
-    sc.rho = sc.p0;
+    std::copy_n(q.data(), d, sc.q_minus.data());
+    std::copy_n(sc.p0.data(), d, sc.p_minus.data());
+    std::copy_n(sc.g0.data(), d, sc.g_minus.data());
+    std::copy_n(q.data(), d, sc.q_plus.data());
+    std::copy_n(sc.p0.data(), d, sc.p_plus.data());
+    std::copy_n(sc.g0.data(), d, sc.g_plus.data());
+    std::copy_n(sc.p0.data(), d, sc.rho.data());
 
     double log_sum_w = 0.0;
     double accept_sum = 0.0;
@@ -902,13 +1023,13 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
     int n_steps = 0;
     bool div = false;
     bool moved = false;
-    int reached_depth = 0;
+    bool stopped_early = false;
 
+    TreeState &sub =
+        sc.tree_stack[static_cast<std::size_t>(std::max(0, cfg.max_tree_depth))];
     for (int depth = 0; depth < cfg.max_tree_depth; ++depth)
     {
-        reached_depth = depth + 1;
         const int dir = (uniform01() < 0.5) ? -1 : 1;
-        TreeState sub;
         if (dir == -1)
         {
             build_tree(eval_fn, uniform01, sc.q_minus.data(), sc.p_minus.data(),
@@ -933,33 +1054,58 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
                     : std::exp(sub.log_sum_weight - log_sum_w);
             if (uniform01() < p_accept_tree)
             {
-                q = std::move(sub.q_prop);
-                sc.g0 = std::move(sub.g_prop);
+                std::swap(q, sub.q_prop);
                 u = sub.u_prop;
                 moved = true;
             }
         }
         log_sum_w = log_add_exp(log_sum_w, sub.log_sum_weight);
+
+        bool cross_uturn = false;
+        if (depth >= 1 && !sub.stop && !div)
+        {
+            const double *left_rho =
+                (dir == 1) ? sc.rho.data() : sub.rho.data();
+            const double *left_p_minus =
+                (dir == 1) ? sc.p_minus.data() : sub.p_minus.data();
+            const double *left_p_plus =
+                (dir == 1) ? sc.p_plus.data() : sub.p_plus.data();
+            const double *right_rho =
+                (dir == 1) ? sub.rho.data() : sc.rho.data();
+            const double *right_p_minus =
+                (dir == 1) ? sub.p_minus.data() : sc.p_minus.data();
+            const double *right_p_plus =
+                (dir == 1) ? sub.p_plus.data() : sc.p_plus.data();
+            cross_uturn =
+                state.metric.check_uturn_sum(left_rho, right_p_minus,
+                                             left_p_minus, right_p_minus,
+                                             sc.blk_buf1) ||
+                state.metric.check_uturn_sum(right_rho, left_p_plus,
+                                             left_p_plus, right_p_plus,
+                                             sc.blk_buf1);
+        }
+
         for (int i = 0; i < d; ++i)
         {
             sc.rho[i] += sub.rho[i];
         }
         if (dir == -1)
         {
-            sc.q_minus = std::move(sub.q_minus);
-            sc.p_minus = std::move(sub.p_minus);
-            sc.g_minus = std::move(sub.g_minus);
+            std::swap(sc.q_minus, sub.q_minus);
+            std::swap(sc.p_minus, sub.p_minus);
+            std::swap(sc.g_minus, sub.g_minus);
         }
         else
         {
-            sc.q_plus = std::move(sub.q_plus);
-            sc.p_plus = std::move(sub.p_plus);
-            sc.g_plus = std::move(sub.g_plus);
+            std::swap(sc.q_plus, sub.q_plus);
+            std::swap(sc.p_plus, sub.p_plus);
+            std::swap(sc.g_plus, sub.g_plus);
         }
-        if (sub.stop ||
+        if (sub.stop || cross_uturn ||
             state.metric.check_uturn(sc.rho.data(), sc.p_minus.data(),
                                      sc.p_plus.data(), sc.blk_buf1))
         {
+            stopped_early = true;
             break;
         }
     }
@@ -1009,6 +1155,10 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
                     state.metric.adapt_from_welford(
                         state.welford_n, state.welford_m2.data(), sc.blk_buf1,
                         sc.blk_buf2);
+                    if (moved)
+                    {
+                        u = eval_fn(q.data(), sc.g0.data());
+                    }
                     state.step_size = find_reasonable_step_size(
                         q.data(), sc.g0.data(), u, state.metric, eval_fn,
                         normal01, cfg, sc);
@@ -1046,7 +1196,7 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
             ++state.divergences;
         }
         state.total_leapfrog_steps += n_steps;
-        if (reached_depth == cfg.max_tree_depth && !div)
+        if (cfg.max_tree_depth > 0 && !stopped_early && !div)
         {
             ++state.max_depth_hits;
         }

@@ -91,6 +91,14 @@ this file when a feature changes state.
 
 ## Exploratory (Paper 2 — off by default, do not publish in Paper 1)
 
+- Site-field NUTS sampler (`site_field_sampler = "nuts"`, default `"rw"`;
+  `src/block_nuts.h`, `src/helmert_ilr.h`, `src/site_field.cpp`): opt-in
+  Hamiltonian transition kernel targeting the same site-field posterior
+  (exact reverse-mode gradients through `TransmissionProcess` and
+  `UrnFounderLaw`, checkpoint/store bit-identical resumption, Geweke and
+  posterior-equivalence verified). Improves hyperparameter and ancestral
+  frequency mixing per CPU second substantially while leaving `"rw"` as the
+  default pending broader multi-dataset evaluation.
 - Co-transmission model (`co_transmission = TRUE`, $\omega_k$, $\psi$;
   ADR-0009): the `lineage_law` seam is shipped, but $\omega_k$ fails the
   across-locus dispersion check on Namibia and is not combined with clone

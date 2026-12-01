@@ -1,5 +1,5 @@
-// The site field (ADR-0017, step 4): see site_field.h for the model. The
-// moves, each run every sweep by update_site_field:
+// The site field (ADR-0017, step 4): see site_field.h for the model.
+// Under site_field_sampler = "rw" (default), update_site_field runs:
 //   site_field_sites      a random walk on g at one site, locus and allele;
 //                         rescored in O(sites) from the cached R^{-1} g
 //   site_field_pcn        a Crank-Nicolson step on one locus and allele's
@@ -10,6 +10,23 @@
 //                         moves the tables with it
 //   site_field_ancestor   the ancestral table, once with the tables held
 //                         (prior only) and once with g held
+// Under site_field_sampler = "nuts", update_site_field dispatches to
+// update_site_field_nuts, running three dynamic multinomial NUTS blocks:
+//   site_field_nuts_joint           joint non-centered (u, w_anc, z_var,
+//                                   z_len, z_nugget) with a 3x3 dense
+//                                   hyperparameter mass block
+//   site_field_nuts_anc_held        per-locus tables-held ancestral ILR
+//                                   block (prior only, curvature-rescaled)
+//   site_field_nuts_hyper_centered  3D dense-mass (z_var, z_len, z_nugget)
+//                                   with g held via S_G (prior only)
+// Implementation notes for the NUTS path:
+//   - Chain stores p_anc and site tables p in single-precision float while
+//     NUTS integrates in double; writing p_anc back introduces ~1e-7 rounding
+//     relative to the double proposal, so both double and cast-to-float
+//     values are checked against table_floor inside the potentials.
+//   - site_field_locus_llik_and_grad evaluates TransmissionProcess directly
+//     in double without incrementing Chain::tx_evals_ (which counts
+//     calculate_genotype_likelihood calls).
 // A table with an entry below table_floor is outside the support: every
 // move that changes a table rejects it.
 
@@ -45,6 +62,10 @@ constexpr double nuts_hyper_target_accept = 0.85;
 constexpr int nuts_anc_dense_max_dim = 8;
 // Clamping margin when inverting the bounded-logit length transform.
 constexpr double bounded_logit_margin = 1e-12;
+// Floors on variance and 1' R^{-1} 1 when rescaling held-tables ancestral
+// ILR coordinates to O(1) conditional curvature.
+constexpr double anc_cond_var_floor = 1e-12;
+constexpr double anc_cond_quad_floor = 1e-6;
 
 double sigmoid(double z) noexcept
 {
@@ -1386,6 +1407,10 @@ double Chain::site_field_joint_potential(const double *q, double *grad_u)
             {
                 gu_out[d] = u_a[d] - root_s * f.nuts_gu_buf[d];
             }
+            // For each site d, x_{d,a} = g_{d,a} + v_a - logsumexp(v), so
+            // d(log L)/dv_a = sum_d (gx_{d,a} - p_anc_a * sum_b gx_{d,b}).
+            // softmax_vjp produces zero-sum rows (sum_b gx_{d,b} == 0), so
+            // the -p_anc_a * sum_b gx_{d,b} term vanishes identically.
             f.nuts_grad_v_anc[a] += sum_gx;
             if (anc_a > SiteField::scale_floor)
             {
@@ -1627,7 +1652,8 @@ void Chain::site_field_nuts_anc_held(int iteration)
     // Rescale ILR coordinates by sqrt(variance / (1' R^{-1} 1)) so the
     // conditional curvature stays O(1) as (variance, length, nugget) move.
     const double cond_scale =
-        std::sqrt(std::max(f.variance, 1e-12) / std::max(f.ones_quad, 1e-6));
+        std::sqrt(std::max(f.variance, anc_cond_var_floor) /
+                  std::max(f.ones_quad, anc_cond_quad_floor));
     const double inv_cond_scale = 1.0 / cond_scale;
 
     auto normal01 = [&]() -> double {

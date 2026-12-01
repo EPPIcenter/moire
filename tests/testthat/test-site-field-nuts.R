@@ -1,4 +1,4 @@
-# Unit tests for WS2: Helmert ILR, exact reverse-mode adjoints for
+# Unit tests for Helmert ILR, exact reverse-mode adjoints for
 # TransmissionProcess and UrnFounderLaw, and site_field_sampler = "nuts".
 
 nuts_test_data <- function() {
@@ -150,11 +150,11 @@ test_that("UrnFounderLaw reverse-mode gradients match central finite differences
   expect_lt(res1$fresh_max_rel_err, 1e-7)
 })
 
-test_that("all four site_field NUTS potentials match finite differences on live Chains", {
+test_that("all three site_field NUTS potentials match finite differences and posterior assembly on live Chains", {
   data <- nuts_test_data()
   labels <- nuts_test_labels(data)
 
-  # Plain site_field
+  # Plain site_field (untempered)
   args_plain <- probe_args(
     data, population_labels = labels, site_field = TRUE,
     site_coordinates = nuts_test_coords, site_field_sampler = "nuts",
@@ -164,24 +164,51 @@ test_that("all four site_field NUTS potentials match finite differences on live 
   expect_lt(res_plain$joint$max_rel_err, 1e-7)
   expect_lt(res_plain$anc_held_max_rel_err, 1e-7)
   expect_lt(res_plain$hyper_centered$max_rel_err, 1e-7)
+  expect_lt(res_plain$joint_assembly_err, 1e-4)
+  expect_lt(res_plain$anc_held_assembly_err, 1e-4)
+  expect_lt(res_plain$hyper_centered_assembly_err, 1e-4)
+
+  # Tempered plain site_field (guards against wrong tempering weights)
+  res_temp <- moire:::site_field_grad_probe(
+    args_plain, sweeps_before = 8L, eps = 1e-6, temperature = 0.6
+  )
+  expect_lt(res_temp$joint$max_rel_err, 1e-7)
+  expect_lt(res_temp$joint_assembly_err, 1e-4)
+  expect_lt(res_temp$anc_held_assembly_err, 1e-4)
+  expect_lt(res_temp$hyper_centered_assembly_err, 1e-4)
 
   # Full parent-law stack: clones + families + 2 parents + free_origin +
-  # descent_share + outcross + parent_sides + non-flat parent_likeness
+  # descent_share + outcross + parent_sides + non-flat parent_likeness.
+  # Run enough sweeps with generous partial/outcross priors so live families,
+  # partial members (descent_share), and cross-site outsiders (fresh routing)
+  # are all active when gradients and posterior assembly are checked.
   args_full <- probe_args(
     data, population_labels = labels, site_field = TRUE,
     site_coordinates = nuts_test_coords, site_field_sampler = "nuts",
     clone_sharing = TRUE, clone_families = TRUE, group_parents = 2L,
-    free_origin = TRUE, descent_share = TRUE, descent_share_beta = 1,
-    outcross = TRUE, outcross_concentration = 0.3,
+    free_origin = TRUE,
+    clone_fill_alpha = 5, clone_fill_beta = 1,
+    family_join_alpha = 5, family_join_beta = 1,
+    descent_share = TRUE, descent_share_alpha = 5, descent_share_beta = 1,
+    outsider_local_alpha = 1, outsider_local_beta = 5,
+    outcross = TRUE, outcross_concentration = 1.0,
     parent_likeness_alpha = 2, parent_likeness_beta = 3,
     parent_sides = TRUE, member_side_alpha = 3, member_side_beta = 2,
     partial_side_alpha = 3, partial_side_beta = 2,
-    max_coi = 6, burnin = 20, seed = 9L
+    max_coi = 6, burnin = 40, seed = 9L
   )
-  res_full <- moire:::site_field_grad_probe(args_full, sweeps_before = 12L, eps = 1e-6)
+  res_full <- moire:::site_field_grad_probe(
+    args_full, sweeps_before = 30L, eps = 1e-6, temperature = 0.75
+  )
+  expect_gt(res_full$num_families, 0L)
+  expect_gt(res_full$num_partial, 0L)
+  expect_gt(res_full$num_outsiders, 0L)
   expect_lt(res_full$joint$max_rel_err, 1e-7)
   expect_lt(res_full$anc_held_max_rel_err, 1e-7)
   expect_lt(res_full$hyper_centered$max_rel_err, 1e-7)
+  expect_lt(res_full$joint_assembly_err, 1e-4)
+  expect_lt(res_full$anc_held_assembly_err, 1e-4)
+  expect_lt(res_full$hyper_centered_assembly_err, 1e-4)
 })
 
 test_that("site_field_sampler = 'nuts' keeps all Chain caches consistent across moves", {
@@ -227,8 +254,11 @@ test_that("site_field_sampler options are validated and checkpoint resume is bit
   expect_identical(r_nuts$args$site_field_sampler, "nuts")
   expect_true(r_nuts$args$site_field_use_nuts)
 
-  expect_error(resolve(site_field = FALSE, site_field_sampler = "hmc"),
-               '`site_field_sampler` must be "rw" or "nuts"')
+  expect_error(
+    resolve(population_labels = labels, site_field = TRUE,
+            site_coordinates = nuts_test_coords, site_field_sampler = "hmc"),
+    '`site_field_sampler` must be "rw" or "nuts"'
+  )
   expect_warning(resolve(site_field = FALSE, site_field_sampler = "nuts"),
                  "no effect without `site_field = TRUE`")
 
