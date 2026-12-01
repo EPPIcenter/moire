@@ -111,7 +111,7 @@ Where the two differ:
 | `eps_neg` | list over samples of numeric over steps | **False-negative rate** | Under the count model, the assay's half of dropout only. |
 | `eps_pos` | list over samples of numeric over steps | **False-positive rate** | |
 | `relatedness` | list over samples of numeric over steps | **Relatedness** (r) | All 0 with `allow_relatedness = FALSE`. Under co-transmission derived from (J, B, ψ), not sampled. Meaningless at `coi == 1`; `summarize_relatedness()` masks those draws. |
-| `latent_genotypes` | list over samples of list over loci of list over steps of integer | **Latent genotype** | 0-based allele indices, unordered. Empty step lists unless `record_latent_genotypes = TRUE`. Never read in R. |
+| `latent_genotypes` | list over samples of list over loci of list over steps of integer | **Latent genotype** | 0-based allele indices, unordered (sorted ascending under `marginalize_latents = TRUE`). Empty step lists unless `record_latent_genotypes = TRUE`. Under `marginalize_latents = TRUE`, drawn on demand at recorded steps from the exact backward-DP conditional $P(g \mid y, \text{state})$ using a separate recording PRNG without perturbing the chain (empty integer vector at missing loci). Never read in R. |
 | `population_labels` | list over samples of integer over steps | **Label** (z) | 1-based. All 1 when K = 1. |
 | `population_membership` | list over samples of list over steps of numeric over populations | **Membership** / **label conditional** | The label conditional (normalised, with log π) on Gibbs sweeps, a 0/1 indicator of the sampled label on Metropolized sweeps. `c(1)` when K = 1. Averaged by `summarize_population_membership()`. |
 | `population_weights` | list over steps of numeric over populations | **Mixing weights** (π) | Step-major, unlike the per-sample fields. `c(1)` when K = 1. |
@@ -231,8 +231,10 @@ the carriage indicator of the pairs with co-carriage nearest one half. `acceptan
 `sampling_variances[[r]]` `founder_mismatch_var`, for η's Metropolis step.
 With `num_populations > 1`, `acceptance_rates[[r]]` also gains
 `clone_group_attempt` and `clone_group_capped`: the clone groups (linked
-groups, with clone families) the group-label move visited, and those it
-left in place because a locus had more than 512 joint founder classes.
+groups, with clone families) the group-label move visited, and those exceeding
+512 joint founder classes at a locus (left in place with explicit latent
+genotypes, or moved via the exact fixed-founder Gibbs fallback under
+`marginalize_latents = TRUE`, ADR-0025).
 
 ### `clone_families = TRUE`
 

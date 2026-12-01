@@ -370,18 +370,22 @@ bool EgfMarginal::build_unobserved_poly(std::vector<int> const &obs_calls,
         abs_h_buf_[k] = cgf_abs_c_[k] * s_pow[k];
     }
 
-    // Formal exp: U_0 = m_s, U_m = (1 / m) * sum_{k=1}^m h_k * U_{m - k}.
-    // Certify every degree against cancellation using abs_U_m / U_m.
+    // Formal exp: U_0 = m_s, U_m = (1 / m) * sum_{k=1}^m h_k * U_{m - k},
+    // paired with the inductive majorant abs_U_0 = m_s,
+    // abs_U_m = (1 / m) * sum_{k=1}^m |h_k| * abs_U_{m - k}. Certifying
+    // abs_U_m <= max_power_sum_cond * U_m bounds total cancellation across
+    // all recurrence depths.
+    double abs_u[max_power_sum_deg + 1];
     out_poly[0] = m_s;
+    abs_u[0] = m_s;
     for (int m = 1; m <= deg; ++m)
     {
         double sum = 0.0;
         double abs_sum = 0.0;
         for (int k = 1; k <= m; ++k)
         {
-            const double u_prev = out_poly[m - k];
-            sum += h_buf_[k] * u_prev;
-            abs_sum += abs_h_buf_[k] * u_prev;
+            sum += h_buf_[k] * out_poly[m - k];
+            abs_sum += abs_h_buf_[k] * abs_u[m - k];
         }
         const double u_m = sum * reciprocal_[m];
         const double abs_u_m = abs_sum * reciprocal_[m];
@@ -397,6 +401,7 @@ bool EgfMarginal::build_unobserved_poly(std::vector<int> const &obs_calls,
             return false;
         }
         out_poly[m] = u_m;
+        abs_u[m] = abs_u_m;
     }
 
     bool z = false;
@@ -1316,7 +1321,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             }
         }
 
-        std::vector<int> ext_fallback;
+        std::vector<int> failed_unobs;
         for (int a = 0; a < num_alleles; ++a)
         {
             if ((obs_calls[a] & 1) != 0 or
@@ -1342,17 +1347,9 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
                 }
                 else
                 {
-                    // Individual allele failed cancellation certificate: score
-                    // directly via exact positive-term DP.
-                    if (ext_fallback.empty())
-                    {
-                        ext_fallback = founders;
-                        ext_fallback.push_back(-1);
-                    }
-                    ext_fallback.back() = a;
-                    row[a] = log_likelihood(obs_calls, frequencies, q_pos,
-                                            q_neg, law, ext_fallback,
-                                            mismatch_rate);
+                    // Defer nested direct DP scoring until after the scratch-
+                    // backed observed-allele pass finishes.
+                    failed_unobs.push_back(a);
                     continue;
                 }
             }
@@ -1442,6 +1439,17 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
                     adj_exp += rescale_if_needed(adj_prev_.data(), b_len, adj_zero);
                     adj_cur_.swap(adj_prev_);
                 }
+            }
+        }
+        if (!failed_unobs.empty())
+        {
+            std::vector<int> ext_fallback(founders);
+            ext_fallback.push_back(-1);
+            for (const int a : failed_unobs)
+            {
+                ext_fallback.back() = a;
+                row[a] = log_likelihood(obs_calls, frequencies, q_pos, q_neg,
+                                        law, ext_fallback, mismatch_rate);
             }
         }
         return true;
@@ -1593,27 +1601,29 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
         return;
     }
 
-    // f0 >= 1 existing founders.
-    is_founder_allele_.assign(num_alleles, 0);
-    uniq_founders_.clear();
+    // f0 >= 1 existing founders. Keep local copies because the nested
+    // log_likelihood calls below reuse EgfMarginal's founder scratch buffers.
+    std::vector<unsigned char> local_is_founder(num_alleles, 0);
+    std::vector<int> local_uniq_founders;
+    local_uniq_founders.reserve(f0);
     for (int j = 0; j < f0; ++j)
     {
         const int a = founders[j];
-        if (!is_founder_allele_[a])
+        if (!local_is_founder[a])
         {
-            is_founder_allele_[a] = 1;
-            uniq_founders_.push_back(a);
+            local_is_founder[a] = 1;
+            local_uniq_founders.push_back(a);
         }
     }
-    const int u = static_cast<int>(uniq_founders_.size());
-    founder_to_uniq_.resize(f0);
+    const int u = static_cast<int>(local_uniq_founders.size());
+    std::vector<int> local_founder_to_uniq(f0, 0);
     for (int j = 0; j < f0; ++j)
     {
         for (int r = 0; r < u; ++r)
         {
-            if (uniq_founders_[r] == founders[j])
+            if (local_uniq_founders[r] == founders[j])
             {
-                founder_to_uniq_[j] = r;
+                local_founder_to_uniq[j] = r;
                 break;
             }
         }
@@ -1627,7 +1637,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
     {
         std::vector<int> ext(founders);
         ext.push_back(-1);
-        for (const int a : uniq_founders_)
+        for (const int a : local_uniq_founders)
         {
             ext.back() = a;
             row[a] = log_likelihood(obs_calls, frequencies, q_pos, q_neg, law,
@@ -1643,7 +1653,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
     tree_polys_[0] = 1.0;
     for (int r = 0; r < u; ++r)
     {
-        const int a = uniq_founders_[r];
+        const int a = local_uniq_founders[r];
         const bool obs_pos = (obs_calls[a] & 1) != 0;
         const double psi0 = obs_pos ? q_pos : (1.0 - q_pos);
         const double psi1 = obs_pos ? (1.0 - q_neg) : q_neg;
@@ -1688,7 +1698,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
             if (s & (1u << j))
             {
                 ++t;
-                u_mask |= (1 << founder_to_uniq_[j]);
+                u_mask |= (1 << local_founder_to_uniq[j]);
                 w *= (1.0 - mismatch_rate);
             }
             else
@@ -1784,7 +1794,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
 
     double dummy_base = 0.0;
     if (!adj_top_zero and
-        score_non_excluded_power_sum(is_founder_allele_.data(), adj_top.data(),
+        score_non_excluded_power_sum(local_is_founder.data(), adj_top.data(),
                                      adj_top_exp, log_L0, false, dummy_base))
     {
         return;
@@ -1794,7 +1804,7 @@ void EgfMarginal::founder_row(std::vector<int> const &obs_calls,
     non_founder_alleles_.clear();
     for (int a = 0; a < num_alleles; ++a)
     {
-        if (!is_founder_allele_[a])
+        if (!local_is_founder[a])
         {
             non_founder_alleles_.push_back(a);
         }
@@ -3008,7 +3018,9 @@ double EgfMarginal::power_sum_salt_eval(PowerSumSalt &cache, int allele,
             q_scaled_buf_[k] = q_use[k] * pow_s;
             pow_s *= new_scale;
         }
+        double abs_u[max_power_sum_deg + 1];
         u_poly_buf_[0] = 1.0;
+        abs_u[0] = 1.0;
         const bool has_mass = s_use[1] > 0.0;
         for (int m = 1; m <= deg; ++m)
         {
@@ -3016,9 +3028,8 @@ double EgfMarginal::power_sum_salt_eval(PowerSumSalt &cache, int allele,
             double abs_sum = 0.0;
             for (int k = 1; k <= m; ++k)
             {
-                const double u_prev = u_poly_buf_[m - k];
-                sum += h_buf_[k] * u_prev;
-                abs_sum += abs_h_buf_[k] * u_prev;
+                sum += h_buf_[k] * u_poly_buf_[m - k];
+                abs_sum += abs_h_buf_[k] * abs_u[m - k];
             }
             const double u_m = sum * reciprocal_[m];
             const double abs_u_m = abs_sum * reciprocal_[m];
@@ -3034,6 +3045,7 @@ double EgfMarginal::power_sum_salt_eval(PowerSumSalt &cache, int allele,
                 return std::numeric_limits<double>::quiet_NaN();
             }
             u_poly_buf_[m] = u_m;
+            abs_u[m] = abs_u_m;
         }
     }
 

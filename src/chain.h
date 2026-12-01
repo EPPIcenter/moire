@@ -1309,10 +1309,13 @@ class Chain
     /// the chosen one. K > 1 only.
     void update_clone_groups(int iteration);
     // Left by update_clone_groups for the label-kernel probe: the groups,
-    // and each one's conditional over populations (empty when it had too
-    // many founder classes to sum and stayed put).
+    // each one's conditional over populations (empty when it had too many
+    // founder classes to sum and stayed put), and whether that conditional
+    // held current founders fixed (capped fallback under
+    // marginalize_latents).
     std::vector<CloneGroup> clone_groups_seen_{};
     std::vector<std::vector<double>> clone_group_probs_{};
+    std::vector<unsigned char> clone_group_fixed_founders_{};
     int clone_group_moves{0};
     // Groups the move has visited, and those it left in place because a
     // locus had more than max_group_founder_classes classes.

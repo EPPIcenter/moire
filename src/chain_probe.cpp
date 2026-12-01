@@ -323,21 +323,25 @@ class ChainProbe
         {
             auto const &group = c.clone_groups_seen_[g];
             const auto &probs = c.clone_group_probs_[g];
+            const bool fixed_founders =
+                families or
+                (g < c.clone_group_fixed_founders_.size() and
+                 c.clone_group_fixed_founders_[g] != 0);
             int size = 1;
             for (std::size_t q = 0; q < group.clones.size() and size <= max_enumerated; ++q)
             {
                 size *= *std::max_element(c.genotyping_data.num_alleles.begin(),
                                           c.genotyping_data.num_alleles.end());
             }
-            if (probs.empty() or (!families and size > max_enumerated))
+            if (probs.empty() or (!fixed_founders and size > max_enumerated))
             {
                 continue;
             }
             ++checked;
             for (int k = 0; k < num_populations; ++k)
             {
-                lw[k] = families ? fresh_group_given_founders(group, k)
-                                 : fresh_group_marginal(group, k);
+                lw[k] = fixed_founders ? fresh_group_given_founders(group, k)
+                                       : fresh_group_marginal(group, k);
             }
             const double mx = *std::max_element(lw.begin(), lw.end());
             double total = 0.0;

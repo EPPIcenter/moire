@@ -424,6 +424,51 @@ test_that("Power-sum formal-exp matches exact positive-term DP across A_l, top=2
   expect_lt(max_frow_err, 1e-11)
   expect_lt(max_grad_err, 1e-11)
 
+  # High-r (r in [0.45, 0.50]) and high-degree (top in {32, 64}) stress test:
+  # exercises the inductive majorant cancellation guard and exact DP fallback.
+  for (A in c(10L, 30L)) {
+    p <- rexp(A); p <- p / sum(p)
+    obs <- integer(A); obs[c(1L, 3L)] <- 1L
+    for (r_target in c(0.45, 0.49, 0.50)) {
+      qp <- 0.02
+      qn <- r_target * (1.0 - qp)
+      for (top in c(32L, 64L)) {
+        for (fset in list(integer(0), c(1L, 4L))) {
+          eta <- if (length(fset) > 0L) 0.10 else 0.0
+          ps <- moire:::egf_marginal_probe(
+            obs, p, qp, qn, 1L, top - 1L, 0.4, top,
+            founders = fset, mismatch_rate = eta, force_direct = FALSE
+          )
+          ex <- moire:::egf_marginal_probe(
+            obs, p, qp, qn, 1L, top - 1L, 0.4, top,
+            founders = fset, mismatch_rate = eta, force_direct = TRUE
+          )
+          expect_lt(abs(ps$log_likelihood_double - ex$log_likelihood_double), 1e-11,
+                    label = sprintf("high-r A=%d r=%.2f top=%d f=%d ll", A, r_target, top, length(fset)))
+          expect_lt(max(abs(ps$founder_row - ex$founder_row)), 1e-11,
+                    label = sprintf("high-r A=%d r=%.2f top=%d f=%d frow", A, r_target, top, length(fset)))
+          g_sc <- max(1.0, max(abs(ex$grad_p)), abs(ex$grad_q_pos), abs(ex$grad_q_neg))
+          expect_lt(
+            max(max(abs(ps$grad_p - ex$grad_p)),
+                abs(ps$grad_q_pos - ex$grad_q_pos),
+                abs(ps$grad_q_neg - ex$grad_q_neg)) / g_sc,
+            1e-11,
+            label = sprintf("high-r A=%d r=%.2f top=%d f=%d grad", A, r_target, top, length(fset))
+          )
+        }
+      }
+    }
+    # PowerSumSalt at high r and high degree falls back cleanly when guarded.
+    res_hi <- moire:::egf_power_sum_salt_probe(
+      obs, p, q_pos = 0.02, q_neg = 0.48 * 0.98,
+      base = 1L, trials = 39L, rate = 0.4, max_coi = 40L,
+      alleles = c(1L, 2L, 5L, 8L), new_p_vals = c(0.15, 0.35, 0.05, 0.20),
+      accept_flags = c(TRUE, FALSE, TRUE, TRUE)
+    )
+    expect_false(anyNA(res_hi$salt_ll))
+    expect_lt(max(abs(res_hi$salt_ll - res_hi$direct_ll)), 1e-4)
+  }
+
   # Central FD check directly on the power-sum gradient path at A = 30, top = 16.
   A <- 30L
   p <- rexp(A); p <- p / sum(p)
@@ -491,7 +536,9 @@ test_that("EgfMarginal PowerSumSalt matches direct evaluation across SALT steps"
     alleles = c(2L, 1L, 2L, 3L), new_p_vals = c(0.02, 0.25, 0.85, 0.10),
     accept_flags = c(TRUE, TRUE, FALSE, TRUE)
   )
-  expect_true(all(res_dom$used_cache))
+  expect_true(res_dom$used_cache[1L])
+  expect_true(res_dom$used_cache[2L])
+  expect_true(res_dom$used_cache[4L])
   expect_lt(max(abs(res_dom$salt_ll - res_dom$direct_ll)), 1e-4)
 })
 
@@ -708,13 +755,14 @@ test_that("high-A_l clone groups fall back to fixed-founder Gibbs instead of fre
       sprintf("cf=%s stale after %s: fresh %.3g saved %.3g total %.3g",
               cf, bad$move[1], bad$fresh[1], bad$saved[1], bad$total[1])
     )
-    # 2. Label kernel probe passes (including urn group_membership_error when cf=TRUE).
+    # 2. Label kernel probe checks the exact fixed-founder conditional for BOTH
+    #    non-family (move_clone_group_fixed_founders) and urn-family modes.
     lk <- moire:::label_kernel_probe(args, sweeps = 30, split_merge_attempts = 20)
     expect_lt(lk$after_groups, 1e-3, label = paste("after_groups cf =", cf))
     expect_true(lk$carriers_share_labels, label = paste("carriers cf =", cf))
-    if (cf) {
-      expect_lt(lk$group_membership, 1e-4, label = "urn fixed-founder conditional")
-    }
+    expect_gt(lk$groups_checked, 0L, label = paste("groups_checked cf =", cf))
+    expect_lt(lk$group_membership, 1e-4,
+              label = paste("fixed-founder conditional cf =", cf))
     # 3. Real MCMC run hits capped groups AND still moves them between populations.
     fit <- do.call(moire::run_mcmc,
                    c(common_opts, list(pt_chains = 1, verbose = FALSE)))

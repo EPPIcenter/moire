@@ -1892,6 +1892,7 @@ void Chain::update_clone_groups(int iteration)
         HeldGroupTablesScope held_tables(*this, iteration);
         clone_groups_seen_ = find_clone_groups();
         clone_group_probs_.assign(clone_groups_seen_.size(), {});
+        clone_group_fixed_founders_.assign(clone_groups_seen_.size(), 0);
         std::vector<float> probs;
 
         for (std::size_t g = 0; g < clone_groups_seen_.size(); ++g)
@@ -1931,10 +1932,8 @@ void Chain::update_clone_groups(int iteration)
                     continue;
                 }
             }
-            if (!capped_fixed_founders)
-            {
-                clone_group_probs_[g].assign(probs.begin(), probs.end());
-            }
+            clone_group_probs_[g].assign(probs.begin(), probs.end());
+            clone_group_fixed_founders_[g] = capped_fixed_founders ? 1 : 0;
             if (k_new != z[group.samples[0]])
             {
                 ++clone_group_moves;
