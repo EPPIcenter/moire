@@ -47,6 +47,7 @@ class Chain
     // Test hook (src/chain_probe.cpp): rescores the joint from scratch to
     // check the moves' ratios and running totals against it.
     friend class ChainProbe;
+    friend class SiteFieldNutsProbe;
     friend class MeanCoiParameter;
     friend class CoTransmissionFractionParameter;
 
@@ -481,6 +482,22 @@ class Chain
     void site_field_pcn(int iteration);
     void site_field_hyper(int iteration, int which, bool transported);
     void site_field_ancestor(int iteration, bool hold_tables);
+    void update_site_field_nuts(int iteration);
+    void site_field_nuts_joint(int iteration);
+    void site_field_nuts_anc_held(int iteration);
+    void site_field_nuts_hyper_centered(int iteration);
+    double site_field_locus_llik_and_grad(
+        int locus, std::vector<std::vector<double>> const &tables,
+        std::vector<std::vector<double>> &grad_tables);
+    double site_field_joint_potential(const double *q, double *grad_u);
+    double site_field_anc_held_potential(int locus,
+                                         std::vector<double> const &ones_pg,
+                                         std::vector<double> const &log_anc0,
+                                         const double *w, double *grad_u);
+    double site_field_hyper_centered_potential(std::vector<double> const &sg,
+                                               int total_alleles,
+                                               const double *z,
+                                               double *grad_u) const;
     SiteField site_field_{};
     // The field's log prior with its hyperparameters'. Zero unless
     // params.site_field.

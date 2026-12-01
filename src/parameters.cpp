@@ -142,6 +142,9 @@ Parameters::Parameters(const Rcpp::List &args)
     }
     site_field = args.containsElementNamed("site_field") and
                  UtilFunctions::r_to_bool(args["site_field"]);
+    site_field_use_nuts = site_field and
+                          args.containsElementNamed("site_field_use_nuts") and
+                          UtilFunctions::r_to_bool(args["site_field_use_nuts"]);
     if (site_field)
     {
         site_x = UtilFunctions::r_to_vector_float(args["site_x"]);

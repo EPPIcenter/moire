@@ -3,6 +3,8 @@
 #ifndef SITE_FIELD_H_
 #define SITE_FIELD_H_
 
+#include "block_nuts.h"
+
 #include <vector>
 
 // The site field (ADR-0017, step 4): with known sites, a prior on the
@@ -83,6 +85,36 @@ class SiteField
     std::vector<std::vector<float>> anc_sd[2]{};
     std::vector<std::vector<int>> anc_accept[2]{};
     std::vector<std::vector<int>> anc_attempt[2]{};
+
+    // NUTS block states (empty unless params.site_field_use_nuts):
+    //   nuts_joint          joint (u_all, w_anc_all, z_var, z_len, z_nugget)
+    //   nuts_anc_held[l]    tables-held w_anc[l] per locus (prior only)
+    //   nuts_hyper_centered 3D dense-mass (z_var, z_len, z_nugget), g held
+    block_nuts::BlockNutsState nuts_joint{};
+    std::vector<block_nuts::BlockNutsState> nuts_anc_held{};
+    block_nuts::BlockNutsState nuts_hyper_centered{};
+
+    // Scratch buffers for NUTS updates (non-state, never serialized).
+    block_nuts::BlockNutsScratch nuts_scratch{};
+    std::vector<double> nuts_q{};
+    std::vector<double> nuts_v_anc{};
+    std::vector<double> nuts_p_anc{};
+    std::vector<double> nuts_grad_v_anc{};
+    std::vector<double> nuts_grad_w_anc{};
+    std::vector<std::vector<double>> nuts_tables{};
+    std::vector<std::vector<double>> nuts_grad_tables{};
+    std::vector<std::vector<double>> nuts_grad_x{};
+    std::vector<double> nuts_u_buf{};
+    std::vector<double> nuts_g_buf{};
+    std::vector<double> nuts_gx_buf{};
+    std::vector<double> nuts_gu_buf{};
+    std::vector<double> nuts_grad_fresh{};
+    std::vector<double> nuts_h_vals{};
+    std::vector<double> nuts_d_log_p{};
+    std::vector<double> nuts_lower{};
+    std::vector<double> nuts_exp_d{};
+    std::vector<double> nuts_grad_lower{};
+    std::vector<double> nuts_grad_r{};
 
     // R(length, nugget) factored into lower, precision, precision_ones,
     // ones_quad and log_det. False, leaving them as they were, if R is

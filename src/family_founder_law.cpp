@@ -874,3 +874,754 @@ void UrnFounderLaw::draw_family_group(FamilyGroupLayout const &layout, int locus
         }
     }
 }
+
+namespace
+{
+// Propagate adjoints `d_shown_p[0..k]` (over the k shown alleles and "other"
+// at index k) through `shown_p[j] = table[shown[j]] / total` and
+// `shown_p[k] = 1 - sum_{j < k} shown_p[j]` into `grad_table`, scaled by
+// `weight`.
+void accumulate_shown_p_grad(std::vector<double> const &table, double total,
+                             std::vector<int> const &shown,
+                             std::vector<double> const &shown_p,
+                             std::vector<double> const &d_shown_p,
+                             std::vector<double> &grad_table, double weight)
+{
+    const int k = static_cast<int>(shown.size());
+    const std::size_t num_alleles = table.size();
+    double dot = 0.0;
+    for (int j = 0; j < k; ++j)
+    {
+        dot += shown_p[j] * d_shown_p[j];
+    }
+    const double d_other = (k < static_cast<int>(num_alleles)) ? d_shown_p[k] : 0.0;
+    dot += shown_p[k] * d_other;
+    const double inv_total = weight / total;
+    const double base = (d_other - dot) * inv_total;
+    for (std::size_t a = 0; a < num_alleles; ++a)
+    {
+        grad_table[a] += base;
+    }
+    for (int j = 0; j < k; ++j)
+    {
+        grad_table[shown[j]] += (d_shown_p[j] - d_other) * inv_total;
+    }
+}
+}  // namespace
+
+void UrnFounderLaw::outcross_terms_backward(
+    std::vector<int> const &outcross, int k, int num_crosses,
+    std::vector<double> const *fresh,
+    std::vector<double> const &d_outcross_given, std::vector<double> &d_shown_p,
+    std::vector<double> *grad_fresh, double weight) const
+{
+    const int n = static_cast<int>(outcross.size());
+    const double eta = mismatch;
+    std::vector<int> rep_i;
+    std::vector<int> cross_members;
+    std::vector<double> g_vals;
+    std::vector<double> pref_p;
+    std::vector<double> suff_p;
+    for (int s = 0; s < num_crosses; ++s)
+    {
+        outcross_shown_.clear();
+        outcross_shown_q_.clear();
+        rep_i.clear();
+        cross_members.clear();
+        double rest = 1.0;
+        for (int i = 0; i < n; ++i)
+        {
+            if (outcross_index_[i] != s)
+            {
+                continue;
+            }
+            cross_members.push_back(i);
+            if (std::find(outcross_shown_.begin(), outcross_shown_.end(),
+                          shown_of_[i]) != outcross_shown_.end())
+            {
+                continue;
+            }
+            const double q =
+                fresh != nullptr ? (*fresh)[i] : shown_p_[shown_of_[i]];
+            outcross_shown_.push_back(shown_of_[i]);
+            outcross_shown_q_.push_back(q);
+            rep_i.push_back(i);
+            rest -= q;
+        }
+        const int m = static_cast<int>(outcross_shown_.size());
+        const bool has_rest = rest > 0.0;
+        const double rest_clamped = has_rest ? rest : 0.0;
+        const int cm = static_cast<int>(cross_members.size());
+        g_vals.resize(cm);
+        pref_p.resize(cm);
+        suff_p.resize(cm);
+
+        for (int j = 0; j <= k; ++j)
+        {
+            const double d_g =
+                weight *
+                d_outcross_given[static_cast<std::size_t>(s) * (k + 1) + j];
+            if (d_g == 0.0)
+            {
+                continue;
+            }
+            for (int l = 0; l <= m; ++l)
+            {
+                const int x = l < m ? outcross_shown_[l] : -1;
+                const double q_l = l < m ? outcross_shown_q_[l] : rest_clamped;
+                double prod = 1.0;
+                for (int r = 0; r < cm; ++r)
+                {
+                    const int i = cross_members[r];
+                    const int c = shown_of_[i];
+                    const double q_i =
+                        fresh != nullptr ? (*fresh)[i] : shown_p_[c];
+                    const int carried = (c == j) + (c == x);
+                    const double gv = (1.0 - eta) * carried / 2.0 +
+                                      eta * 0.5 * (q_i + shown_p_[c]);
+                    g_vals[r] = gv;
+                    pref_p[r] = prod;
+                    prod *= gv;
+                }
+                const double d_ql = d_g * prod;
+                if (l < m)
+                {
+                    if (fresh != nullptr)
+                    {
+                        if (grad_fresh != nullptr)
+                        {
+                            (*grad_fresh)[rep_i[l]] += d_ql;
+                        }
+                    }
+                    else
+                    {
+                        d_shown_p[outcross_shown_[l]] += d_ql;
+                    }
+                }
+                else if (has_rest)
+                {
+                    for (int r = 0; r < m; ++r)
+                    {
+                        if (fresh != nullptr)
+                        {
+                            if (grad_fresh != nullptr)
+                            {
+                                (*grad_fresh)[rep_i[r]] -= d_ql;
+                            }
+                        }
+                        else
+                        {
+                            d_shown_p[outcross_shown_[r]] -= d_ql;
+                        }
+                    }
+                }
+                if (q_l == 0.0)
+                {
+                    continue;
+                }
+                double sp = 1.0;
+                for (int r = cm - 1; r >= 0; --r)
+                {
+                    suff_p[r] = sp;
+                    sp *= g_vals[r];
+                }
+                for (int r = 0; r < cm; ++r)
+                {
+                    const int i = cross_members[r];
+                    const int c = shown_of_[i];
+                    const double d_gi = d_g * q_l * pref_p[r] * suff_p[r];
+                    const double half_eta_d = d_gi * 0.5 * eta;
+                    d_shown_p[c] += half_eta_d;
+                    if (fresh != nullptr)
+                    {
+                        if (grad_fresh != nullptr)
+                        {
+                            (*grad_fresh)[i] += half_eta_d;
+                        }
+                    }
+                    else
+                    {
+                        d_shown_p[c] += half_eta_d;
+                    }
+                }
+            }
+        }
+    }
+}
+
+double UrnFounderLaw::parents_log_mass_and_grad(
+    std::vector<double> const &table, std::vector<int> const &founders,
+    std::vector<double> &grad_table, std::vector<double> const *shares,
+    std::vector<double> const *fresh, std::vector<double> *grad_fresh,
+    std::vector<int> const *outcross, std::vector<int> const *sides,
+    double weight) const
+{
+    const std::size_t num_alleles = table.size();
+    const int n = static_cast<int>(founders.size());
+    double total = 0.0;
+    for (const double pa : table)
+    {
+        total += pa;
+    }
+    if (n == 0)
+    {
+        return 0.0;
+    }
+    if (n == 1)
+    {
+        const int a0 = founders[0];
+        const double pa = table[a0] / total;
+        if (shares == nullptr || fresh == nullptr || std::isnan((*shares)[0]))
+        {
+            const double inv_total = weight / total;
+            grad_table[a0] += weight / table[a0];
+            for (std::size_t a = 0; a < num_alleles; ++a)
+            {
+                grad_table[a] -= inv_total;
+            }
+            return std::log(pa);
+        }
+        const double share = (*shares)[0];
+        const double denom = share * pa + (1.0 - share) * (*fresh)[0];
+        const double d_pa = weight * share / denom;
+        const double shift = d_pa * pa / total;
+        grad_table[a0] += d_pa / total;
+        for (std::size_t a = 0; a < num_alleles; ++a)
+        {
+            grad_table[a] -= shift;
+        }
+        if (grad_fresh != nullptr)
+        {
+            (*grad_fresh)[0] += weight * (1.0 - share) / denom;
+        }
+        return std::log(denom);
+    }
+
+    shown_.clear();
+    shown_counts_.clear();
+    shown_of_.clear();
+    for (const int a : founders)
+    {
+        auto it = std::find(shown_.begin(), shown_.end(), a);
+        shown_of_.push_back(static_cast<int>(it - shown_.begin()));
+        if (it == shown_.end())
+        {
+            shown_.push_back(a);
+            shown_counts_.push_back(1);
+        }
+        else
+        {
+            ++shown_counts_[it - shown_.begin()];
+        }
+    }
+    const int k = static_cast<int>(shown_.size());
+    shown_p_.resize(k + 1);
+    double rest = 1.0;
+    for (int j = 0; j < k; ++j)
+    {
+        shown_p_[j] = table[shown_[j]] / total;
+        rest -= shown_p_[j];
+    }
+    shown_p_[k] = std::max(rest, 0.0);
+    const int M = parents;
+    const double eta = mismatch;
+    int num_tuples = 1;
+    for (int m = 0; m < M; ++m)
+    {
+        num_tuples *= k + 1;
+    }
+
+    log_shown_p_.resize(k + 1);
+    log_given_.resize(k * (M + 1));
+    for (int j = 0; j <= k; ++j)
+    {
+        log_shown_p_[j] = std::log(shown_p_[j]);
+    }
+    for (int j = 0; j < k; ++j)
+    {
+        for (int c = 0; c <= M; ++c)
+        {
+            log_given_[j * (M + 1) + c] =
+                std::log((1.0 - eta) * c / M + eta * shown_p_[j]);
+        }
+    }
+
+    const bool crossed = any_outcross(outcross);
+    const bool sided = any_side(sides);
+    const int num_crosses = crossed ? outcross_terms(*outcross, k, fresh) : 0;
+    const auto side_of = [&](int i) { return sided ? (*sides)[i] : 0; };
+    if (shares != nullptr || crossed || sided)
+    {
+        member_counts_.assign(k, 0);
+        partial_.clear();
+        outcross_side_.assign(num_crosses, 0);
+        for (int i = 0; i < n; ++i)
+        {
+            if (crossed && outcross_index_[i] >= 0)
+            {
+                outcross_side_[outcross_index_[i]] = side_of(i);
+                continue;
+            }
+            if ((shares == nullptr || (*shares)[i] == 1.0 - eta) &&
+                side_of(i) == 0)
+            {
+                ++member_counts_[shown_of_[i]];
+            }
+            else
+            {
+                partial_.push_back(i);
+            }
+        }
+    }
+
+    tuple_log_.assign(num_tuples, 0.0);
+    tuple_.assign(k + 1, 0);
+    double peak = -std::numeric_limits<double>::infinity();
+    for (int t = 0; t < num_tuples; ++t)
+    {
+        std::fill(tuple_.begin(), tuple_.end(), 0);
+        double w = 0.0;
+        int rem = t;
+        for (int m = 0; m < M; ++m)
+        {
+            const int j = rem % (k + 1);
+            rem /= k + 1;
+            ++tuple_[j];
+            w += log_shown_p_[j];
+        }
+        if (shares == nullptr && !crossed && !sided)
+        {
+            for (int j = 0; j < k && std::isfinite(w); ++j)
+            {
+                w += shown_counts_[j] * log_given_[j * (M + 1) + tuple_[j]];
+            }
+        }
+        else
+        {
+            for (int j = 0; j < k && std::isfinite(w); ++j)
+            {
+                if (member_counts_[j] > 0)
+                {
+                    w += member_counts_[j] *
+                         log_given_[j * (M + 1) + tuple_[j]];
+                }
+            }
+            for (const int i : partial_)
+            {
+                if (!std::isfinite(w))
+                {
+                    break;
+                }
+                const int j = shown_of_[i];
+                const double share = shares != nullptr ? (*shares)[i] : 1.0 - eta;
+                const double other =
+                    fresh != nullptr ? (*fresh)[i] : shown_p_[j];
+                const int side = side_of(i);
+                const double carried =
+                    side == 0 ? static_cast<double>(tuple_[j]) / M
+                              : static_cast<double>(
+                                    parent_class(t, side - 1, k) == j);
+                w += std::log(share * carried + (1.0 - share) * other);
+            }
+            for (int s = 0; s < num_crosses && std::isfinite(w); ++s)
+            {
+                const double *given =
+                    &outcross_given_[static_cast<std::size_t>(s) * (k + 1)];
+                if (sided && outcross_side_[s] != 0)
+                {
+                    w += std::log(
+                        given[parent_class(t, outcross_side_[s] - 1, k)]);
+                    continue;
+                }
+                double side_sum = 0.0;
+                int parent = t;
+                for (int m = 0; m < M; ++m)
+                {
+                    side_sum += given[parent % (k + 1)];
+                    parent /= k + 1;
+                }
+                w += std::log(side_sum / M);
+            }
+        }
+        tuple_log_[t] = w;
+        peak = std::max(peak, w);
+    }
+
+    double sum = 0.0;
+    for (const double w : tuple_log_)
+    {
+        sum += std::exp(w - peak);
+    }
+    const double res = peak + std::log(sum);
+
+    std::vector<double> d_shown_p(k + 1, 0.0);
+    std::vector<double> d_outcross_given(
+        static_cast<std::size_t>(num_crosses) * (k + 1), 0.0);
+
+    for (int t = 0; t < num_tuples; ++t)
+    {
+        if (!std::isfinite(tuple_log_[t]))
+        {
+            continue;
+        }
+        const double post = std::exp(tuple_log_[t] - res);
+        if (post == 0.0)
+        {
+            continue;
+        }
+        std::fill(tuple_.begin(), tuple_.end(), 0);
+        int rem = t;
+        for (int m = 0; m < M; ++m)
+        {
+            ++tuple_[rem % (k + 1)];
+            rem /= k + 1;
+        }
+        for (int j = 0; j <= k; ++j)
+        {
+            if (tuple_[j] > 0 && shown_p_[j] > 0.0)
+            {
+                d_shown_p[j] += post * tuple_[j] / shown_p_[j];
+            }
+        }
+        if (shares == nullptr && !crossed && !sided)
+        {
+            for (int j = 0; j < k; ++j)
+            {
+                const double denom =
+                    (1.0 - eta) * tuple_[j] / M + eta * shown_p_[j];
+                d_shown_p[j] += post * shown_counts_[j] * eta / denom;
+            }
+        }
+        else
+        {
+            for (int j = 0; j < k; ++j)
+            {
+                if (member_counts_[j] > 0)
+                {
+                    const double denom =
+                        (1.0 - eta) * tuple_[j] / M + eta * shown_p_[j];
+                    d_shown_p[j] += post * member_counts_[j] * eta / denom;
+                }
+            }
+            for (const int i : partial_)
+            {
+                const int j = shown_of_[i];
+                const double share = shares != nullptr ? (*shares)[i] : 1.0 - eta;
+                const double other =
+                    fresh != nullptr ? (*fresh)[i] : shown_p_[j];
+                const int side = side_of(i);
+                const double carried =
+                    side == 0 ? static_cast<double>(tuple_[j]) / M
+                              : static_cast<double>(
+                                    parent_class(t, side - 1, k) == j);
+                const double denom = share * carried + (1.0 - share) * other;
+                const double d_other = post * (1.0 - share) / denom;
+                if (fresh != nullptr)
+                {
+                    if (grad_fresh != nullptr)
+                    {
+                        (*grad_fresh)[i] += weight * d_other;
+                    }
+                }
+                else
+                {
+                    d_shown_p[j] += d_other;
+                }
+            }
+            for (int s = 0; s < num_crosses; ++s)
+            {
+                const std::size_t off = static_cast<std::size_t>(s) * (k + 1);
+                const double *given = &outcross_given_[off];
+                if (sided && outcross_side_[s] != 0)
+                {
+                    const int js = parent_class(t, outcross_side_[s] - 1, k);
+                    d_outcross_given[off + js] += post / given[js];
+                    continue;
+                }
+                double side_sum = 0.0;
+                int parent = t;
+                for (int m = 0; m < M; ++m)
+                {
+                    side_sum += given[parent % (k + 1)];
+                    parent /= k + 1;
+                }
+                const double inv_side = post / side_sum;
+                parent = t;
+                for (int m = 0; m < M; ++m)
+                {
+                    d_outcross_given[off + (parent % (k + 1))] += inv_side;
+                    parent /= k + 1;
+                }
+            }
+        }
+    }
+
+    if (num_crosses > 0)
+    {
+        // outcross_terms_backward scales grad_fresh by weight, while d_shown_p
+        // is scaled by weight inside accumulate_shown_p_grad; handle both
+        // consistently by scaling d_shown_p inside outcross_terms_backward by
+        // 1.0 and grad_fresh by weight.
+        std::vector<double> cross_d_shown(k + 1, 0.0);
+        outcross_terms_backward(*outcross, k, num_crosses, fresh,
+                                d_outcross_given, cross_d_shown, grad_fresh,
+                                weight);
+        if (fresh == nullptr)
+        {
+            const double inv_w = (weight != 0.0) ? (1.0 / weight) : 0.0;
+            for (int j = 0; j <= k; ++j)
+            {
+                d_shown_p[j] += cross_d_shown[j] * inv_w;
+            }
+        }
+        else
+        {
+            const double inv_w = (weight != 0.0) ? (1.0 / weight) : 0.0;
+            for (int j = 0; j < k; ++j)
+            {
+                d_shown_p[j] += cross_d_shown[j] * inv_w;
+            }
+        }
+    }
+
+    accumulate_shown_p_grad(table, total, shown_, shown_p_, d_shown_p,
+                            grad_table, weight);
+    return res;
+}
+
+double UrnFounderLaw::one_parent_log_mass_and_grad(
+    std::vector<double> const &table, std::vector<int> const &founders,
+    std::vector<double> &grad_table, std::vector<double> const *shares,
+    std::vector<double> const *fresh, std::vector<double> *grad_fresh,
+    std::vector<int> const *outcross, double weight) const
+{
+    double total = 0.0;
+    for (const double pa : table)
+    {
+        total += pa;
+    }
+    const int n = static_cast<int>(founders.size());
+    const double eta = mismatch;
+    const auto share_of = [&](int i) {
+        return shares != nullptr ? (*shares)[i] : 1.0 - eta;
+    };
+    const auto fresh_of = [&](int i) {
+        return fresh != nullptr ? (*fresh)[i] : table[founders[i]] / total;
+    };
+    shown_.clear();
+    shown_of_.clear();
+    for (const int a : founders)
+    {
+        auto it = std::find(shown_.begin(), shown_.end(), a);
+        shown_of_.push_back(static_cast<int>(it - shown_.begin()));
+        if (it == shown_.end())
+        {
+            shown_.push_back(a);
+        }
+    }
+    const int k = static_cast<int>(shown_.size());
+    shown_p_.resize(k + 1);
+    double rest = 1.0;
+    for (int j = 0; j < k; ++j)
+    {
+        shown_p_[j] = table[shown_[j]] / total;
+        rest -= shown_p_[j];
+    }
+    shown_p_[k] = std::max(rest, 0.0);
+    const bool crossed = any_outcross(outcross);
+    const int num_crosses = crossed ? outcross_terms(*outcross, k, fresh) : 0;
+
+    tuple_log_.assign(k + 1, 0.0);
+    for (int j = 0; j <= k; ++j)
+    {
+        double w = std::log(shown_p_[j]);
+        for (int i = 0; i < n && std::isfinite(w); ++i)
+        {
+            if (crossed && outcross_index_[i] >= 0)
+            {
+                continue;
+            }
+            const double share = share_of(i);
+            w += std::log((shown_of_[i] == j ? share : 0.0) +
+                          (1.0 - share) * fresh_of(i));
+        }
+        for (int s = 0; s < num_crosses && std::isfinite(w); ++s)
+        {
+            w += std::log(
+                outcross_given_[static_cast<std::size_t>(s) * (k + 1) + j]);
+        }
+        tuple_log_[j] = w;
+    }
+    const double res =
+        UtilFunctions::logSumExp(tuple_log_.begin(), tuple_log_.end());
+
+    std::vector<double> d_shown_p(k + 1, 0.0);
+    std::vector<double> d_outcross_given(
+        static_cast<std::size_t>(num_crosses) * (k + 1), 0.0);
+
+    for (int j = 0; j <= k; ++j)
+    {
+        if (!std::isfinite(tuple_log_[j]))
+        {
+            continue;
+        }
+        const double post = std::exp(tuple_log_[j] - res);
+        if (post == 0.0)
+        {
+            continue;
+        }
+        if (shown_p_[j] > 0.0)
+        {
+            d_shown_p[j] += post / shown_p_[j];
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            if (crossed && outcross_index_[i] >= 0)
+            {
+                continue;
+            }
+            const double share = share_of(i);
+            const double denom = (shown_of_[i] == j ? share : 0.0) +
+                                 (1.0 - share) * fresh_of(i);
+            const double d_other = post * (1.0 - share) / denom;
+            if (fresh != nullptr)
+            {
+                if (grad_fresh != nullptr)
+                {
+                    (*grad_fresh)[i] += weight * d_other;
+                }
+            }
+            else
+            {
+                d_shown_p[shown_of_[i]] += d_other;
+            }
+        }
+        for (int s = 0; s < num_crosses; ++s)
+        {
+            const std::size_t idx =
+                static_cast<std::size_t>(s) * (k + 1) + j;
+            d_outcross_given[idx] += post / outcross_given_[idx];
+        }
+    }
+
+    if (num_crosses > 0)
+    {
+        std::vector<double> cross_d_shown(k + 1, 0.0);
+        outcross_terms_backward(*outcross, k, num_crosses, fresh,
+                                d_outcross_given, cross_d_shown, grad_fresh,
+                                weight);
+        const double inv_w = (weight != 0.0) ? (1.0 / weight) : 0.0;
+        for (int j = 0; j <= k; ++j)
+        {
+            d_shown_p[j] += cross_d_shown[j] * inv_w;
+        }
+    }
+
+    accumulate_shown_p_grad(table, total, shown_, shown_p_, d_shown_p,
+                            grad_table, weight);
+    return res;
+}
+
+double UrnFounderLaw::collapsed_log_mass_and_grad(
+    std::vector<double> const &table, std::vector<int> const &founders,
+    std::vector<double> &grad_table, std::vector<double> const *shares,
+    std::vector<double> const *fresh, std::vector<double> *grad_fresh,
+    std::vector<int> const *outcross, double likeness,
+    std::vector<int> const *sides) const
+{
+    if (parents > 0)
+    {
+        if (any_side(sides) && parents != 2)
+        {
+            Rcpp::stop("a side needs two parents");
+        }
+        const int n = static_cast<int>(founders.size());
+        if (likeness > 0.0 && parents == 2 && n >= 2)
+        {
+            std::vector<double> g_apart_tab(table.size(), 0.0);
+            std::vector<double> g_alike_tab(table.size(), 0.0);
+            std::vector<double> g_apart_fresh;
+            std::vector<double> g_alike_fresh;
+            if (grad_fresh != nullptr)
+            {
+                g_apart_fresh.assign(founders.size(), 0.0);
+                g_alike_fresh.assign(founders.size(), 0.0);
+            }
+            const double apart = parents_log_mass_and_grad(
+                table, founders, g_apart_tab, shares, fresh,
+                grad_fresh != nullptr ? &g_apart_fresh : nullptr, outcross,
+                sides, 1.0);
+            const double alike = one_parent_log_mass_and_grad(
+                table, founders, g_alike_tab, shares, fresh,
+                grad_fresh != nullptr ? &g_alike_fresh : nullptr, outcross,
+                1.0);
+            const double with = std::log(likeness) + alike;
+            const double without = std::log1p(-likeness) + apart;
+            const double high = std::max(with, without);
+            const double res =
+                high + std::log(std::exp(with - high) + std::exp(without - high));
+            const double w = std::exp(with - res);
+            const double one_m_w = 1.0 - w;
+            for (std::size_t a = 0; a < table.size(); ++a)
+            {
+                grad_table[a] += w * g_alike_tab[a] + one_m_w * g_apart_tab[a];
+            }
+            if (grad_fresh != nullptr)
+            {
+                for (std::size_t i = 0; i < founders.size(); ++i)
+                {
+                    (*grad_fresh)[i] +=
+                        w * g_alike_fresh[i] + one_m_w * g_apart_fresh[i];
+                }
+            }
+            return res;
+        }
+        return parents_log_mass_and_grad(table, founders, grad_table, shares,
+                                         fresh, grad_fresh, outcross, sides,
+                                         1.0);
+    }
+    if (any_outcross(outcross))
+    {
+        Rcpp::stop("an outcross needs the parent law");
+    }
+    if (any_side(sides))
+    {
+        Rcpp::stop("a side needs the parent law");
+    }
+    const std::size_t num_alleles = table.size();
+    const int n = static_cast<int>(founders.size());
+    if (n == 0)
+    {
+        return 0.0;
+    }
+    if (n == 1)
+    {
+        const int a0 = founders[0];
+        grad_table[a0] += 1.0 / table[a0];
+        return std::log(table[a0]);
+    }
+    const double theta = this->theta();
+    double total = 0.0;
+    for (const double pa : table)
+    {
+        total += pa;
+    }
+    counts_.assign(num_alleles, 0);
+    double res = 0.0;
+    double d_total = 0.0;
+    for (int i = 0; i < n; ++i)
+    {
+        const int a = founders[i];
+        const double num = theta * table[a] + counts_[a];
+        const double den = theta * total + i;
+        res += std::log(num) - std::log(den);
+        grad_table[a] += theta / num;
+        d_total -= theta / den;
+        ++counts_[a];
+    }
+    for (std::size_t a = 0; a < num_alleles; ++a)
+    {
+        grad_table[a] += d_total;
+    }
+    return res;
+}

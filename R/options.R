@@ -529,8 +529,17 @@ option_layers <- list(
   site_field = list(
     used = function(model) model$site_field,
     without = "`site_field = TRUE`",
-    options = c("site_coordinates", "site_field_length_range", "kin_table_shift"),
+    options = c("site_coordinates", "site_field_length_range",
+                "site_field_sampler", "kin_table_shift"),
     resolve = function(args, data) {
+      sf_sampler <- args$site_field_sampler
+      if (!is.character(sf_sampler) || length(sf_sampler) != 1L ||
+          is.na(sf_sampler) || !sf_sampler %in% c("rw", "nuts")) {
+        stop('`site_field_sampler` must be "rw" or "nuts"', call. = FALSE)
+      }
+      args$site_field_sampler <- sf_sampler
+      args$site_field_use_nuts <- args$site_field &&
+        identical(sf_sampler, "nuts")
       if (!args$site_field) {
         return(args)
       }

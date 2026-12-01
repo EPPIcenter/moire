@@ -136,6 +136,7 @@ These fields are always present; with K = 1 they are empty (`list()` or
 | `site_field_variance` | numeric over steps | The site field's variance: F at distance 0 | `site_field` |
 | `site_field_length` | numeric over steps | The site field's correlation length, km | `site_field` |
 | `site_field_nugget` | numeric over steps | The share of the variance that is each site's own | `site_field` |
+| `site_field_nuts_diagnostics` | list over blocks (`joint`, `anc_held`, `hyper_centered`) | Post-burn-in NUTS attempts, accepts, divergences, leapfrog steps, max-depth hits (saturated trajectories only, excluding trees that U-turn on their final doubling) and step sizes | `site_field` and `site_field_sampler = "nuts"` |
 
 ### Known sites (`population_labels`)
 

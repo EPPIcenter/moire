@@ -666,7 +666,9 @@ Every field is checked against current `HEAD` (`src/mcmc.h`, `src/chain.h`,
    - **Site field (`SiteField`, `src/site_field.h`, when `params.site_field`):**
      `variance`, `length`, `nugget`, `g`, `pcn_beta`, `pcn_accept`,
      `pcn_attempt`, `hyper_sd[2][3]`, `hyper_accept[2][3]`,
-     `hyper_attempt[2][3]`, `anc_sd[2]`, `anc_accept[2]`, `anc_attempt[2]`.
+     `hyper_attempt[2][3]`, `anc_sd[2]`, `anc_accept[2]`, `anc_attempt[2]`; plus
+     `nuts_joint`, `nuts_anc_held`, and `nuts_hyper_centered` when
+     `params.site_field_use_nuts`.
    - **Count observation (`WithinHostEvenness`, `src/observation_state.h`, when
      `obs_.has_evenness()`):**
      `kappa`, `proposal_var`, `accept`, `mu`, `sigma`.

@@ -200,6 +200,7 @@ class Parameters
     // site_x, site_y: each site's coordinates in km; the correlation
     // length is log-uniform on [site_field_length_min, _max].
     bool site_field;
+    bool site_field_use_nuts;
     std::vector<float> site_x;
     std::vector<float> site_y;
     float site_field_length_min;

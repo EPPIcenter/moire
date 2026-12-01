@@ -23,6 +23,30 @@ class SpanningSeries
     void operator()(std::vector<float> const &q, int max_n,
                     std::vector<double> &out);
 
+    /// Ordinary power series P_m = [x^m] prod_{c = 0}^{k - 1} (e^{q_c x} - 1)
+    /// for m = 0..max_n into `series_out` (size max_n + 1), and
+    /// `spanning_out[n - 1] = n! * P_n` for n = 1..max_n, keeping prefix
+    /// polynomials for backward_adjoint(). Every term is positive.
+    void forward_series(std::vector<double> const &q, int max_n,
+                        std::vector<double> &series_out,
+                        std::vector<double> &spanning_out);
+
+    /// Reverse-mode adjoint for the immediately preceding forward_series()
+    /// call: given `u[d]` (size >= max_n + 1, indexed by degree d = 1..max_n),
+    /// writes grad_out[c] = sum_{d = k}^{max_n} u[d] * (P_{d - 1} + P^{(-c)}_{d - 1})
+    /// for c = 0..k - 1.
+    void backward_adjoint(std::vector<double> const &q, int max_n,
+                          std::vector<double> const &u,
+                          std::vector<double> &grad_out);
+
+    /// Convenience value + VJP: fills spanning_out[n - 1] = spanning(n; q)
+    /// for n = 1..max_n and grad_q[c] = sum_n d_spanning[n - 1] *
+    /// d(spanning(n; q)) / dq_c.
+    void value_and_grad(std::vector<double> const &q, int max_n,
+                        std::vector<double> &spanning_out,
+                        std::vector<double> const &d_spanning,
+                        std::vector<double> &grad_q);
+
   private:
     /// The series by a recurrence over the subsets of q, k 2^(k - 1)
     /// operations per n against the power series' k n / 2: the cheaper for
@@ -40,4 +64,10 @@ class SpanningSeries
     std::vector<double> kernel_{};
     std::vector<double> subset_series_{};
     std::vector<double> subset_total_{};
+    std::vector<double> prefix_{};
+    std::vector<double> kernels_{};
+    std::vector<double> adj_{};
+    std::vector<double> adj_next_{};
+    std::vector<double> series_scratch_{};
+    std::vector<double> u_scratch_{};
 };

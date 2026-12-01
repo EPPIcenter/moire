@@ -101,6 +101,7 @@ run_mcmc(
   site_field = NULL,
   site_coordinates = NULL,
   site_field_length_range = NULL,
+  site_field_sampler = "rw",
   kin_table_moves = TRUE,
   kin_table_shift = 0,
   kin_neighbours = 0L,
@@ -655,6 +656,13 @@ sites' labels, or in the order of the sites' labels.}
 shortest and longest correlation length, in kilometres; the length is
 log-uniform between them. The default runs from half the shortest
 distance between two sites to twice the longest.}
+
+\item{site_field_sampler}{Character, \code{"rw"} (default) or \code{"nuts"}. Selects
+the sampler for the site field and its hyperparameters: \code{"rw"} uses
+random-walk and Crank-Nicolson moves; \code{"nuts"} uses Hamiltonian
+(No-U-Turn) moves targeting the same posterior, which mixes the field's
+hyperparameters and ancestral frequencies faster. Only used with
+\code{site_field = TRUE}.}
 
 \item{kin_table_moves}{Logical, \code{TRUE} by default. With clone sharing,
 moves that form or dissolve kin in one step: a sample joins or leaves a

@@ -522,6 +522,71 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// helmert_ilr_probe
+Rcpp::List helmert_ilr_probe(Rcpp::NumericVector p_in, double eps);
+RcppExport SEXP _moire_helmert_ilr_probe(SEXP p_inSEXP, SEXP epsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type p_in(p_inSEXP);
+    Rcpp::traits::input_parameter< double >::type eps(epsSEXP);
+    rcpp_result_gen = Rcpp::wrap(helmert_ilr_probe(p_in, eps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// transmission_grad_probe
+Rcpp::List transmission_grad_probe(Rcpp::IntegerVector latent_in, Rcpp::NumericVector freq_in, int base, int trials, double rate, Rcpp::IntegerVector founders_in, double mismatch_rate, double eps);
+RcppExport SEXP _moire_transmission_grad_probe(SEXP latent_inSEXP, SEXP freq_inSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP founders_inSEXP, SEXP mismatch_rateSEXP, SEXP epsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type latent_in(latent_inSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type freq_in(freq_inSEXP);
+    Rcpp::traits::input_parameter< int >::type base(baseSEXP);
+    Rcpp::traits::input_parameter< int >::type trials(trialsSEXP);
+    Rcpp::traits::input_parameter< double >::type rate(rateSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type founders_in(founders_inSEXP);
+    Rcpp::traits::input_parameter< double >::type mismatch_rate(mismatch_rateSEXP);
+    Rcpp::traits::input_parameter< double >::type eps(epsSEXP);
+    rcpp_result_gen = Rcpp::wrap(transmission_grad_probe(latent_in, freq_in, base, trials, rate, founders_in, mismatch_rate, eps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// founder_law_grad_probe
+Rcpp::List founder_law_grad_probe(Rcpp::NumericVector table_in, Rcpp::IntegerVector founders_in, int parents, double drift, double mismatch, Rcpp::Nullable<Rcpp::NumericVector> shares_in, Rcpp::Nullable<Rcpp::NumericVector> fresh_in, Rcpp::Nullable<Rcpp::IntegerVector> outcross_in, double likeness, Rcpp::Nullable<Rcpp::IntegerVector> sides_in, double eps);
+RcppExport SEXP _moire_founder_law_grad_probe(SEXP table_inSEXP, SEXP founders_inSEXP, SEXP parentsSEXP, SEXP driftSEXP, SEXP mismatchSEXP, SEXP shares_inSEXP, SEXP fresh_inSEXP, SEXP outcross_inSEXP, SEXP likenessSEXP, SEXP sides_inSEXP, SEXP epsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type table_in(table_inSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type founders_in(founders_inSEXP);
+    Rcpp::traits::input_parameter< int >::type parents(parentsSEXP);
+    Rcpp::traits::input_parameter< double >::type drift(driftSEXP);
+    Rcpp::traits::input_parameter< double >::type mismatch(mismatchSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type shares_in(shares_inSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type fresh_in(fresh_inSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::IntegerVector> >::type outcross_in(outcross_inSEXP);
+    Rcpp::traits::input_parameter< double >::type likeness(likenessSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::IntegerVector> >::type sides_in(sides_inSEXP);
+    Rcpp::traits::input_parameter< double >::type eps(epsSEXP);
+    rcpp_result_gen = Rcpp::wrap(founder_law_grad_probe(table_in, founders_in, parents, drift, mismatch, shares_in, fresh_in, outcross_in, likeness, sides_in, eps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// site_field_grad_probe
+Rcpp::List site_field_grad_probe(Rcpp::List args, int sweeps_before, double eps, double temperature);
+RcppExport SEXP _moire_site_field_grad_probe(SEXP argsSEXP, SEXP sweeps_beforeSEXP, SEXP epsSEXP, SEXP temperatureSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps_before(sweeps_beforeSEXP);
+    Rcpp::traits::input_parameter< double >::type eps(epsSEXP);
+    Rcpp::traits::input_parameter< double >::type temperature(temperatureSEXP);
+    rcpp_result_gen = Rcpp::wrap(site_field_grad_probe(args, sweeps_before, eps, temperature));
+    return rcpp_result_gen;
+END_RCPP
+}
 // transmission_probe
 Rcpp::List transmission_probe(Rcpp::IntegerVector latent, Rcpp::NumericVector frequencies, int base, int trials, double rate, int max_coi, bool point_mass_shortcut, Rcpp::IntegerVector founders, double mismatch_rate);
 RcppExport SEXP _moire_transmission_probe(SEXP latentSEXP, SEXP frequenciesSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP point_mass_shortcutSEXP, SEXP foundersSEXP, SEXP mismatch_rateSEXP) {
@@ -591,6 +656,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_count_dropout_probability", (DL_FUNC) &_moire_count_dropout_probability, 7},
     {"_moire_start_profiler", (DL_FUNC) &_moire_start_profiler, 1},
     {"_moire_stop_profiler", (DL_FUNC) &_moire_stop_profiler, 0},
+    {"_moire_helmert_ilr_probe", (DL_FUNC) &_moire_helmert_ilr_probe, 2},
+    {"_moire_transmission_grad_probe", (DL_FUNC) &_moire_transmission_grad_probe, 8},
+    {"_moire_founder_law_grad_probe", (DL_FUNC) &_moire_founder_law_grad_probe, 11},
+    {"_moire_site_field_grad_probe", (DL_FUNC) &_moire_site_field_grad_probe, 4},
     {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 9},
     {"_moire_mcmc_samplers", (DL_FUNC) &_moire_mcmc_samplers, 1},
     {NULL, NULL, 0}
