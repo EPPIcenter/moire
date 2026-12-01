@@ -19,8 +19,10 @@ this file when a feature changes state.
   follow the sampling frame, at even sampling too (ADR-0017): read them as
   local frequency tables, not as demes, and K not as a count of them.
 - Falush F-model with a sampled ancestor and a learned drift prior
-  (`hierarchical_drift = TRUE`). ADR-0006. `Chain::update_drift`,
-  `update_drift_hyper`.
+  (`hierarchical_drift = TRUE`). ADR-0006, amended by ADR-0028 (canonical
+  `double` log-space allele frequency state `log_p`, `log_p_anc`, `log_pi` with
+  zero `1e-12` simplex floor across SALT, NUTS, site-field, split-merge, SMC,
+  and checkpoints). `Chain::update_drift`, `update_drift_hyper`.
 - Label kernel chosen per run, Gibbs or Metropolized
   (`label_gibbs_interval = "auto"`). ADR-0003. `decide_label_schedule`.
 - Post-hoc relabelling by ECR against a max-posterior pivot. No ADR; build
@@ -111,17 +113,17 @@ this file when a feature changes state.
   ADR-0016): retained as a non-default option for backwards/ablation tests;
   superseded for multi-site related groups by `group_parents = 2L`.
 - Helmert-ILR & F-model NUTS frequency/drift sampler (`freq_sampler = "nuts"`,
-  default `"salt"`; ADR-0023): opt-in block-dense NUTS over allele-frequency
-  tables, ancestral tables, and F-model drift/hyperparameters (including
-  strided non-centered drift-and-table moves) in `src/f_model_nuts.cpp`,
+  default `"salt"`; ADR-0023, amended by ADR-0028): opt-in block-dense NUTS over
+  allele-frequency tables, ancestral tables, and F-model drift/hyperparameters
+  (including strided non-centered drift-and-table moves) in `src/f_model_nuts.cpp`,
   `src/block_nuts.h`, `src/helmert_ilr.h`, and `src/math_fast.h`. Verified by
   gradient parity, state probes, checkpoint/resume bit-identity, Geweke, and
-  `same_posterior`, with 3.6×–12.3× higher median allele-frequency ESS/CPU-second
-  than SALT across all alleles (though the single worst rare unobserved allele
-  `p_min` can be slower, down to 0.44× under $K > 1$ with `ancestral_offset = 0`);
-  kept opt-in while default `"salt"` stays bit-identical and while rare-allele
-  boundary divergences under unlabelled mixtures with `ancestral_offset = 0`
-  are evaluated.
+  `same_posterior`. Under ADR-0028's floor-free log-space state (`log_p`,
+  `log_p_anc`), boundary-reflection divergences drop 5×–111× on multi-population
+  and high-$A_l$ panels (Zambezi $K = 4$ unlabelled `13.96% -> 0.64%`, Namibia
+  $K = 8$ `2.91% -> 0.56%`, Sim $K = 3, A_l = 40$ `18.65% -> 0.87%`, `infeas = 0`
+  everywhere), with 2.4×–11.5× higher median allele-frequency ESS/CPU-second than
+  SALT; kept opt-in pending broader multi-dataset evaluation.
 - Dense-mass NUTS for per-sample read-count observation parameters
   (`within_host_sampler = "nuts"`, default `"rw"`, active only with
   `count_observation = TRUE`; ADR-0024): updates false-positive rate,

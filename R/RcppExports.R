@@ -61,6 +61,22 @@ math_fast_probe <- function(xs) {
     .Call(`_moire_math_fast_probe`, xs)
 }
 
+log_dirichlet_probe <- function(alpha, n_draws = 5000L, seed = 1L) {
+    .Call(`_moire_log_dirichlet_probe`, alpha, n_draws, seed)
+}
+
+helmert_log_ilr_probe <- function(w_in) {
+    .Call(`_moire_helmert_log_ilr_probe`, w_in)
+}
+
+f_model_extreme_grad_probe <- function(log_p_in, log_p_anc_in, drift, ancestral_offset, eps = 1e-6) {
+    .Call(`_moire_f_model_extreme_grad_probe`, log_p_in, log_p_anc_in, drift, ancestral_offset, eps)
+}
+
+extreme_rare_allele_probe <- function(args, rare_log_p = -120.0, n_sweeps = 6L) {
+    .Call(`_moire_extreme_rare_allele_probe`, args, rare_log_p, n_sweeps)
+}
+
 checkpoint_trace_probe <- function(args, sweeps, checkpoint_every, resume_at = 0L) {
     .Call(`_moire_checkpoint_trace_probe`, args, sweeps, checkpoint_every, resume_at)
 }

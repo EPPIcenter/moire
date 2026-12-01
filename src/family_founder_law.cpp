@@ -6,6 +6,7 @@
 #include <limits>
 #include <stdexcept>
 
+#include "math_fast.h"
 #include "mcmc_utils.h"
 
 double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
@@ -16,7 +17,8 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
                                          std::vector<int> const *outcross,
                                          double likeness,
                                          std::vector<int> const *sides,
-                                         SidePredictives *side_predictives) const
+                                         SidePredictives *side_predictives,
+                                         std::vector<double> const *log_table) const
 {
     if (parents > 0)
     {
@@ -27,10 +29,10 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
         if (likeness > 0.0 and parents == 2)
         {
             return mixed_log_mass(table, founders, predictive, shares, fresh, outcross,
-                                  likeness, sides, side_predictives);
+                                  likeness, sides, side_predictives, log_table);
         }
         return parents_log_mass(table, founders, predictive, shares, fresh, outcross, sides,
-                                side_predictives);
+                                side_predictives, log_table);
     }
     if (any_outcross(outcross))
     {
@@ -48,35 +50,69 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
         {
             predictive->assign(table.begin(), table.end());
         }
-        return n == 0 ? 0.0 : std::log(static_cast<double>(table[founders[0]]));
+        if (n == 0)
+        {
+            return 0.0;
+        }
+        return log_table != nullptr
+                   ? (*log_table)[founders[0]]
+                   : std::log(static_cast<double>(table[founders[0]]));
     }
     // The urn's sequential product, prod_a prod_(i < n_a) (theta p_a + i)
     // over prod_(i < n) (theta + i), which stays exact at any theta where
     // the Gamma functions' difference would not.
     const double theta = this->theta();
+    const double log_theta = std::log(theta);
     double total = 0.0;
-    for (const float pa : table)
+    if (log_table != nullptr)
     {
-        total += pa;
+        for (const double lp : *log_table)
+        {
+            total += std::exp(lp);
+        }
+    }
+    else
+    {
+        for (const float pa : table)
+        {
+            total += pa;
+        }
     }
     counts_.assign(num_alleles, 0);
     double res = 0.0;
     for (int i = 0; i < n; ++i)
     {
         const int a = founders[i];
-        res += std::log(theta * table[a] + counts_[a]) - std::log(theta * total + i);
+        double log_num = 0.0;
+        if (counts_[a] == 0 && log_table != nullptr)
+        {
+            log_num = log_theta + (*log_table)[a];
+        }
+        else
+        {
+            const double pa =
+                log_table != nullptr ? std::exp((*log_table)[a])
+                                     : static_cast<double>(table[a]);
+            log_num = std::log(theta * pa + counts_[a]);
+        }
+        res += log_num - std::log(theta * total + i);
         ++counts_[a];
     }
     if (n == 1)
     {
-        res = std::log(static_cast<double>(table[founders[0]]));
+        res = log_table != nullptr
+                  ? (*log_table)[founders[0]]
+                  : std::log(static_cast<double>(table[founders[0]]));
     }
     if (predictive != nullptr)
     {
         predictive->resize(num_alleles);
         for (std::size_t a = 0; a < num_alleles; ++a)
         {
-            (*predictive)[a] = (theta * table[a] + counts_[a]) / (theta * total + n);
+            const double pa =
+                log_table != nullptr ? std::exp((*log_table)[a])
+                                     : static_cast<double>(table[a]);
+            (*predictive)[a] = (theta * pa + counts_[a]) / (theta * total + n);
         }
     }
     return res;
@@ -184,23 +220,40 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
                                        std::vector<double> const *fresh,
                                        std::vector<int> const *outcross,
                                        std::vector<int> const *sides,
-                                       SidePredictives *side_predictives) const
+                                       SidePredictives *side_predictives,
+                                       std::vector<double> const *log_table) const
 {
     const std::size_t num_alleles = table.size();
     const int n = static_cast<int>(founders.size());
     double total = 0.0;
-    for (const float pa : table)
+    if (log_table != nullptr)
     {
-        total += pa;
+        for (const double lp : *log_table)
+        {
+            total += std::exp(lp);
+        }
     }
+    else
+    {
+        for (const float pa : table)
+        {
+            total += pa;
+        }
+    }
+    const double log_total = std::log(total);
     // A single founder: its share of the table's chance and the rest of its
     // other alleles' (a member's are the table's, so it has the table's
     // chance whatever the parents; parent law, second version).
     const auto single = [&]() {
-        const double pa = table[founders[0]] / total;
+        const double pa =
+            (log_table != nullptr ? std::exp((*log_table)[founders[0]])
+                                  : static_cast<double>(table[founders[0]])) /
+            total;
         if (shares == nullptr or fresh == nullptr or std::isnan((*shares)[0]))
         {
-            return std::log(pa);
+            return log_table != nullptr
+                       ? ((*log_table)[founders[0]] - log_total)
+                       : std::log(pa);
         }
         const double share = (*shares)[0];
         return std::log(share * pa + (1.0 - share) * (*fresh)[0]);
@@ -212,7 +265,10 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
             predictive->resize(num_alleles);
             for (std::size_t a = 0; a < num_alleles; ++a)
             {
-                (*predictive)[a] = table[a] / total;
+                const double pa =
+                    log_table != nullptr ? std::exp((*log_table)[a])
+                                         : static_cast<double>(table[a]);
+                (*predictive)[a] = pa / total;
             }
             if (side_predictives != nullptr)
             {
@@ -253,7 +309,10 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
     double rest = 1.0;
     for (int j = 0; j < k; ++j)
     {
-        shown_p_[j] = table[shown_[j]] / total;
+        const double pj =
+            log_table != nullptr ? std::exp((*log_table)[shown_[j]])
+                                 : static_cast<double>(table[shown_[j]]);
+        shown_p_[j] = pj / total;
         rest -= shown_p_[j];
     }
     shown_p_[k] = std::max(rest, 0.0);
@@ -268,16 +327,26 @@ double UrnFounderLaw::parents_log_mass(std::vector<float> const &table,
     // chance of a founder given c of the M parents carry it, c = 0..M.
     log_shown_p_.resize(k + 1);
     log_given_.resize(k * (M + 1));
-    for (int j = 0; j <= k; ++j)
+    for (int j = 0; j < k; ++j)
     {
-        log_shown_p_[j] = std::log(shown_p_[j]);
+        log_shown_p_[j] = log_table != nullptr
+                              ? ((*log_table)[shown_[j]] - log_total)
+                              : std::log(shown_p_[j]);
     }
+    log_shown_p_[k] = std::log(shown_p_[k]);
     for (int j = 0; j < k; ++j)
     {
         for (int c = 0; c <= M; ++c)
         {
-            log_given_[j * (M + 1) + c] =
-                std::log((1.0 - eta) * c / M + eta * shown_p_[j]);
+            if (c == 0 && log_table != nullptr && eta > 0.0)
+            {
+                log_given_[j * (M + 1) + c] = std::log(eta) + log_shown_p_[j];
+            }
+            else
+            {
+                log_given_[j * (M + 1) + c] =
+                    std::log((1.0 - eta) * c / M + eta * shown_p_[j]);
+            }
         }
     }
     // With shares, outcrosses or sides, the members (share 1 - mismatch)
@@ -451,21 +520,39 @@ double UrnFounderLaw::one_parent_log_mass(std::vector<float> const &table,
                                           std::vector<double> const *shares,
                                           std::vector<double> const *fresh,
                                           std::vector<int> const *outcross,
-                                          std::vector<double> *predictive) const
+                                          std::vector<double> *predictive,
+                                          std::vector<double> const *log_table) const
 {
     const std::size_t num_alleles = table.size();
     double total = 0.0;
-    for (const float pa : table)
+    if (log_table != nullptr)
     {
-        total += pa;
+        for (const double lp : *log_table)
+        {
+            total += std::exp(lp);
+        }
     }
+    else
+    {
+        for (const float pa : table)
+        {
+            total += pa;
+        }
+    }
+    const double log_total = std::log(total);
     const int n = static_cast<int>(founders.size());
     const double eta = mismatch;
     // Without shares every founder is a member, its other alleles the
     // table's; without fresh masses a founder's are the table's.
     const auto share_of = [&](int i) { return shares != nullptr ? (*shares)[i] : 1.0 - eta; };
     const auto fresh_of = [&](int i) {
-        return fresh != nullptr ? (*fresh)[i] : table[founders[i]] / total;
+        if (fresh != nullptr)
+        {
+            return (*fresh)[i];
+        }
+        return (log_table != nullptr ? std::exp((*log_table)[founders[i]])
+                                     : static_cast<double>(table[founders[i]])) /
+               total;
     };
     // The alleles shown, in the order the founders show them; the genome's
     // allele is one of them or another, of the rest's mass.
@@ -485,7 +572,10 @@ double UrnFounderLaw::one_parent_log_mass(std::vector<float> const &table,
     double rest = 1.0;
     for (int j = 0; j < k; ++j)
     {
-        shown_p_[j] = table[shown_[j]] / total;
+        const double pj =
+            log_table != nullptr ? std::exp((*log_table)[shown_[j]])
+                                 : static_cast<double>(table[shown_[j]]);
+        shown_p_[j] = pj / total;
         rest -= shown_p_[j];
     }
     shown_p_[k] = std::max(rest, 0.0);
@@ -498,7 +588,9 @@ double UrnFounderLaw::one_parent_log_mass(std::vector<float> const &table,
     tuple_log_.assign(k + 1, 0.0);
     for (int j = 0; j <= k; ++j)
     {
-        double w = std::log(shown_p_[j]);
+        double w = (j < k && log_table != nullptr)
+                       ? ((*log_table)[shown_[j]] - log_total)
+                       : std::log(shown_p_[j]);
         for (int i = 0; i < n and std::isfinite(w); ++i)
         {
             if (crossed and outcross_index_[i] >= 0)
@@ -506,7 +598,22 @@ double UrnFounderLaw::one_parent_log_mass(std::vector<float> const &table,
                 continue;
             }
             const double share = share_of(i);
-            w += std::log((shown_of_[i] == j ? share : 0.0) + (1.0 - share) * fresh_of(i));
+            const double term =
+                (shown_of_[i] == j ? share : 0.0) + (1.0 - share) * fresh_of(i);
+            if (term > 0.0)
+            {
+                w += std::log(term);
+            }
+            else if (shown_of_[i] != j && fresh == nullptr &&
+                     log_table != nullptr && (1.0 - share) > 0.0)
+            {
+                w += std::log(1.0 - share) +
+                     ((*log_table)[founders[i]] - log_total);
+            }
+            else
+            {
+                w = -std::numeric_limits<double>::infinity();
+            }
         }
         for (int s = 0; s < num_crosses and std::isfinite(w); ++s)
         {
@@ -526,7 +633,10 @@ double UrnFounderLaw::one_parent_log_mass(std::vector<float> const &table,
         const double other = post(k);
         for (std::size_t a = 0; a < num_alleles; ++a)
         {
-            const double pa = table[a] / total;
+            const double pa =
+                (log_table != nullptr ? std::exp((*log_table)[a])
+                                      : static_cast<double>(table[a])) /
+                total;
             const double via_other = shown_p_[k] > 0.0 ? other * pa / shown_p_[k] : 0.0;
             (*predictive)[a] = (1.0 - eta) * via_other + eta * pa;
         }
@@ -545,7 +655,8 @@ double UrnFounderLaw::mixed_log_mass(std::vector<float> const &table,
                                      std::vector<double> const *fresh,
                                      std::vector<int> const *outcross,
                                      double likeness, std::vector<int> const *sides,
-                                     SidePredictives *side_predictives) const
+                                     SidePredictives *side_predictives,
+                                     std::vector<double> const *log_table) const
 {
     const int n = static_cast<int>(founders.size());
     // No founder, or one without a predictive: the two readings agree (a
@@ -554,15 +665,15 @@ double UrnFounderLaw::mixed_log_mass(std::vector<float> const &table,
     if (n == 0 or (n == 1 and predictive == nullptr))
     {
         return parents_log_mass(table, founders, predictive, shares, fresh, outcross, sides,
-                                side_predictives);
+                                side_predictives, log_table);
     }
     const bool by_side = predictive != nullptr and side_predictives != nullptr;
     const double apart = parents_log_mass(
         table, founders, predictive != nullptr ? &apart_predictive_ : nullptr, shares, fresh,
-        outcross, sides, by_side ? &apart_side_predictives_ : nullptr);
+        outcross, sides, by_side ? &apart_side_predictives_ : nullptr, log_table);
     const double alike = one_parent_log_mass(
         table, founders, shares, fresh, outcross,
-        predictive != nullptr ? &alike_predictive_ : nullptr);
+        predictive != nullptr ? &alike_predictive_ : nullptr, log_table);
     double res = apart;
     // The chance that the parents are one genome given the founders.
     double weight = likeness;
@@ -602,13 +713,16 @@ void UrnFounderLaw::readings(std::vector<float> const &table,
                              std::vector<double> const *shares,
                              std::vector<double> const *fresh,
                              std::vector<int> const *outcross, double &alike,
-                             double &apart, std::vector<int> const *sides) const
+                             double &apart, std::vector<int> const *sides,
+                             std::vector<double> const *log_table) const
 {
     // The sum over the parents, which a predictive asks for one founder too.
-    parents_log_mass(table, founders, &apart_predictive_, shares, fresh, outcross, sides);
+    parents_log_mass(table, founders, &apart_predictive_, shares, fresh, outcross, sides,
+                     nullptr, log_table);
     apart = founders.empty() ? 0.0 : last_parents_log_mass_;
     alike = founders.empty() ? 0.0
-                             : one_parent_log_mass(table, founders, shares, fresh, outcross);
+                             : one_parent_log_mass(table, founders, shares, fresh, outcross,
+                                                   nullptr, log_table);
 }
 
 void UrnFounderLaw::table_shape(std::vector<float> const &table,
@@ -629,47 +743,107 @@ void UrnFounderLaw::table_shape(std::vector<float> const &table,
 
 namespace
 {
-// log Dirichlet(q | shape) at log q.
-double dirichlet_log_density(std::vector<double> const &shape,
-                             std::vector<double> const &log_q)
+// Floor on shape passed to sample_log_gamma when theta * exp(log_p) underflows
+// below 1e-100, keeping log(U) / shape finite in double.
+constexpr double min_urn_draw_shape = 1e-100;
+
+// Exact log Dirichlet(q | theta * p + counts) evaluated from log_q and
+// optional log_p_table (using log_alpha - lgamma(alpha + 1) so tiny shapes
+// never hit lgamma(0)).
+double urn_dirichlet_log_density(double theta, std::vector<float> const &table,
+                                 std::vector<double> const *log_p_table,
+                                 std::vector<int> const &founders,
+                                 std::vector<double> const &log_q,
+                                 std::vector<int> &counts_buf)
 {
-    double total = 0.0;
-    double res = 0.0;
-    for (std::size_t a = 0; a < shape.size(); ++a)
+    const std::size_t k = table.size();
+    counts_buf.assign(k, 0);
+    for (const int a : founders)
     {
-        total += shape[a];
-        res += (shape[a] - 1.0) * log_q[a] - std::lgamma(shape[a]);
+        ++counts_buf[a];
     }
-    return res + std::lgamma(total);
+    const double log_theta = std::log(theta);
+    double alpha_sum = 0.0;
+    double q_sum = 0.0;
+    for (std::size_t a = 0; a < k; ++a)
+    {
+        const double pa =
+            log_p_table != nullptr ? std::exp((*log_p_table)[a])
+                                   : static_cast<double>(table[a]);
+        alpha_sum += theta * pa + static_cast<double>(counts_buf[a]);
+        q_sum += std::exp(log_q[a]);
+    }
+    double r_sum = 0.0;
+    double d_sum = 0.0;
+    math_fast::stirling_residuals_pos(alpha_sum, r_sum, d_sum);
+    const double log_alpha_sum = std::log(alpha_sum);
+    double res = r_sum - 0.5 * log_alpha_sum + alpha_sum * (q_sum - 1.0);
+    for (std::size_t a = 0; a < k; ++a)
+    {
+        const double lq = log_q[a];
+        const double qa = std::exp(lq);
+        double aa = 0.0;
+        double la = 0.0;
+        if (counts_buf[a] == 0 && log_p_table != nullptr)
+        {
+            la = log_theta + (*log_p_table)[a];
+            aa = std::exp(la);
+        }
+        else
+        {
+            const double pa =
+                log_p_table != nullptr ? std::exp((*log_p_table)[a])
+                                       : static_cast<double>(table[a]);
+            aa = theta * pa + static_cast<double>(counts_buf[a]);
+            la = std::log(aa);
+        }
+        res += math_fast::dirichlet_term_ilr(la, aa, lq, qa, alpha_sum,
+                                             log_alpha_sum) -
+               lq;
+    }
+    return res;
 }
 }  // namespace
 
 double UrnFounderLaw::draw_table(Sampler &sampler, std::vector<float> const &table,
                                  std::vector<int> const &founders,
-                                 std::vector<double> &log_table) const
+                                 std::vector<double> &log_table,
+                                 std::vector<double> const *log_p_table) const
 {
     // Normalised Gamma draws, in logs, since a shape as small as theta p_a
     // at high drift gives draws that underflow.
-    table_shape(table, founders, shape_);
-    log_table.resize(table.size());
-    for (std::size_t a = 0; a < table.size(); ++a)
+    const double theta = this->theta();
+    const std::size_t k = table.size();
+    shape_.resize(k);
+    for (std::size_t a = 0; a < k; ++a)
     {
-        log_table[a] = sampler.sample_log_gamma(shape_[a]);
+        const double pa =
+            log_p_table != nullptr ? std::exp((*log_p_table)[a])
+                                   : static_cast<double>(table[a]);
+        shape_[a] = theta * pa;
     }
-    const double log_sum = UtilFunctions::logSumExp(log_table.begin(), log_table.end());
-    for (double &v : log_table)
+    for (const int a : founders)
     {
-        v -= log_sum;
+        shape_[a] += 1.0;
     }
-    return dirichlet_log_density(shape_, log_table);
+    log_table.resize(k);
+    for (std::size_t a = 0; a < k; ++a)
+    {
+        log_table[a] =
+            sampler.sample_log_gamma(std::max(shape_[a], min_urn_draw_shape));
+    }
+    math_fast::normalize_log_simplex(log_table);
+    return urn_dirichlet_log_density(theta, table, log_p_table, founders,
+                                     log_table, counts_);
 }
 
 double UrnFounderLaw::table_log_density(std::vector<float> const &table,
                                         std::vector<int> const &founders,
-                                        std::vector<double> const &log_table) const
+                                        std::vector<double> const &log_table,
+                                        std::vector<double> const *log_p_table) const
 {
-    table_shape(table, founders, shape_);
-    return dirichlet_log_density(shape_, log_table);
+    return urn_dirichlet_log_density(this->theta(), table, log_p_table,
+                                     founders, log_table, counts_);
 }
 
 double UrnFounderLaw::locus_log_mass(int family, int locus,
@@ -680,21 +854,22 @@ double UrnFounderLaw::locus_log_mass(int family, int locus,
                                      std::vector<double> const *fresh,
                                      std::vector<int> const *outcross,
                                      double likeness, std::vector<int> const *sides,
-                                     SidePredictives *side_predictives)
+                                     SidePredictives *side_predictives,
+                                     std::vector<double> const *log_table)
 {
     const bool has_table = held and family < static_cast<int>(log_tables.size()) and
                            !log_tables[family].empty();
     if (!has_table or founders.size() < 2)
     {
         return collapsed_log_mass(table, founders, predictive, shares, fresh, outcross,
-                                  likeness, sides, side_predictives);
+                                  likeness, sides, side_predictives, log_table);
     }
     if (any_outcross(outcross))
     {
         throw std::logic_error("an outcross needs the parent law");
     }
     auto const &log_q = log_tables[family][locus];
-    double res = table_log_density(table, {}, log_q);
+    double res = table_log_density(table, {}, log_q, log_table);
     for (const int a : founders)
     {
         res += log_q[a];
@@ -712,7 +887,8 @@ double UrnFounderLaw::locus_log_mass(int family, int locus,
 
 double UrnFounderLaw::pieces_locus_log_mass(std::vector<float> const &table,
                                             std::vector<double> const &rows_a,
-                                            std::vector<double> const &rows_b) const
+                                            std::vector<double> const &rows_b,
+                                            std::vector<double> const *log_table) const
 {
     // Two founders of one new family, summed out against the pieces' rows:
     // sum_(a, b) p_a (theta p_b + 1(a = b)) / (theta + 1) exp(R_A(a) + R_B(b)).
@@ -728,13 +904,27 @@ double UrnFounderLaw::pieces_locus_log_mass(std::vector<float> const &table,
             const double row = which == 0   ? rows_a[a]
                                : which == 1 ? rows_b[a]
                                             : rows_a[a] + rows_b[a];
-            terms[a] = std::log(static_cast<double>(table[a])) + row;
+            const double log_pa =
+                log_table != nullptr
+                    ? (*log_table)[a]
+                    : std::log(static_cast<double>(table[a]));
+            terms[a] = log_pa + row;
         }
         log_sums[which] = UtilFunctions::logSumExp(terms.begin(), terms.end());
     }
-    for (const float pa : table)
+    if (log_table != nullptr)
     {
-        total += pa;
+        for (const double lp : *log_table)
+        {
+            total += std::exp(lp);
+        }
+    }
+    else
+    {
+        for (const float pa : table)
+        {
+            total += pa;
+        }
     }
     const double apart = std::log(theta) + log_sums[0] + log_sums[1];
     const double hi = std::max(apart, log_sums[2]);
@@ -831,7 +1021,8 @@ void UrnFounderLaw::draw_family_group(FamilyGroupLayout const &layout, int locus
                                       std::vector<float> const &table,
                                       FamilyGroupClasses const &classes,
                                       FamilyGroupScore const &score, Sampler &sampler,
-                                      std::vector<std::vector<int>> &clone_founders)
+                                      std::vector<std::vector<int>> &clone_founders,
+                                      std::vector<double> const *log_table)
 {
     // Each part's clone classes, then the founders within their classes,
     // from the family's group table or, outside a family, the table.
@@ -866,7 +1057,11 @@ void UrnFounderLaw::draw_family_group(FamilyGroupLayout const &layout, int locus
             part_weights_.clear();
             for (const int a : cl.rest[r])
             {
-                part_weights_.push_back(f < 0 ? std::log(static_cast<double>(table[a]))
+                const double lp =
+                    log_table != nullptr
+                        ? (*log_table)[a]
+                        : std::log(static_cast<double>(table[a]));
+                part_weights_.push_back(f < 0 ? lp
                                               : log_tables[layout.family_ids[f]][locus][a]);
             }
             draw_relative(part_weights_);
@@ -1074,6 +1269,10 @@ double UrnFounderLaw::parents_log_mass_and_grad(
         const double pa = table[a0] / total;
         if (shares == nullptr || fresh == nullptr || std::isnan((*shares)[0]))
         {
+            if (!(table[a0] > 0.0))
+            {
+                return -std::numeric_limits<double>::infinity();
+            }
             const double inv_total = weight / total;
             grad_table[a0] += weight / table[a0];
             for (std::size_t a = 0; a < num_alleles; ++a)
@@ -1084,6 +1283,10 @@ double UrnFounderLaw::parents_log_mass_and_grad(
         }
         const double share = (*shares)[0];
         const double denom = share * pa + (1.0 - share) * (*fresh)[0];
+        if (!(denom > 0.0))
+        {
+            return -std::numeric_limits<double>::infinity();
+        }
         const double d_pa = weight * share / denom;
         const double shift = d_pa * pa / total;
         grad_table[a0] += d_pa / total;
@@ -1598,6 +1801,10 @@ double UrnFounderLaw::collapsed_log_mass_and_grad(
     if (n == 1)
     {
         const int a0 = founders[0];
+        if (!(table[a0] > 0.0))
+        {
+            return -std::numeric_limits<double>::infinity();
+        }
         grad_table[a0] += 1.0 / table[a0];
         return std::log(table[a0]);
     }
@@ -1614,6 +1821,10 @@ double UrnFounderLaw::collapsed_log_mass_and_grad(
     {
         const int a = founders[i];
         const double num = theta * table[a] + counts_[a];
+        if (!(num > 0.0))
+        {
+            return -std::numeric_limits<double>::infinity();
+        }
         const double den = theta * total + i;
         res += std::log(num) - std::log(den);
         grad_table[a] += theta / num;

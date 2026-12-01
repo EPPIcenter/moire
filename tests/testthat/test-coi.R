@@ -164,7 +164,8 @@ test_that("with no data the per-population COI means reproduce their prior", {
   miss <- data$is_missing
   miss[] <- TRUE
   res <- run_coi(data, is_missing = miss, burnin = 1000, samples_per_chain = 6000,
-                 thin = 2, num_populations = 3, population_coi = TRUE,
+                 thin = 2, num_populations = 3, population_concentration = 0.5,
+                 population_coi = TRUE,
                  split_merge_interval = 1, mean_coi_shape = 4, mean_coi_scale = 0.5,
                  max_coi = 25, seed = 4)
   chain <- res$chains[[1]]

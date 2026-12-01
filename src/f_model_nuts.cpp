@@ -9,11 +9,11 @@
 //   update_drift_hyper_nuts  centered 2D dense-mass NUTS on
 //                            (drift_mean, drift_conc)
 //
-// Support bounds (freq_table_floor_nuts_f = 9.9e-13f on float-stored simplex
-// entries, [min_drift, max_population_drift] on drifts, (drift_mean_min,
+// Support bounds ([min_drift, max_population_drift] on drifts, (drift_mean_min,
 // drift_mean_max) on drift mean, and drift_conc > drift_conc_min) are enforced
 // by returning +inf potential energy rather than clamping before prior
-// evaluation.
+// evaluation. Allele frequencies live in double-precision log space across all
+// of R^(K-1) with no simplex floor.
 
 #include "chain.h"
 #include "helmert_ilr.h"
@@ -28,13 +28,6 @@
 
 namespace
 {
-// Floor on simplex entries enforced by NUTS in binary32 storage precision.
-// sample_dirichlet(..., 1e-12f) clamps to float(1e-12) = 9.99999996e-13f and
-// divides by a float sum near 1.0f, so its draws stay above 9.99e-13f (~1%
-// above freq_table_floor_nuts_f = 9.9e-13f). Checking static_cast<float>(p[a])
-// >= freq_table_floor_nuts_f keeps newly drawn tables strictly interior and
-// avoids spurious binary32-to-double rounding rejections on reload.
-constexpr float freq_table_floor_nuts_f = 9.9e-13f;
 // Double-precision aliases for F-model bounds and hyperpriors from chain.h.
 constexpr double freq_min_drift = static_cast<double>(min_drift);
 constexpr double freq_drift_mean_min = static_cast<double>(drift_mean_min);
@@ -112,17 +105,30 @@ inline double bounded_logit(double x, double lo, double hi) noexcept
     return std::log(frac) - std::log1p(-frac);
 }
 
-inline bool simplex_in_support(const double *p, int k) noexcept
+inline bool all_finite(const double *x, int n) noexcept
 {
-    for (int a = 0; a < k; ++a)
+    for (int i = 0; i < n; ++i)
     {
-        if (!std::isfinite(p[a]) ||
-            !(static_cast<float>(p[a]) >= freq_table_floor_nuts_f))
+        if (!std::isfinite(x[i]))
         {
             return false;
         }
     }
     return true;
+}
+
+inline void add_d_log_p_to_grad_v(const double *p, const double *d_log_p,
+                                  int k, double *grad_v) noexcept
+{
+    double sum_d_log = 0.0;
+    for (int a = 0; a < k; ++a)
+    {
+        sum_d_log += d_log_p[a];
+    }
+    for (int a = 0; a < k; ++a)
+    {
+        grad_v[a] += d_log_p[a] - p[a] * sum_d_log;
+    }
 }
 
 // Compute log(I_hi(a, b) - I_lo(a, b)) and its partial derivatives with respect
@@ -429,7 +435,8 @@ void Chain::collect_locus_families(std::vector<int> &out) const
 
 double Chain::eval_pop_summary_samples_with(
     int locus, FModelNutsScratch::PopLocusSummary const &summary,
-    std::vector<double> const &table, std::vector<double> &grad_table,
+    std::vector<double> const &log_table, std::vector<double> const &table,
+    std::vector<double> &grad_table, std::vector<double> &d_log_table,
     bool count_tx, TransmissionProcess &tp, std::vector<int> &founder_tmp,
     long long &tx_counter) const
 {
@@ -441,24 +448,23 @@ double Chain::eval_pop_summary_samples_with(
         const double cw = summary.mono_base_weight[a];
         if (cw > 0.0)
         {
-            log_val += cw * std::log(table[a]);
-            grad_table[a] += cw / table[a];
+            log_val += cw * log_table[a];
+            d_log_table[a] += cw;
         }
     }
 
     for (const auto &s : summary.mono_trials)
     {
-        const double t = table[s.allele];
-        const double delta = -s.rate * (1.0 - t);
+        const double delta = -s.rate * (-std::expm1(log_table[s.allele]));
         const double denom = 1.0 + delta;
         if (!(denom > 0.0))
         {
             return neg_inf;
         }
-        log_val +=
-            s.weight * (s.base * std::log(t) + s.trials * std::log1p(delta));
-        grad_table[s.allele] +=
-            s.weight * (s.base / t + s.trials * s.rate / denom);
+        log_val += s.weight *
+                   (s.base * log_table[s.allele] + s.trials * std::log1p(delta));
+        d_log_table[s.allele] += s.weight * s.base;
+        grad_table[s.allele] += s.weight * (s.trials * s.rate / denom);
     }
 
     for (const auto &s : summary.multi_samples)
@@ -508,12 +514,13 @@ double Chain::eval_pop_summary_samples_with(
 
 double Chain::eval_pop_summary_samples(
     int locus, FModelNutsScratch::PopLocusSummary const &summary,
-    std::vector<double> const &table, std::vector<double> &grad_table,
+    std::vector<double> const &log_table, std::vector<double> const &table,
+    std::vector<double> &grad_table, std::vector<double> &d_log_table,
     bool count_tx)
 {
     return eval_pop_summary_samples_with(
-        locus, summary, table, grad_table, count_tx, transmission_,
-        freq_nuts_scratch_.founder_tmp, tx_evals_);
+        locus, summary, log_table, table, grad_table, d_log_table, count_tx,
+        transmission_, freq_nuts_scratch_.founder_tmp, tx_evals_);
 }
 
 double Chain::eval_family_founder_grad_with(
@@ -586,22 +593,45 @@ double Chain::freq_nuts_p_potential_with(
     FModelNutsScratch &sc, TransmissionProcess &tp, UrnFounderLaw &law,
     FamilyLawInputScratch &fi, long long &tx_counter) const
 {
+    const int num_pops = params.num_populations;
     const int k = genotyping_data.num_alleles[locus];
-    sc.v_tmp.resize(k);
+    if (!all_finite(w, k - 1))
+    {
+        return pos_inf;
+    }
+    if (static_cast<int>(sc.tables_d.size()) < num_pops)
+    {
+        sc.tables_d.resize(num_pops);
+    }
+    if (static_cast<int>(sc.grad_tables_d.size()) < num_pops)
+    {
+        sc.grad_tables_d.resize(num_pops);
+    }
+    if (static_cast<int>(sc.log_tables_d.size()) < num_pops)
+    {
+        sc.log_tables_d.resize(num_pops);
+    }
+    if (static_cast<int>(sc.d_log_tables_d.size()) < num_pops)
+    {
+        sc.d_log_tables_d.resize(num_pops);
+    }
+    sc.log_tables_d[pop].resize(k);
     sc.tables_d[pop].resize(k);
-    const double sum_log_p = helmert_ilr::ilr_to_simplex(
-        w, k, sc.v_tmp.data(), sc.tables_d[pop].data());
-    if (!simplex_in_support(sc.tables_d[pop].data(), k))
+    const double sum_log_p = helmert_ilr::ilr_to_log_simplex(
+        w, k, sc.log_tables_d[pop].data(), sc.tables_d[pop].data());
+    if (!all_finite(sc.log_tables_d[pop].data(), k) || !std::isfinite(sum_log_p))
     {
         return pos_inf;
     }
 
     auto &grad_p = sc.grad_tables_d[pop];
+    auto &d_log_p = sc.d_log_tables_d[pop];
     grad_p.assign(k, 0.0);
+    d_log_p.assign(k, 0.0);
 
     double log_post = eval_pop_summary_samples_with(
-        locus, sc.single_summary, sc.tables_d[pop], grad_p, count_tx, tp,
-        sc.founder_tmp, tx_counter);
+        locus, sc.single_summary, sc.log_tables_d[pop], sc.tables_d[pop],
+        grad_p, d_log_p, count_tx, tp, sc.founder_tmp, tx_counter);
     if (!std::isfinite(log_post))
     {
         return pos_inf;
@@ -625,28 +655,49 @@ double Chain::freq_nuts_p_potential_with(
     sc.grad_v.resize(k);
     helmert_ilr::softmax_vjp(sc.tables_d[pop].data(), grad_p.data(), k,
                              sc.grad_v.data());
+    add_d_log_p_to_grad_v(sc.tables_d[pop].data(), d_log_p.data(), k,
+                          sc.grad_v.data());
 
     if (uses_f_model())
     {
         const double theta =
             (1.0 - static_cast<double>(drift[pop])) / static_cast<double>(drift[pop]);
+        const double log_theta = std::log(theta);
         const double offset = static_cast<double>(params.ancestral_offset);
+        auto const &log_anc = log_p_anc[locus];
         double alpha_sum = 0.0;
         for (int a = 0; a < k; ++a)
         {
-            alpha_sum += offset + theta * static_cast<double>(p_anc[locus][a]);
+            alpha_sum += offset + theta * std::exp(log_anc[a]);
         }
+        const double log_alpha_sum = std::log(alpha_sum);
         double log_prior_ilr = 0.0;
         for (int a = 0; a < k; ++a)
         {
-            const double alpha_a =
-                offset + theta * static_cast<double>(p_anc[locus][a]);
-            // Cancellation-free Dirichlet KL form (sum p_a = 1 from softmax):
-            // sum_a alpha_a [log(alpha_sum p_a / alpha_a) - (alpha_sum p_a / alpha_a - 1)].
-            log_prior_ilr += alpha_a * math_fast::log_ratio_minus_rel(
-                                           alpha_sum * sc.tables_d[pop][a],
-                                           alpha_a);
-            sc.grad_v[a] += alpha_a - alpha_sum * sc.tables_d[pop][a];
+            const double lp = sc.log_tables_d[pop][a];
+            const double pa = sc.tables_d[pop][a];
+            double log_alpha_a = 0.0;
+            double alpha_a = 0.0;
+            if (offset == 0.0)
+            {
+                log_alpha_a = log_theta + log_anc[a];
+                alpha_a = std::exp(log_alpha_a);
+            }
+            else
+            {
+                alpha_a = offset + theta * std::exp(log_anc[a]);
+                log_alpha_a = std::log(alpha_a);
+            }
+            if (alpha_a >= 1.0)
+            {
+                const double delta = log_alpha_sum + lp - log_alpha_a;
+                log_prior_ilr += alpha_a * math_fast::delta_minus_expm1(delta);
+            }
+            else
+            {
+                log_prior_ilr += alpha_a * (log_alpha_sum + lp) - alpha_sum * pa;
+            }
+            sc.grad_v[a] += alpha_a - alpha_sum * pa;
         }
         log_post += log_prior_ilr;
     }
@@ -656,6 +707,11 @@ double Chain::freq_nuts_p_potential_with(
         log_post += sum_log_p;
         helmert_ilr::add_ilr_jacobian_grad_clr(sc.tables_d[pop].data(), k,
                                                sc.grad_v.data());
+    }
+
+    if (!std::isfinite(log_post) || !all_finite(sc.grad_v.data(), k))
+    {
+        return pos_inf;
     }
 
     // Negate grad_v for potential U = -log_post, then project with Q_k^T.
@@ -686,37 +742,61 @@ double Chain::freq_nuts_joint_locus_potential_with(
     const int k = genotyping_data.num_alleles[locus];
     const int d = k - 1;
     const double offset = static_cast<double>(params.ancestral_offset);
+    if (!all_finite(q, (1 + num_pops) * d))
+    {
+        return pos_inf;
+    }
+
+    if (static_cast<int>(sc.tables_d.size()) < num_pops)
+    {
+        sc.tables_d.resize(num_pops);
+    }
+    if (static_cast<int>(sc.grad_tables_d.size()) < num_pops)
+    {
+        sc.grad_tables_d.resize(num_pops);
+    }
+    if (static_cast<int>(sc.log_tables_d.size()) < num_pops)
+    {
+        sc.log_tables_d.resize(num_pops);
+    }
+    if (static_cast<int>(sc.d_log_tables_d.size()) < num_pops)
+    {
+        sc.d_log_tables_d.resize(num_pops);
+    }
 
     // Unpack ancestral frequencies at offset 0.
-    sc.v_anc_tmp.resize(k);
+    sc.log_p_anc_d.resize(k);
     sc.p_anc_d.resize(k);
-    const double sum_log_anc =
-        helmert_ilr::ilr_to_simplex(q, k, sc.v_anc_tmp.data(), sc.p_anc_d.data());
-    if (!simplex_in_support(sc.p_anc_d.data(), k))
+    const double sum_log_anc = helmert_ilr::ilr_to_log_simplex(
+        q, k, sc.log_p_anc_d.data(), sc.p_anc_d.data());
+    if (!all_finite(sc.log_p_anc_d.data(), k) || !std::isfinite(sum_log_anc))
     {
         return pos_inf;
     }
 
     // Unpack each population's frequencies at offset (pop + 1) * d.
-    sc.v_tmp.resize(k);
     for (int pop = 0; pop < num_pops; ++pop)
     {
+        sc.log_tables_d[pop].resize(k);
         sc.tables_d[pop].resize(k);
-        helmert_ilr::ilr_to_simplex(q + static_cast<std::size_t>(pop + 1) * d, k,
-                                    sc.v_tmp.data(), sc.tables_d[pop].data());
-        if (!simplex_in_support(sc.tables_d[pop].data(), k))
+        const double slp = helmert_ilr::ilr_to_log_simplex(
+            q + static_cast<std::size_t>(pop + 1) * d, k,
+            sc.log_tables_d[pop].data(), sc.tables_d[pop].data());
+        if (!all_finite(sc.log_tables_d[pop].data(), k) || !std::isfinite(slp))
         {
             return pos_inf;
         }
         sc.grad_tables_d[pop].assign(k, 0.0);
+        sc.d_log_tables_d[pop].assign(k, 0.0);
     }
 
     double log_post = sum_log_anc;
     for (int pop = 0; pop < num_pops; ++pop)
     {
         const double ll = eval_pop_summary_samples_with(
-            locus, sc.all_summaries[0][pop], sc.tables_d[pop],
-            sc.grad_tables_d[pop], count_tx, tp, sc.founder_tmp, tx_counter);
+            locus, sc.all_summaries[0][pop], sc.log_tables_d[pop],
+            sc.tables_d[pop], sc.grad_tables_d[pop], sc.d_log_tables_d[pop],
+            count_tx, tp, sc.founder_tmp, tx_counter);
         if (!std::isfinite(ll))
         {
             return pos_inf;
@@ -735,13 +815,14 @@ double Chain::freq_nuts_joint_locus_potential_with(
         log_post += fm;
     }
 
-    sc.grad_p_anc_d.assign(k, 0.0);
+    sc.d_log_p_anc_d.assign(k, 0.0);
     sc.grad_v.resize(k);
 
     for (int pop = 0; pop < num_pops; ++pop)
     {
         const double theta =
             (1.0 - static_cast<double>(drift[pop])) / static_cast<double>(drift[pop]);
+        const double log_theta = std::log(theta);
         double alpha_sum = 0.0;
         for (int a = 0; a < k; ++a)
         {
@@ -750,25 +831,46 @@ double Chain::freq_nuts_joint_locus_potential_with(
         double r_sum = 0.0;
         double d_sum = 0.0;
         math_fast::stirling_residuals_pos(alpha_sum, r_sum, d_sum);
-        log_post += r_sum - 0.5 * std::log(alpha_sum);
+        const double log_alpha_sum = std::log(alpha_sum);
+        const double psi_alpha_sum = d_sum + log_alpha_sum;
+        log_post += r_sum - 0.5 * log_alpha_sum;
 
         helmert_ilr::softmax_vjp(sc.tables_d[pop].data(),
                                  sc.grad_tables_d[pop].data(), k,
                                  sc.grad_v.data());
+        add_d_log_p_to_grad_v(sc.tables_d[pop].data(),
+                              sc.d_log_tables_d[pop].data(), k,
+                              sc.grad_v.data());
         for (int a = 0; a < k; ++a)
         {
-            const double alpha_a = offset + theta * sc.p_anc_d[a];
-            double r_a = 0.0;
-            double d_a = 0.0;
-            math_fast::stirling_residuals_pos(alpha_a, r_a, d_a);
-            const double lr = math_fast::log_ratio_stable(
-                alpha_sum * sc.tables_d[pop][a], alpha_a);
-            const double kl = math_fast::log_ratio_minus_rel(
-                alpha_sum * sc.tables_d[pop][a], alpha_a);
-            // Cancellation-free Dir(p | alpha) + ILR Jacobian (sum p_a = 1).
-            log_post += alpha_a * kl - r_a + 0.5 * std::log(alpha_a);
+            double log_alpha_a = 0.0;
+            double alpha_a = 0.0;
+            double w_a = 1.0;
+            if (offset == 0.0)
+            {
+                log_alpha_a = log_theta + sc.log_p_anc_d[a];
+                alpha_a = std::exp(log_alpha_a);
+            }
+            else
+            {
+                const double tp_anc = theta * sc.p_anc_d[a];
+                alpha_a = offset + tp_anc;
+                log_alpha_a = std::log(alpha_a);
+                w_a = tp_anc / alpha_a;
+            }
+            double log_term_ilr = 0.0;
+            double g_log_alpha = 0.0;
+            math_fast::dirichlet_term_and_grad_log_alpha(
+                log_alpha_a, alpha_a, sc.log_tables_d[pop][a],
+                sc.tables_d[pop][a], alpha_sum, log_alpha_sum, psi_alpha_sum,
+                d_sum, log_term_ilr, g_log_alpha);
+            log_post += log_term_ilr;
             sc.grad_v[a] += alpha_a - alpha_sum * sc.tables_d[pop][a];
-            sc.grad_p_anc_d[a] += theta * (d_sum - d_a + lr);
+            sc.d_log_p_anc_d[a] += w_a * g_log_alpha;
+        }
+        if (!all_finite(sc.grad_v.data(), k))
+        {
+            return pos_inf;
         }
         for (int a = 0; a < k; ++a)
         {
@@ -780,11 +882,15 @@ double Chain::freq_nuts_joint_locus_potential_with(
     }
 
     // Ancestral gradient in ILR coordinates (flat Dir(1..1) + ILR Jacobian).
-    sc.grad_v_anc_tmp.resize(k);
-    helmert_ilr::softmax_vjp(sc.p_anc_d.data(), sc.grad_p_anc_d.data(), k,
-                             sc.grad_v_anc_tmp.data());
+    sc.grad_v_anc_tmp.assign(k, 0.0);
+    add_d_log_p_to_grad_v(sc.p_anc_d.data(), sc.d_log_p_anc_d.data(), k,
+                          sc.grad_v_anc_tmp.data());
     helmert_ilr::add_ilr_jacobian_grad_clr(sc.p_anc_d.data(), k,
                                            sc.grad_v_anc_tmp.data());
+    if (!std::isfinite(log_post) || !all_finite(sc.grad_v_anc_tmp.data(), k))
+    {
+        return pos_inf;
+    }
     for (int a = 0; a < k; ++a)
     {
         sc.grad_v_anc_tmp[a] = -sc.grad_v_anc_tmp[a];
@@ -803,26 +909,29 @@ double Chain::freq_nuts_joint_locus_potential(int locus, const double *q,
         serial_family_inputs_, tx_evals_);
 }
 
-double Chain::freq_nuts_p_anc_potential_with(
-    int locus, const double *w_anc, double *grad_u, bool include_empty,
-    FModelNutsScratch &sc,
-    std::vector<std::vector<std::vector<double>>> const &all_tables_d) const
+double Chain::freq_nuts_p_anc_potential_with(int locus, const double *w_anc,
+                                             double *grad_u, bool include_empty,
+                                             FModelNutsScratch &sc) const
 {
     const int num_pops = params.num_populations;
     const int k = genotyping_data.num_alleles[locus];
     const double offset = static_cast<double>(params.ancestral_offset);
+    if (!all_finite(w_anc, k - 1))
+    {
+        return pos_inf;
+    }
 
-    sc.v_anc_tmp.resize(k);
+    sc.log_p_anc_d.resize(k);
     sc.p_anc_d.resize(k);
-    const double sum_log_anc = helmert_ilr::ilr_to_simplex(
-        w_anc, k, sc.v_anc_tmp.data(), sc.p_anc_d.data());
-    if (!simplex_in_support(sc.p_anc_d.data(), k))
+    const double sum_log_anc = helmert_ilr::ilr_to_log_simplex(
+        w_anc, k, sc.log_p_anc_d.data(), sc.p_anc_d.data());
+    if (!all_finite(sc.log_p_anc_d.data(), k) || !std::isfinite(sum_log_anc))
     {
         return pos_inf;
     }
 
     double log_post = sum_log_anc;
-    sc.grad_p_anc_d.assign(k, 0.0);
+    sc.d_log_p_anc_d.assign(k, 0.0);
 
     for (int pop = 0; pop < num_pops; ++pop)
     {
@@ -832,39 +941,59 @@ double Chain::freq_nuts_p_anc_potential_with(
         }
         const double theta =
             (1.0 - static_cast<double>(drift[pop])) / static_cast<double>(drift[pop]);
+        const double log_theta = std::log(theta);
+        auto const &log_tab = log_p[pop][locus];
         double alpha_sum = 0.0;
+        double p_sum = 0.0;
         for (int a = 0; a < k; ++a)
         {
             alpha_sum += offset + theta * sc.p_anc_d[a];
+            p_sum += std::exp(log_tab[a]);
         }
         double r_sum = 0.0;
         double d_sum = 0.0;
         math_fast::stirling_residuals_pos(alpha_sum, r_sum, d_sum);
-        double p_sum = 0.0;
+        const double log_alpha_sum = std::log(alpha_sum);
+        const double psi_alpha_sum = d_sum + log_alpha_sum;
+        log_post += r_sum - 0.5 * log_alpha_sum + alpha_sum * (p_sum - 1.0);
         for (int a = 0; a < k; ++a)
         {
-            p_sum += all_tables_d[pop][locus][a];
-        }
-        log_post += r_sum - 0.5 * std::log(alpha_sum) + alpha_sum * (p_sum - 1.0);
-        for (int a = 0; a < k; ++a)
-        {
-            const double alpha_a = offset + theta * sc.p_anc_d[a];
-            double r_a = 0.0;
-            double d_a = 0.0;
-            math_fast::stirling_residuals_pos(alpha_a, r_a, d_a);
-            const double p_a = all_tables_d[pop][locus][a];
-            const double lr = math_fast::log_ratio_stable(alpha_sum * p_a, alpha_a);
-            const double kl = math_fast::log_ratio_minus_rel(alpha_sum * p_a, alpha_a);
-            log_post += alpha_a * kl - std::log(p_a) - r_a + 0.5 * std::log(alpha_a);
-            sc.grad_p_anc_d[a] += theta * (d_sum - d_a + lr);
+            const double lp = log_tab[a];
+            const double pa = std::exp(lp);
+            double log_alpha_a = 0.0;
+            double alpha_a = 0.0;
+            double w_a = 1.0;
+            if (offset == 0.0)
+            {
+                log_alpha_a = log_theta + sc.log_p_anc_d[a];
+                alpha_a = std::exp(log_alpha_a);
+            }
+            else
+            {
+                const double tp_anc = theta * sc.p_anc_d[a];
+                alpha_a = offset + tp_anc;
+                log_alpha_a = std::log(alpha_a);
+                w_a = tp_anc / alpha_a;
+            }
+            double log_term_ilr = 0.0;
+            double g_log_alpha = 0.0;
+            math_fast::dirichlet_term_and_grad_log_alpha(
+                log_alpha_a, alpha_a, lp, pa, alpha_sum, log_alpha_sum,
+                psi_alpha_sum, d_sum, log_term_ilr, g_log_alpha);
+            log_post += log_term_ilr - lp;
+            sc.d_log_p_anc_d[a] += w_a * g_log_alpha;
         }
     }
 
-    sc.grad_v_anc_tmp.resize(k);
-    helmert_ilr::softmax_vjp(sc.p_anc_d.data(), sc.grad_p_anc_d.data(), k,
-                             sc.grad_v_anc_tmp.data());
+    sc.grad_v_anc_tmp.assign(k, 0.0);
+    add_d_log_p_to_grad_v(sc.p_anc_d.data(), sc.d_log_p_anc_d.data(), k,
+                          sc.grad_v_anc_tmp.data());
     helmert_ilr::add_ilr_jacobian_grad_clr(sc.p_anc_d.data(), k,
                                            sc.grad_v_anc_tmp.data());
+    if (!std::isfinite(log_post) || !all_finite(sc.grad_v_anc_tmp.data(), k))
+    {
+        return pos_inf;
+    }
     for (int a = 0; a < k; ++a)
     {
         sc.grad_v_anc_tmp[a] = -sc.grad_v_anc_tmp[a];
@@ -877,8 +1006,7 @@ double Chain::freq_nuts_p_anc_potential(int locus, const double *w_anc,
                                         double *grad_u, bool include_empty)
 {
     return freq_nuts_p_anc_potential_with(locus, w_anc, grad_u, include_empty,
-                                          freq_nuts_scratch_,
-                                          freq_nuts_scratch_.all_tables_d);
+                                          freq_nuts_scratch_);
 }
 
 double Chain::freq_nuts_drift_centered_potential(const double *q,
@@ -994,46 +1122,56 @@ double Chain::freq_nuts_drift_centered_potential(const double *q,
         }
 
         const double theta = (1.0 - fk) / fk;
-        double d_theta = 0.0;
+        const double log_theta = std::log(theta);
+        double d_log_theta = 0.0;
         for (int l = 0; l < num_loci; ++l)
         {
             const int k_alleles = genotyping_data.num_alleles[l];
-            auto const &anc_l = sc.all_p_anc_d[l];
-            auto const &tab_l = sc.all_tables_d[pop][l];
+            auto const &log_anc_l = log_p_anc[l];
+            auto const &log_tab_l = log_p[pop][l];
             double alpha_sum = 0.0;
-            double anc_sum = 0.0;
+            double p_sum = 0.0;
             for (int aa = 0; aa < k_alleles; ++aa)
             {
-                anc_sum += anc_l[aa];
-                alpha_sum += offset + theta * anc_l[aa];
+                alpha_sum += offset + theta * std::exp(log_anc_l[aa]);
+                p_sum += std::exp(log_tab_l[aa]);
             }
             double r_sum = 0.0;
             double d_sum = 0.0;
             math_fast::stirling_residuals_pos(alpha_sum, r_sum, d_sum);
-            double p_sum = 0.0;
-            for (int aa = 0; aa < k_alleles; ++aa)
-            {
-                p_sum += tab_l[aa];
-            }
+            const double log_alpha_sum = std::log(alpha_sum);
+            const double psi_alpha_sum = d_sum + log_alpha_sum;
             log_post +=
-                r_sum - 0.5 * std::log(alpha_sum) + alpha_sum * (p_sum - 1.0);
-            d_theta += anc_sum * d_sum;
+                r_sum - 0.5 * log_alpha_sum + alpha_sum * (p_sum - 1.0);
             for (int aa = 0; aa < k_alleles; ++aa)
             {
-                const double alpha_aa = offset + theta * anc_l[aa];
-                double r_aa = 0.0;
-                double d_aa = 0.0;
-                math_fast::stirling_residuals_pos(alpha_aa, r_aa, d_aa);
-                const double lr =
-                    math_fast::log_ratio_stable(alpha_sum * tab_l[aa], alpha_aa);
-                const double kl = math_fast::log_ratio_minus_rel(
-                    alpha_sum * tab_l[aa], alpha_aa);
-                log_post += alpha_aa * kl - std::log(tab_l[aa]) - r_aa +
-                            0.5 * std::log(alpha_aa);
-                d_theta += anc_l[aa] * (lr - d_aa);
+                const double lp = log_tab_l[aa];
+                const double pa = std::exp(lp);
+                double log_alpha_aa = 0.0;
+                double alpha_aa = 0.0;
+                double w_aa = 1.0;
+                if (offset == 0.0)
+                {
+                    log_alpha_aa = log_theta + log_anc_l[aa];
+                    alpha_aa = std::exp(log_alpha_aa);
+                }
+                else
+                {
+                    const double tp_anc = theta * std::exp(log_anc_l[aa]);
+                    alpha_aa = offset + tp_anc;
+                    log_alpha_aa = std::log(alpha_aa);
+                    w_aa = tp_anc / alpha_aa;
+                }
+                double log_term_ilr = 0.0;
+                double g_log_alpha = 0.0;
+                math_fast::dirichlet_term_and_grad_log_alpha(
+                    log_alpha_aa, alpha_aa, lp, pa, alpha_sum, log_alpha_sum,
+                    psi_alpha_sum, d_sum, log_term_ilr, g_log_alpha);
+                log_post += log_term_ilr - lp;
+                d_log_theta += w_aa * g_log_alpha;
             }
         }
-        d_fk += (-1.0 / (fk * fk)) * d_theta;
+        d_fk += (-1.0 / (fk * (1.0 - fk))) * d_log_theta;
 
         const double d_log_post_dz =
             d_fk * span_f * sk * (1.0 - sk) + (1.0 - 2.0 * sk);
@@ -1191,19 +1329,23 @@ double Chain::freq_nuts_drift_nc_potential(const double *q, double *grad_u,
                              double &l_log_post, double *l_d_drift) -> bool {
         const int k_alleles = genotyping_data.num_alleles[l];
         const int d_l = k_alleles - 1;
-        lsc.v_tmp.resize(k_alleles);
         lsc.grad_w.resize(d_l);
+        lsc.log_tables_d.resize(num_pops);
+        lsc.d_log_tables_d.resize(num_pops);
         lsc.tables_d.resize(num_pops);
         lsc.grad_tables_d.resize(num_pops);
         for (int pop = 0; pop < num_pops; ++pop)
         {
+            lsc.log_tables_d[pop].resize(k_alleles);
             lsc.tables_d[pop].resize(k_alleles);
             lsc.grad_tables_d[pop].assign(k_alleles, 0.0);
+            lsc.d_log_tables_d[pop].assign(k_alleles, 0.0);
             if (!sc.pop_occupied[pop])
             {
                 for (int aa = 0; aa < k_alleles; ++aa)
                 {
-                    lsc.tables_d[pop][aa] = sc.all_tables_d[pop][l][aa];
+                    lsc.log_tables_d[pop][aa] = log_p[pop][l][aa];
+                    lsc.tables_d[pop][aa] = std::exp(log_p[pop][l][aa]);
                 }
                 continue;
             }
@@ -1214,10 +1356,15 @@ double Chain::freq_nuts_drift_nc_potential(const double *q, double *grad_u,
             {
                 lsc.grad_w[j] = w_anc_l[j] + sf * u_kl[j];
             }
-            helmert_ilr::ilr_to_simplex(lsc.grad_w.data(), k_alleles,
-                                        lsc.v_tmp.data(),
-                                        lsc.tables_d[pop].data());
-            if (!simplex_in_support(lsc.tables_d[pop].data(), k_alleles))
+            if (!all_finite(lsc.grad_w.data(), d_l))
+            {
+                return false;
+            }
+            const double slp = helmert_ilr::ilr_to_log_simplex(
+                lsc.grad_w.data(), k_alleles, lsc.log_tables_d[pop].data(),
+                lsc.tables_d[pop].data());
+            if (!all_finite(lsc.log_tables_d[pop].data(), k_alleles) ||
+                !std::isfinite(slp))
             {
                 return false;
             }
@@ -1231,8 +1378,9 @@ double Chain::freq_nuts_drift_nc_potential(const double *q, double *grad_u,
                 continue;
             }
             const double ll = eval_pop_summary_samples_with(
-                l, sc.all_summaries[l][pop], lsc.tables_d[pop],
-                lsc.grad_tables_d[pop], count_tx, tp, lsc.founder_tmp,
+                l, sc.all_summaries[l][pop], lsc.log_tables_d[pop],
+                lsc.tables_d[pop], lsc.grad_tables_d[pop],
+                lsc.d_log_tables_d[pop], count_tx, tp, lsc.founder_tmp,
                 tx_counter);
             if (!std::isfinite(ll))
             {
@@ -1256,11 +1404,11 @@ double Chain::freq_nuts_drift_nc_potential(const double *q, double *grad_u,
 
         // Dirichlet prior + ILR Jacobian + chain rule into dF_k.
         lsc.grad_v.resize(k_alleles);
-        auto const &anc_l = sc.all_p_anc_d[l];
+        auto const &log_anc_l = log_p_anc[l];
         double anc_sum = 0.0;
         for (int aa = 0; aa < k_alleles; ++aa)
         {
-            anc_sum += anc_l[aa];
+            anc_sum += std::exp(log_anc_l[aa]);
         }
         for (int pop = 0; pop < num_pops; ++pop)
         {
@@ -1271,29 +1419,53 @@ double Chain::freq_nuts_drift_nc_potential(const double *q, double *grad_u,
             const double fk = sc.nc_drift[pop];
             const double sf = sc.nc_sqrt_drift[pop];
             const double theta = (1.0 - fk) / fk;
+            const double log_theta = std::log(theta);
             const double alpha_sum = offset * k_alleles + theta * anc_sum;
             double r_sum = 0.0;
             double d_sum = 0.0;
             math_fast::stirling_residuals_pos(alpha_sum, r_sum, d_sum);
-            l_log_post += r_sum - 0.5 * std::log(alpha_sum);
-            double d_theta = anc_sum * d_sum;
+            const double log_alpha_sum = std::log(alpha_sum);
+            const double psi_alpha_sum = d_sum + log_alpha_sum;
+            l_log_post += r_sum - 0.5 * log_alpha_sum;
+            double d_log_theta = 0.0;
 
             helmert_ilr::softmax_vjp(lsc.tables_d[pop].data(),
                                      lsc.grad_tables_d[pop].data(), k_alleles,
                                      lsc.grad_v.data());
+            add_d_log_p_to_grad_v(lsc.tables_d[pop].data(),
+                                  lsc.d_log_tables_d[pop].data(), k_alleles,
+                                  lsc.grad_v.data());
             for (int aa = 0; aa < k_alleles; ++aa)
             {
-                const double alpha_aa = offset + theta * anc_l[aa];
-                double r_aa = 0.0;
-                double d_aa = 0.0;
-                math_fast::stirling_residuals_pos(alpha_aa, r_aa, d_aa);
-                const double lr = math_fast::log_ratio_stable(
-                    alpha_sum * lsc.tables_d[pop][aa], alpha_aa);
-                const double kl = math_fast::log_ratio_minus_rel(
-                    alpha_sum * lsc.tables_d[pop][aa], alpha_aa);
-                l_log_post += alpha_aa * kl - r_aa + 0.5 * std::log(alpha_aa);
+                double log_alpha_aa = 0.0;
+                double alpha_aa = 0.0;
+                double w_aa = 1.0;
+                if (offset == 0.0)
+                {
+                    log_alpha_aa = log_theta + log_anc_l[aa];
+                    alpha_aa = std::exp(log_alpha_aa);
+                }
+                else
+                {
+                    const double tp_anc = theta * std::exp(log_anc_l[aa]);
+                    alpha_aa = offset + tp_anc;
+                    log_alpha_aa = std::log(alpha_aa);
+                    w_aa = tp_anc / alpha_aa;
+                }
+                double log_term_ilr = 0.0;
+                double g_log_alpha = 0.0;
+                math_fast::dirichlet_term_and_grad_log_alpha(
+                    log_alpha_aa, alpha_aa, lsc.log_tables_d[pop][aa],
+                    lsc.tables_d[pop][aa], alpha_sum, log_alpha_sum,
+                    psi_alpha_sum, d_sum, log_term_ilr, g_log_alpha);
+                l_log_post += log_term_ilr;
                 lsc.grad_v[aa] += alpha_aa - alpha_sum * lsc.tables_d[pop][aa];
-                d_theta += anc_l[aa] * (lr - d_aa);
+                d_log_theta += w_aa * g_log_alpha;
+            }
+            if (!all_finite(lsc.grad_v.data(), k_alleles) ||
+                !std::isfinite(d_log_theta))
+            {
+                return false;
             }
             helmert_ilr::helmert_adj(lsc.grad_v.data(), k_alleles,
                                      lsc.grad_w.data());
@@ -1304,9 +1476,9 @@ double Chain::freq_nuts_drift_nc_potential(const double *q, double *grad_u,
                 dot_u += lsc.grad_w[j] * u_kl[j];
             }
             l_d_drift[pop] +=
-                (-1.0 / (fk * fk)) * d_theta + dot_u / (2.0 * sf);
+                (-1.0 / (fk * (1.0 - fk))) * d_log_theta + dot_u / (2.0 * sf);
         }
-        return true;
+        return std::isfinite(l_log_post);
     };
 
     if (!use_parallel_kernels())
@@ -1489,6 +1661,8 @@ void Chain::update_joint_locus_nuts_unit(
     const int d = k - 1;
     sc.tables_d.resize(num_pops);
     sc.grad_tables_d.resize(num_pops);
+    sc.log_tables_d.resize(num_pops);
+    sc.d_log_tables_d.resize(num_pops);
     sc.all_summaries.resize(1);
     sc.all_summaries[0].resize(num_pops);
     for (int pop = 0; pop < num_pops; ++pop)
@@ -1496,21 +1670,11 @@ void Chain::update_joint_locus_nuts_unit(
         build_pop_locus_summary(pop, l, sc.all_summaries[0][pop], false);
     }
     sc.q.resize(static_cast<std::size_t>(1 + num_pops) * d);
-    sc.p_anc_d.resize(k);
-    for (int a = 0; a < k; ++a)
-    {
-        sc.p_anc_d[a] = static_cast<double>(p_anc[l][a]);
-    }
-    helmert_ilr::simplex_to_ilr(sc.p_anc_d.data(), k, sc.q.data());
+    helmert_ilr::log_simplex_to_ilr(log_p_anc[l].data(), k, sc.q.data());
     for (int pop = 0; pop < num_pops; ++pop)
     {
-        sc.tables_d[pop].resize(k);
-        for (int a = 0; a < k; ++a)
-        {
-            sc.tables_d[pop][a] = static_cast<double>(p[pop][l][a]);
-        }
-        helmert_ilr::simplex_to_ilr(
-            sc.tables_d[pop].data(), k,
+        helmert_ilr::log_simplex_to_ilr(
+            log_p[pop][l].data(), k,
             sc.q.data() + static_cast<std::size_t>(pop + 1) * d);
     }
 
@@ -1545,25 +1709,20 @@ void Chain::update_joint_locus_nuts_unit(
         return;
     }
 
-    sc.v_anc_tmp.resize(k);
-    sc.p_anc_d.resize(k);
-    helmert_ilr::ilr_to_simplex(sc.q.data(), k, sc.v_anc_tmp.data(),
-                                sc.p_anc_d.data());
+    helmert_ilr::ilr_to_log_simplex(sc.q.data(), k, log_p_anc[l].data());
+    sync_p_anc_locus_from_log_p_anc(l);
     for (int a = 0; a < k; ++a)
     {
-        p_anc[l][a] = static_cast<float>(sc.p_anc_d[a]);
         ++p_anc_accept[l][a];
     }
-    sc.v_tmp.resize(k);
     for (int pop = 0; pop < num_pops; ++pop)
     {
-        sc.tables_d[pop].resize(k);
-        helmert_ilr::ilr_to_simplex(
+        helmert_ilr::ilr_to_log_simplex(
             sc.q.data() + static_cast<std::size_t>(pop + 1) * d, k,
-            sc.v_tmp.data(), sc.tables_d[pop].data());
+            log_p[pop][l].data());
+        sync_p_locus_from_log_p(pop, l);
         for (int a = 0; a < k; ++a)
         {
-            p[pop][l][a] = static_cast<float>(sc.tables_d[pop][a]);
             ++p_accept[pop][l][a];
         }
         if constexpr (!Parallel)
@@ -1588,16 +1747,14 @@ void Chain::update_joint_locus_nuts_unit(
                     static_cast<std::size_t>(ii) * num_loci + l;
                 const float new_tx = sample_transmission_with(
                     ii, l, frequency_table(ii, l), tp, egf, founder_buf,
-                    tx_counter);
+                    tx_counter, &log_frequency_table(ii, l));
                 write_genotype_term_local(idx, new_tx,
                                           genotyping_obs_part_new[idx]);
                 save_genotype_term_local(idx);
             }
             if (uses_f_model())
             {
-                f_model_concentration_into(pop, l, sc.dirichlet_alpha_sc);
-                const float pp =
-                    dirichlet_log_prior_const(p[pop][l], sc.dirichlet_alpha_sc);
+                const float pp = static_cast<float>(f_model_p_log_prior(pop, l));
                 p_prior_new[pop][l] = pp;
                 p_prior_old[pop][l] = pp;
             }
@@ -1636,6 +1793,8 @@ void Chain::update_p_nuts_unit(int pop, int l, int iteration, Rng &rng,
     const int d = k - 1;
     sc.tables_d.resize(num_pops);
     sc.grad_tables_d.resize(num_pops);
+    sc.log_tables_d.resize(num_pops);
+    sc.d_log_tables_d.resize(num_pops);
     build_pop_locus_summary(pop, l, sc.single_summary, true);
 
     // Populate tables_d for every population so multi-site families
@@ -1645,11 +1804,11 @@ void Chain::update_p_nuts_unit(int pop, int l, int iteration, Rng &rng,
         sc.tables_d[other].resize(k);
         for (int a = 0; a < k; ++a)
         {
-            sc.tables_d[other][a] = static_cast<double>(p[other][l][a]);
+            sc.tables_d[other][a] = std::exp(log_p[other][l][a]);
         }
     }
     sc.q.resize(d);
-    helmert_ilr::simplex_to_ilr(sc.tables_d[pop].data(), k, sc.q.data());
+    helmert_ilr::log_simplex_to_ilr(log_p[pop][l].data(), k, sc.q.data());
 
     for (int a = 0; a < k; ++a)
     {
@@ -1678,13 +1837,10 @@ void Chain::update_p_nuts_unit(int pop, int l, int iteration, Rng &rng,
         return;
     }
 
-    sc.v_tmp.resize(k);
-    sc.p_tmp.resize(k);
-    helmert_ilr::ilr_to_simplex(sc.q.data(), k, sc.v_tmp.data(),
-                                sc.p_tmp.data());
+    helmert_ilr::ilr_to_log_simplex(sc.q.data(), k, log_p[pop][l].data());
+    sync_p_locus_from_log_p(pop, l);
     for (int a = 0; a < k; ++a)
     {
-        p[pop][l][a] = static_cast<float>(sc.p_tmp[a]);
         ++p_accept[pop][l][a];
     }
     if constexpr (!Parallel)
@@ -1712,17 +1868,15 @@ void Chain::update_p_nuts_unit(int pop, int l, int iteration, Rng &rng,
             const std::size_t idx =
                 static_cast<std::size_t>(ii) * num_loci + l;
             const float new_tx = sample_transmission_with(
-                ii, l, frequency_table(ii, l), tp, egf, founder_buf,
-                tx_counter);
+                ii, l, frequency_table(ii, l), tp, egf, founder_buf, tx_counter,
+                &log_frequency_table(ii, l));
             write_genotype_term_local(idx, new_tx,
                                       genotyping_obs_part_new[idx]);
             save_genotype_term_local(idx);
         }
         if (uses_f_model())
         {
-            f_model_concentration_into(pop, l, sc.dirichlet_alpha_sc);
-            const float pp =
-                dirichlet_log_prior_const(p[pop][l], sc.dirichlet_alpha_sc);
+            const float pp = static_cast<float>(f_model_p_log_prior(pop, l));
             p_prior_new[pop][l] = pp;
             p_prior_old[pop][l] = pp;
         }
@@ -1866,22 +2020,18 @@ void Chain::update_p_nuts(int iteration)
 }
 
 template <typename Rng, bool Parallel>
-bool Chain::update_p_anc_nuts_unit(
-    int l, int iteration, Rng &rng, FModelNutsScratch &sc,
-    std::vector<std::vector<std::vector<double>>> const &all_tables_d,
-    std::vector<float> &dirichlet_alpha_sc)
+bool Chain::update_p_anc_nuts_unit(int l, int iteration, Rng &rng,
+                                   FModelNutsScratch &sc)
 {
     const int num_pops = params.num_populations;
     const int k = genotyping_data.num_alleles[l];
     const int d = k - 1;
-    sc.p_anc_d.resize(k);
     for (int a = 0; a < k; ++a)
     {
-        sc.p_anc_d[a] = static_cast<double>(p_anc[l][a]);
         ++p_anc_attempt[l][a];
     }
     sc.q.resize(d);
-    helmert_ilr::simplex_to_ilr(sc.p_anc_d.data(), k, sc.q.data());
+    helmert_ilr::log_simplex_to_ilr(log_p_anc[l].data(), k, sc.q.data());
 
     auto normal01 = [&]() -> double {
         return static_cast<double>(rng.sample_normal(0.0f, 1.0f));
@@ -1896,8 +2046,7 @@ bool Chain::update_p_anc_nuts_unit(
     // Marginalize empty populations out of p_anc's target and redraw them
     // from the updated prior afterward (exact partially collapsed Gibbs).
     auto eval_fn = [&](const double *w, double *grad_u) -> double {
-        return freq_nuts_p_anc_potential_with(l, w, grad_u, false, sc,
-                                              all_tables_d);
+        return freq_nuts_p_anc_potential_with(l, w, grad_u, false, sc);
     };
     const bool moved = block_nuts::step(
         freq_nuts_.nuts_p_anc[l], sc.q, eval_fn, normal01, uniform01,
@@ -1906,13 +2055,10 @@ bool Chain::update_p_anc_nuts_unit(
     {
         return false;
     }
-    sc.v_anc_tmp.resize(k);
-    sc.p_anc_d.resize(k);
-    helmert_ilr::ilr_to_simplex(sc.q.data(), k, sc.v_anc_tmp.data(),
-                                sc.p_anc_d.data());
+    helmert_ilr::ilr_to_log_simplex(sc.q.data(), k, log_p_anc[l].data());
+    sync_p_anc_locus_from_log_p_anc(l);
     for (int a = 0; a < k; ++a)
     {
-        p_anc[l][a] = static_cast<float>(sc.p_anc_d[a]);
         ++p_anc_accept[l][a];
     }
     for (int pop = 0; pop < num_pops; ++pop)
@@ -1926,9 +2072,7 @@ bool Chain::update_p_anc_nuts_unit(
             }
             else
             {
-                f_model_concentration_into(pop, l, dirichlet_alpha_sc);
-                const float pp =
-                    dirichlet_log_prior_const(p[pop][l], dirichlet_alpha_sc);
+                const float pp = static_cast<float>(f_model_p_log_prior(pop, l));
                 p_prior_new[pop][l] = pp;
                 p_prior_old[pop][l] = pp;
             }
@@ -1947,24 +2091,13 @@ void Chain::update_p_anc_nuts(int iteration)
     const int num_pops = params.num_populations;
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
 
-    sc.all_tables_d.resize(num_pops);
     bool any_empty = false;
     for (int pop = 0; pop < num_pops; ++pop)
     {
         if (pop_is_empty_for_f_model(pop))
         {
             any_empty = true;
-            continue;
-        }
-        sc.all_tables_d[pop].resize(num_loci);
-        for (int l = 0; l < num_loci; ++l)
-        {
-            const int k = genotyping_data.num_alleles[l];
-            sc.all_tables_d[pop][l].resize(k);
-            for (int a = 0; a < k; ++a)
-            {
-                sc.all_tables_d[pop][l][a] = static_cast<double>(p[pop][l][a]);
-            }
+            break;
         }
     }
 
@@ -1977,9 +2110,8 @@ void Chain::update_p_anc_nuts(int iteration)
             {
                 continue;
             }
-            if (update_p_anc_nuts_unit<Sampler, false>(
-                    l, iteration, sampler, sc, sc.all_tables_d,
-                    dirichlet_alpha_scratch_))
+            if (update_p_anc_nuts_unit<Sampler, false>(l, iteration, sampler,
+                                                       sc))
             {
                 any_moved = true;
             }
@@ -2003,8 +2135,7 @@ void Chain::update_p_anc_nuts(int iteration)
                     moire_parallel::DetMoveTag::UpdatePAncNuts,
                     static_cast<std::uint32_t>(l));
                 if (update_p_anc_nuts_unit<moire_parallel::DetRng, true>(
-                        l, iteration, rng, ws.freq_nuts, sc.all_tables_d,
-                        ws.dirichlet_alpha_scratch))
+                        l, iteration, rng, ws.freq_nuts))
                 {
                     moved_l[l] = 1;
                 }
@@ -2071,32 +2202,6 @@ void Chain::update_drift_nuts(int iteration)
     if (!any_occupied)
     {
         return;
-    }
-
-    // Cache double copies of p_anc and p for centered drift evaluation.
-    sc.all_p_anc_d.resize(num_loci);
-    for (int l = 0; l < num_loci; ++l)
-    {
-        const int k = genotyping_data.num_alleles[l];
-        sc.all_p_anc_d[l].resize(k);
-        for (int a = 0; a < k; ++a)
-        {
-            sc.all_p_anc_d[l][a] = static_cast<double>(p_anc[l][a]);
-        }
-    }
-    sc.all_tables_d.resize(num_pops);
-    for (int pop = 0; pop < num_pops; ++pop)
-    {
-        sc.all_tables_d[pop].resize(num_loci);
-        for (int l = 0; l < num_loci; ++l)
-        {
-            const int k = genotyping_data.num_alleles[l];
-            sc.all_tables_d[pop][l].resize(k);
-            for (int a = 0; a < k; ++a)
-            {
-                sc.all_tables_d[pop][l][a] = static_cast<double>(p[pop][l][a]);
-            }
-        }
     }
 
     auto normal01 = [&]() -> double {
@@ -2218,8 +2323,8 @@ void Chain::update_drift_nuts(int iteration)
         const int d = k - 1;
         sc.all_summaries[l].resize(num_pops);
         sc.nc_w_anc[l].resize(d);
-        helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k,
-                                    sc.nc_w_anc[l].data());
+        helmert_ilr::log_simplex_to_ilr(log_p_anc[l].data(), k,
+                                        sc.nc_w_anc[l].data());
         for (int pop = 0; pop < num_pops; ++pop)
         {
             if (!sc.pop_occupied[pop])
@@ -2228,8 +2333,8 @@ void Chain::update_drift_nuts(int iteration)
             }
             build_pop_locus_summary(pop, l, sc.all_summaries[l][pop], false);
             sc.nc_u[pop][l].resize(d);
-            helmert_ilr::simplex_to_ilr(sc.all_tables_d[pop][l].data(), k,
-                                        sc.nc_u[pop][l].data());
+            helmert_ilr::log_simplex_to_ilr(log_p[pop][l].data(), k,
+                                            sc.nc_u[pop][l].data());
             const double inv_sqrt_f =
                 1.0 / std::sqrt(static_cast<double>(drift[pop]));
             for (int j = 0; j < d; ++j)
@@ -2292,19 +2397,14 @@ void Chain::update_drift_nuts(int iteration)
             {
                 const int k = genotyping_data.num_alleles[l];
                 const int d = k - 1;
-                sc.v_tmp.resize(k);
-                sc.p_tmp.resize(k);
                 sc.grad_w.resize(d);
                 for (int j = 0; j < d; ++j)
                 {
                     sc.grad_w[j] = sc.nc_w_anc[l][j] + sf * sc.nc_u[pop][l][j];
                 }
-                helmert_ilr::ilr_to_simplex(sc.grad_w.data(), k,
-                                            sc.v_tmp.data(), sc.p_tmp.data());
-                for (int a = 0; a < k; ++a)
-                {
-                    p[pop][l][a] = static_cast<float>(sc.p_tmp[a]);
-                }
+                helmert_ilr::ilr_to_log_simplex(sc.grad_w.data(), k,
+                                                log_p[pop][l].data());
+                sync_p_locus_from_log_p(pop, l);
                 for (const int ii : samples_by_population_[pop])
                 {
                     rescore_transmission(ii, l);
@@ -2346,8 +2446,6 @@ void Chain::update_drift_nuts(int iteration)
                 const int d = k - 1;
                 auto &ws = worker_scratch_.slots[tid];
                 auto &lsc = ws.freq_nuts;
-                lsc.v_tmp.resize(k);
-                lsc.p_tmp.resize(k);
                 lsc.grad_w.resize(d);
                 for (int pop = 0; pop < num_pops; ++pop)
                 {
@@ -2361,13 +2459,9 @@ void Chain::update_drift_nuts(int iteration)
                         lsc.grad_w[j] =
                             sc.nc_w_anc[l][j] + sf * sc.nc_u[pop][l][j];
                     }
-                    helmert_ilr::ilr_to_simplex(lsc.grad_w.data(), k,
-                                                lsc.v_tmp.data(),
-                                                lsc.p_tmp.data());
-                    for (int a = 0; a < k; ++a)
-                    {
-                        p[pop][l][a] = static_cast<float>(lsc.p_tmp[a]);
-                    }
+                    helmert_ilr::ilr_to_log_simplex(lsc.grad_w.data(), k,
+                                                    log_p[pop][l].data());
+                    sync_p_locus_from_log_p(pop, l);
                     for (const int ii : samples_by_population_[pop])
                     {
                         if (genotyping_data.is_missing(l, ii))
@@ -2380,15 +2474,14 @@ void Chain::update_drift_nuts(int iteration)
                             static_cast<std::size_t>(l);
                         const float new_tx = sample_transmission_with(
                             ii, l, frequency_table(ii, l), ws.transmission,
-                            ws.egf_marginal, ws.founder_scratch, ws.tx_evals);
+                            ws.egf_marginal, ws.founder_scratch, ws.tx_evals,
+                            &log_frequency_table(ii, l));
                         write_genotype_term_local(
                             idx, new_tx, genotyping_obs_part_new[idx]);
                         save_genotype_term_local(idx);
                     }
-                    f_model_concentration_into(pop, l,
-                                               ws.dirichlet_alpha_scratch);
-                    const float pp = dirichlet_log_prior_const(
-                        p[pop][l], ws.dirichlet_alpha_scratch);
+                    const float pp =
+                        static_cast<float>(f_model_p_log_prior(pop, l));
                     p_prior_new[pop][l] = pp;
                     p_prior_old[pop][l] = pp;
                 }

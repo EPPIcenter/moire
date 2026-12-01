@@ -3,6 +3,8 @@
 #ifndef DET_RNG_H_
 #define DET_RNG_H_
 
+#include "math_fast.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -248,57 +250,77 @@ class DetRng
         return out;
     }
 
-    /// Dirichlet(shape_vec), floored at `min_value` and renormalised.
-    std::vector<float> sample_dirichlet(std::vector<float> const &shape_vec,
-                                        float min_value)
+    /// The log of a draw from Gamma(shape, 1), finite even when Gamma(shape, 1)
+    /// underflows double.
+    double sample_log_gamma(double shape)
+    {
+        if (!(shape > 0.0) || !std::isfinite(shape))
+        {
+            throw std::invalid_argument(
+                "DetRng::sample_log_gamma requires positive finite shape");
+        }
+        const double g = gamma_unit(shape < 1.0 ? shape + 1.0 : shape);
+        const double log_g = std::log(g);
+        if (shape >= 1.0)
+        {
+            return log_g;
+        }
+        constexpr double kInv2Pow53 = 1.0 / 9007199254740992.0;
+        const double u =
+            (static_cast<double>(next_u64() >> 11) + 0.5) * kInv2Pow53;
+        return log_g + std::log(u) / shape;
+    }
+
+    /// Exact Dirichlet(shape_vec) in log space (log_sum_exp(log_out) == 0),
+    /// with no simplex floor.
+    void sample_log_dirichlet(std::vector<double> const &shape_vec,
+                              std::vector<double> &log_out)
     {
         const std::size_t n = shape_vec.size();
         if (n == 0)
         {
             throw std::invalid_argument(
-                "DetRng::sample_dirichlet requires non-empty shape vector");
+                "DetRng::sample_log_dirichlet requires non-empty shape vector");
         }
-        std::vector<double> raw(n, 0.0);
-        double total = 0.0;
+        log_out.resize(n);
         for (std::size_t i = 0; i < n; ++i)
         {
-            raw[i] = gamma_double(shape_vec[i], 1.0);
-            total += raw[i];
+            log_out[i] = sample_log_gamma(shape_vec[i]);
         }
-        std::vector<float> res(n, 0.0f);
-        if (!(total > 0.0))
+        math_fast::normalize_log_simplex(log_out);
+    }
+
+    void sample_log_dirichlet(std::vector<float> const &shape_vec,
+                              std::vector<double> &log_out)
+    {
+        const std::size_t n = shape_vec.size();
+        if (n == 0)
         {
-            double shape_sum = 0.0;
-            for (const float a : shape_vec)
-            {
-                shape_sum += static_cast<double>(a);
-            }
-            double u = uniform01() * shape_sum;
-            std::size_t idx = 0;
-            while (idx + 1 < n && (u -= static_cast<double>(shape_vec[idx])) > 0.0)
-            {
-                ++idx;
-            }
-            res[idx] = 1.0f;
+            throw std::invalid_argument(
+                "DetRng::sample_log_dirichlet requires non-empty shape vector");
         }
-        else
+        log_out.resize(n);
+        for (std::size_t i = 0; i < n; ++i)
         {
-            for (std::size_t i = 0; i < n; ++i)
-            {
-                res[i] = static_cast<float>(raw[i] / total);
-            }
+            log_out[i] = sample_log_gamma(static_cast<double>(shape_vec[i]));
         }
-        float floored_sum = 0.0f;
-        for (float &v : res)
-        {
-            v = std::max(v, min_value);
-            floored_sum += v;
-        }
-        for (float &v : res)
-        {
-            v /= floored_sum;
-        }
-        return res;
+        math_fast::normalize_log_simplex(log_out);
+    }
+
+    std::vector<double> sample_log_dirichlet(
+        std::vector<double> const &shape_vec)
+    {
+        std::vector<double> out;
+        sample_log_dirichlet(shape_vec, out);
+        return out;
+    }
+
+    std::vector<double> sample_log_dirichlet(
+        std::vector<float> const &shape_vec)
+    {
+        std::vector<double> out;
+        sample_log_dirichlet(shape_vec, out);
+        return out;
     }
 
     /// Categorical draw proportional to non-negative `weights`.

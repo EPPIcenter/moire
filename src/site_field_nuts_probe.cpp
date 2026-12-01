@@ -94,27 +94,19 @@ class SiteFieldNutsProbe
         double anc_max_rel = 0.0;
         for (int l = 0; l < num_loci; ++l)
         {
-            const int k = static_cast<int>(c.p_anc[l].size());
+            const int k = static_cast<int>(c.log_p_anc[l].size());
             std::vector<double> ones_pg(k, 0.0);
-            std::vector<double> log_anc0(k);
-            std::vector<double> anc_d(k);
-            double s_anc = 0.0;
+            std::vector<double> log_anc0 = c.log_p_anc[l];
             for (int a = 0; a < k; ++a)
             {
-                anc_d[a] = static_cast<double>(c.p_anc[l][a]);
-                s_anc += anc_d[a];
-                log_anc0[a] = std::log(anc_d[a]);
                 for (int d = 0; d < n; ++d)
                 {
                     ones_pg[a] += f.precision_g[l][a][d];
                 }
             }
-            for (int a = 0; a < k; ++a)
-            {
-                anc_d[a] /= s_anc;
-            }
             std::vector<double> w0(k - 1);
-            helmert_ilr::simplex_to_ilr(anc_d.data(), k, w0.data());
+            helmert_ilr::log_simplex_to_ilr(c.log_p_anc[l].data(), k,
+                                            w0.data());
             Rcpp::List res = check_fn(w0, [&](const double *w, double *g) {
                 return c.site_field_anc_held_potential(l, ones_pg, log_anc0, w,
                                                        g);
@@ -130,11 +122,11 @@ class SiteFieldNutsProbe
         int total_alleles = 0;
         for (int l = 0; l < num_loci; ++l)
         {
-            const int k = static_cast<int>(c.p_anc[l].size());
+            const int k = static_cast<int>(c.log_p_anc[l].size());
             total_alleles += k;
             for (int a = 0; a < k; ++a)
             {
-                const double wt = std::max(static_cast<double>(c.p_anc[l][a]),
+                const double wt = std::max(std::exp(c.log_p_anc[l][a]),
                                            SiteField::scale_floor);
                 auto const &x = f.g[l][a];
                 for (int i = 0; i < n; ++i)
@@ -162,18 +154,11 @@ class SiteFieldNutsProbe
         std::vector<double> q_joint;
         for (int l = 0; l < num_loci; ++l)
         {
-            const int k = static_cast<int>(c.p_anc[l].size());
-            std::vector<double> anc_d(k);
-            double s_anc = 0.0;
+            const int k = static_cast<int>(c.log_p_anc[l].size());
             for (int a = 0; a < k; ++a)
             {
-                anc_d[a] = static_cast<double>(c.p_anc[l][a]);
-                s_anc += anc_d[a];
-            }
-            for (int a = 0; a < k; ++a)
-            {
-                anc_d[a] /= s_anc;
-                const double inv_rs = 1.0 / std::sqrt(f.scale(anc_d[a]));
+                const double inv_rs =
+                    1.0 / std::sqrt(f.scale(std::exp(c.log_p_anc[l][a])));
                 const auto u = dense::chol_solve_lower(f.lower, f.g[l][a]);
                 for (int d = 0; d < n; ++d)
                 {
@@ -181,7 +166,8 @@ class SiteFieldNutsProbe
                 }
             }
             std::vector<double> w_l(k - 1);
-            helmert_ilr::simplex_to_ilr(anc_d.data(), k, w_l.data());
+            helmert_ilr::log_simplex_to_ilr(c.log_p_anc[l].data(), k,
+                                            w_l.data());
             q_joint.insert(q_joint.end(), w_l.begin(), w_l.end());
         }
         q_joint.push_back(z0[0]);
@@ -268,20 +254,19 @@ class SiteFieldNutsProbe
             int off = 0;
             for (int l = 0; l < num_loci; ++l)
             {
-                const int k = static_cast<int>(c.p_anc[l].size());
+                const int k = static_cast<int>(c.log_p_anc[l].size());
                 const int u_dim = n * k;
                 const double *q_u = q.data() + off;
                 const double *q_w = q_u + u_dim;
                 off += u_dim + (k - 1);
 
-                std::vector<double> v_anc(k), p_anc_d(k);
-                const double sum_log_anc = helmert_ilr::ilr_to_simplex(
-                    q_w, k, v_anc.data(), p_anc_d.data());
+                const double sum_log_anc = helmert_ilr::ilr_to_log_simplex(
+                    q_w, k, c.log_p_anc[l].data());
+                c.sync_p_anc_locus_from_log_p_anc(l);
                 log_jac += sum_log_anc;
                 for (int a = 0; a < k; ++a)
                 {
-                    c.p_anc[l][a] = static_cast<float>(p_anc_d[a]);
-                    const double s_a = f.scale(c.p_anc[l][a]);
+                    const double s_a = f.scale(std::exp(c.log_p_anc[l][a]));
                     const double root_s = std::sqrt(s_a);
                     log_jac += 0.5 * n * std::log(s_a) + log_det_l;
                     const double *u_a = q_u + static_cast<std::size_t>(a) * n;
@@ -298,7 +283,7 @@ class SiteFieldNutsProbe
                 }
                 if (!c.site_field_locus_tables(l))
                 {
-                    Rcpp::stop("assembly probe: table below floor");
+                    Rcpp::stop("assembly probe: non-finite site table");
                 }
             }
             double total_sf = f.hyper_log_prior();
@@ -307,8 +292,8 @@ class SiteFieldNutsProbe
                 for (std::size_t a = 0; a < f.g[l].size(); ++a)
                 {
                     f.refresh(l, static_cast<int>(a));
-                    f.term[l][a] =
-                        f.log_density(f.quad[l][a], f.scale(c.p_anc[l][a]));
+                    f.term[l][a] = f.log_density(
+                        f.quad[l][a], f.scale(std::exp(c.log_p_anc[l][a])));
                     total_sf += f.term[l][a];
                 }
                 for (int i = 0; i < num_samples; ++i)
@@ -349,25 +334,19 @@ class SiteFieldNutsProbe
         double anc_held_assembly_err = 0.0;
         {
             const int l = 0;
-            const int k = static_cast<int>(c.p_anc[l].size());
-            std::vector<double> ones_pg(k, 0.0), log_anc0(k), anc_d(k);
-            double s_anc = 0.0;
+            const int k = static_cast<int>(c.log_p_anc[l].size());
+            std::vector<double> ones_pg(k, 0.0);
+            std::vector<double> log_anc0 = c.log_p_anc[l];
             for (int a = 0; a < k; ++a)
             {
-                anc_d[a] = static_cast<double>(c.p_anc[l][a]);
-                s_anc += anc_d[a];
-                log_anc0[a] = std::log(anc_d[a]);
                 for (int d = 0; d < n; ++d)
                 {
                     ones_pg[a] += f.precision_g[l][a][d];
                 }
             }
-            for (int a = 0; a < k; ++a)
-            {
-                anc_d[a] /= s_anc;
-            }
             std::vector<double> w1(k - 1), w2(k - 1), gw(k - 1);
-            helmert_ilr::simplex_to_ilr(anc_d.data(), k, w1.data());
+            helmert_ilr::log_simplex_to_ilr(c.log_p_anc[l].data(), k,
+                                            w1.data());
             for (int j = 0; j < k - 1; ++j)
             {
                 w2[j] = w1[j] + ((j % 2 == 0) ? 0.05 : -0.05);
@@ -377,28 +356,27 @@ class SiteFieldNutsProbe
             const double u_a2 = c.site_field_anc_held_potential(
                 l, ones_pg, log_anc0, w2.data(), gw.data());
             const auto saved_g0 = f.g[l];
-            const auto saved_anc0 = c.p_anc[l];
+            const auto saved_log_anc0 = c.log_p_anc[l];
             const double saved_sf_prior = c.site_field_prior_;
             auto score_anc_held = [&](std::vector<double> const &w) -> double {
-                std::vector<double> va(k), pa(k);
-                const double sl = helmert_ilr::ilr_to_simplex(
-                    w.data(), k, va.data(), pa.data());
+                std::vector<double> lpa(k), pa(k);
+                const double sl = helmert_ilr::ilr_to_log_simplex(
+                    w.data(), k, lpa.data(), pa.data());
                 double prior_delta = 0.0;
                 for (int a = 0; a < k; ++a)
                 {
-                    const float new_anc = static_cast<float>(pa[a]);
-                    const double shift =
-                        std::log(static_cast<double>(new_anc)) - log_anc0[a];
-                    c.p_anc[l][a] = new_anc;
+                    const double shift = lpa[a] - log_anc0[a];
+                    c.log_p_anc[l][a] = lpa[a];
                     for (int d = 0; d < n; ++d)
                     {
                         f.g[l][a][d] = saved_g0[a][d] - shift;
                     }
                     f.refresh(l, a);
                     const double term_new =
-                        f.log_density(f.quad[l][a], f.scale(c.p_anc[l][a]));
+                        f.log_density(f.quad[l][a], f.scale(pa[a]));
                     prior_delta += term_new - f.term[l][a];
                 }
+                c.sync_p_anc_locus_from_log_p_anc(l);
                 c.site_field_prior_ = saved_sf_prior + prior_delta;
                 return c.calc_new_prior() + sl;
             };
@@ -406,11 +384,13 @@ class SiteFieldNutsProbe
             const double lp_a2 = score_anc_held(w2);
             // Restore locus 0 cleanly.
             f.g[l] = saved_g0;
-            c.p_anc[l] = saved_anc0;
+            c.log_p_anc[l] = saved_log_anc0;
+            c.sync_p_anc_locus_from_log_p_anc(l);
             for (int a = 0; a < k; ++a)
             {
                 f.refresh(l, a);
-                f.term[l][a] = f.log_density(f.quad[l][a], f.scale(c.p_anc[l][a]));
+                f.term[l][a] = f.log_density(
+                    f.quad[l][a], f.scale(std::exp(c.log_p_anc[l][a])));
             }
             c.site_field_prior_ = saved_sf_prior;
             c.prior = c.calc_new_prior();
@@ -447,8 +427,8 @@ class SiteFieldNutsProbe
                     for (std::size_t a = 0; a < f.g[l].size(); ++a)
                     {
                         f.refresh(l, static_cast<int>(a));
-                        f.term[l][a] =
-                            f.log_density(f.quad[l][a], f.scale(c.p_anc[l][a]));
+                        f.term[l][a] = f.log_density(
+                            f.quad[l][a], f.scale(std::exp(c.log_p_anc[l][a])));
                         tot += f.term[l][a];
                     }
                 }

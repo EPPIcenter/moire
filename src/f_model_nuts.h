@@ -75,8 +75,10 @@ struct FModelNutsScratch
     block_nuts::BlockNutsScratch nuts_scratch{};
     std::vector<double> q{};
     std::vector<double> v_tmp{};
+    std::vector<double> log_p_tmp{};
     std::vector<double> p_tmp{};
     std::vector<double> grad_p{};
+    std::vector<double> d_log_p_tmp{};
     std::vector<double> grad_v{};
     std::vector<double> grad_w{};
     std::vector<double> alpha_tmp{};
@@ -85,10 +87,13 @@ struct FModelNutsScratch
     std::vector<int> founder_tmp{};
 
     // Multi-population per-locus buffers.
+    std::vector<std::vector<double>> log_tables_d{};
     std::vector<std::vector<double>> tables_d{};
     std::vector<std::vector<double>> grad_tables_d{};
+    std::vector<std::vector<double>> d_log_tables_d{};
+    std::vector<double> log_p_anc_d{};
     std::vector<double> p_anc_d{};
-    std::vector<double> grad_p_anc_d{};
+    std::vector<double> d_log_p_anc_d{};
     std::vector<double> v_anc_tmp{};
     std::vector<double> grad_v_anc_tmp{};
 

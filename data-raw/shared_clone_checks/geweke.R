@@ -152,6 +152,12 @@ population_prior <- list(
   hierarchical_drift = FALSE, ancestral_offset = 0, sample_ancestral = TRUE
 )
 if (num_populations > 1) {
+  rlog_dirichlet <- function(alpha) {
+    log_gamma <- log(stats::rgamma(length(alpha), alpha + 1)) +
+      log(stats::runif(length(alpha))) / alpha
+    m <- max(log_gamma)
+    log_gamma - (m + log(sum(exp(log_gamma - m))))
+  }
   # The K = 1 simulator, draw_truth(), with the population layer.
   draw_truth <- function() {
     k <- num_populations
@@ -166,7 +172,8 @@ if (num_populations > 1) {
       seats <- crp(sum(filled), gamma)
       carried <- split(seats, factor(rep(seq_len(num_samples), filled),
                                      levels = seq_len(num_samples)))
-      pi <- rdirichlet(rep(population_prior$population_concentration, k))
+      log_pi <- rlog_dirichlet(rep(population_prior$population_concentration, k))
+      pi <- exp(log_pi)
       z <- sample.int(k, num_samples, replace = TRUE, prob = pi)
       xi <- stats::rbeta(1, prior$family_join_alpha, prior$family_join_beta)
       num_clones <- max(c(0L, seats))
@@ -186,15 +193,17 @@ if (num_populations > 1) {
     drift <- prior$group_drift_min +
       (prior$group_drift_max - prior$group_drift_min) *
         stats::rbeta(1, prior$group_drift_alpha, prior$group_drift_beta)
-    p_anc <- lapply(seq_len(num_loci), function(l) rdirichlet(rep(1, num_alleles)))
+    log_p_anc <- lapply(seq_len(num_loci), function(l) rlog_dirichlet(rep(1, num_alleles)))
+    p_anc <- lapply(log_p_anc, exp)
     population_drift <- vapply(seq_len(k), function(j) {
       stats::rbeta(1, population_prior$drift_alpha, population_prior$drift_beta)
     }, numeric(1))
-    tables <- lapply(population_drift, function(f) {
+    log_tables <- lapply(population_drift, function(f) {
       lapply(p_anc, function(pa) {
-        rdirichlet(population_prior$ancestral_offset + (1 - f) / f * pa)
+        rlog_dirichlet(population_prior$ancestral_offset + (1 - f) / f * pa)
       })
     })
+    tables <- lapply(log_tables, function(by_l) lapply(by_l, exp))
     num_families <- max(c(0L, family))
     sizes <- tabulate(family, num_families)
     founders <- matrix(0L, num_loci, num_clones)
@@ -213,8 +222,9 @@ if (num_populations > 1) {
     }
     list(lambda = lambda, coi = coi, rho = rho, gamma = gamma, eta = eta,
          drift = drift, xi = xi, family = family, r = NULL,
-         carried = lapply(carried, as.integer), z = z, pi = pi,
-         population_drift = population_drift, p_anc = p_anc, tables = tables,
+         carried = lapply(carried, as.integer), z = z, pi = pi, log_pi = log_pi,
+         population_drift = population_drift, p_anc = p_anc, log_p_anc = log_p_anc,
+         tables = tables, log_tables = log_tables,
          freqs = tables[[1]], founders = founders,
          eps_pos = stats::rbeta(num_samples, prior$eps_pos_alpha, prior$eps_pos_beta),
          eps_neg = stats::rbeta(num_samples, prior$eps_neg_alpha, prior$eps_neg_beta))
@@ -399,7 +409,7 @@ chain_args <- function(data, burnin) {
 start_state <- function(truth, data) {
   num_clones <- ncol(truth$founders)
   family <- if (families) truth$family else rep(NA_integer_, num_clones)
-  list(coi = truth$coi, eps_neg = truth$eps_neg, eps_pos = truth$eps_pos,
+  st <- list(coi = truth$coi, eps_neg = truth$eps_neg, eps_pos = truth$eps_pos,
        latent = lapply(seq_len(num_samples), function(i) {
          lapply(attr(data, "latent"), function(l) as.integer(l[[i]] - 1L))
        }),
@@ -417,6 +427,10 @@ start_state <- function(truth, data) {
        z = if (is.null(truth$z)) NULL else as.integer(truth$z - 1L),
        pi = truth$pi, drift = truth$population_drift, p_anc = truth$p_anc,
        tables = truth$tables, r = truth$r)
+  if (!is.null(truth$log_pi)) st$log_pi <- truth$log_pi
+  if (!is.null(truth$log_p_anc)) st$log_p_anc <- truth$log_p_anc
+  if (!is.null(truth$log_tables)) st$log_tables <- truth$log_tables
+  st
 }
 exact_start <- Sys.getenv("START", "") == "exact"
 data <- simulate_observations(draw_truth())

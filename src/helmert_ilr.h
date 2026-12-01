@@ -98,6 +98,82 @@ inline double softmax_from_clr(const double *v, int k, double *p) noexcept
     return sum_log_p;
 }
 
+// Map centered log-ratio v (length K) to log-simplex log_p (length K) and
+// optionally linear simplex p (length K, may be nullptr). Alias-safe when
+// v == log_p. Returns sum_{a = 0}^{K - 1} log_p[a].
+inline double log_softmax_from_clr(const double *v, int k, double *log_p,
+                                   double *p = nullptr) noexcept
+{
+    if (k <= 1)
+    {
+        if (k == 1)
+        {
+            log_p[0] = 0.0;
+            if (p != nullptr)
+            {
+                p[0] = 1.0;
+            }
+        }
+        return 0.0;
+    }
+    double mx = v[0];
+    for (int a = 1; a < k; ++a)
+    {
+        mx = std::max(mx, v[a]);
+    }
+    double sum = 0.0;
+    for (int a = 0; a < k; ++a)
+    {
+        const double ea = std::exp(v[a] - mx);
+        if (p != nullptr)
+        {
+            p[a] = ea;
+        }
+        sum += ea;
+    }
+    const double log_z = mx + std::log(sum);
+    double sum_log_p = 0.0;
+    if (p != nullptr)
+    {
+        const double inv_sum = 1.0 / sum;
+        for (int a = 0; a < k; ++a)
+        {
+            p[a] *= inv_sum;
+            const double lp = v[a] - log_z;
+            log_p[a] = lp;
+            sum_log_p += lp;
+        }
+    }
+    else
+    {
+        for (int a = 0; a < k; ++a)
+        {
+            const double lp = v[a] - log_z;
+            log_p[a] = lp;
+            sum_log_p += lp;
+        }
+    }
+    return sum_log_p;
+}
+
+// Map ILR coordinates w (length K - 1) directly to normalized log-simplex
+// log_p (length K) and optionally linear simplex p (length K, may be nullptr),
+// without clamping or exponentiation round-trip. Returns sum_a log_p[a].
+inline double ilr_to_log_simplex(const double *w, int k, double *log_p,
+                                 double *p = nullptr) noexcept
+{
+    helmert_fwd(w, k, log_p);
+    return log_softmax_from_clr(log_p, k, log_p, p);
+}
+
+// Map log-simplex log_p (length K) directly to ILR coordinates w (length K - 1)
+// in O(K) without clamping or round-tripping through exp/log. Since Q_K^T 1 = 0,
+// any additive normalization constant cancels identically.
+inline void log_simplex_to_ilr(const double *log_p, int k, double *w) noexcept
+{
+    helmert_adj(log_p, k, w);
+}
+
 // Map ILR coordinates w (length K - 1) to simplex p (length K) via
 // v_scratch (length K). Returns sum_{a = 0}^{K - 1} log(p_a).
 inline double ilr_to_simplex(const double *w, int k, double *v_scratch,

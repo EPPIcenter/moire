@@ -1,5 +1,6 @@
 #include "smc.h"
 
+#include "math_fast.h"
 #include "mcmc.h"
 #include "seed.h"
 
@@ -28,8 +29,6 @@ namespace
 {
 // Numerical constants for adaptive-tempering SMC.
 constexpr double smc_neg_inf = -std::numeric_limits<double>::infinity();
-// Floor on simplex allele frequencies matching Chain's table moves.
-constexpr float smc_table_floor = 1e-12f;
 // Floor on population drift F_k matching Chain's drift prior truncation.
 constexpr float smc_min_drift = 1e-6f;
 // Bounds on hierarchical drift prior mean and concentration matching
@@ -93,38 +92,16 @@ std::uint32_t smc_replicate_seed(std::uint32_t base_seed, int replicate)
     return h;
 }
 
-// Draw from Dirichlet(alpha) in log-space so tiny concentrations do not
-// underflow, floored at smc_table_floor and renormalised.
-std::vector<float> sample_dirichlet_log(Sampler &sampler,
-                                        std::vector<float> const &alpha)
+// Convert a linear float simplex vector to a normalized double log-simplex.
+std::vector<double> linear_to_log_simplex(std::vector<float> const &lin)
 {
-    const std::size_t n = alpha.size();
-    std::vector<double> lg(n);
-    double peak = smc_neg_inf;
-    for (std::size_t i = 0; i < n; ++i)
+    std::vector<double> out(lin.size());
+    for (std::size_t i = 0; i < lin.size(); ++i)
     {
-        lg[i] = sampler.sample_log_gamma(static_cast<double>(alpha[i]));
-        peak = std::max(peak, lg[i]);
+        out[i] = lin[i] > 0.0f ? std::log(static_cast<double>(lin[i]))
+                               : smc_neg_inf;
     }
-    std::vector<float> out(n);
-    double sum = 0.0;
-    for (std::size_t i = 0; i < n; ++i)
-    {
-        const double v = std::exp(lg[i] - peak);
-        out[i] = std::max(static_cast<float>(v), smc_table_floor);
-        sum += out[i];
-    }
-    const double inv = 1.0 / sum;
-    double renorm = 0.0;
-    for (std::size_t i = 0; i < n; ++i)
-    {
-        out[i] = std::max(static_cast<float>(out[i] * inv), smc_table_floor);
-        renorm += out[i];
-    }
-    for (std::size_t i = 0; i < n; ++i)
-    {
-        out[i] = static_cast<float>(out[i] / renorm);
-    }
+    math_fast::normalize_log_simplex(out);
     return out;
 }
 
@@ -406,7 +383,16 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
     //    scenario) or drawn from their exact priors.
     if (fixed != nullptr and fixed->active)
     {
-        chain.p = fixed->p;
+        chain.log_p.resize(fixed->p.size());
+        for (std::size_t k = 0; k < fixed->p.size(); ++k)
+        {
+            chain.log_p[k].resize(fixed->p[k].size());
+            for (std::size_t l = 0; l < fixed->p[k].size(); ++l)
+            {
+                chain.log_p[k][l] = linear_to_log_simplex(fixed->p[k][l]);
+            }
+        }
+        chain.sync_p_from_log_p();
         chain.eps_pos = fixed->eps_pos;
         chain.eps_neg = fixed->eps_neg;
         chain.z = fixed->z;
@@ -490,7 +476,9 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
             {
                 for (int l = 0; l < num_loci; ++l)
                 {
-                    chain.p[k][l] = params.site_freqs[k][l];
+                    chain.log_p[k][l] =
+                        linear_to_log_simplex(params.site_freqs[k][l]);
+                    chain.sync_p_locus_from_log_p(k, l);
                 }
             }
         }
@@ -525,13 +513,14 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
                 sf_ok = true;
                 for (int l = 0; l < num_loci and sf_ok; ++l)
                 {
-                    std::vector<float> ones(data.num_alleles[l], 1.0f);
-                    chain.p_anc[l] = sample_dirichlet_log(sampler, ones);
+                    std::vector<double> ones(data.num_alleles[l], 1.0);
+                    sampler.sample_log_dirichlet(ones, chain.log_p_anc[l]);
+                    chain.sync_p_anc_locus_from_log_p_anc(l);
                     const int n_alleles = data.num_alleles[l];
                     for (int a = 0; a < n_alleles; ++a)
                     {
                         const double sd = std::sqrt(chain.site_field_.scale(
-                            static_cast<double>(chain.p_anc[l][a])));
+                            std::exp(chain.log_p_anc[l][a])));
                         for (int s = 0; s < n_sites; ++s)
                         {
                             z_std[static_cast<std::size_t>(s)] =
@@ -603,25 +592,31 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
             {
                 if (params.sample_ancestral)
                 {
-                    std::vector<float> ones(data.num_alleles[l], 1.0f);
-                    chain.p_anc[l] = sample_dirichlet_log(sampler, ones);
+                    std::vector<double> ones(data.num_alleles[l], 1.0);
+                    sampler.sample_log_dirichlet(ones, chain.log_p_anc[l]);
                 }
                 else
                 {
-                    chain.p_anc[l] = chain.empirical_allele_frequencies(
-                        l, chain.all_samples_);
+                    chain.log_p_anc[l] = linear_to_log_simplex(
+                        chain.empirical_allele_frequencies(l,
+                                                           chain.all_samples_));
                 }
+                chain.sync_p_anc_locus_from_log_p_anc(l);
             }
             for (int k = 0; k < num_pops; ++k)
             {
                 chain.drift[k] = sampler.sample_beta_truncated(
                     chain.drift_a, chain.drift_b, smc_min_drift,
                     params.max_population_drift);
+                const double theta =
+                    (1.0 - static_cast<double>(chain.drift[k])) /
+                    static_cast<double>(chain.drift[k]);
                 for (int l = 0; l < num_loci; ++l)
                 {
-                    chain.f_model_concentration(k, l);
-                    chain.p[k][l] = sample_dirichlet_log(
-                        sampler, chain.dirichlet_alpha_scratch_);
+                    chain.sample_f_model_log_p_locus(theta, l,
+                                                     chain.log_p[k][l],
+                                                     sampler);
+                    chain.sync_p_locus_from_log_p(k, l);
                 }
             }
         }
@@ -629,8 +624,9 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
         {
             for (int l = 0; l < num_loci; ++l)
             {
-                std::vector<float> ones(data.num_alleles[l], 1.0f);
-                chain.p[0][l] = sample_dirichlet_log(sampler, ones);
+                std::vector<double> ones(data.num_alleles[l], 1.0);
+                sampler.sample_log_dirichlet(ones, chain.log_p[0][l]);
+                chain.sync_p_locus_from_log_p(0, l);
             }
         }
     }
@@ -655,8 +651,9 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
         {
             if (num_pops > 1 and !params.fixed_labels)
             {
-                chain.pi = sample_dirichlet_log(
-                    sampler, params.population_concentration);
+                sampler.sample_log_dirichlet(params.population_concentration,
+                                             chain.log_pi);
+                chain.sync_pi_from_log_pi();
                 for (int i = 0; i < num_samples; ++i)
                 {
                     chain.z[i] = sampler.sample_categorical(chain.pi);
@@ -1218,17 +1215,29 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
                         }
                         else
                         {
-                            const float theta = chain.urn_law.theta();
-                            std::vector<float> alpha(table.size());
-                            for (std::size_t a = 0; a < table.size(); ++a)
+                            constexpr double min_urn_alpha = 1e-100;
+                            const double theta =
+                                static_cast<double>(chain.urn_law.theta());
+                            auto const &log_table = chain.log_p[pop][l];
+                            std::vector<double> alpha(log_table.size());
+                            for (std::size_t a = 0; a < log_table.size(); ++a)
                             {
-                                alpha[a] = theta * table[a];
+                                alpha[a] = std::max(
+                                    theta * std::exp(log_table[a]),
+                                    min_urn_alpha);
                             }
-                            const auto q = sample_dirichlet_log(sampler, alpha);
+                            std::vector<double> log_q;
+                            sampler.sample_log_dirichlet(alpha, log_q);
+                            std::vector<float> q_lin(log_q.size());
+                            for (std::size_t a = 0; a < log_q.size(); ++a)
+                            {
+                                q_lin[a] =
+                                    static_cast<float>(std::exp(log_q[a]));
+                            }
                             for (const int cl : members)
                             {
                                 chain.clone_founders[static_cast<std::size_t>(
-                                    cl)][l] = sampler.sample_categorical(q);
+                                    cl)][l] = sampler.sample_categorical(q_lin);
                             }
                         }
                         continue;

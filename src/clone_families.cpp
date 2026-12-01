@@ -151,12 +151,22 @@ double Chain::family_locus_log_mass(int family, std::vector<float> const &table,
     auto &in = serial_family_inputs_;
     fill_family_law_inputs_into(in, table, clones, except, locus, partial,
                                 crossed, sided);
+    std::vector<double> const *log_table = nullptr;
+    for (std::size_t k = 0; k < p.size(); ++k)
+    {
+        if (static_cast<std::size_t>(locus) < p[k].size() and
+            &table == &p[k][locus])
+        {
+            log_table = &log_p[k][locus];
+            break;
+        }
+    }
     return family_law().locus_log_mass(
         family, locus, table, in.founders, predictive,
         partial ? &in.shares : nullptr, partial ? &in.fresh : nullptr,
         crossed ? &in.outcross : nullptr, likeness_of(family),
         sided ? &in.sides : nullptr,
-        predictive != nullptr ? side_predictives : nullptr);
+        predictive != nullptr ? side_predictives : nullptr, log_table);
 }
 
 void Chain::fill_family_law_inputs_into(FamilyLawInputScratch &in,
@@ -1366,7 +1376,8 @@ void Chain::update_group_tables(int iteration)
         for (int l = 0; l < num_loci; ++l)
         {
             family_locus_founders(members, l);
-            urn_law.draw_table(sampler, p[k][l], family_founders_, tables[l]);
+            urn_law.draw_table(sampler, p[k][l], family_founders_, tables[l],
+                               &log_p[k][l]);
         }
     }
     urn_law.held = true;
@@ -1633,8 +1644,7 @@ void Chain::update_clone_families(int iteration)
                 {
                     for (int l = 0; l < num_loci; ++l)
                     {
-                        origin_by_site_[d] +=
-                            std::log(static_cast<double>(p[d][l][clone_founders[c][l]]));
+                        origin_by_site_[d] += log_p[d][l][clone_founders[c][l]];
                     }
                 }
                 w += origin_log_mass(origin_by_site_);
@@ -1643,7 +1653,7 @@ void Chain::update_clone_families(int iteration)
             {
                 for (int l = 0; l < num_loci; ++l)
                 {
-                    w += std::log(static_cast<double>(p[k][l][clone_founders[c][l]]));
+                    w += log_p[k][l][clone_founders[c][l]];
                 }
             }
             family_options_.push_back(new_family_option);
@@ -1856,7 +1866,7 @@ void Chain::update_clone_origins(int iteration)
             double w = 0.0;
             for (int l = 0; l < num_loci; ++l)
             {
-                w += std::log(static_cast<double>(p[d][l][clone_founders[c][l]]));
+                w += log_p[d][l][clone_founders[c][l]];
             }
             if (two_origins())
             {
@@ -2354,23 +2364,29 @@ void Chain::score_family_group_carriers(FamilyGroupLayout const &layout, int loc
                                         FamilyGroupScore &out)
 {
     const auto &table = p[k][locus];
+    const auto &log_table = log_p[k][locus];
     const int num_parts = static_cast<int>(layout.parts.size());
-    const auto class_log_mass = [&table](std::vector<int> const &alleles,
-                                         std::vector<int> const &rest,
-                                         std::vector<double> &res) {
+    const auto class_log_mass = [&log_table](std::vector<int> const &alleles,
+                                             std::vector<int> const &rest,
+                                             std::vector<double> &res) {
         res.clear();
         for (const int a : alleles)
         {
-            res.push_back(std::log(static_cast<double>(table[a])));
+            res.push_back(log_table[a]);
         }
         if (!rest.empty())
         {
-            double mass = 0.0;
+            double mx = -std::numeric_limits<double>::infinity();
             for (const int a : rest)
             {
-                mass += table[a];
+                mx = std::max(mx, log_table[a]);
             }
-            res.push_back(std::log(mass));
+            double sum = 0.0;
+            for (const int a : rest)
+            {
+                sum += std::exp(log_table[a] - mx);
+            }
+            res.push_back(mx + std::log(sum));
         }
     };
 
@@ -2470,24 +2486,25 @@ void Chain::urn_population_log_weights(
                 }
                 if (founders_before == nullptr)
                 {
-                    kept[l] = sample_transmission(i, l, p[k][l]);
+                    kept[l] = sample_transmission(i, l, p[k][l], &log_p[k][l]);
                     tx += kept[l];
                 }
                 else
                 {
-                    tx += changed[s * num_loci + l] ? sample_transmission(i, l, p[k][l])
-                                                    : kept[l];
+                    tx += changed[s * num_loci + l]
+                              ? sample_transmission(i, l, p[k][l], &log_p[k][l])
+                              : kept[l];
                 }
             }
-            w += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k) +
-                 sample_temp(i) * tx;
+            w += log_pi[k] + label_log_prior(i, k) + sample_temp(i) * tx;
         }
         for (int l = 0; l < num_loci; ++l)
         {
             for (auto const &members : layout.families)
             {
                 family_locus_founders(members, l);
-                w += urn_law.collapsed_log_mass(p[k][l], family_founders_, nullptr);
+                w += urn_law.collapsed_log_mass(p[k][l], family_founders_,
+                                                nullptr, &log_p[k][l]);
             }
             for (std::size_t h = 0; h < layout.parts.size(); ++h)
             {
@@ -2496,7 +2513,7 @@ void Chain::urn_population_log_weights(
                     if (layout.family_index[h][r] < 0)
                     {
                         const int c = layout.parts[h].clones[r];
-                        w += std::log(static_cast<double>(p[k][l][clone_founders[c][l]]));
+                        w += log_p[k][l][clone_founders[c][l]];
                     }
                 }
             }
@@ -2518,7 +2535,7 @@ double Chain::urn_group_log_mass(CloneGroup const &group, FamilyGroupLayout cons
     double res = 0.0;
     for (const int i : group.samples)
     {
-        res += std::log(static_cast<double>(pi[k])) + label_log_prior(i, k);
+        res += log_pi[k] + label_log_prior(i, k);
     }
     for (std::size_t l = 0; l < classes.size(); ++l)
     {

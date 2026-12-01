@@ -45,10 +45,12 @@ class TransmissionProcess
     TransmissionProcess(int max_coi, bool point_mass_shortcut);
 
     /// log sum_d P(d | law) f(d). -inf when the latent genotype has more
-    /// alleles than the law has lineages.
+    /// alleles than the law has lineages. When `log_frequencies` is supplied,
+    /// single-allele terms and underflowed float entries use it directly.
     float log_likelihood(std::vector<int> const &latent,
                          std::vector<float> const &frequencies,
-                         LineageLaw const &law);
+                         LineageLaw const &law,
+                         std::vector<double> const *log_frequencies = nullptr);
 
     /// As above, log sum_d P(d | law) f_F(d) / Z with the founders the
     /// sample carries at the locus (allele indices, repeats allowed) and
@@ -58,7 +60,8 @@ class TransmissionProcess
                          std::vector<float> const &frequencies,
                          LineageLaw const &law,
                          std::vector<int> const &founders,
-                         double mismatch_rate);
+                         double mismatch_rate,
+                         std::vector<double> const *log_frequencies = nullptr);
 
     /// log Z, Z = sum_d P(d | law) P(Binom(num_founders, 1 - eta) <= d):
     /// the mass f_F puts on the latent genotypes, summed over them and the
@@ -101,7 +104,8 @@ class TransmissionProcess
     /// unless it has one allele.
     double locus_factors(std::vector<int> const &latent,
                          std::vector<float> const &frequencies,
-                         std::vector<double> &row, double &offset);
+                         std::vector<double> &row, double &offset,
+                         std::vector<double> const *log_frequencies = nullptr);
 
     /// As above, f_F(d) with the founders the sample carries at the locus
     /// and the founder mismatch rate. With no founders, exactly the call
@@ -110,7 +114,8 @@ class TransmissionProcess
                          std::vector<float> const &frequencies,
                          std::vector<int> const &founders,
                          double mismatch_rate, std::vector<double> &row,
-                         double &offset);
+                         double &offset,
+                         std::vector<double> const *log_frequencies = nullptr);
 
     /// Empty history-dependent spanning-tree, coverage, and weight memos.
     void clear_memos();
@@ -144,17 +149,21 @@ class TransmissionProcess
     bool founder_linear_factors(std::vector<int> const &latent,
                                 std::vector<float> const &frequencies,
                                 std::vector<int> const &founders,
-                                double mismatch_rate, int top);
-    /// The latent genotype's renormalised frequencies, its log mass and
-    /// each founder's position in it, for both of the above.
+                                double mismatch_rate, int top,
+                                std::vector<double> const *log_frequencies);
+    /// The latent genotype's renormalised frequencies, its linear mass (and
+    /// exact log mass in `log_mass_out`) and each founder's position in it.
     double prepare_founders(std::vector<int> const &latent,
                             std::vector<float> const &frequencies,
-                            std::vector<int> const &founders);
+                            std::vector<int> const &founders,
+                            std::vector<double> const *log_frequencies,
+                            double &log_mass_out);
     /// log f_F(d) for d = 1..top into founder_log_f_[d - 1].
     void founder_log_factors(std::vector<int> const &latent,
                              std::vector<float> const &frequencies,
                              std::vector<int> const &founders,
-                             double mismatch_rate, int top);
+                             double mismatch_rate, int top,
+                             std::vector<double> const *log_frequencies);
     /// For n = 0..max_n, at [n] of the series returned: the chance that n
     /// draws from the latent alleles, renormalised, cover those not in
     /// `covered` (a mask over the latent genotype's positions). The series

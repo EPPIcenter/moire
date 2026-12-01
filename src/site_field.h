@@ -98,9 +98,11 @@ class SiteField
     block_nuts::BlockNutsScratch nuts_scratch{};
     std::vector<double> nuts_q{};
     std::vector<double> nuts_v_anc{};
+    std::vector<double> nuts_log_p_anc{};
     std::vector<double> nuts_p_anc{};
     std::vector<double> nuts_grad_v_anc{};
     std::vector<double> nuts_grad_w_anc{};
+    std::vector<std::vector<double>> nuts_log_tables{};
     std::vector<std::vector<double>> nuts_tables{};
     std::vector<std::vector<double>> nuts_grad_tables{};
     std::vector<std::vector<double>> nuts_grad_x{};

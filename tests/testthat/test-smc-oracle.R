@@ -629,7 +629,7 @@ test_that("SMC oracle detects planted kernel, initialization, and skipped-move e
     num_particles = 256L,
     rejuv_sweeps = 4L,
     ess_fraction = 0.5,
-    replicates = 1L,
+    replicates = 4L,
     skip = c("latent_genotypes", "m", "samples")
   )
   expect_gt(abs(broken_skip$log_z - exact$log_z), 0.3)

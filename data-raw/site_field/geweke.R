@@ -3,9 +3,8 @@
 # fresh presence/absence data given the latent genotypes) keeps the joint,
 # so its field draws follow the field's prior. They are compared here with
 # draws from that prior, simulated directly: variance and nugget uniform,
-# length log-uniform, each locus's ancestral table flat Dirichlet, the
-# field a Gaussian process with covariance s R, every table's entries at
-# least 1e-12 (the support).
+# length log-uniform, each locus's ancestral table flat Dirichlet, and the
+# field a Gaussian process with covariance s R (no simplex floor, ADR-0028).
 #
 #   Rscript data-raw/site_field/geweke.R <lib> [steps] [plain|clones|kin|descent|outcross] [chains] [out.rds]
 #
@@ -141,19 +140,11 @@ prior_draw <- function() {
     for (l in 1:3) {
       anc <- rgamma(alleles, 1)
       anc <- anc / sum(anc)
-      if (any(anc < 1e-12)) {
-        ok <- FALSE
-        break
-      }
       s <- variance / pmax(anc, 0.01)
       g <- sapply(seq_len(alleles), function(a) sqrt(s[a]) * (lower %*% rnorm(num_sites)))
       x <- sweep(g, 2, log(anc), "+")
       p <- exp(x - apply(x, 1, max))
       p <- p / rowSums(p)
-      if (any(p < 1e-12)) {
-        ok <- FALSE
-        break
-      }
       if (l == 1) {
         out <- c(variance = variance, length = length, nugget = nugget,
                  anc = anc[1], first_site = p[1, 1], last_site = p[num_sites, 1])

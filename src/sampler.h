@@ -60,10 +60,16 @@ class Sampler
     std::vector<float> sample_allele_frequencies(
         std::vector<float> const &curr_allele_frequencies, float alpha);
 
-    /// Draw from Dirichlet(shape_vec). Components are floored at `min_value`
-    /// and renormalised so downstream logs stay finite.
-    std::vector<float> sample_dirichlet(std::vector<float> const &shape_vec,
-                                        float min_value);
+    /// Draw from Dirichlet(shape_vec) directly in log space (normalized so
+    /// log_sum_exp(log_out) == 0) with no simplex floor.
+    void sample_log_dirichlet(std::vector<double> const &shape_vec,
+                              std::vector<double> &log_out);
+    void sample_log_dirichlet(std::vector<float> const &shape_vec,
+                              std::vector<double> &log_out);
+    std::vector<double> sample_log_dirichlet(
+        std::vector<double> const &shape_vec);
+    std::vector<double> sample_log_dirichlet(
+        std::vector<float> const &shape_vec);
     /// Draw from Beta(alpha, beta), clamped to [min_value, max_value].
     float sample_beta(float alpha, float beta, float min_value,
                       float max_value);
