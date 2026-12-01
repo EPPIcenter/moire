@@ -310,6 +310,7 @@ Rcpp::List phased_dp_eval_cpp(
         }
         sum_p += p[j];
     }
+    // Allow small off-simplex perturbations (e.g. h = 1e-5 in FD gradient tests).
     if (std::abs(sum_p - 1.0) > 1e-4) {
         Rcpp::stop("`p` must sum to 1");
     }

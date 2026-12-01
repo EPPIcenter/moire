@@ -885,8 +885,9 @@ test_that("end-to-end run_mcmc() -> phase_samples() works on moire_fit, moire_st
     }, mc.cores = 2L)
     expect_true(all(vapply(fork_res, is.finite, logical(1))))
   }
+})
 
-  # 6) Internal .Call boundary checks reject out-of-range locus_lengths, eps, p, and AF dims
+test_that("internal .Call boundary checks reject out-of-range locus_lengths, eps, p, and AF dims", {
   cm_bad <- matrix(c(10L, 5L, 0L, 8L, 2L, 0L), nrow = 2L, byrow = TRUE)
   af_ok <- matrix(c(0.5, 0.3, 0.2, 0.4, 0.4, 0.2), nrow = 2L, byrow = TRUE)
   expect_error(

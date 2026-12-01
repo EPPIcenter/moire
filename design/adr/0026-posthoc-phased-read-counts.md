@@ -186,8 +186,7 @@ posterior-mean COI RMSE.
 Single-replicate, single-seed check illustrating sensitivity of Bayes-factor
 COI weights to the proportion prior (COI RMSE ranges from `0.540` to `0.797`
 across priors; tighter priors `logistic_normal(0.75)` and `dirichlet(2.0)`
-outperform the broader default `logistic_normal(1.25)` on this cohort, and
-single-seed noise is ~0.01–0.04 in MAP accuracy):
+outperform the broader default `logistic_normal(1.25)` on this cohort):
 
 | Prior | Param | MAP COI Acc | Mean COI RMSE | Minor Prop RMSE | `urn_r` MAE | PSIS $\hat{k} < 0.7$ (%) | Median $\hat{k}$ |
 |---|---|---|---|---|---|---|---|
@@ -211,11 +210,12 @@ single-seed noise is ~0.01–0.04 in MAP accuracy):
   COI RMSE (`0.533`) and highest MAP accuracy (`0.771`, PSIS $\hat{k} < 0.70$
   = `85.4%`). Under `dropout = TRUE`, cohort anchoring (`read_dispersion = "estimate"`)
   substantially improves PSIS $\hat{k} < 0.70$ pass rates (Sim A: `56.2% → 84.0%`;
-  Sim B: `52.1% → 79.2%`), cuts Sim A minor-proportion RMSE (`0.0772 → 0.0651`)
-  and Sim B COI RMSE (`0.357 → 0.329`), but worsens Sim A posterior-mean COI
-  RMSE in all three replicates (`0.587 → 0.648`) and couples each sample's
-  estimate to the cohort passed in `samples`. For that reason `"free"` remains
-  the default and `"estimate"` / `"auto"` are opt-in.
+  Sim B: `52.1% → 79.2%`) and cuts Sim A minor-proportion RMSE (`0.0772 → 0.0651`),
+  while Sim B COI RMSE is mixed across replicates (mean `0.357 → 0.329`, with
+  overlapping ranges and rep 2 rising `0.284 → 0.344`), Sim A posterior-mean COI
+  RMSE rises in all three replicates (`0.587 → 0.648`), and each sample's
+  estimate becomes coupled to the cohort passed in `samples`. For that reason
+  `"free"` remains the default and `"estimate"` / `"auto"` are opt-in.
 - Real-data validation (comparing phased vs unphased read-count fits on field
   amplicon panels) remains Paper 2 follow-up work before promotion out of
   exploratory status.
