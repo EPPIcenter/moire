@@ -12,6 +12,7 @@
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
 #include "count_observation_model.h"
+#include "det_rng.h"
 #include "egf_marginal.h"
 #include "family_founder_law.h"
 #include "f_model_nuts.h"
@@ -25,6 +26,7 @@
 #include "mcmc_utils.h"
 #include "sampler.h"
 #include "site_field.h"
+#include "thread_pool.h"
 #include "transmission_process.h"
 
 #include <Rcpp.h>
@@ -73,11 +75,104 @@ class Chain
 
    public:
     FModelNutsState const &freq_nuts_state() const { return freq_nuts_; }
+    void set_thread_pool(moire_parallel::ThreadPool *pool) noexcept
+    {
+        pool_.ptr = pool;
+    }
 
    private:
+    /// Non-copying pointer to MCMC's worker pool: copied Chain probes stay
+    /// single-threaded while moved Chains inside MCMC keep their binding.
+    struct PoolRef
+    {
+        moire_parallel::ThreadPool *ptr{nullptr};
+        PoolRef() = default;
+        PoolRef(PoolRef const &) noexcept : ptr(nullptr) {}
+        PoolRef(PoolRef &&o) noexcept : ptr(o.ptr) { o.ptr = nullptr; }
+        PoolRef &operator=(PoolRef const &) noexcept
+        {
+            ptr = nullptr;
+            return *this;
+        }
+        PoolRef &operator=(PoolRef &&o) noexcept
+        {
+            ptr = o.ptr;
+            o.ptr = nullptr;
+            return *this;
+        }
+    };
+
+    /// Exact local delta accumulator for parallel per-unit MH moves, matching
+    /// RunningTotal's non-finite semantics without touching shared totals.
+    struct LocalDelta
+    {
+        double sum{0.0};
+        int old_nonfinite{0};
+        int new_nonfinite{0};
+        bool has_nan{false};
+
+        void add_term(float old_val, float new_val) noexcept
+        {
+            const bool of = std::isfinite(old_val);
+            const bool nf = std::isfinite(new_val);
+            if (std::isnan(new_val))
+            {
+                has_nan = true;
+            }
+            if (!of)
+            {
+                ++old_nonfinite;
+            }
+            if (!nf)
+            {
+                ++new_nonfinite;
+            }
+            if (of && nf)
+            {
+                sum += static_cast<double>(new_val) -
+                       static_cast<double>(old_val);
+            }
+        }
+
+        double delta(double scale = 1.0) const noexcept
+        {
+            if (has_nan)
+            {
+                return std::numeric_limits<double>::quiet_NaN();
+            }
+            if (new_nonfinite > 0)
+            {
+                return -std::numeric_limits<double>::infinity();
+            }
+            if (old_nonfinite > 0)
+            {
+                return std::numeric_limits<double>::infinity();
+            }
+            return scale * sum;
+        }
+    };
+
+    static double combine_local_deltas(double a, double b) noexcept
+    {
+        if (std::isnan(a) || std::isnan(b))
+        {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
+        if (a == -std::numeric_limits<double>::infinity() ||
+            b == -std::numeric_limits<double>::infinity())
+        {
+            return -std::numeric_limits<double>::infinity();
+        }
+        return a + b;
+    }
+
     GenotypingData genotyping_data;
     Parameters params;
     Sampler sampler;
+    // Constant per-replica seed (Seed::pt_replica(params.seed, replica_id))
+    // used to key counter-based DetRng streams under within-chain parallelism.
+    std::uint64_t chain_seed_{0};
+    PoolRef pool_{};
     // The error process from latent genotype to observation, with each
     // sample's terms at its current error parameters and the copy saved at
     // the last acceptance.
@@ -324,6 +419,522 @@ class Chain
     std::vector<std::vector<float>> z_tx_scratch_{};
     std::vector<float> z_obs_scratch_{};
     std::vector<float> z_log_weights_{};
+
+    struct FamilyLawInputScratch
+    {
+        std::vector<int> founders{};
+        std::vector<double> shares{};
+        std::vector<double> fresh{};
+        std::vector<int> sides{};
+        std::vector<int> outcross{};
+    };
+
+    struct EcoiScratch
+    {
+        std::vector<std::vector<double>> f{};
+        std::vector<int> generic{};
+        std::vector<double> f_by_draws{};
+        int min_draw{1};
+        std::vector<double> geo_u{};
+        std::vector<int> geo_loci{};
+        std::vector<double> f_offset{};
+        std::vector<int> min_draws{};
+        int max_latent{1};
+        double loglik_mono{0.0};
+        double f_offset_sum{0.0};
+        std::vector<double> w{};
+        std::vector<double> w_tail{};
+        std::vector<double> sum_terms{};
+        EffCoiTerms prop{};
+    };
+
+    struct CountSampleNutsScratch
+    {
+        block_nuts::BlockNutsScratch nuts_scratch{};
+        CountSampleEvalCache eval_cache{};
+        std::vector<Observation> obs_row{};
+        std::vector<const std::vector<int> *> latent_row{};
+        std::vector<double> q{};
+        std::vector<Observation> compute_row{};
+    };
+
+    struct SiteFieldNutsWorkerScratch
+    {
+        block_nuts::BlockNutsScratch nuts_scratch{};
+        std::vector<double> q{};
+        std::vector<double> v_anc{};
+        std::vector<double> p_anc{};
+        std::vector<double> grad_v_anc{};
+        std::vector<double> grad_w_anc{};
+        std::vector<std::vector<double>> tables{};
+        std::vector<std::vector<double>> grad_tables{};
+        std::vector<std::vector<double>> grad_x{};
+        std::vector<double> g_buf{};
+        std::vector<double> gx_buf{};
+        std::vector<double> gu_buf{};
+        std::vector<double> grad_fresh{};
+        std::vector<double> h_vals{};
+        std::vector<double> d_log_p{};
+        std::vector<double> ones_pg{};
+        std::vector<double> log_anc0{};
+        std::vector<double> anc_d{};
+        std::vector<double> w_raw{};
+        std::vector<float> proposal{};
+        std::vector<std::vector<float>> saved_tables{};
+    };
+
+    struct WorkerScratch
+    {
+        TransmissionProcess transmission;
+        EgfMarginal egf_marginal;
+        UrnFounderLaw urn_law{};
+        FamilyLawInputScratch family_inputs{};
+        EcoiScratch ecoi{};
+        CountSampleNutsScratch count_nuts{};
+        FModelNutsScratch freq_nuts{};
+        SiteFieldNutsWorkerScratch site_field_nuts{};
+        std::vector<Observation> obs_row{};
+        std::vector<int> latent_prop{};
+        std::vector<int> founder_scratch{};
+        std::vector<float> p_logit{};
+        std::vector<float> p_prop{};
+        std::vector<float> p_prev{};
+        UtilFunctions::LogitSumScratch logit_sum_scratch{};
+        std::vector<float> dirichlet_alpha_scratch{};
+        std::vector<LocusMemberTerms> p_member_terms{};
+        std::vector<EgfMarginal::PowerSumSalt> p_egf_salt{};
+        std::vector<std::vector<float>> z_tx_scratch{};
+        std::vector<float> z_obs_scratch{};
+        std::vector<float> z_log_weights{};
+        long long tx_evals{0};
+
+        WorkerScratch(int max_coi, bool point_mass_shortcut)
+            : transmission(max_coi, point_mass_shortcut),
+              egf_marginal(max_coi)
+        {
+        }
+    };
+
+    struct WorkerScratchPool
+    {
+        std::vector<WorkerScratch> slots{};
+        WorkerScratchPool() = default;
+        WorkerScratchPool(WorkerScratchPool const &) {}
+        WorkerScratchPool(WorkerScratchPool &&) = default;
+        WorkerScratchPool &operator=(WorkerScratchPool const &)
+        {
+            slots.clear();
+            return *this;
+        }
+        WorkerScratchPool &operator=(WorkerScratchPool &&) = default;
+    };
+
+    struct ZSampleStats
+    {
+        double sw_gibbs{0.0};
+        double sw_mh{0.0};
+        long long obs_evals{0};
+        int attempts{0};
+        int accepts{0};
+    };
+
+    // Per-thread non-state worker scratch (cleared on copy, memos cleared in
+    // canonicalize()).
+    WorkerScratchPool worker_scratch_{};
+    // Precomputed ZTPois logs per COI group for thread-safe parallel reads.
+    std::vector<Sampler::ZtpoisLogs> coi_prior_logs_{};
+    // Deterministic per-sample reduction buffer for parallel update_z passes.
+    std::vector<ZSampleStats> z_stats_{};
+    // Serial-path reusable scratch containers mirroring WorkerScratch fields.
+    EcoiScratch ecoi_scratch_{};
+    FamilyLawInputScratch serial_family_inputs_{};
+    SiteFieldNutsWorkerScratch serial_sf_nuts_scratch_{};
+    CountSampleNutsScratch serial_count_nuts_scratch_{};
+
+    void prepare_coi_prior_logs()
+    {
+        const std::size_t n_groups = mean_coi.size();
+        coi_prior_logs_.resize(n_groups);
+        for (std::size_t g = 0; g < n_groups; ++g)
+        {
+            coi_prior_logs_[g] = sampler.ztpois_logs(mean_coi[g]);
+        }
+    }
+
+    bool use_parallel_kernels() const noexcept
+    {
+        return params.within_chain_threads > 1 || params.parallel_kernels;
+    }
+
+    std::size_t worker_slot_count() const noexcept
+    {
+        return pool_.ptr != nullptr ? pool_.ptr->num_threads() : 1;
+    }
+
+    void ensure_worker_scratch()
+    {
+        const std::size_t n = worker_slot_count();
+        const bool shortcut =
+            !params.allow_relatedness || params.co_transmission;
+        while (worker_scratch_.slots.size() < n)
+        {
+            worker_scratch_.slots.emplace_back(params.max_coi, shortcut);
+        }
+        for (std::size_t t = 0; t < n; ++t)
+        {
+            auto &ws = worker_scratch_.slots[t];
+            ws.urn_law.drift = urn_law.drift;
+            ws.urn_law.parents = urn_law.parents;
+            ws.urn_law.mismatch = urn_law.mismatch;
+            ws.urn_law.held = false;
+            ws.tx_evals = 0;
+        }
+    }
+
+    void flush_worker_tx_evals() noexcept
+    {
+        const std::size_t n =
+            std::min(worker_slot_count(), worker_scratch_.slots.size());
+        for (std::size_t t = 0; t < n; ++t)
+        {
+            tx_evals_ += worker_scratch_.slots[t].tx_evals;
+            worker_scratch_.slots[t].tx_evals = 0;
+        }
+    }
+
+    template <typename Fn>
+    void dispatch_parallel_for(std::size_t n_items, Fn &&fn,
+                               std::size_t chunk_size = 1)
+    {
+        if (pool_.ptr != nullptr && pool_.ptr->num_threads() > 1 && n_items > 1)
+        {
+            pool_.ptr->parallel_for(n_items, std::forward<Fn>(fn), chunk_size);
+        }
+        else
+        {
+            for (std::size_t i = 0; i < n_items; ++i)
+            {
+                fn(i, 0);
+            }
+        }
+    }
+
+    template <typename Rng>
+    static bool mh_reject_rng(Rng &rng, double log_ratio)
+    {
+        if (std::isnan(log_ratio))
+        {
+            return true;
+        }
+        const double log_u = rng.sample_log_mh_acceptance();
+        return log_ratio == -std::numeric_limits<double>::infinity() ||
+               log_u > log_ratio;
+    }
+
+    void write_genotype_term_local(std::size_t idx, float tx, float obs) noexcept
+    {
+        genotyping_tx_part_new[idx] = tx;
+        genotyping_obs_part_new[idx] = obs;
+        genotyping_llik_new[idx] = tx + obs;
+    }
+
+    void save_genotype_term_local(std::size_t idx) noexcept
+    {
+        genotyping_tx_part_old[idx] = genotyping_tx_part_new[idx];
+        genotyping_obs_part_old[idx] = genotyping_obs_part_new[idx];
+        genotyping_llik_old[idx] = genotyping_llik_new[idx];
+    }
+
+    void restore_genotype_term_local(std::size_t idx) noexcept
+    {
+        genotyping_tx_part_new[idx] = genotyping_tx_part_old[idx];
+        genotyping_obs_part_new[idx] = genotyping_obs_part_old[idx];
+        genotyping_llik_new[idx] = genotyping_llik_old[idx];
+    }
+
+    void resync_llik_totals();
+
+    void founders_at_into(int sample, int locus, std::vector<int> &out) const;
+    float sample_transmission_with(int sample, int locus,
+                                   std::vector<float> const &table,
+                                   TransmissionProcess &tp, EgfMarginal &egf,
+                                   std::vector<int> &founder_buf,
+                                   long long &tx_counter) const;
+    float marginalized_locus_llik_with(int sample, int locus,
+                                       std::vector<float> const &table,
+                                       LineageLaw const &law,
+                                       std::vector<int> const &founders,
+                                       EgfMarginal &egf,
+                                       long long &tx_counter) const;
+
+    template <typename Rng>
+    float sample_latent_proposal_with(Rng &rng, int sample, int locus,
+                                      int bound, SampleErrorState const &state,
+                                      std::vector<int> &latent,
+                                      std::vector<int> &founder_buf) const;
+    float latent_proposal_log_density_with(int sample, int locus, int bound,
+                                           SampleErrorState const &state,
+                                           std::vector<int> const &latent,
+                                           std::vector<int> &founder_buf) const;
+    float latent_reverse_log_density_with(int sample, int lo_bound,
+                                          std::vector<int> &founder_buf) const;
+
+    void fill_family_law_inputs_into(FamilyLawInputScratch &in,
+                                     std::vector<float> const &table,
+                                     std::vector<int> const &clones, int except,
+                                     int locus, bool &partial, bool &crossed,
+                                     bool &sided) const;
+    void fill_family_law_inputs_double(
+        FamilyLawInputScratch &in,
+        std::vector<std::vector<double>> const &tables,
+        std::vector<int> const &clones, int origin, int locus, bool &partial,
+        bool &crossed, bool &sided) const;
+    double family_founder_term_with(int family, int locus, UrnFounderLaw &law,
+                                    FamilyLawInputScratch &in) const;
+    double founder_prior_sum_with(int locus, UrnFounderLaw &law,
+                                  FamilyLawInputScratch &in) const;
+    double founder_prior_for_pop_with(int locus, int population,
+                                      UrnFounderLaw &law,
+                                      FamilyLawInputScratch &in);
+    void f_model_concentration_into(int pop, int locus,
+                                    std::vector<float> &out) const;
+    float dirichlet_log_prior_const(std::vector<float> const &x,
+                                    std::vector<float> const &alpha) const;
+
+    // Unified single per-unit kernels (used by both serial Sampler and
+    // parallel DetRng paths).
+    template <typename Rng, bool Parallel>
+    void update_latent_genotypes_sample(int i, Rng &rng,
+                                        std::vector<int> &latent_prop,
+                                        TransmissionProcess &tp,
+                                        EgfMarginal &egf,
+                                        std::vector<int> &founder_buf,
+                                        long long &tx_counter);
+
+    template <typename Rng, bool Parallel>
+    void update_m_sample(int ii, Rng &rng, TransmissionProcess &tp,
+                         EgfMarginal &egf, std::vector<int> &founder_buf,
+                         long long &tx_counter);
+
+    int eff_coi_locus_factors_with(int sample, bool full_rows, EcoiScratch &es,
+                                   TransmissionProcess &tp, EgfMarginal &egf,
+                                   std::vector<int> &founder_buf) const;
+    double eff_coi_log_marginal_with(int sample, float e, int min_m,
+                                     EffCoiTerms &out, EcoiScratch &es,
+                                     TransmissionProcess &tp,
+                                     Sampler::BetaLogTerms const &r_prior,
+                                     Sampler::ZtpoisLogs const &coi_logs) const;
+    double eff_coi_log_sum_with(EffCoiTerms const &terms,
+                                Sampler::ZtpoisLogs const &prior,
+                                std::vector<double> &sum_terms) const;
+    template <typename Rng, bool Parallel>
+    void eff_coi_commit_with(int sample, EffCoiTerms const &terms,
+                             double log_marginal, Rng &rng,
+                             Sampler::BetaLogTerms const &r_prior,
+                             Sampler::ZtpoisLogs const &coi_logs);
+    template <typename Rng, bool Parallel>
+    void eff_coi_commit_mono_with(int sample, Rng &rng, EcoiScratch const &es,
+                                  Sampler::BetaLogTerms const &r_prior,
+                                  Sampler::ZtpoisLogs const &coi_logs);
+    template <typename Rng, bool Parallel>
+    void update_eff_coi_sample(int i, int iteration, Rng &rng, EcoiScratch &es,
+                               TransmissionProcess &tp, EgfMarginal &egf,
+                               std::vector<int> &founder_buf,
+                               Sampler::BetaLogTerms const &r_prior,
+                               Sampler::ZtpoisLogs const &coi_logs);
+
+    template <typename Rng, bool Parallel>
+    void update_eps_pos_sample(int i, int iteration, Rng &rng,
+                               std::vector<Observation> &obs_row,
+                               TransmissionProcess &tp, EgfMarginal &egf,
+                               std::vector<int> &founder_buf,
+                               long long &tx_counter,
+                               Sampler::BetaLogTerms const &ep_terms);
+
+    template <typename Rng, bool Parallel>
+    void update_eps_neg_sample(int i, int iteration, Rng &rng,
+                               std::vector<Observation> &obs_row,
+                               TransmissionProcess &tp, EgfMarginal &egf,
+                               std::vector<int> &founder_buf,
+                               long long &tx_counter,
+                               Sampler::BetaLogTerms const &en_terms);
+
+    template <typename Rng, bool Parallel>
+    void update_kappa_sample(int i, int iteration, Rng &rng,
+                             std::vector<Observation> &obs_row,
+                             TransmissionProcess &tp, EgfMarginal &egf,
+                             std::vector<int> &founder_buf,
+                             long long &tx_counter);
+
+    template <typename Rng, bool Parallel>
+    void update_within_host_count_nuts_sample(
+        int i, int iteration, Rng &rng, CountSampleNutsScratch &sc,
+        Sampler::BetaLogTerms const &ep_terms,
+        Sampler::BetaLogTerms const &en_terms);
+    void prepare_count_eval_cache_into(int sample,
+                                       CountSampleNutsScratch &sc) const;
+    double count_sample_potential_and_grad_with(int sample, const double *q,
+                                                double *grad_u,
+                                                CountSampleEvalCache &cache) const;
+
+    template <typename Rng, bool Parallel>
+    void update_samples_unit(int ii, Rng &rng,
+                             std::vector<Observation> &obs_row,
+                             TransmissionProcess &tp, EgfMarginal &egf,
+                             std::vector<int> &founder_buf,
+                             long long &tx_counter,
+                             Sampler::BetaLogTerms const &ep_terms,
+                             Sampler::BetaLogTerms const &en_terms,
+                             Sampler::BetaLogTerms const &r_terms);
+
+    template <bool Parallel>
+    double label_log_prior_mode(int i, int k);
+    template <bool Parallel>
+    void commit_label_prior_mode(int i);
+    template <bool Parallel>
+    double label_mh_log_ratio_with(int i, int k_new,
+                                   std::vector<float> &tx_row,
+                                   std::vector<float> &obs_row,
+                                   TransmissionProcess &tp, EgfMarginal &egf,
+                                   std::vector<int> &founder_buf,
+                                   long long &tx_counter,
+                                   long long &obs_counter);
+    template <typename Rng, bool Parallel>
+    void update_z_mh_sample(int i, Rng &rng, std::vector<float> &tx_row,
+                            std::vector<float> &obs_row,
+                            TransmissionProcess &tp, EgfMarginal &egf,
+                            std::vector<int> &founder_buf,
+                            long long &tx_counter, ZSampleStats &stats);
+    template <typename Rng, bool Parallel>
+    void update_z_gibbs_sample(int i, Rng &rng,
+                               std::vector<std::vector<float>> &tx_scratch,
+                               std::vector<float> &obs_scratch,
+                               std::vector<float> &log_weights,
+                               TransmissionProcess &tp, EgfMarginal &egf,
+                               std::vector<int> &founder_buf,
+                               long long &tx_counter, ZSampleStats &stats);
+
+    void prepare_member_terms_with(
+        int pop, int locus, std::vector<LocusMemberTerms> &member_terms,
+        std::vector<EgfMarginal::PowerSumSalt> &egf_salt,
+        TransmissionProcess &tp, EgfMarginal &egf) const;
+    void refresh_member_terms_with(
+        int pop, int locus, int allele,
+        std::vector<LocusMemberTerms> &member_terms,
+        std::vector<EgfMarginal::PowerSumSalt> &egf_salt,
+        TransmissionProcess &tp, EgfMarginal &egf) const;
+    double score_member_terms_with(
+        int pop, int locus, int allele, std::vector<float> const &prev_p,
+        std::vector<LocusMemberTerms> &member_terms,
+        std::vector<EgfMarginal::PowerSumSalt> &egf_salt,
+        TransmissionProcess &tp, EgfMarginal &egf,
+        std::vector<int> &founder_buf, long long &tx_counter) const;
+    template <bool Parallel>
+    void write_member_terms_with(int pop, int locus,
+                                 std::vector<LocusMemberTerms> const &member_terms);
+    template <typename Rng, bool Parallel>
+    void update_p_locus(int pop, int j, int iteration, Rng &rng,
+                        std::vector<float> &p_logit, std::vector<float> &p_prop,
+                        std::vector<float> &p_prev,
+                        UtilFunctions::LogitSumScratch &logit_sum_sc,
+                        std::vector<float> &dirichlet_alpha_sc,
+                        std::vector<LocusMemberTerms> &member_terms,
+                        std::vector<EgfMarginal::PowerSumSalt> &egf_salt,
+                        TransmissionProcess &tp, EgfMarginal &egf,
+                        UrnFounderLaw &law, FamilyLawInputScratch &fi,
+                        std::vector<int> &founder_buf, long long &tx_counter);
+
+    template <typename Rng, bool Parallel>
+    void update_p_anc_locus(int j, int iteration, Rng &rng,
+                            std::vector<float> &dirichlet_alpha_sc);
+
+    // Site-field unified per-locus kernels (src/site_field.cpp).
+    template <typename Rng, bool Parallel>
+    void site_field_site_locus(int d, int l, int iteration, Rng &rng,
+                               std::vector<float> &p_prev,
+                               std::vector<LocusMemberTerms> &member_terms,
+                               std::vector<EgfMarginal::PowerSumSalt> &egf_salt,
+                               TransmissionProcess &tp, EgfMarginal &egf,
+                               UrnFounderLaw &law, FamilyLawInputScratch &fi,
+                               std::vector<int> &founder_buf,
+                               long long &tx_counter, double &field_prior_delta);
+    template <typename Rng, bool Parallel>
+    void site_field_pcn_locus(int l, int iteration, Rng &rng,
+                              std::vector<std::vector<float>> &saved_tables,
+                              std::vector<double> &z_buf,
+                              TransmissionProcess &tp, EgfMarginal &egf,
+                              UrnFounderLaw &law, FamilyLawInputScratch &fi,
+                              std::vector<int> &founder_buf,
+                              long long &tx_counter, double &field_prior_delta);
+    template <typename Rng, bool Parallel>
+    void site_field_ancestor_locus(
+        int l, int iteration, bool hold_tables, Rng &rng,
+        std::vector<float> &proposal,
+        std::vector<std::vector<float>> &saved_tables, TransmissionProcess &tp,
+        EgfMarginal &egf, UrnFounderLaw &law, FamilyLawInputScratch &fi,
+        std::vector<int> &founder_buf, long long &tx_counter,
+        double &field_prior_delta);
+    double site_field_locus_llik_and_grad_with(
+        int locus, std::vector<std::vector<double>> const &tables,
+        std::vector<std::vector<double>> &grad_tables, TransmissionProcess &tp,
+        UrnFounderLaw &law, FamilyLawInputScratch &fi,
+        std::vector<double> &grad_fresh, std::vector<int> &founder_buf,
+        long long &tx_counter) const;
+    double site_field_anc_held_potential_with(
+        int locus, std::vector<double> const &ones_pg,
+        std::vector<double> const &log_anc0, const double *w, double *grad_u,
+        SiteFieldNutsWorkerScratch &sc) const;
+    template <typename Rng, bool Parallel>
+    void site_field_nuts_anc_held_locus(int l, int iteration, double cond_scale,
+                                        double inv_cond_scale, Rng &rng,
+                                        SiteFieldNutsWorkerScratch &sc,
+                                        double &field_prior_delta);
+
+    // F-model NUTS unified per-locus kernels (src/f_model_nuts.cpp).
+    double eval_pop_summary_samples_with(
+        int locus, FModelNutsScratch::PopLocusSummary const &summary,
+        std::vector<double> const &table, std::vector<double> &grad_table,
+        bool count_tx, TransmissionProcess &tp, std::vector<int> &founder_tmp,
+        long long &tx_counter) const;
+    double eval_family_founder_grad_with(
+        int fam, int locus, std::vector<std::vector<double>> const &tables,
+        std::vector<std::vector<double>> &grad_tables, int restrict_pop,
+        UrnFounderLaw &law, FamilyLawInputScratch &fi,
+        std::vector<double> &grad_fresh, std::vector<double> &dummy_grad) const;
+    double freq_nuts_p_potential_with(
+        int pop, int locus, const double *w, double *grad_u, bool count_tx,
+        FModelNutsScratch &sc, TransmissionProcess &tp, UrnFounderLaw &law,
+        FamilyLawInputScratch &fi, long long &tx_counter) const;
+    double freq_nuts_joint_locus_potential_with(
+        int locus, const double *q, double *grad_u, bool count_tx,
+        FModelNutsScratch &sc, std::vector<int> const &locus_families,
+        TransmissionProcess &tp, UrnFounderLaw &law, FamilyLawInputScratch &fi,
+        long long &tx_counter) const;
+    double freq_nuts_p_anc_potential_with(
+        int locus, const double *w_anc, double *grad_u, bool include_empty,
+        FModelNutsScratch &sc,
+        std::vector<std::vector<std::vector<double>>> const &all_tables_d) const;
+    template <typename Rng, bool Parallel>
+    void update_joint_locus_nuts_unit(int l, int iteration, Rng &rng,
+                                      FModelNutsScratch &sc,
+                                      std::vector<int> const &locus_families,
+                                      TransmissionProcess &tp,
+                                      EgfMarginal &egf, UrnFounderLaw &law,
+                                      FamilyLawInputScratch &fi,
+                                      std::vector<int> &founder_buf,
+                                      long long &tx_counter);
+    template <typename Rng, bool Parallel>
+    void update_p_nuts_unit(int pop, int l, int iteration, Rng &rng,
+                            FModelNutsScratch &sc, TransmissionProcess &tp,
+                            EgfMarginal &egf, UrnFounderLaw &law,
+                            FamilyLawInputScratch &fi,
+                            std::vector<int> &founder_buf,
+                            long long &tx_counter);
+    template <typename Rng, bool Parallel>
+    bool update_p_anc_nuts_unit(
+        int l, int iteration, Rng &rng, FModelNutsScratch &sc,
+        std::vector<std::vector<std::vector<double>>> const &all_tables_d,
+        std::vector<float> &dirichlet_alpha_sc);
 
     // Scratch for read-count within-host dense-mass NUTS
     // (src/within_host_nuts.cpp, non-state, never serialized).
@@ -2642,10 +3253,10 @@ class Chain
     /// the conditional probabilities. With label_gibbs_auto it also
     /// accumulates, for the state it leaves, the expected number of label
     /// switches a Gibbs pass and a Metropolized pass would each make next.
-    void update_z_gibbs();
+    void update_z_gibbs(int iteration = 0);
     /// One Metropolized move per sample: k' ~ pi, the transmission term
     /// evaluated under k' only; sets membership to the label.
-    void update_z_mh();
+    void update_z_mh(int iteration = 0);
     /// The Metropolized label move's log ratio for sample i moving to
     /// k_new, less the proposal's pi terms. Leaves the per-locus
     /// transmission terms under k_new in z_tx_scratch_[0] and the
@@ -2792,6 +3403,7 @@ class Chain
     /// Reseed the chain's PRNG engine and clear carried distribution state.
     void reseed(std::uint32_t seed)
     {
+        chain_seed_ = seed;
         sampler.eng.seed(seed);
         sampler.reset_carried_state();
     }

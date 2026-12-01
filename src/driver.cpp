@@ -661,6 +661,7 @@ MCMCDriver::StepReport MCMCDriver::step(const SweepCallback &on_sweep)
         Rcpp::stop("mcmc_driver_step() called on a completed driver");
     }
 
+    MCMC::PoolSession pool_session(*mcmc_);
     const auto step_start = std::chrono::steady_clock::now();
     const int start_total = burnin_done_ + samples_done_;
 

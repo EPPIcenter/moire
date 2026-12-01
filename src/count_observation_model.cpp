@@ -1,6 +1,7 @@
 #include "count_observation_model.h"
 
 #include "binary_observation_model.h"
+#include "det_rng.h"
 #include "math_fast.h"
 #include "parameters.h"
 #include "sampler.h"
@@ -522,8 +523,9 @@ int build_feasible(const float *p, int n, int bound, double *feasible)
 }
 }  // namespace
 
-float CountObservationModel::sample_latent_genotype(
-    Sampler &sampler, const Observation &obs, int max_lineages,
+template <typename Rng>
+float CountObservationModel::sample_latent_genotype_impl(
+    Rng &sampler, const Observation &obs, int max_lineages,
     const SampleErrorState &state, std::vector<int> &latent) const
 {
     const int n = obs.num_alleles();
@@ -568,6 +570,21 @@ float CountObservationModel::sample_latent_genotype(
     }
 
     return latent_genotype_log_density(obs, max_lineages, state, latent);
+}
+
+float CountObservationModel::sample_latent_genotype(
+    Sampler &sampler, const Observation &obs, int max_lineages,
+    const SampleErrorState &state, std::vector<int> &latent) const
+{
+    return sample_latent_genotype_impl(sampler, obs, max_lineages, state,
+                                       latent);
+}
+
+float CountObservationModel::sample_latent_genotype(
+    moire_parallel::DetRng &rng, const Observation &obs, int max_lineages,
+    const SampleErrorState &state, std::vector<int> &latent) const
+{
+    return sample_latent_genotype_impl(rng, obs, max_lineages, state, latent);
 }
 
 float CountObservationModel::latent_genotype_log_density(

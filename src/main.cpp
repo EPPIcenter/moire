@@ -101,9 +101,12 @@ Rcpp::List run_mcmc(Rcpp::List args)
         }
     };
 
-    while (!driver.is_done())
     {
-        driver.step(on_sweep);
+        MCMC::PoolSession pool_session(driver.mcmc());
+        while (!driver.is_done())
+        {
+            driver.step(on_sweep);
+        }
     }
 
     return driver.result();

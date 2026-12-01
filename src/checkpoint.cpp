@@ -83,7 +83,8 @@
 //     outsider_prior_logs_, member_side_logs_, partial_side_logs_,
 //     side_norm_rate_, side_norms_).
 //   Constant (from arguments, data, or Chain construction):
-//     genotyping_data, params, obs_'s model_, transmission_'s max_coi_,
+//     genotyping_data, params, chain_seed_, pool_, obs_'s model_,
+//     transmission_'s max_coi_,
 //     point_mass_shortcut_, log_factorial_ and lineage_weights_.choose_,
 //     lineage_weights_.choose_, log_int_, observed_count_, all_samples_,
 //     sample_order_, population_parameters_, kin_neighbours_, level_shares_,
@@ -91,6 +92,9 @@
 //     urn_law.{parents, mismatch}, site_field_.{num_sites, dist, length_min,
 //     length_max}, sampler.{lgamma_lut, coi_cap_}.
 //   Scratch (written before read within a move or intra-sweep sequence):
+//     worker_scratch_ (per-thread memos cleared in canonicalize()),
+//     coi_prior_logs_, z_stats_, ecoi_scratch_, serial_family_inputs_,
+//     serial_sf_nuts_scratch_, serial_count_nuts_scratch_,
 //     p_logit_, p_prop_, p_prev_, logit_sum_scratch_, p_member_terms_,
 //     p_egf_salt_, egf_marginal_'s scratch vectors,
 //     lineage_weights_.{pow_rate_, pow_comp_}, ecoi_f_, ecoi_generic_,
@@ -174,7 +178,8 @@
 //     nuts_grad_v_anc, nuts_grad_w_anc, nuts_tables, nuts_grad_tables,
 //     nuts_grad_x, nuts_u_buf, nuts_g_buf, nuts_gx_buf, nuts_gu_buf,
 //     nuts_grad_fresh, nuts_h_vals, nuts_d_log_p, nuts_lower, nuts_exp_d,
-//     nuts_grad_lower, nuts_grad_r.
+//     nuts_grad_lower, nuts_grad_r, nuts_locus_off, nuts_valid_l,
+//     nuts_log_post_l, nuts_dot_gx_g_l, nuts_grad_lower_l.
 //   Constant: num_sites, dist, length_min, length_max.
 //
 // WithinHostEvenness (src/observation_state.h, active when obs_.has_evenness())
@@ -193,6 +198,8 @@
 //     num_swaps, even_swap.
 //   Constant: genotyping_data, params, initialization_failed,
 //     initialization_diagnostics.
+//   Runtime infrastructure (never serialized; torn down before R returns):
+//     thread_pool_, pool_session_depth_.
 //   Probe-only: skipped_moves.
 //   Recorded draw series (never saved in checkpoints): all *_store vectors,
 //     llik_burnin, llik_sample, prior_burnin, prior_sample, posterior_burnin,
@@ -285,6 +292,11 @@ void Chain::canonicalize()
     latent_genotypes_old = latent_genotypes_new;
     transmission_.clear_memos();
     egf_marginal_.clear_memos();
+    for (auto &ws : worker_scratch_.slots)
+    {
+        ws.transmission.clear_memos();
+        ws.egf_marginal.clear_memos();
+    }
     index_samples_by_population();
     count_clone_carriers();
     count_family_clones();
@@ -531,6 +543,20 @@ Rcpp::List checkpoint_trace_probe(Rcpp::List args, int sweeps, int checkpoint_ev
         return mcmc;
     };
     std::unique_ptr<MCMC> runs[2] = {build_live(), build_live()};
+    struct RunsShutdownGuard
+    {
+        std::unique_ptr<MCMC> (&r)[2];
+        ~RunsShutdownGuard()
+        {
+            for (int k = 0; k < 2; ++k)
+            {
+                if (r[k])
+                {
+                    r[k]->shutdown_pool();
+                }
+            }
+        }
+    } shutdown_guard{runs};
     Rcpp::List traces[2] = {Rcpp::List(sweeps), Rcpp::List(sweeps)};
     for (int done = 0; done < sweeps; ++done)
     {
@@ -582,15 +608,18 @@ Rcpp::List checkpoint_canonicalize_probe(Rcpp::List args, int sweeps)
     {
         Rcpp::stop("initialization failed");
     }
-    for (int done = 0; done < sweeps; ++done)
     {
-        if (done < params.burnin)
+        MCMC::PoolSession pool_session(mcmc);
+        for (int done = 0; done < sweeps; ++done)
         {
-            mcmc.burnin(done);
-        }
-        else
-        {
-            mcmc.sample(done - params.burnin);
+            if (done < params.burnin)
+            {
+                mcmc.burnin(done);
+            }
+            else
+            {
+                mcmc.sample(done - params.burnin);
+            }
         }
     }
     const std::size_t n = mcmc.chains.size();

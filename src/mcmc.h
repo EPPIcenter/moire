@@ -7,6 +7,7 @@
 #include "genotyping_data.h"
 #include "initialization_diagnostics.h"
 #include "parameters.h"
+#include "thread_pool.h"
 
 #include <Rcpp.h>
 #include <functional>
@@ -23,7 +24,38 @@ class MCMC
     GenotypingData genotyping_data;
     Parameters params;
     Sampler swap_sampler;
+    std::unique_ptr<moire_parallel::ThreadPool> thread_pool_{};
+    int pool_session_depth_{0};
     std::vector<Chain> chains{};
+
+    void shutdown_pool() noexcept
+    {
+        if (thread_pool_ != nullptr)
+        {
+            thread_pool_->shutdown();
+        }
+    }
+
+    /// RAII guard ensuring `thread_pool_` shuts down cleanly when the
+    /// outermost R `.Call` scope exits (normal return or exception), leaving
+    /// zero live worker threads for `parallel::mclapply()` forks.
+    struct PoolSession
+    {
+        MCMC *owner;
+        explicit PoolSession(MCMC &m) noexcept : owner(&m)
+        {
+            ++owner->pool_session_depth_;
+        }
+        ~PoolSession() noexcept
+        {
+            if (owner != nullptr && --owner->pool_session_depth_ == 0)
+            {
+                owner->shutdown_pool();
+            }
+        }
+        PoolSession(PoolSession const &) = delete;
+        PoolSession &operator=(PoolSession const &) = delete;
+    };
     bool initialization_failed = false;
     InitializationDiagnostics initialization_diagnostics{};
 

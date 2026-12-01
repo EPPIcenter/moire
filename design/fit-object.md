@@ -95,6 +95,7 @@ Where the two differ:
 | `population_labels` | as passed, may be `NULL`, named, character or factor | integer 1..K in sample order, or `NULL`; also `sites` (the site names, population order: factor levels or sorted values), `fixed_labels`, and `initial_population_labels`, `split_merge_interval` (0) and `label_gibbs_auto` (`FALSE`) set to match |
 | `detection_reads`, `kappa_*` | as passed | numeric; plus `floor_fraction`, `floor_reads` from `args$data$detection_floor` |
 | `freq_sampler` | `"salt"` (default) or `"nuts"` | same; plus `freq_use_nuts` (`TRUE` when `"nuts"` and `site_freqs` is `NULL`) |
+| `within_chain_threads` | positive integer (default `1L`) | integer, capped at hardware concurrency with a warning if exceeded (ADR-0027) |
 
 ## Chain fields
 

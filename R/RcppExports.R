@@ -201,6 +201,18 @@ smc_prior_invariance_probe <- function(args, num_particles = 256L, sweeps = 5L, 
     .Call(`_moire_smc_prior_invariance_probe`, args, num_particles, sweeps, num_threads)
 }
 
+hardware_concurrency_rcpp <- function() {
+    .Call(`_moire_hardware_concurrency_rcpp`)
+}
+
+thread_pool_stress_probe <- function(num_threads = 8L, iterations = 20000L) {
+    .Call(`_moire_thread_pool_stress_probe`, num_threads, iterations)
+}
+
+det_rng_probe <- function(n = 50000L, seed = 42L) {
+    .Call(`_moire_det_rng_probe`, n, seed)
+}
+
 transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE, founders = integerVector(), mismatch_rate = 0.0) {
     .Call(`_moire_transmission_probe`, latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut, founders, mismatch_rate)
 }

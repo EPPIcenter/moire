@@ -380,6 +380,7 @@ chain_args <- function(data, burnin) {
          clone_families = families, allow_relatedness = related, max_coi = max_coi,
          burnin = burnin, samples_per_chain = sweeps, thin = thin,
          freq_sampler = Sys.getenv("FREQ_SAMPLER", "salt"),
+         within_chain_threads = as.integer(Sys.getenv("WITHIN_CHAIN_THREADS", "1")),
          kin_table_moves = Sys.getenv("KIN", "true") == "true"),
     if (nzchar(Sys.getenv("KIN_NEIGHBOURS"))) {
       list(kin_neighbours = as.integer(Sys.getenv("KIN_NEIGHBOURS")))

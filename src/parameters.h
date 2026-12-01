@@ -19,6 +19,12 @@ class Parameters
     int samples;
     std::vector<float> pt_chains;
     int pt_num_threads;
+    // Within-chain worker pool threads (ADR-0027). Default 1 keeps the serial
+    // Sampler path bit-identical; > 1 enables unified parallel kernels with
+    // deterministic counter-based PRNG streams (DetRng). `parallel_kernels`
+    // is a probe toggle forcing the DetRng path at within_chain_threads == 1.
+    int within_chain_threads{1};
+    bool parallel_kernels{false};
     std::uint32_t seed;
     bool adapt_temp;
     int pre_adapt_steps;

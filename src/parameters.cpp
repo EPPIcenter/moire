@@ -18,6 +18,15 @@ Parameters::Parameters(const Rcpp::List &args)
     samples = UtilFunctions::r_to_int(args["samples"]);
     pt_chains = UtilFunctions::r_to_vector_float(args["pt_chains"]);
     pt_num_threads = UtilFunctions::r_to_int(args["pt_num_threads"]);
+    within_chain_threads = args.containsElementNamed("within_chain_threads")
+                               ? UtilFunctions::r_to_int(args["within_chain_threads"])
+                               : 1;
+    if (within_chain_threads < 1)
+    {
+        within_chain_threads = 1;
+    }
+    parallel_kernels = args.containsElementNamed("parallel_kernels") and
+                       UtilFunctions::r_to_bool(args["parallel_kernels"]);
     seed = static_cast<std::uint32_t>(UtilFunctions::r_to_int(args["seed"]));
     adapt_temp = UtilFunctions::r_to_bool(args["adapt_temp"]);
     pre_adapt_steps = UtilFunctions::r_to_int(args["pre_adapt_steps"]);

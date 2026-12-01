@@ -2245,6 +2245,7 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
     {
         Rcpp::stop("initialization failed");
     }
+    MCMC::PoolSession pool_session(mcmc);
     for (int s = 0; s < sweeps; ++s)
     {
         mcmc.burnin(s);
@@ -2304,6 +2305,17 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
     Parameters params(args);
     GenotypingData genotyping_data(args);
     auto mcmc = std::make_unique<MCMC>(genotyping_data, params);
+    struct UniqueMcmcShutdownGuard
+    {
+        std::unique_ptr<MCMC> &m;
+        ~UniqueMcmcShutdownGuard()
+        {
+            if (m)
+            {
+                m->shutdown_pool();
+            }
+        }
+    } shutdown_guard{mcmc};
     if (mcmc->initialization_failed)
     {
         Rcpp::stop("initialization failed");
@@ -2458,6 +2470,17 @@ Rcpp::List geweke_probe(Rcpp::List args, int burn, int sweeps, int thin,
     }
     const auto skipped = Rcpp::as<std::vector<std::string>>(skip);
     auto mcmc = std::make_unique<MCMC>(genotyping_data, params);
+    struct UniqueMcmcShutdownGuard
+    {
+        std::unique_ptr<MCMC> &m;
+        ~UniqueMcmcShutdownGuard()
+        {
+            if (m)
+            {
+                m->shutdown_pool();
+            }
+        }
+    } shutdown_guard{mcmc};
     if (mcmc->initialization_failed)
     {
         Rcpp::stop("initialization failed");
@@ -2581,6 +2604,7 @@ Rcpp::DataFrame sweep_timing_probe(Rcpp::List args, int warmup, int sweeps)
     {
         Rcpp::stop("initialization failed");
     }
+    MCMC::PoolSession pool_session(mcmc);
     Chain &chain = mcmc.chains[0];
     std::vector<std::string> moves;
     std::vector<double> seconds;

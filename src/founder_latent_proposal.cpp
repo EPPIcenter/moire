@@ -1,18 +1,20 @@
 #include "founder_latent_proposal.h"
 
+#include "det_rng.h"
 #include "sampler.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-float sample_founder_latent_genotype(ObservationModel const &model,
-                                     Sampler &sampler, Observation const &obs,
-                                     int max_lineages,
-                                     SampleErrorState const &state,
-                                     std::vector<int> const &founders,
-                                     double mismatch_rate,
-                                     std::vector<int> &latent)
+namespace
+{
+template <typename Rng>
+float sample_founder_latent_impl(ObservationModel const &model, Rng &sampler,
+                                 Observation const &obs, int max_lineages,
+                                 SampleErrorState const &state,
+                                 std::vector<int> const &founders,
+                                 double mismatch_rate, std::vector<int> &latent)
 {
     if (founders.empty())
     {
@@ -33,6 +35,31 @@ float sample_founder_latent_genotype(ObservationModel const &model,
     latent.erase(std::unique(latent.begin(), latent.end()), latent.end());
     return founder_latent_genotype_log_density(model, obs, max_lineages, state,
                                                founders, mismatch_rate, latent);
+}
+}  // namespace
+
+float sample_founder_latent_genotype(ObservationModel const &model,
+                                     Sampler &sampler, Observation const &obs,
+                                     int max_lineages,
+                                     SampleErrorState const &state,
+                                     std::vector<int> const &founders,
+                                     double mismatch_rate,
+                                     std::vector<int> &latent)
+{
+    return sample_founder_latent_impl(model, sampler, obs, max_lineages, state,
+                                      founders, mismatch_rate, latent);
+}
+
+float sample_founder_latent_genotype(ObservationModel const &model,
+                                     moire_parallel::DetRng &rng,
+                                     Observation const &obs, int max_lineages,
+                                     SampleErrorState const &state,
+                                     std::vector<int> const &founders,
+                                     double mismatch_rate,
+                                     std::vector<int> &latent)
+{
+    return sample_founder_latent_impl(model, rng, obs, max_lineages, state,
+                                      founders, mismatch_rate, latent);
 }
 
 float founder_latent_genotype_log_density(ObservationModel const &model,

@@ -683,10 +683,13 @@ Every field is checked against current `HEAD` (`src/mcmc.h`, `src/chain.h`,
      `attempts`, `accepts`, `accept_stat_sum`, `divergences`,
      `burnin_divergences`, `total_leapfrog_steps`, `max_depth_hits`,
      `infeasible_starts`.
-   - **RNG (`Sampler`, `src/sampler.h`):**
+   - **RNG (`Sampler`, `src/sampler.h`; `DetRng`, `src/det_rng.h`):**
      `sampler.eng` (`std::ranlux24` state string serialized under
      `std::locale::classic()`, restored last so nothing in rebuild draws from
      it; distribution members and memos reset by `reset_carried_state()`).
+     Under `within_chain_threads > 1L` (ADR-0027), `Chain::chain_seed_` is
+     derived deterministically from `Seed::pt_replica(params.seed, replica_id)`
+     at construction / `reseed()` and needs no separate checkpoint field.
 
 ### Cache rebuild & `Chain::canonicalize()`
 
@@ -694,7 +697,8 @@ Both `Chain::load_state()` and every live Window close (full or partial) call
 `Chain::canonicalize()`:
 - Save `tx_evals_` locally.
 - `latent_genotypes_old = latent_genotypes_new;`
-- `transmission_.clear_memos();`
+- `transmission_.clear_memos();`, `egf_marginal_.clear_memos();`, and the same
+  for every per-thread slot in `worker_scratch_` (ADR-0027).
 - `index_samples_by_population();`
 - `count_clone_carriers();` -> `count_family_clones();` -> `collect_family_members();` (strict order: `count_family_clones()` clears invalid clone families and resizes `families_` before `collect_family_members()` populates `family_members_`, which `calculate_founder_prior()` inside `initialize_likelihood()` reads).
 - `calculate_co_transmission_hyper_prior();`

@@ -90,6 +90,12 @@ chain_args <- function(resolved, i) {
   if (!is.null(freq_nuts_nc)) {
     args$freq_nuts_noncentered <- isTRUE(freq_nuts_nc)
   }
+  # Developer-only toggle to route serial within_chain_threads = 1L through the
+  # deterministic DetRng kernels for thread-count bit-identity tests.
+  parallel_kernels <- getOption("moire.parallel_kernels")
+  if (!is.null(parallel_kernels)) {
+    args$parallel_kernels <- isTRUE(parallel_kernels)
+  }
   args
 }
 
@@ -102,6 +108,14 @@ validate_shape_options <- function(args, supplied = character(0)) {
     stop("`num_populations` must be a single integer of at least 1")
   }
   args$num_populations <- num_populations
+  for (nm in c("pt_num_threads", "within_chain_threads")) {
+    val <- args[[nm]]
+    if (!is.numeric(val) || length(val) != 1L || !is.finite(val) ||
+        val < 1 || val != round(val) || val > .Machine$integer.max) {
+      stop("`", nm, "` must be a single positive integer", call. = FALSE)
+    }
+    args[[nm]] <- as.integer(val)
+  }
   require_flag(args$allow_relatedness, "allow_relatedness")
   require_flag(args$marginalize_latents, "marginalize_latents")
   require_flag(args$co_transmission, "co_transmission")
@@ -246,6 +260,17 @@ option_layers <- list(
         stop("`thin` must be a single positive integer", call. = FALSE)
       }
       args$thin <- as.integer(thin)
+      hw_threads <- hardware_concurrency_rcpp()
+      if (args$within_chain_threads > hw_threads) {
+        warning(
+          sprintf(
+            "`within_chain_threads` (%d) exceeds hardware concurrency (%d); capping at %d",
+            args$within_chain_threads, hw_threads, hw_threads
+          ),
+          call. = FALSE
+        )
+        args$within_chain_threads <- as.integer(hw_threads)
+      }
       if (!is.null(args$output_dir)) {
         output_dir <- args$output_dir
         if (!is.character(output_dir) || length(output_dir) != 1L ||
@@ -623,6 +648,13 @@ default_founder_mismatch_beta <- function(clone_families, group_parents = 2L) {
 # for an inactive part of the model warns and does not error. `changed` names
 # the options the call set to something other than their default.
 check_option_rules <- function(args, changed) {
+  if (args$within_chain_threads > 1L && args$pt_num_threads > 1L) {
+    stop(
+      "`within_chain_threads > 1` cannot be combined with ",
+      "`pt_num_threads > 1`; use one level of threading inside a chain",
+      call. = FALSE
+    )
+  }
   if (args$fixed_labels) {
     check_fixed_label_rules(args, changed)
   }

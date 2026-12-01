@@ -31,6 +31,7 @@ run_mcmc(
   pt_chains = 1,
   pt_grad = 1,
   pt_num_threads = 1,
+  within_chain_threads = 1L,
   adapt_temp = TRUE,
   pre_adapt_steps = 25,
   temp_adapt_steps = 25,
@@ -207,6 +208,16 @@ single value (i.e. not a vector).}
 process parallel tempered chains
 num_cores * pt_num_threads should not exceed the number of cores available
 on your system.}
+
+\item{within_chain_threads}{Positive integer (default \code{1L}). Number of
+worker threads used within each chain to parallelize independent
+per-sample and per-locus moves (ADR-0027). With \code{within_chain_threads = 1L},
+the chain runs serially with \code{Sampler}. With \code{within_chain_threads > 1L},
+parallelizable moves use a deterministic counter-based PRNG keyed by
+\code{(chain_seed, step, move_tag, unit_id)} so draws are bit-identical across
+thread counts (\code{2, 4, 8, ...}) for a fixed seed. Cannot be combined with
+\code{pt_num_threads > 1L}. Values above hardware concurrency are capped with a
+warning.}
 
 \item{adapt_temp}{Logical indicating whether or not to adapt the parallel
 tempering temperatures. If TRUE, the temperatures will be adapted during the

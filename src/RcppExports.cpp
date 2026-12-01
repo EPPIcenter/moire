@@ -741,6 +741,40 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// hardware_concurrency_rcpp
+int hardware_concurrency_rcpp();
+RcppExport SEXP _moire_hardware_concurrency_rcpp() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(hardware_concurrency_rcpp());
+    return rcpp_result_gen;
+END_RCPP
+}
+// thread_pool_stress_probe
+Rcpp::List thread_pool_stress_probe(int num_threads, int iterations);
+RcppExport SEXP _moire_thread_pool_stress_probe(SEXP num_threadsSEXP, SEXP iterationsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type num_threads(num_threadsSEXP);
+    Rcpp::traits::input_parameter< int >::type iterations(iterationsSEXP);
+    rcpp_result_gen = Rcpp::wrap(thread_pool_stress_probe(num_threads, iterations));
+    return rcpp_result_gen;
+END_RCPP
+}
+// det_rng_probe
+Rcpp::List det_rng_probe(int n, int seed);
+RcppExport SEXP _moire_det_rng_probe(SEXP nSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(det_rng_probe(n, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
 // transmission_probe
 Rcpp::List transmission_probe(Rcpp::IntegerVector latent, Rcpp::NumericVector frequencies, int base, int trials, double rate, int max_coi, bool point_mass_shortcut, Rcpp::IntegerVector founders, double mismatch_rate);
 RcppExport SEXP _moire_transmission_probe(SEXP latentSEXP, SEXP frequenciesSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP point_mass_shortcutSEXP, SEXP foundersSEXP, SEXP mismatch_rateSEXP) {
@@ -882,6 +916,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_site_field_grad_probe", (DL_FUNC) &_moire_site_field_grad_probe, 4},
     {"_moire_smc_oracle_probe", (DL_FUNC) &_moire_smc_oracle_probe, 11},
     {"_moire_smc_prior_invariance_probe", (DL_FUNC) &_moire_smc_prior_invariance_probe, 4},
+    {"_moire_hardware_concurrency_rcpp", (DL_FUNC) &_moire_hardware_concurrency_rcpp, 0},
+    {"_moire_thread_pool_stress_probe", (DL_FUNC) &_moire_thread_pool_stress_probe, 2},
+    {"_moire_det_rng_probe", (DL_FUNC) &_moire_det_rng_probe, 2},
     {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 9},
     {"_moire_mcmc_samplers", (DL_FUNC) &_moire_mcmc_samplers, 1},
     {"_moire_within_host_nuts_gradient_probe", (DL_FUNC) &_moire_within_host_nuts_gradient_probe, 4},

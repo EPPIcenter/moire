@@ -115,6 +115,12 @@ class SiteField
     std::vector<double> nuts_exp_d{};
     std::vector<double> nuts_grad_lower{};
     std::vector<double> nuts_grad_r{};
+    // Deterministic per-locus reduction buffers for parallel site-field NUTS.
+    std::vector<int> nuts_locus_off{};
+    std::vector<char> nuts_valid_l{};
+    std::vector<double> nuts_log_post_l{};
+    std::vector<double> nuts_dot_gx_g_l{};
+    std::vector<double> nuts_grad_lower_l{};
 
     // R(length, nugget) factored into lower, precision, precision_ones,
     // ones_quad and log_det. False, leaving them as they were, if R is
