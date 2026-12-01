@@ -1,4 +1,4 @@
-# WS5 validation:
+# Validation for exact EGF latent-genotype marginalization (marginalize_latents):
 #   1. Geweke (2004) successive-conditional check started from exact prior
 #      draws (START=exact, no burn-in) for marginalize_latents = TRUE with
 #      clone_sharing = TRUE (both independent strains and related strains),
@@ -8,7 +8,7 @@
 #      polyclonal data (plain related strains + clone_sharing = TRUE).
 #
 # Run from the package root against an R CMD INSTALL --preclean library:
-#   Rscript data-raw/profiling/ws5_egf_validation.R <lib>
+#   Rscript data-raw/profiling/egf_marginal_validation.R <lib>
 
 args <- commandArgs(trailingOnly = TRUE)
 geweke_only <- "--geweke-only" %in% args

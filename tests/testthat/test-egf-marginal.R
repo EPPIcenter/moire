@@ -425,7 +425,7 @@ test_that("Power-sum formal-exp matches exact positive-term DP across A_l, top=2
   expect_lt(max_grad_err, 1e-11)
 
   # High-r (r in [0.45, 0.50]) and high-degree (top in {32, 64}) stress test:
-  # exercises the inductive majorant cancellation guard and exact DP fallback.
+  # verifies exact agreement with direct DP across the guard/fallback boundary.
   for (A in c(10L, 30L)) {
     p <- rexp(A); p <- p / sum(p)
     obs <- integer(A); obs[c(1L, 3L)] <- 1L

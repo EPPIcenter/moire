@@ -1,4 +1,4 @@
-# WS5 Benchmark: Exact EGF latent-genotype marginalization (marginalize_latents = TRUE)
+# Benchmark: Exact EGF latent-genotype marginalization (marginalize_latents = TRUE)
 # vs unmarginalized baseline (marginalize_latents = FALSE).
 #
 # Measures ESS/CPU-second for:
@@ -15,7 +15,7 @@
 #      (c) Paper config (known sites + site_field + clone_sharing + clone_families + 2 parents).
 #
 # Run from the package root against an R CMD INSTALL --preclean library:
-#   Rscript data-raw/profiling/ws5_egf_bench.R <lib> [--seeds=2]
+#   Rscript data-raw/profiling/egf_marginal_bench.R <lib> [--seeds=2]
 
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default) {

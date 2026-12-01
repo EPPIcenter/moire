@@ -112,7 +112,7 @@ this file when a feature changes state.
   ($\le 4 \times 10^{-15}$), state/label/checkpoint probes, exact-start
   Geweke (including $K = 2, A_l = 24$), and paired `same_posterior` checks;
   delivers faster unlabelled population mixing (`z(pi)` 3.26× ESS/s on
-  Zambezi $K = 3$), zero hard-start failures, and exact reverse-mode
+  Zambezi $K = 3$), zero initialization failures on ill-conditioned starts, and exact reverse-mode
   gradients (`log_likelihood_and_grad`), while remaining slower per sweep
   than explicit latent genotypes on routine binary fits (`0.56×–0.87×`).
 

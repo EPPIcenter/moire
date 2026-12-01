@@ -24,11 +24,12 @@ structural friction points:
 1. **Latent-state coupling** across population labels (`update_z`), clone
    founders (`update_clone_founders`), and COI/relatedness (`update_eff_coi`),
    particularly in unlabelled mixtures ($K > 1$).
-2. **Hard-start initialization** when observed allele counts exceed `max_coi`
-   or error rates start tight, requiring retry loops to find finite-likelihood
-   latent assignments.
+2. **Ill-conditioned starts** when observed allele counts exceed `max_coi`
+   or false-positive / false-negative rates start tight, requiring retry loops
+   to find finite-likelihood latent assignments.
 3. **Non-differentiability** of the discrete latent genotype state with respect
-   to allele frequencies $p$ and error rates $(\varepsilon^+, \varepsilon^-)$.
+   to allele frequencies $p$ and false-positive / false-negative rates
+   $(\varepsilon^+, \varepsilon^-)$.
 
 Because the binary observation model factors independently across alleles
 given $g_{il}$, the sum over all $2^{A_l} - 1$ non-empty latent genotypes
@@ -55,7 +56,7 @@ Every coefficient of $E_a(x)$ and $C_a(x)$ is non-negative.
   the lineage-count law $P(d \mid \text{law})$. Because $d \ge 1$, the empty
   genotype ($d = 0$ term) is excluded automatically.
 - **With shared clones (ADR-0014):** For $f \le 4$ carried clone founders
-  with mismatch rate $\eta$ and distinct allele set $F_{\text{uniq}}$ of size
+  with founder mismatch rate $\eta$ and distinct allele set $F_{\text{uniq}}$ of size
   $u \le f$, the exact marginal over present founder subsets $S \subseteq \{1,\dots,f\}$
   is accumulated over the $2^u$ covered subsets $U \subseteq F_{\text{uniq}}$
   using a binary tree of depth $u$ over $F_{\text{uniq}}$ on top of the base
@@ -97,10 +98,13 @@ $\text{abs\_U}_m = \frac{1}{m}\sum_{k=1}^m |h_k| \text{abs\_U}_{m-k}$,
 which bounds total cancellation across all recurrence depths. Whenever
 $|N| < 4$, $r > 0.5$, $\text{deg} > 64$, $U_m \le 0$, or
 $\text{abs\_U}_m > 10^3 U_m$, evaluation falls back automatically to the exact
-positive-term allele-by-allele DP. Across $A_l \in \{5, 15, 30, 60\}$,
-$\text{top} \in [20, 64]$, $r \le 0.5$, and $0\text{–}3$ founders, the
-power-sum path matches exact positive-term DP to $\le 1.3 \times 10^{-14}$
-(and matches 60-digit arithmetic to $4 \times 10^{-15}$).
+positive-term allele-by-allele DP. Where the power-sum fast path runs
+(typically $\text{top} \lesssim 20$ depending on $r$ and $p$, across
+$A_l \in \{5, 15, 30, 60\}$, $r \le 0.5$, and $0\text{–}3$ founders), it
+matches exact positive-term DP to $\le 1.3 \times 10^{-14}$ (and matches
+60-digit arithmetic to $4 \times 10^{-15}$); at higher degrees such as
+$\text{top} \ge 32$, the conservative per-degree majorant guard triggers
+fallback to the exact positive-term DP so accuracy remains exact.
 
 ### 3. `PowerSumSalt` cache for single-allele frequency proposals
 
@@ -136,11 +140,12 @@ verified by `label_kernel_probe` against `fresh_group_given_founders` (error
 $< 10^{-4}$ for both non-family and urn modes) and by $K = 2$, $A_l = 24$
 exact-start Geweke checks.
 
-### 5. Shipped opt-in (`marginalize_latents = FALSE` default)
+### 5. Exploratory opt-in (`marginalize_latents = FALSE` default)
 
 `marginalize_latents` is incompatible with `count_observation = TRUE`
-(refused in `R/options.R`) and remains **off by default**. Benchmarks on
-`R CMD INSTALL --preclean` (`-O2`) builds (`data-raw/profiling/ws5_egf_bench.R`)
+(refused in `R/options.R`) and remains **off by default** (Paper 2 /
+exploratory in `design/status.md`). Benchmarks on
+`R CMD INSTALL --preclean` (`-O2`) builds (`data-raw/profiling/egf_marginal_bench.R`)
 show that while the power-sum shortcut cuts high-$A_l$ cost nearly in half
 versus naive EGF convolution:
 
@@ -151,16 +156,16 @@ versus naive EGF convolution:
   integer counts with zero transmission calls.
 - ESS per CPU-second beats baseline on unlabelled population mixing (`z(pi)`
   `3.26×` on Zambezi $K=3$), COI mixing (`m_i` `1.20×–1.27×` on simulated
-  $A_l = 15$ and Zambezi paper config), and hard-start initialization (zero
-  ill-conditioned starts even when $|y| > \text{max\_coi}$), while sitting at
+  $A_l = 15$ and Zambezi paper config), and ill-conditioned starts (zero
+  initialization failures even when $|y| > \text{max\_coi}$), while sitting at
   `0.52×–0.93×` on `p`, `eps_pos`, `eps_neg`, and `e_i` on standard runs.
 
-Opt-in gives users the mixing, hard-start, and exact-gradient benefits where
-needed without slowing default binary fits.
+Opt-in gives users the mixing, initialization-failure avoidance, and
+exact-gradient benefits where needed without slowing default binary fits.
 
 ## Consequences
 
-- `run_mcmc()` accepts `marginalize_latents = FALSE` (resolved in
+- `run_mcmc()` accepts `marginalize_latents` (default `FALSE`, resolved in
   `R/options.R`, recorded in `fit$sampler_args$marginalize_latents`). Because
   it targets the identical posterior, `fit$model` is unchanged.
 - Checkpoints and windowed Parquet stores (`ADR-0020`) work unchanged:

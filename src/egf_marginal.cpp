@@ -38,7 +38,8 @@ constexpr int max_founder_branch_exp_spread = 500;
 //   cumulant power series before falling back to exact positive-term DP.
 // - max_power_sum_deg: maximum polynomial degree handled by power-sum exp.
 // - max_power_sum_cond: maximum ratio abs_sum / value permitted at any degree
-//   in formal-exp or Horner evaluation (1e3 retains >= 12 digits in double).
+//   in formal-exp or Horner evaluation (1e3 retains >= 11 digits in double
+//   across degrees <= 64).
 constexpr int min_power_sum_unobs = 4;
 constexpr double max_power_sum_r = 0.5;
 constexpr int max_power_sum_deg = 64;
