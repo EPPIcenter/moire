@@ -4,6 +4,7 @@
 #include "math_fast.h"
 #include "mcmc.h"
 #include "parameters.h"
+#include "smc.h"
 
 #include <Rcpp.h>
 
@@ -700,7 +701,8 @@ class ChainProbe
         double llik = 0.0;
         for (int i = 0; i < static_cast<int>(r.genotyping_data.num_samples); ++i)
         {
-            const double w = r.sample_temp(i);
+            const double w_tx = r.tx_temp();
+            const double w_obs = r.obs_temp();
             for (int l = 0; l < static_cast<int>(r.genotyping_data.num_loci); ++l)
             {
                 if (r.genotyping_data.is_missing(l, i))
@@ -711,7 +713,9 @@ class ChainProbe
                     r.sample_transmission(i, l, r.frequency_table(i, l));
                 const double obs =
                     r.obs_log_likelihood(i, l, r.latent_genotypes_new[l][i]);
-                llik += w * (tx + obs);
+                llik += r.temper_obs_only()
+                            ? (tx + (w_obs == 0.0 ? 0.0 : w_obs * obs))
+                            : w_tx * (tx + obs);
             }
         }
         return llik + r.prior;
@@ -2294,7 +2298,8 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
 /// after each load is checked as the row "reload".
 // [[Rcpp::export]]
 Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
-                                  int reload_every = 0)
+                                  int reload_every = 0,
+                                  double obs_temp = -1.0)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -2302,6 +2307,11 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
     if (mcmc->initialization_failed)
     {
         Rcpp::stop("initialization failed");
+    }
+    if (obs_temp >= 0.0)
+    {
+        mcmc->chains[0].set_temp(static_cast<float>(obs_temp));
+        mcmc->chains[0].set_temper_obs_only(true);
     }
     auto probe = std::make_unique<ChainProbe>(mcmc->chains[0]);
     std::vector<std::string> moves;
@@ -2351,6 +2361,11 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
     };
     for (int s = 0; s < sweeps; ++s)
     {
+        if (obs_temp >= 0.0)
+        {
+            SmcEngine::update_latent_genotypes_from_prior(probe->c);
+            check("prior_latent_genotypes");
+        }
         mcmc->sweep(probe->c, s, mcmc->phase_for_step(s),
                     mcmc->split_merge_due(s), check);
         if (reload_every > 0 and (s + 1) % reload_every == 0)
@@ -4399,6 +4414,7 @@ class ChainProbe::CoiStateEnumeration
         {
             set_samples(pick);
             double base = 0.0;
+            double obs_sum = 0.0;
             for (int i = 0; i < num_samples; ++i)
             {
                 base += c.sampler.get_coi_log_prior(c.m[i], c.coi_mean(i));
@@ -4406,8 +4422,10 @@ class ChainProbe::CoiStateEnumeration
                 {
                     if (!c.genotyping_data.is_missing(l, i))
                     {
-                        base += c.sample_temp(i) *
-                                c.obs_log_likelihood(i, l, c.latent_genotypes_new[l][i]);
+                        const double obs = c.obs_log_likelihood(
+                            i, l, c.latent_genotypes_new[l][i]);
+                        obs_sum += obs;
+                        base += c.obs_temp() * obs;
                     }
                 }
             }
@@ -4417,6 +4435,7 @@ class ChainProbe::CoiStateEnumeration
             {
                 keys.push_back(prefix + exact->keys[q]);
                 log_weight.push_back(base + exact->log_marginal[q]);
+                obs_llik.push_back(obs_sum);
                 picks.push_back(pick);
                 clone_states.push_back(exact->states[q]);
             }
@@ -4481,8 +4500,15 @@ class ChainProbe::CoiStateEnumeration
 
     std::vector<std::string> keys;
     std::vector<double> log_weight;
+    std::vector<double> obs_llik;
     std::vector<double> prob;
     std::vector<Enumeration::State> clone_states;
+    std::vector<std::vector<int>> picks;
+
+    int sample_coi_at(int q, int sample) const
+    {
+        return options[sample][picks[q][sample]].coi;
+    }
 
    private:
     // What each sample can take: a COI and, at each observed locus, a
@@ -4531,7 +4557,6 @@ class ChainProbe::CoiStateEnumeration
     int num_samples;
     int num_loci;
     std::vector<std::vector<SampleState>> options;
-    std::vector<std::vector<int>> picks;
     std::unique_ptr<Enumeration> setter;
     std::vector<double> cumulative;
     std::map<std::string, int> index;
@@ -4684,6 +4709,122 @@ Rcpp::List coi_slot_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho,
     ChainProbe::set_likeness_points(c, Rcpp::NumericVector::create(0.4),
                                     Rcpp::NumericVector::create(1.0));
     return ChainProbe(c).coi_state_draws(draws, moves);
+}
+
+/// Exact marginal log-likelihood and posterior expectations over (COI,
+/// latent genotypes, clone state) for coi_slot_probe's scenario, holding
+/// allele frequencies, error rates and clone hyperparameters fixed.
+// [[Rcpp::export]]
+Rcpp::List exact_coi_slot_log_z(Rcpp::List args, Rcpp::IntegerVector z,
+                                double rho, double gamma, double eta,
+                                double xi = 0.5, double group_drift = 0.5,
+                                double coi_rate = 0.0)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (!params.clone_sharing)
+    {
+        Rcpp::stop("the probe needs clone_sharing = TRUE");
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    Chain &c = mcmc.chains[0];
+    set_coi_scenario(c, z, rho, gamma, eta, xi, group_drift, coi_rate);
+    ChainProbe::set_likeness_points(c, Rcpp::NumericVector::create(0.4),
+                                    Rcpp::NumericVector::create(1.0));
+    ChainProbe::CoiStateEnumeration exact(c);
+    const int num_keys = static_cast<int>(exact.keys.size());
+    const double post_peak =
+        *std::max_element(exact.log_weight.begin(), exact.log_weight.end());
+    double post_sum = 0.0;
+    double prior_peak = -std::numeric_limits<double>::infinity();
+    for (int q = 0; q < num_keys; ++q)
+    {
+        post_sum += std::exp(exact.log_weight[q] - post_peak);
+        prior_peak = std::max(prior_peak, exact.log_weight[q] - exact.obs_llik[q]);
+    }
+    double prior_sum = 0.0;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        prior_sum +=
+            std::exp((exact.log_weight[q] - exact.obs_llik[q]) - prior_peak);
+    }
+    const double log_z =
+        (post_peak + std::log(post_sum)) - (prior_peak + std::log(prior_sum));
+
+    const int num_samples = static_cast<int>(c.z.size());
+    std::vector<double> mean_coi(num_samples, 0.0);
+    double mean_clones = 0.0;
+    double mean_shared = 0.0;
+    double mean_families_2plus = 0.0;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        const double w = exact.prob[q];
+        for (int i = 0; i < num_samples; ++i)
+        {
+            mean_coi[i] += w * exact.sample_coi_at(q, i);
+        }
+        auto const &st = exact.clone_states[q];
+        const int n_clones = static_cast<int>(st.carriers.size());
+        mean_clones += w * n_clones;
+        int n_shared = 0;
+        for (auto const &carriers : st.carriers)
+        {
+            n_shared += static_cast<int>(carriers.size()) >= 2;
+        }
+        mean_shared += w * n_shared;
+        if (params.clone_families)
+        {
+            std::map<int, int> fam_sizes;
+            for (const int f : st.family)
+            {
+                if (f >= 0)
+                {
+                    ++fam_sizes[f];
+                }
+            }
+            int f2 = 0;
+            for (auto const &kv : fam_sizes)
+            {
+                f2 += kv.second >= 2;
+            }
+            mean_families_2plus += w * f2;
+        }
+    }
+
+    // Export the fixed scenario parameters so smc_oracle_probe can evaluate
+    // the identical conditional target.
+    Rcpp::List p_list(params.num_populations);
+    for (int k = 0; k < params.num_populations; ++k)
+    {
+        Rcpp::List by_locus(genotyping_data.num_loci);
+        for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+        {
+            by_locus[l] = Rcpp::wrap(c.p[k][l]);
+        }
+        p_list[k] = by_locus;
+    }
+    return Rcpp::List::create(
+        Rcpp::Named("log_z") = log_z,
+        Rcpp::Named("num_states") = num_keys,
+        Rcpp::Named("mean_coi") = mean_coi,
+        Rcpp::Named("mean_clones") = mean_clones,
+        Rcpp::Named("mean_shared_clones") = mean_shared,
+        Rcpp::Named("mean_families_2plus") = mean_families_2plus,
+        Rcpp::Named("scenario") = Rcpp::List::create(
+            Rcpp::Named("p") = p_list,
+            Rcpp::Named("eps_pos") = c.eps_pos,
+            Rcpp::Named("eps_neg") = c.eps_neg,
+            Rcpp::Named("z") = c.z,
+            Rcpp::Named("mean_coi") = c.mean_coi,
+            Rcpp::Named("rho") = c.clone_fill_rate,
+            Rcpp::Named("gamma") = c.clone_concentration,
+            Rcpp::Named("eta") = c.founder_mismatch_rate,
+            Rcpp::Named("xi") = c.family_joining_rate,
+            Rcpp::Named("group_drift") = c.urn_law.drift));
 }
 
 /// The founder law of related groups on its own (FamilyFounderLaw's

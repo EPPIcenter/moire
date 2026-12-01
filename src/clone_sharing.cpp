@@ -431,7 +431,7 @@ int Chain::new_clone_from_tables(int population)
         {
             clone_log_weights_[a] = static_cast<float>(
                 std::log(static_cast<double>(table[a])) +
-                temp * clone_with_[l][a]);
+                tx_temp() * clone_with_[l][a]);
         }
         clone_founders[id][l] =
             sampler.sample_categorical_log(clone_log_weights_, clone_probs_);
@@ -1018,7 +1018,7 @@ void Chain::update_clone_slots(int iteration)
                 base += b;
             }
             clone_choices_.assign(1, empty_slot_choice);
-            clone_log_weights_.assign(1, static_cast<float>(log_not_rho + temp * base));
+            clone_log_weights_.assign(1, static_cast<float>(log_not_rho + tx_temp() * base));
             for (int c = 0; c < static_cast<int>(clones_.size()); ++c)
             {
                 // Only clones of the sample's population: their carriers
@@ -1039,7 +1039,7 @@ void Chain::update_clone_slots(int iteration)
                 clone_choices_.push_back(c);
                 clone_log_weights_.push_back(static_cast<float>(
                     log_rho + std::log(static_cast<double>(clones_[c].carriers)) -
-                    log_seat + temp * lik));
+                    log_seat + tx_temp() * lik));
             }
             // A new clone in the sample's population, its founders summed
             // against that population's table, or over the families it could
@@ -1063,7 +1063,7 @@ void Chain::update_clone_slots(int iteration)
                         row.resize(logs.size());
                         for (std::size_t a = 0; a < logs.size(); ++a)
                         {
-                            row[a] = logs[a] + temp * clone_with_[l][a];
+                            row[a] = logs[a] + tx_temp() * clone_with_[l][a];
                         }
                         origin_by_site_[d] += log_sum_exp(row);
                     }
@@ -1761,7 +1761,7 @@ double Chain::group_locus_log_weights(CloneGroup const &group,
                 tx += carrier_tx_[s][carrier_class_key(held[s], classes, digit)];
             }
         }
-        out[t] = w + temp * tx;
+        out[t] = w + tx_temp() * tx;
     }
     return log_sum_exp(out);
 }

@@ -62,6 +62,9 @@ class Chain
     // check the moves' ratios and running totals against it.
     friend class ChainProbe;
     friend class SiteFieldNutsProbe;
+    // Adaptive-tempering SMC validation oracle (src/smc.cpp): draws particles
+    // from the exact generative prior and updates latent genotypes from it.
+    friend class SmcEngine;
     friend class MeanCoiParameter;
     friend class CoTransmissionFractionParameter;
 
@@ -1175,24 +1178,79 @@ class Chain
     // Accepted log-likelihood and log-prior of the chain's state. Kept in
     // double because MH ratios are small differences of these totals.
     double llik;
+    double tx_llik{0.0};
+    double obs_llik{0.0};
     double prior;
     float temp;
+    // When true (adaptive-tempering SMC), the transmission term stays at
+    // power 1 while only the observation log-likelihood is raised to `temp`,
+    // so temp = 0 is the exact generative prior p(theta, g) with Z_0 = 1.
+    bool temper_obs_only_{false};
 
-    /// The power sample i's likelihood is raised to (uniform across samples).
-    float sample_temp(int /*i*/) const { return temp; }
+    /// Power applied to transmission log-likelihood terms.
+    float tx_temp() const { return temper_obs_only_ ? 1.0f : temp; }
+    /// Power applied to observation log-likelihood terms.
+    float obs_temp() const { return temp; }
+    /// The power sample i's transmission likelihood is raised to (uniform
+    /// across samples).
+    float sample_temp(int /*i*/) const { return tx_temp(); }
+    /// Enable or disable observation-only tempering and resync totals.
+    void set_temper_obs_only(bool obs_only)
+    {
+        temper_obs_only_ = obs_only;
+        resync_totals();
+    }
+    bool temper_obs_only() const { return temper_obs_only_; }
+    double accepted_tx_llik() const { return tx_llik; }
+    double accepted_obs_llik() const { return obs_llik; }
     /// The tempered log likelihood of the live terms, whose total is
     /// `new_llik`.
-    double tempered_llik(double new_llik) const { return new_llik * temp; }
+    double tempered_llik(double new_llik) const
+    {
+        if (!temper_obs_only_)
+        {
+            return new_llik * temp;
+        }
+        const double tx = genotyping_tx_total_.value();
+        if (temp == 0.0f)
+        {
+            return tx;
+        }
+        return tx + genotyping_obs_total_.value() * static_cast<double>(temp);
+    }
     /// The tempered log likelihood of the live terms (total `new_llik`)
     /// less the accepted state's.
     double tempered_llik_change(double new_llik) const
     {
-        return (new_llik - llik) * temp;
+        if (!temper_obs_only_)
+        {
+            return (new_llik - llik) * temp;
+        }
+        return tempered_llik(new_llik) - accepted_tempered_llik();
     }
     /// The accepted state's tempered log likelihood.
-    double accepted_tempered_llik() const { return llik * temp; }
+    double accepted_tempered_llik() const
+    {
+        if (!temper_obs_only_)
+        {
+            return llik * temp;
+        }
+        if (temp == 0.0f)
+        {
+            return tx_llik;
+        }
+        return tx_llik + obs_llik * static_cast<double>(temp);
+    }
     /// Take the live terms, whose total is `new_llik`, as accepted.
-    void accept_llik(double new_llik) { llik = new_llik; }
+    void accept_llik(double new_llik)
+    {
+        llik = new_llik;
+        if (temper_obs_only_)
+        {
+            tx_llik = genotyping_tx_total_.value();
+            obs_llik = genotyping_obs_total_.value();
+        }
+    }
 
     // Running total of an array of log terms, so that an MH step costs O(1)
     // rather than a pass over every sample and locus. Non-finite terms (a
@@ -1251,6 +1309,11 @@ class Chain
     // maintained at every write and re-derived by resync_totals() once per
     // sweep.
     RunningTotal genotyping_llik_total_{};
+    // Running totals of genotyping_tx_part_new and genotyping_obs_part_new,
+    // maintained when temper_obs_only_ is active and refreshed in
+    // resync_totals().
+    RunningTotal genotyping_tx_total_{};
+    RunningTotal genotyping_obs_total_{};
     // Each genotyping term's transmission and observation parts as last
     // set, live and accepted, so that a move changing only one side (the
     // error rates and evenness touch only the observation part) rescores
@@ -1264,8 +1327,16 @@ class Chain
     void set_genotype_term(std::size_t idx, float tx, float obs)
     {
         genotyping_llik_total_.set(genotyping_llik_new, idx, tx + obs);
-        genotyping_tx_part_new[idx] = tx;
-        genotyping_obs_part_new[idx] = obs;
+        if (temper_obs_only_)
+        {
+            genotyping_tx_total_.set(genotyping_tx_part_new, idx, tx);
+            genotyping_obs_total_.set(genotyping_obs_part_new, idx, obs);
+        }
+        else
+        {
+            genotyping_tx_part_new[idx] = tx;
+            genotyping_obs_part_new[idx] = obs;
+        }
     }
     /// Rescore a term's observation part, its transmission part kept: what
     /// calculate_genotype_likelihood gives when only the sample's error
@@ -2685,6 +2756,12 @@ class Chain
     void resync_totals();
     void set_temp(float temp);
     float get_temp();
+    /// Reseed the chain's PRNG engine and clear carried distribution state.
+    void reseed(std::uint32_t seed)
+    {
+        sampler.eng.seed(seed);
+        sampler.reset_carried_state();
+    }
 
     /// Save and load primary state, and rebuild every derived cache from it.
     Rcpp::List save_state() const;

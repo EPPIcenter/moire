@@ -492,7 +492,11 @@ _Avoid_: group merge, group exchange
 
 **Tempered chain**:
 A chain whose likelihood is raised to a temperature below 1 under parallel
-tempering. Only the chain at temperature 1 samples the posterior.
+tempering. Only the chain at temperature 1 samples the posterior. Under
+observation-only tempering (used by the internal adaptive-tempering SMC
+validation oracle), only the observation term is raised to the temperature while
+the transmission process stays at temperature 1, so temperature 0 is the exact
+generative prior.
 _Avoid_: replica, heated chain
 
 **Ill-conditioned start**:

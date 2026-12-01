@@ -822,7 +822,7 @@ double Chain::new_clone_family_log_weights(int population)
         double peak = -std::numeric_limits<double>::infinity();
         for (std::size_t a = 0; a < table.size(); ++a)
         {
-            rows[a] = temp * clone_with_[l][a];
+            rows[a] = tx_temp() * clone_with_[l][a];
             peak = std::max(peak, rows[a]);
         }
         double mass = 0.0;
@@ -2347,7 +2347,7 @@ void Chain::score_family_group_carriers(FamilyGroupLayout const &layout, int loc
                     tx += carrier_tx_[s][carrier_class_key(held[s], cl, clone_class)];
                 }
             }
-            out.tx[h][t] = temp * tx;
+            out.tx[h][t] = tx_temp() * tx;
         }
     }
 }
