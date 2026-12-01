@@ -361,6 +361,14 @@ pass** cadence in force after burn-in: 1, 10, or the fixed
 `switches_gibbs`, `switches_mh`, `cost_gibbs`, `cost_mh`, `cost_other` (NaN
 unless `"auto"` with K > 1).
 
+`within_host_nuts_diagnostics` (present on the chain only when
+`count_observation = TRUE` and `within_host_sampler = "nuts"`, ADR-0024):
+a list with one entry `count_sample` summarizing the cold chain's per-sample
+3D NUTS transitions across samples: `attempts`, `accepts`, `mean_accept_stat`,
+`divergences`, `divergence_rate`, `burnin_divergences`,
+`mean_leapfrog_steps`, `max_depth_hits`, `infeasible_starts`, and `step_sizes`
+(numeric vector over samples).
+
 ## How summaries tell which model was fit
 
 Ask `fit_model(x)` (`R/fit_model.R`), which accepts either a `moire_fit` or

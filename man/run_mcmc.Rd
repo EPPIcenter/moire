@@ -387,12 +387,13 @@ uneven host whose second strain is a minority, with a unit log sd.}
 variance of log \eqn{\kappa} across samples.}
 
 \item{within_host_sampler}{Character, \code{"rw"} (default) or \code{"nuts"}. Selects
-the transition kernel for continuous within-host blocks under the count
-observation model (\code{eps_pos}, \code{eps_neg}, \code{kappa}, and the evenness
-hyperparameters) and the co-transmission model (\code{omega}, \code{psi}): \code{"rw"}
-runs MOIRE's random-walk, slice, and ridge-MH updates; \code{"nuts"} runs
-dense-mass dynamic multinomial NUTS targeting the same posterior. Only used
-with \code{count_observation = TRUE} or \code{co_transmission = TRUE}.}
+the transition kernel for each sample's continuous observation parameters
+under the read-count observation model (false-positive rate,
+false-negative rate, and within-host evenness): \code{"rw"} runs the default
+random-walk updates; \code{"nuts"} updates those three coordinates jointly per
+sample with dense-mass dynamic multinomial NUTS, followed by the exact
+conjugate Gibbs update for the within-host evenness hierarchy. Only used
+with \code{count_observation = TRUE}.}
 
 \item{clone_sharing}{Logical. Let samples carry shared clones: strains
 that other samples also carry, spread by recent transmission. Each

@@ -102,6 +102,12 @@ this file when a feature changes state.
 - Legacy Pólya-urn group table (`group_parents = 0L`, `group_drift_*`;
   ADR-0016): retained as a non-default option for backwards/ablation tests;
   superseded for multi-site related groups by `group_parents = 2L`.
+- Dense-mass NUTS for per-sample read-count observation parameters
+  (`within_host_sampler = "nuts"`, default `"rw"`, active only with
+  `count_observation = TRUE`; ADR-0024): updates false-positive rate,
+  false-negative rate, and within-host evenness jointly per sample with
+  zero-allocation 3D NUTS (`src/block_nuts.h`, `src/within_host_nuts.cpp`)
+  and keeps the exact conjugate Gibbs update for the evenness hierarchy.
 
 ## Parked
 

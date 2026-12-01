@@ -26,13 +26,15 @@ namespace block_nuts
 inline constexpr double da_gamma = 0.05;
 inline constexpr double da_t0 = 10.0;
 inline constexpr double da_kappa = 0.75;
+inline constexpr double da_mu_step_multiplier = 10.0;
 
-// Warmup window schedule fractions and minimum sizes (three-phase expanding).
-inline constexpr int min_warmup_for_windows = 50;
+// Burn-in window schedule fractions and minimum sizes (three-phase expanding).
+inline constexpr int min_burnin_for_windows = 50;
 inline constexpr double init_buffer_fraction = 0.15;
 inline constexpr double term_buffer_fraction = 0.15;
 inline constexpr int min_init_buffer = 15;
 inline constexpr int min_term_buffer = 20;
+inline constexpr int min_mass_adapt_window = 10;
 inline constexpr int initial_mass_window = 25;
 inline constexpr int min_welford_samples = 5;
 
@@ -42,11 +44,20 @@ inline constexpr double var_shrink_prior_weight = 5.0;
 inline constexpr double var_shrink_prior_value = 1e-3;
 inline constexpr double min_inv_mass = 1e-5;
 inline constexpr double max_inv_mass = 1e4;
+inline constexpr int min_dense_block_samples = 25;
+inline constexpr int min_dense_samples_per_dim = 4;
+inline constexpr double dense_corr_shrink_per_dim = 2.0;
 inline constexpr double max_abs_block_corr = 0.95;
 inline constexpr double chol_diag_floor = 1e-12;
 inline constexpr double var_denom_floor = 1e-18;
 
-// Leapfrog and energy guards.
+// Default sampler configuration and leapfrog/energy guards.
+inline constexpr int default_max_tree_depth = 4;
+inline constexpr double default_target_accept_prob = 0.8;
+inline constexpr double default_initial_step_size = 0.1;
+inline constexpr double default_min_step_size = 1e-5;
+inline constexpr double default_max_step_size = 5.0;
+inline constexpr double max_reasonable_step_size = 2.0;
 inline constexpr double default_divergence_threshold = 1000.0;
 inline constexpr double max_exp_delta_h = 700.0;
 inline constexpr int max_step_search_iters = 30;
@@ -250,12 +261,15 @@ struct BlockMassMatrix
             }
             // Enable dense off-diagonals once the window holds enough draws
             // to estimate m * (m - 1) / 2 correlations reliably.
-            const bool enable_dense = (n >= std::max(25, 4 * m));
+            const bool enable_dense =
+                (n >= std::max(min_dense_block_samples,
+                               min_dense_samples_per_dim * m));
             bool chol_ok = false;
             if (enable_dense)
             {
                 const double corr_shrink =
-                    nd / (nd + 2.0 * static_cast<double>(m));
+                    nd / (nd + dense_corr_shrink_per_dim *
+                                   static_cast<double>(m));
                 for (int i = 0; i < m; ++i)
                 {
                     blk.inv_m[static_cast<std::size_t>(i) * m + i] = vars[i];
@@ -516,11 +530,11 @@ struct BlockMassMatrix
 
 struct BlockNutsConfig
 {
-    int max_tree_depth{4};
-    double target_accept_prob{0.8};
-    double initial_step_size{0.1};
-    double min_step_size{1e-5};
-    double max_step_size{5.0};
+    int max_tree_depth{default_max_tree_depth};
+    double target_accept_prob{default_target_accept_prob};
+    double initial_step_size{default_initial_step_size};
+    double min_step_size{default_min_step_size};
+    double max_step_size{default_max_step_size};
     double divergence_threshold{default_divergence_threshold};
 };
 
@@ -528,11 +542,11 @@ struct BlockNutsConfig
 struct BlockNutsState
 {
     int dim{0};
-    int warmup_steps{0};
+    int burnin_steps{0};
     bool initialized{false};
     bool frozen{false};
 
-    double step_size{0.1};
+    double step_size{default_initial_step_size};
     double mu_da{0.0};
     double log_step_bar{0.0};
     double h_bar{0.0};
@@ -546,42 +560,44 @@ struct BlockNutsState
     std::vector<double> welford_m2{};
     BlockMassMatrix metric{};
 
-    // Sampling & warmup diagnostics.
+    // Sampling & burn-in diagnostics.
     int attempts{0};
     int accepts{0};
     double accept_stat_sum{0.0};
     int divergences{0};
-    int warmup_divergences{0};
+    int burnin_divergences{0};
     long long total_leapfrog_steps{0};
     int max_depth_hits{0};
+    int infeasible_starts{0};
 
     void init(int d, int burnin,
               const std::vector<std::vector<int>> &block_defs,
-              double initial_step = 0.1)
+              double initial_step = default_initial_step_size)
     {
         dim = d;
-        warmup_steps = std::max(0, burnin);
+        burnin_steps = std::max(0, burnin);
         initialized = false;
-        frozen = (warmup_steps == 0);
+        frozen = (burnin_steps == 0);
 
         step_size = initial_step;
-        mu_da = std::log(10.0 * initial_step);
+        mu_da = std::log(da_mu_step_multiplier * initial_step);
         log_step_bar = std::log(initial_step);
         h_bar = 0.0;
         da_iter = 0;
 
         init_buffer = 0;
         window_ends.clear();
-        if (warmup_steps >= min_warmup_for_windows)
+        if (burnin_steps >= min_burnin_for_windows)
         {
             init_buffer = std::max(
                 min_init_buffer,
-                static_cast<int>(init_buffer_fraction * warmup_steps));
+                static_cast<int>(init_buffer_fraction * burnin_steps));
             const int term_buffer = std::max(
                 min_term_buffer,
-                static_cast<int>(term_buffer_fraction * warmup_steps));
+                static_cast<int>(term_buffer_fraction * burnin_steps));
             const int mass_end =
-                std::max(init_buffer + 10, warmup_steps - term_buffer);
+                std::max(init_buffer + min_mass_adapt_window,
+                         burnin_steps - term_buffer);
             int cur = init_buffer;
             int win = initial_mass_window;
             while (cur < mass_end)
@@ -607,9 +623,10 @@ struct BlockNutsState
         accepts = 0;
         accept_stat_sum = 0.0;
         divergences = 0;
-        warmup_divergences = 0;
+        burnin_divergences = 0;
         total_leapfrog_steps = 0;
         max_depth_hits = 0;
+        infeasible_starts = 0;
     }
 };
 
@@ -762,7 +779,8 @@ inline double find_reasonable_step_size(const double *q, const double *g,
         }
         dh = leapfrog_dh(eps);
     }
-    return std::clamp(eps, cfg.min_step_size, std::min(cfg.max_step_size, 2.0));
+    return std::clamp(eps, cfg.min_step_size,
+                      std::min(cfg.max_step_size, max_reasonable_step_size));
 }
 
 // Recursive binary tree builder using preallocated sc.tree_pool[0 .. depth-1]
@@ -918,12 +936,14 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
     double u = eval_fn(q.data(), sc.g0.data());
     if (!std::isfinite(u))
     {
+        ++state.infeasible_starts;
         return false;
     }
     for (int i = 0; i < d; ++i)
     {
         if (!std::isfinite(sc.g0[i]))
         {
+            ++state.infeasible_starts;
             return false;
         }
     }
@@ -935,7 +955,7 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
             state.step_size = find_reasonable_step_size(
                 q.data(), sc.g0.data(), u, state.metric, eval_fn, normal01, cfg,
                 sc);
-            state.mu_da = std::log(10.0 * state.step_size);
+            state.mu_da = std::log(da_mu_step_multiplier * state.step_size);
             state.log_step_bar = std::log(state.step_size);
             state.h_bar = 0.0;
             state.da_iter = 0;
@@ -961,6 +981,7 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
     int n_steps = 0;
     bool div = false;
     bool moved = false;
+    bool terminated = false;
     int reached_depth = 0;
 
     for (int depth = 0; depth < cfg.max_tree_depth; ++depth)
@@ -1019,6 +1040,7 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
             state.metric.check_uturn(sc.rho.data(), sc.p_minus.data(),
                                      sc.p_plus.data(), sc.blk_buf1))
         {
+            terminated = true;
             break;
         }
     }
@@ -1030,7 +1052,7 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
     {
         if (div)
         {
-            ++state.warmup_divergences;
+            ++state.burnin_divergences;
         }
         ++state.da_iter;
         const double eta = 1.0 / (static_cast<double>(state.da_iter) + da_t0);
@@ -1075,7 +1097,8 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
                     state.da_iter = 0;
                     state.h_bar = 0.0;
                     state.log_step_bar = std::log(state.step_size);
-                    state.mu_da = std::log(10.0 * state.step_size);
+                    state.mu_da =
+                        std::log(da_mu_step_multiplier * state.step_size);
                 }
                 state.welford_n = 0;
                 std::fill(state.welford_mean.begin(), state.welford_mean.end(),
@@ -1111,7 +1134,7 @@ inline bool step(BlockNutsState &state, std::vector<double> &q,
             ++state.divergences;
         }
         state.total_leapfrog_steps += n_steps;
-        if (reached_depth == cfg.max_tree_depth && !div)
+        if (reached_depth == cfg.max_tree_depth && !terminated && !div)
         {
             ++state.max_depth_hits;
         }

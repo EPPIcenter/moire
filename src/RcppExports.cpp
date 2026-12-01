@@ -579,9 +579,24 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// block_nuts_gaussian_probe
+Rcpp::List block_nuts_gaussian_probe(Rcpp::NumericVector mu, Rcpp::NumericMatrix prec, int burnin, int draws, int seed);
+RcppExport SEXP _moire_block_nuts_gaussian_probe(SEXP muSEXP, SEXP precSEXP, SEXP burninSEXP, SEXP drawsSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type prec(precSEXP);
+    Rcpp::traits::input_parameter< int >::type burnin(burninSEXP);
+    Rcpp::traits::input_parameter< int >::type draws(drawsSEXP);
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(block_nuts_gaussian_probe(mu, prec, burnin, draws, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
 // within_host_geweke_probe
-Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, Rcpp::List start, bool redraw_obs, bool prior_only);
-RcppExport SEXP _moire_within_host_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP startSEXP, SEXP redraw_obsSEXP, SEXP prior_onlySEXP) {
+Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, Rcpp::List start, bool redraw_obs);
+RcppExport SEXP _moire_within_host_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP startSEXP, SEXP redraw_obsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -591,8 +606,7 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type thin(thinSEXP);
     Rcpp::traits::input_parameter< Rcpp::List >::type start(startSEXP);
     Rcpp::traits::input_parameter< bool >::type redraw_obs(redraw_obsSEXP);
-    Rcpp::traits::input_parameter< bool >::type prior_only(prior_onlySEXP);
-    rcpp_result_gen = Rcpp::wrap(within_host_geweke_probe(args, burn, sweeps, thin, start, redraw_obs, prior_only));
+    rcpp_result_gen = Rcpp::wrap(within_host_geweke_probe(args, burn, sweeps, thin, start, redraw_obs));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -639,7 +653,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_mcmc_samplers", (DL_FUNC) &_moire_mcmc_samplers, 1},
     {"_moire_within_host_nuts_gradient_probe", (DL_FUNC) &_moire_within_host_nuts_gradient_probe, 4},
     {"_moire_within_host_nuts_potential_probe", (DL_FUNC) &_moire_within_host_nuts_potential_probe, 3},
-    {"_moire_within_host_geweke_probe", (DL_FUNC) &_moire_within_host_geweke_probe, 7},
+    {"_moire_block_nuts_gaussian_probe", (DL_FUNC) &_moire_block_nuts_gaussian_probe, 5},
+    {"_moire_within_host_geweke_probe", (DL_FUNC) &_moire_within_host_geweke_probe, 6},
     {NULL, NULL, 0}
 };
 

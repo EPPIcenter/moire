@@ -1,3 +1,4 @@
+#include "block_nuts.h"
 #include "chain.h"
 #include "count_observation_model.h"
 #include "genotyping_data.h"
@@ -6,11 +7,68 @@
 #include "parameters.h"
 
 #include <Rcpp.h>
+#include <boost/math/special_functions/beta.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <random>
 #include <vector>
+
+namespace
+{
+constexpr int gaussian_test_dim = 3;
+constexpr double potential_probe_delta_ep = 0.35;
+constexpr double potential_probe_delta_en = -0.25;
+constexpr double potential_probe_delta_k = 0.4;
+constexpr double count_dm_rho_floor = 1e-6;
+constexpr int trunc_dirichlet_max_tries = 4000;
+constexpr double trunc_beta_eps = 1e-12;
+
+struct ScratchSnapshot
+{
+    std::vector<const double *> ptrs;
+    std::vector<std::size_t> caps;
+};
+
+ScratchSnapshot snapshot_scratch(const block_nuts::BlockNutsScratch &sc)
+{
+    ScratchSnapshot s;
+    auto push = [&](const std::vector<double> &v) {
+        s.ptrs.push_back(v.data());
+        s.caps.push_back(v.capacity());
+    };
+    push(sc.g0);
+    push(sc.p0);
+    push(sc.q_minus);
+    push(sc.p_minus);
+    push(sc.g_minus);
+    push(sc.q_plus);
+    push(sc.p_plus);
+    push(sc.g_plus);
+    push(sc.rho);
+    push(sc.search_p0);
+    push(sc.search_q1);
+    push(sc.search_p1);
+    push(sc.search_g1);
+    push(sc.blk_buf1);
+    push(sc.blk_buf2);
+    for (const auto &ts : sc.tree_pool)
+    {
+        push(ts.q_minus);
+        push(ts.p_minus);
+        push(ts.g_minus);
+        push(ts.q_plus);
+        push(ts.p_plus);
+        push(ts.g_plus);
+        push(ts.q_prop);
+        push(ts.g_prop);
+        push(ts.rho);
+    }
+    return s;
+}
+}  // namespace
 
 class WithinHostNutsProbe
 {
@@ -45,8 +103,8 @@ class WithinHostNutsProbe
         return llik + copy.prior;
     }
 
-    // Check analytic vs central finite-difference gradients for all active
-    // within-host NUTS potentials.
+    // Check analytic vs central finite-difference gradient for the 3D
+    // per-sample read-count potential.
     Rcpp::List check_gradients(int sample, double h)
     {
         Rcpp::List out;
@@ -88,166 +146,6 @@ class WithinHostNutsProbe
                 Rcpp::Named("u") = u0, Rcpp::Named("analytic") = g_ana,
                 Rcpp::Named("fd") = g_fd, Rcpp::Named("max_abs_err") = max_abs,
                 Rcpp::Named("max_rel_err") = max_rel);
-
-            // 2D count hyper potential (kappa_mu, log(kappa_sigma)).
-            const int n = static_cast<int>(ev.kappa.size());
-            double sum_lk = 0.0;
-            for (int i = 0; i < n; ++i)
-            {
-                sum_lk += std::log(static_cast<double>(ev.kappa[i]));
-            }
-            const double mean_lk = sum_lk / static_cast<double>(n);
-            double centered_ss = 0.0;
-            for (int i = 0; i < n; ++i)
-            {
-                const double diff =
-                    std::log(static_cast<double>(ev.kappa[i])) - mean_lk;
-                centered_ss += diff * diff;
-            }
-            std::vector<double> q2 = {static_cast<double>(ev.mu),
-                                      std::log(static_cast<double>(ev.sigma))};
-            std::vector<double> hg_ana(2, 0.0);
-            std::vector<double> hg_fd(2, 0.0);
-            std::vector<double> hg_tmp(2, 0.0);
-            const double hu0 = c.count_hyper_potential_and_grad(
-                mean_lk, centered_ss, n, q2.data(), hg_ana.data());
-            double h_abs = 0.0;
-            double h_rel = 0.0;
-            for (int d = 0; d < 2; ++d)
-            {
-                std::vector<double> qp = q2;
-                std::vector<double> qm = q2;
-                qp[d] += h;
-                qm[d] -= h;
-                const double up = c.count_hyper_potential_and_grad(
-                    mean_lk, centered_ss, n, qp.data(), hg_tmp.data());
-                const double um = c.count_hyper_potential_and_grad(
-                    mean_lk, centered_ss, n, qm.data(), hg_tmp.data());
-                hg_fd[d] = (up - um) / (2.0 * h);
-                const double ae = std::abs(hg_ana[d] - hg_fd[d]);
-                const double re =
-                    ae / std::max(1.0, std::max(std::abs(hg_ana[d]),
-                                                std::abs(hg_fd[d])));
-                h_abs = std::max(h_abs, ae);
-                h_rel = std::max(h_rel, re);
-            }
-            out["count_hyper"] = Rcpp::List::create(
-                Rcpp::Named("u") = hu0, Rcpp::Named("analytic") = hg_ana,
-                Rcpp::Named("fd") = hg_fd, Rcpp::Named("max_abs_err") = h_abs,
-                Rcpp::Named("max_rel_err") = h_rel);
-        }
-
-        // eff_coi_log_marginal gradient at a non-integer effective COI e.
-        if (c.params.allow_relatedness and !c.params.co_transmission)
-        {
-            const int min_m = c.eff_coi_locus_factors(sample, false);
-            const double e_test =
-                std::min(static_cast<double>(c.params.max_coi) - 0.35,
-                         static_cast<double>(min_m) - 0.35);
-            double d_ana = 0.0;
-            const double lm0 =
-                c.eff_coi_log_marginal_and_grad(sample, e_test, min_m, d_ana);
-            double d_tmp = 0.0;
-            const double lmp = c.eff_coi_log_marginal_and_grad(
-                sample, e_test + h, min_m, d_tmp);
-            const double lmm = c.eff_coi_log_marginal_and_grad(
-                sample, e_test - h, min_m, d_tmp);
-            const double d_fd = (lmp - lmm) / (2.0 * h);
-            const double ae = std::abs(d_ana - d_fd);
-            const double re =
-                ae / std::max(1.0, std::max(std::abs(d_ana), std::abs(d_fd)));
-            out["eff_coi"] = Rcpp::List::create(
-                Rcpp::Named("e") = e_test, Rcpp::Named("log_marginal") = lm0,
-                Rcpp::Named("analytic") = d_ana, Rcpp::Named("fd") = d_fd,
-                Rcpp::Named("max_abs_err") = ae,
-                Rcpp::Named("max_rel_err") = re);
-
-            // Also check 4D potential if count_observation is on.
-            if (c.params.count_observation and c.obs_.has_evenness())
-            {
-                const auto &ev = c.obs_.evenness();
-                const double span = static_cast<double>(c.params.max_coi - 1);
-                std::vector<double> q4 = {
-                    math_fast::logit(static_cast<double>(c.eps_pos[sample])),
-                    math_fast::logit(static_cast<double>(c.eps_neg[sample])),
-                    std::log(static_cast<double>(ev.kappa[sample])),
-                    math_fast::logit((e_test - 1.0) / span)};
-                std::vector<double> g4_ana(4, 0.0);
-                std::vector<double> g4_fd(4, 0.0);
-                std::vector<double> g4_tmp(4, 0.0);
-                const double u40 = c.count_sample_4d_potential_and_grad(
-                    sample, min_m, q4.data(), g4_ana.data());
-                double a4 = 0.0;
-                double r4 = 0.0;
-                for (int d = 0; d < 4; ++d)
-                {
-                    std::vector<double> qp = q4;
-                    std::vector<double> qm = q4;
-                    qp[d] += h;
-                    qm[d] -= h;
-                    const double up = c.count_sample_4d_potential_and_grad(
-                        sample, min_m, qp.data(), g4_tmp.data());
-                    const double um = c.count_sample_4d_potential_and_grad(
-                        sample, min_m, qm.data(), g4_tmp.data());
-                    g4_fd[d] = (up - um) / (2.0 * h);
-                    const double err = std::abs(g4_ana[d] - g4_fd[d]);
-                    const double rel =
-                        err / std::max(1.0, std::max(std::abs(g4_ana[d]),
-                                                     std::abs(g4_fd[d])));
-                    a4 = std::max(a4, err);
-                    r4 = std::max(r4, rel);
-                }
-                out["count_sample_4d"] = Rcpp::List::create(
-                    Rcpp::Named("u") = u40, Rcpp::Named("analytic") = g4_ana,
-                    Rcpp::Named("fd") = g4_fd, Rcpp::Named("max_abs_err") = a4,
-                    Rcpp::Named("max_rel_err") = r4);
-            }
-        }
-
-        if (c.params.co_transmission)
-        {
-            c.prepare_cotx_eval_cache();
-            const int groups = c.num_omega_groups();
-            const bool sample_psi = !c.params.fixed_psi;
-            const int dim = groups + (sample_psi ? 1 : 0);
-            std::vector<double> q(dim);
-            for (int k = 0; k < groups; ++k)
-            {
-                q[k] = math_fast::logit(static_cast<double>(c.omega[k]));
-            }
-            if (sample_psi)
-            {
-                q[groups] = math_fast::logit(static_cast<double>(c.psi));
-            }
-            std::vector<double> g_ana(dim, 0.0);
-            std::vector<double> g_fd(dim, 0.0);
-            std::vector<double> g_tmp(dim, 0.0);
-            const double u0 =
-                c.cotx_collapsed_potential_and_grad(q.data(), g_ana.data());
-            double max_abs = 0.0;
-            double max_rel = 0.0;
-            for (int d = 0; d < dim; ++d)
-            {
-                std::vector<double> qp = q;
-                std::vector<double> qm = q;
-                qp[d] += h;
-                qm[d] -= h;
-                const double up = c.cotx_collapsed_potential_and_grad(
-                    qp.data(), g_tmp.data());
-                const double um = c.cotx_collapsed_potential_and_grad(
-                    qm.data(), g_tmp.data());
-                g_fd[d] = (up - um) / (2.0 * h);
-                const double ae = std::abs(g_ana[d] - g_fd[d]);
-                const double re =
-                    ae / std::max(1.0, std::max(std::abs(g_ana[d]),
-                                                std::abs(g_fd[d])));
-                max_abs = std::max(max_abs, ae);
-                max_rel = std::max(max_rel, re);
-            }
-            out["co_transmission"] = Rcpp::List::create(
-                Rcpp::Named("u") = u0, Rcpp::Named("analytic") = g_ana,
-                Rcpp::Named("fd") = g_fd, Rcpp::Named("max_abs_err") = max_abs,
-                Rcpp::Named("max_rel_err") = max_rel);
         }
 
         return out;
@@ -267,7 +165,9 @@ class WithinHostNutsProbe
                 math_fast::logit(static_cast<double>(c.eps_pos[sample])),
                 math_fast::logit(static_cast<double>(c.eps_neg[sample])),
                 std::log(static_cast<double>(ev.kappa[sample]))};
-            const double q1[3] = {q0[0] + 0.35, q0[1] - 0.25, q0[2] + 0.4};
+            const double q1[3] = {q0[0] + potential_probe_delta_ep,
+                                  q0[1] + potential_probe_delta_en,
+                                  q0[2] + potential_probe_delta_k};
             double g[3];
             const double u0 =
                 c.count_sample_potential_and_grad(sample, q0, g);
@@ -303,89 +203,6 @@ class WithinHostNutsProbe
                 Rcpp::Named("abs_err") = std::abs(du_nuts - du_fresh));
         }
 
-        if (c.params.co_transmission)
-        {
-            c.prepare_cotx_eval_cache();
-            const int groups = c.num_omega_groups();
-            const bool sample_psi = !c.params.fixed_psi;
-            const int dim = groups + (sample_psi ? 1 : 0);
-            std::vector<double> q0(dim);
-            std::vector<double> q1(dim);
-            for (int k = 0; k < groups; ++k)
-            {
-                q0[k] = math_fast::logit(static_cast<double>(c.omega[k]));
-                q1[k] = q0[k] + (k % 2 == 0 ? 0.25 : -0.2);
-            }
-            if (sample_psi)
-            {
-                q0[groups] = math_fast::logit(static_cast<double>(c.psi));
-                q1[groups] = q0[groups] - 0.3;
-            }
-            std::vector<double> g(dim, 0.0);
-            const double u0 =
-                c.cotx_collapsed_potential_and_grad(q0.data(), g.data());
-            const double u1 =
-                c.cotx_collapsed_potential_and_grad(q1.data(), g.data());
-
-            auto fresh_cotx_collapsed = [&](const std::vector<double> &q) {
-                Chain copy = c;
-                double log_jac = 0.0;
-                for (int k = 0; k < groups; ++k)
-                {
-                    copy.omega[k] =
-                        static_cast<float>(math_fast::sigmoid(q[k]));
-                    log_jac += math_fast::log_sigmoid(q[k]) +
-                               math_fast::log1m_sigmoid(q[k]);
-                }
-                if (sample_psi)
-                {
-                    copy.psi =
-                        static_cast<float>(math_fast::sigmoid(q[groups]));
-                    log_jac += math_fast::log_sigmoid(q[groups]) +
-                               math_fast::log1m_sigmoid(q[groups]);
-                }
-                copy.calculate_co_transmission_hyper_prior();
-                double total = copy.co_transmission_hyper_prior_ + log_jac;
-                for (int i = 0;
-                     i < static_cast<int>(copy.genotyping_data.num_samples);
-                     ++i)
-                {
-                    copy.eff_coi_locus_factors(i, true);
-                    Chain::JbTerms tmp;
-                    total += copy.jb_log_marginal(i, tmp);
-                }
-                return total;
-            };
-            const double du_nuts = u1 - u0;
-            const double du_fresh =
-                -(fresh_cotx_collapsed(q1) - fresh_cotx_collapsed(q0));
-
-            // Also verify jb_log_marginal_from_cache matches jb_log_marginal.
-            double max_cache_err = 0.0;
-            if (!c.params.fixed_psi)
-            {
-                // Populate w_table at current psi.
-                c.cotx_collapsed_potential_and_grad(q0.data(), g.data());
-            }
-            for (int i = 0; i < static_cast<int>(c.genotyping_data.num_samples);
-                 ++i)
-            {
-                Chain::JbTerms cached_terms;
-                const double lm_cached =
-                    c.jb_log_marginal_from_cache(i, cached_terms);
-                c.eff_coi_locus_factors(i, true);
-                Chain::JbTerms direct_terms;
-                const double lm_direct = c.jb_log_marginal(i, direct_terms);
-                max_cache_err =
-                    std::max(max_cache_err, std::abs(lm_cached - lm_direct));
-            }
-            out["co_transmission"] = Rcpp::List::create(
-                Rcpp::Named("du_nuts") = du_nuts,
-                Rcpp::Named("du_fresh") = du_fresh,
-                Rcpp::Named("abs_err") = std::abs(du_nuts - du_fresh),
-                Rcpp::Named("max_cache_err") = max_cache_err);
-        }
-
         return out;
     }
 
@@ -408,10 +225,6 @@ class WithinHostNutsProbe
             {
                 c.r[i] = static_cast<float>(Rcpp::NumericVector(start["r"])[i]);
             }
-            if (c.params.co_transmission and start.containsElementNamed("b"))
-            {
-                c.b[i] = Rcpp::IntegerVector(start["b"])[i];
-            }
             Rcpp::List by_locus = latent[i];
             for (int l = 0; l < num_loci; ++l)
             {
@@ -428,39 +241,10 @@ class WithinHostNutsProbe
             }
         }
 
-        if (c.params.num_populations == 1)
+        for (int l = 0; l < num_loci; ++l)
         {
-            for (int l = 0; l < num_loci; ++l)
-            {
-                Rcpp::NumericVector table = freqs[l];
-                c.p[0][l].assign(table.begin(), table.end());
-            }
-        }
-        else
-        {
-            Rcpp::IntegerVector z = start["z"];
-            Rcpp::NumericVector pi = start["pi"];
-            Rcpp::NumericVector drift = start["drift"];
-            Rcpp::List p_anc = start["p_anc"];
-            Rcpp::List tables = start["tables"];
-            c.z.assign(z.begin(), z.end());
-            c.pi.assign(pi.begin(), pi.end());
-            for (int k = 0; k < c.params.num_populations; ++k)
-            {
-                c.drift[k] = static_cast<float>(drift[k]);
-                Rcpp::List by_locus = tables[k];
-                for (int l = 0; l < num_loci; ++l)
-                {
-                    Rcpp::NumericVector table = by_locus[l];
-                    c.p[k][l].assign(table.begin(), table.end());
-                }
-            }
-            for (int l = 0; l < num_loci; ++l)
-            {
-                Rcpp::NumericVector table = p_anc[l];
-                c.p_anc[l].assign(table.begin(), table.end());
-            }
-            c.index_samples_by_population();
+            Rcpp::NumericVector table = freqs[l];
+            c.p[0][l].assign(table.begin(), table.end());
         }
 
         Rcpp::NumericVector lam = start["coi_rate"];
@@ -468,21 +252,6 @@ class WithinHostNutsProbe
         {
             c.mean_coi[g] = static_cast<float>(
                 lam[g < static_cast<std::size_t>(lam.size()) ? g : 0]);
-        }
-
-        if (c.params.co_transmission)
-        {
-            Rcpp::NumericVector om = start["omega"];
-            for (int k = 0; k < c.num_omega_groups(); ++k)
-            {
-                c.omega[k] = static_cast<float>(om[k]);
-            }
-            c.psi = static_cast<float>(Rcpp::as<double>(start["psi"]));
-            for (int i = 0; i < num_samples; ++i)
-            {
-                c.r[i] = c.implied_relatedness(i);
-            }
-            c.calculate_co_transmission_hyper_prior();
         }
 
         if (c.obs_.has_evenness() and start.containsElementNamed("kappa"))
@@ -501,44 +270,196 @@ class WithinHostNutsProbe
         c.initialize_likelihood();
     }
 
-    void redraw_binary_observations()
+    // Draw observed calls and read counts conditional on the current latent
+    // genotypes and sample parameters under the CountObservationModel
+    // factorization (keeping locus depths and depth buckets fixed).
+    void redraw_count_observations()
     {
+        const auto &model =
+            static_cast<const CountObservationModel &>(c.obs_.model());
+        const auto &ev = c.obs_.evenness();
         const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
         const int num_samples = static_cast<int>(c.genotyping_data.num_samples);
+        const int num_buckets =
+            static_cast<int>(GenotypingData::bucket_depths.size());
+
         std::vector<char> present;
-        for (int l = 0; l < num_loci; ++l)
+        std::vector<int> called_idx;
+        std::vector<double> alphas;
+        std::vector<double> props;
+
+        for (int i = 0; i < num_samples; ++i)
         {
-            const int num_alleles = c.genotyping_data.num_alleles[l];
-            for (int i = 0; i < num_samples; ++i)
+            const SampleErrorState est = c.error_state(i);
+            const float kappa = ev.kappa[i];
+            const double ep = static_cast<double>(c.eps_pos[i]);
+
+            for (int l = 0; l < num_loci; ++l)
             {
                 if (c.genotyping_data.is_missing(l, i))
                 {
                     continue;
                 }
-                const double fn =
-                    c.eps_neg[i] * c.params.max_eps_neg / num_alleles;
-                const double fp =
-                    c.eps_pos[i] * c.params.max_eps_pos / num_alleles;
-                present.assign(num_alleles, 0);
-                for (const int a : c.latent_genotypes_new[l][i])
+                const int n = c.genotyping_data.num_alleles[l];
+                const int bucket = std::min(
+                    GenotypingData::depth_bucket[l][i], num_buckets - 1);
+                const float bdepth = GenotypingData::bucket_depths[bucket];
+                const float depth_f = GenotypingData::depth[l][i];
+                const int depth_i = std::max(1, static_cast<int>(std::lround(depth_f)));
+                const double tau = static_cast<double>(model.reporting_floor(bdepth));
+
+                present.assign(n, 0);
+                const auto &lat = c.latent_genotypes_new[l][i];
+                for (const int a : lat)
                 {
                     present[a] = 1;
                 }
+                const int lat_size = std::min(static_cast<int>(lat.size()),
+                                              std::max(1, est.max_latent));
+                const float q_neg = model.assay_rate(est, n);
+                const double delta = static_cast<double>(
+                    model.dropout_probability(kappa, lat_size, bdepth, q_neg));
+                const double q_pos =
+                    ep * static_cast<double>(c.params.max_eps_pos) /
+                    static_cast<double>(n);
+
                 auto &called = GenotypingData::observed_alleles[l][i];
-                int count = 0;
-                for (int a = 0; a < num_alleles; ++a)
+                auto &reads = GenotypingData::read_counts[l][i];
+                reads.assign(n, 0.0f);
+                called_idx.clear();
+                for (int a = 0; a < n; ++a)
                 {
-                    const double u = c.sampler.sample_unif();
-                    called[a] = present[a] ? (u >= fn) : (u < fp);
-                    count += called[a];
+                    const double u = static_cast<double>(c.sampler.sample_unif());
+                    const int is_call =
+                        present[a] ? (u >= delta ? 1 : 0) : (u < q_pos ? 1 : 0);
+                    called[a] = is_call;
+                    if (is_call)
+                    {
+                        called_idx.push_back(a);
+                    }
                 }
-                c.observed_count_[i * num_loci + l] = count;
+                const int reported = static_cast<int>(called_idx.size());
+                c.observed_count_[i * num_loci + l] = reported;
+
+                if (reported == 0)
+                {
+                    continue;
+                }
+                if (reported == 1)
+                {
+                    reads[called_idx[0]] = static_cast<float>(depth_i);
+                    continue;
+                }
+
+                // Draw proportions from Dirichlet(alpha_S) conditioned on each
+                // reported allele clearing the reporting floor tau, then draw
+                // Multinomial(depth_i, props).
+                const double rho = std::max(count_dm_rho_floor, q_pos);
+                const double alpha_err = static_cast<double>(kappa) * rho;
+                alphas.resize(reported);
+                for (int j = 0; j < reported; ++j)
+                {
+                    alphas[j] = present[called_idx[j]]
+                                    ? static_cast<double>(kappa)
+                                    : alpha_err;
+                }
+                props.assign(reported, 0.0);
+
+                if (reported == 2)
+                {
+                    // Exact O(1) draw of Beta(a0, a1) truncated to [tau, 1-tau].
+                    const double a0 = alphas[0];
+                    const double a1 = alphas[1];
+                    const double lo = boost::math::ibeta(a0, a1, tau);
+                    const double hi = boost::math::ibeta(a0, a1, 1.0 - tau);
+                    double p0 = 0.5;
+                    if (hi > lo + trunc_beta_eps)
+                    {
+                        const double u =
+                            lo + static_cast<double>(c.sampler.sample_unif()) *
+                                     (hi - lo);
+                        const double uc = std::clamp(u, trunc_beta_eps,
+                                                     1.0 - trunc_beta_eps);
+                        p0 = boost::math::ibeta_inv(a0, a1, uc);
+                    }
+                    props[0] = p0;
+                    props[1] = 1.0 - p0;
+                }
+                else
+                {
+                    bool accepted = false;
+                    for (int attempt = 0; attempt < trunc_dirichlet_max_tries;
+                         ++attempt)
+                    {
+                        double sum_g = 0.0;
+                        for (int j = 0; j < reported; ++j)
+                        {
+                            std::gamma_distribution<double> gd(alphas[j], 1.0);
+                            const double gval = gd(c.sampler.eng);
+                            props[j] = gval;
+                            sum_g += gval;
+                        }
+                        if (!(sum_g > 0.0))
+                        {
+                            continue;
+                        }
+                        bool ok = true;
+                        for (int j = 0; j < reported; ++j)
+                        {
+                            props[j] /= sum_g;
+                            if (props[j] < tau)
+                            {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        if (ok)
+                        {
+                            accepted = true;
+                            break;
+                        }
+                    }
+                    if (!accepted)
+                    {
+                        // Normalize fallback if tau * reported approaches 1.
+                        const double rem = std::max(0.0, 1.0 - reported * tau);
+                        double sum_a = 0.0;
+                        for (int j = 0; j < reported; ++j)
+                        {
+                            sum_a += alphas[j];
+                        }
+                        for (int j = 0; j < reported; ++j)
+                        {
+                            props[j] = tau + rem * (alphas[j] / sum_a);
+                        }
+                    }
+                }
+
+                // Draw Multinomial(depth_i, props) sequentially with binomials.
+                int rem_reads = depth_i;
+                double rem_prob = 1.0;
+                for (int j = 0; j < reported - 1; ++j)
+                {
+                    if (rem_reads <= 0 or rem_prob <= 0.0)
+                    {
+                        reads[called_idx[j]] = 0.0f;
+                        continue;
+                    }
+                    const double pj =
+                        std::clamp(props[j] / rem_prob, 0.0, 1.0);
+                    std::binomial_distribution<int> bd(rem_reads, pj);
+                    const int draw = bd(c.sampler.eng);
+                    reads[called_idx[j]] = static_cast<float>(draw);
+                    rem_reads -= draw;
+                    rem_prob -= props[j];
+                }
+                reads[called_idx[reported - 1]] =
+                    static_cast<float>(std::max(0, rem_reads));
             }
         }
         c.initialize_likelihood();
     }
 
-    int num_omega_groups() const { return c.num_omega_groups(); }
     bool has_evenness() const { return c.obs_.has_evenness(); }
     WithinHostEvenness const &evenness() const { return c.obs_.evenness(); }
 
@@ -548,7 +469,7 @@ class WithinHostNutsProbe
 // [[Rcpp::export]]
 Rcpp::List within_host_nuts_gradient_probe(Rcpp::List args,
                                            int sample_1based = 1,
-                                           double eps_fd = 1e-6,
+                                           double eps_fd = 3e-5,
                                            int warmup_sweeps = 5)
 {
     Parameters params(args);
@@ -599,10 +520,120 @@ Rcpp::List within_host_nuts_potential_probe(Rcpp::List args,
 }
 
 // [[Rcpp::export]]
+Rcpp::List block_nuts_gaussian_probe(Rcpp::NumericVector mu,
+                                     Rcpp::NumericMatrix prec,
+                                     int burnin = 600, int draws = 2000,
+                                     int seed = 42)
+{
+    const int d = mu.size();
+    if (d != gaussian_test_dim or prec.nrow() != d or prec.ncol() != d)
+    {
+        Rcpp::stop("`mu` must have length 3 and `prec` must be 3x3");
+    }
+    std::vector<double> mean_v(mu.begin(), mu.end());
+    std::vector<double> prec_v(static_cast<std::size_t>(d) * d);
+    for (int i = 0; i < d; ++i)
+    {
+        for (int j = 0; j < d; ++j)
+        {
+            prec_v[static_cast<std::size_t>(i) * d + j] = prec(i, j);
+        }
+    }
+
+    auto eval_fn = [&](const double *q, double *g) -> double {
+        double u = 0.0;
+        for (int i = 0; i < d; ++i)
+        {
+            double gi = 0.0;
+            for (int j = 0; j < d; ++j)
+            {
+                gi += prec_v[static_cast<std::size_t>(i) * d + j] *
+                      (q[j] - mean_v[j]);
+            }
+            g[i] = gi;
+            u += 0.5 * (q[i] - mean_v[i]) * gi;
+        }
+        return u;
+    };
+
+    std::mt19937_64 rng(static_cast<std::uint64_t>(seed));
+    std::normal_distribution<double> norm(0.0, 1.0);
+    std::uniform_real_distribution<double> unif(0.0, 1.0);
+    auto normal01 = [&]() -> double { return norm(rng); };
+    auto uniform01 = [&]() -> double { return unif(rng); };
+
+    block_nuts::BlockNutsConfig cfg;
+    block_nuts::BlockNutsState state;
+    block_nuts::BlockNutsScratch scratch;
+    state.init(d, burnin, {{0, 1, 2}}, cfg.initial_step_size);
+    std::vector<double> q(d, 0.0);
+
+    for (int it = 0; it < burnin; ++it)
+    {
+        block_nuts::step(state, q, eval_fn, normal01, uniform01, it, burnin,
+                         cfg, scratch);
+    }
+
+    // Record exact scratch pointers & capacities and frozen metric after
+    // burn-in to assert zero heap reallocations and strict freeze.
+    ScratchSnapshot before = snapshot_scratch(scratch);
+    std::sort(before.ptrs.begin(), before.ptrs.end());
+    const std::size_t pool_cap_before = scratch.tree_pool.capacity();
+    const double step_size_frozen = state.step_size;
+    const std::vector<double> inv_m_frozen = state.metric.blocks[0].inv_m;
+    const std::vector<double> chol_frozen = state.metric.blocks[0].chol;
+
+    int realloc_events = 0;
+    Rcpp::NumericMatrix samples(draws, d);
+    for (int s = 0; s < draws; ++s)
+    {
+        block_nuts::step(state, q, eval_fn, normal01, uniform01, burnin + s,
+                         burnin, cfg, scratch);
+        ScratchSnapshot after = snapshot_scratch(scratch);
+        std::sort(after.ptrs.begin(), after.ptrs.end());
+        if (scratch.tree_pool.capacity() != pool_cap_before or
+            after.ptrs != before.ptrs or after.caps != before.caps)
+        {
+            ++realloc_events;
+        }
+        for (int j = 0; j < d; ++j)
+        {
+            samples(s, j) = q[j];
+        }
+    }
+
+    const bool metric_frozen =
+        state.frozen and state.step_size == step_size_frozen and
+        state.metric.blocks[0].inv_m == inv_m_frozen and
+        state.metric.blocks[0].chol == chol_frozen;
+
+    // Verify infeasible_starts counter catches a non-finite start cleanly.
+    block_nuts::BlockNutsState inf_state;
+    inf_state.init(d, 0, {{0, 1, 2}}, cfg.initial_step_size);
+    std::vector<double> q_inf(d, std::numeric_limits<double>::quiet_NaN());
+    const bool inf_moved = block_nuts::step(
+        inf_state, q_inf, eval_fn, normal01, uniform01, 0, 0, cfg, scratch);
+
+    return Rcpp::List::create(
+        Rcpp::Named("samples") = samples,
+        Rcpp::Named("realloc_events") = realloc_events,
+        Rcpp::Named("metric_frozen") = metric_frozen,
+        Rcpp::Named("is_dense") = state.metric.blocks[0].is_dense,
+        Rcpp::Named("step_size") = state.step_size,
+        Rcpp::Named("attempts") = state.attempts,
+        Rcpp::Named("accepts") = state.accepts,
+        Rcpp::Named("divergences") = state.divergences,
+        Rcpp::Named("burnin_divergences") = state.burnin_divergences,
+        Rcpp::Named("max_depth_hits") = state.max_depth_hits,
+        Rcpp::Named("infeasible_starts") = state.infeasible_starts,
+        Rcpp::Named("infeasible_caught") =
+            (!inf_moved and inf_state.infeasible_starts == 1));
+}
+
+// [[Rcpp::export]]
 Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps,
                                     int thin, Rcpp::List start,
-                                    bool redraw_obs = true,
-                                    bool prior_only = false)
+                                    bool redraw_obs = true)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -612,26 +643,30 @@ Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps,
         Rcpp::stop("initialization failed");
     }
     Chain &chain = mcmc.chains[0];
-    if (prior_only)
+    const int n_samples = static_cast<int>(genotyping_data.num_samples);
+    if (params.count_observation)
     {
-        chain.set_temp(0.0f);
+        // Keep max_reported at max_alleles so the dropout table never
+        // truncates latent genotype sizes as observations are redrawn.
+        for (int i = 0; i < n_samples; ++i)
+        {
+            GenotypingData::max_reported[i] = GenotypingData::max_alleles;
+        }
     }
     WithinHostNutsProbe probe(chain);
     probe.put_exact_start(start);
+    if (redraw_obs and params.count_observation)
+    {
+        probe.redraw_count_observations();
+    }
 
     const int n_rec = sweeps / thin;
-    const int n_samples = static_cast<int>(genotyping_data.num_samples);
-    const int n_omega = params.co_transmission ? probe.num_omega_groups() : 0;
-
     Rcpp::NumericVector mean_coi_out(n_rec);
     Rcpp::NumericVector mean_m_out(n_rec);
-    Rcpp::NumericVector mean_b_out(n_rec);
     Rcpp::NumericVector mean_r_out(n_rec);
     Rcpp::NumericVector mean_ecoi_out(n_rec);
     Rcpp::NumericVector mean_ep_out(n_rec);
     Rcpp::NumericVector mean_en_out(n_rec);
-    Rcpp::NumericVector psi_out(n_rec);
-    Rcpp::NumericMatrix omega_out(n_rec, std::max(1, n_omega));
     Rcpp::NumericVector kappa_mu_out(n_rec);
     Rcpp::NumericVector kappa_sigma_out(n_rec);
     Rcpp::NumericVector mean_log_kappa_out(n_rec);
@@ -641,9 +676,9 @@ Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps,
     {
         mcmc.sweep(chain, step, mcmc.phase_for_step(step),
                    mcmc.split_merge_due(step));
-        if (redraw_obs and !params.count_observation)
+        if (redraw_obs and params.count_observation)
         {
-            probe.redraw_binary_observations();
+            probe.redraw_count_observations();
         }
         if (step < burn or (step - burn) % thin != 0)
         {
@@ -654,30 +689,20 @@ Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps,
             break;
         }
         mean_coi_out[rec] = chain.mean_coi[0];
-        double sm = 0.0, sb = 0.0, sr = 0.0, se = 0.0, sep = 0.0, sen = 0.0;
+        double sm = 0.0, sr = 0.0, se = 0.0, sep = 0.0, sen = 0.0;
         for (int i = 0; i < n_samples; ++i)
         {
             sm += chain.m[i];
-            sb += params.co_transmission ? chain.b[i] : 0.0;
             sr += chain.r[i];
             se += chain.sample_law(i).effective_coi();
             sep += chain.eps_pos[i];
             sen += chain.eps_neg[i];
         }
         mean_m_out[rec] = sm / n_samples;
-        mean_b_out[rec] = sb / n_samples;
         mean_r_out[rec] = sr / n_samples;
         mean_ecoi_out[rec] = se / n_samples;
         mean_ep_out[rec] = sep / n_samples;
         mean_en_out[rec] = sen / n_samples;
-        if (params.co_transmission)
-        {
-            psi_out[rec] = chain.psi;
-            for (int k = 0; k < n_omega; ++k)
-            {
-                omega_out(rec, k) = chain.omega[k];
-            }
-        }
         if (probe.has_evenness())
         {
             const auto &ev = probe.evenness();
@@ -695,42 +720,28 @@ Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps,
 
     long long total_divs = 0;
     long long total_att = 0;
-    if (params.within_host_use_nuts)
+    long long total_inf = 0;
+    if (params.count_observation and params.within_host_use_nuts)
     {
-        if (params.count_observation)
+        for (const auto &st : chain.count_sample_nuts_)
         {
-            for (const auto &st : chain.count_sample_nuts_)
-            {
-                total_divs += st.divergences;
-                total_att += st.attempts;
-            }
-            for (const auto &st : chain.count_sample_4d_nuts_)
-            {
-                total_divs += st.divergences;
-                total_att += st.attempts;
-            }
-            total_divs += chain.count_hyper_nuts_.divergences;
-            total_att += chain.count_hyper_nuts_.attempts;
-        }
-        if (params.co_transmission)
-        {
-            total_divs += chain.cotx_nuts_.divergences;
-            total_att += chain.cotx_nuts_.attempts;
+            total_divs += st.divergences;
+            total_att += st.attempts;
+            total_inf += st.infeasible_starts;
         }
     }
 
     return Rcpp::List::create(
         Rcpp::Named("mean_coi") = mean_coi_out,
         Rcpp::Named("mean_m") = mean_m_out,
-        Rcpp::Named("mean_b") = mean_b_out,
         Rcpp::Named("mean_r") = mean_r_out,
         Rcpp::Named("mean_ecoi") = mean_ecoi_out,
         Rcpp::Named("mean_eps_pos") = mean_ep_out,
         Rcpp::Named("mean_eps_neg") = mean_en_out,
-        Rcpp::Named("psi") = psi_out, Rcpp::Named("omega") = omega_out,
         Rcpp::Named("kappa_mu") = kappa_mu_out,
         Rcpp::Named("kappa_sigma") = kappa_sigma_out,
         Rcpp::Named("mean_log_kappa") = mean_log_kappa_out,
         Rcpp::Named("nuts_divergences") = static_cast<double>(total_divs),
-        Rcpp::Named("nuts_attempts") = static_cast<double>(total_att));
+        Rcpp::Named("nuts_attempts") = static_cast<double>(total_att),
+        Rcpp::Named("nuts_infeasible_starts") = static_cast<double>(total_inf));
 }

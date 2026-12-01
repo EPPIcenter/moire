@@ -295,64 +295,18 @@ class Chain
     std::vector<float> z_obs_scratch_{};
     std::vector<float> z_log_weights_{};
 
-    // Scratch for within-host dense-mass NUTS blocks (src/within_host_nuts.cpp,
-    // non-state, never serialized).
-    struct CotxSampleCache
-    {
-        int group{0};
-        float lambda{1.0f};
-        double temp_w{1.0};
-        int max_latent{1};
-        double offset_sum{0.0};
-        double geo_log_t_sum{0.0};
-        std::vector<double> ztpois_j{};
-        std::vector<double> geo_u{};
-        std::vector<int> generic_min_draws{};
-        std::vector<double> generic_f{};
-        std::vector<double> log_lik_b0{};
-        std::vector<std::vector<double>> fixed_log_lik_jb{};
-    };
-    struct CotxEvalCache
-    {
-        std::vector<CotxSampleCache> samples{};
-        std::vector<std::vector<double>> log_choose{};
-        std::vector<double> omega_d{};
-        std::vector<double> log_omega{};
-        std::vector<double> log1m_omega{};
-        std::vector<double> w_table{};
-        std::vector<double> dw_table{};
-        std::vector<int> entry_j{};
-        std::vector<int> entry_b{};
-        std::vector<double> entry_term{};
-        std::vector<double> entry_dll_dpsi{};
-    };
+    // Scratch for read-count within-host dense-mass NUTS
+    // (src/within_host_nuts.cpp, non-state, never serialized).
     block_nuts::BlockNutsScratch within_host_nuts_scratch_{};
     CountSampleEvalCache count_eval_cache_{};
     std::vector<Observation> count_obs_row_{};
     std::vector<const std::vector<int> *> count_latent_row_{};
-    CotxEvalCache cotx_eval_cache_{};
     std::vector<double> nuts_q_{};
-    std::vector<double> ecoi_w_prev_{};
-    std::vector<double> ecoi_dw_{};
-    std::vector<double> ecoi_grad_lik_{};
-    std::vector<double> ecoi_grad_dlik_{};
-    std::vector<double> ecoi_grad_t_{};
-    std::vector<double> ecoi_grad_dt_{};
 
     void initialize_within_host_nuts();
     void prepare_count_eval_cache(int sample);
     double count_sample_potential_and_grad(int sample, const double *q,
                                            double *grad_u);
-    double count_hyper_potential_and_grad(double mean_lk, double centered_ss,
-                                          int n_samples, const double *q,
-                                          double *grad_u) const;
-    double eff_coi_log_marginal_and_grad(int sample, double e, int min_m,
-                                         double &d_log_m_de);
-    double count_sample_4d_potential_and_grad(int sample, int min_m,
-                                              const double *q, double *grad_u);
-    void prepare_cotx_eval_cache();
-    double cotx_collapsed_potential_and_grad(const double *q, double *grad_u);
-    double jb_log_marginal_from_cache(int sample, JbTerms &out);
 
     void initialize_latent_genotypes();
     void initialize_p();
@@ -2485,24 +2439,16 @@ class Chain
     void update_kappa(int iteration);
     // Conjugate draws for the lognormal hierarchy's mean and scale.
     void update_kappa_hyper();
-    /// Dense-mass NUTS for read-count within-host continuous parameters:
-    /// per-sample (logit(eps_pos), logit(eps_neg), log(kappa)) and cohort
-    /// (kappa_mu, log(kappa_sigma)).
+    /// Dense-mass NUTS for per-sample read-count observation parameters
+    /// (logit false-positive rate, logit false-negative rate, log within-host
+    /// evenness), followed by the exact conjugate Gibbs update for the
+    /// evenness hierarchy.
     void update_within_host_count_nuts(int iteration);
-    /// Experimental 4D per-sample NUTS adding logit(e_i_scaled) when m_i > 1
-    /// (collapsing m_i and redrawing it from its exact conditional afterward,
-    /// with the m_i = 1 atom jump outside NUTS).
-    void update_within_host_count_ecoi_nuts(int iteration);
-    /// Dense-mass NUTS for co-transmission (logit(omega_1..K), logit(psi))
-    /// with (J, B) collapsed out and redrawn from their exact conditional.
-    void update_co_transmission_nuts(int iteration);
 
-    // Primary state of within-host NUTS blocks (serialized in checkpoint.cpp
-    // when params.within_host_use_nuts is active).
+    // Primary state of per-sample read-count NUTS blocks (serialized in
+    // checkpoint.cpp when params.count_observation and
+    // params.within_host_use_nuts are active).
     std::vector<block_nuts::BlockNutsState> count_sample_nuts_{};
-    std::vector<block_nuts::BlockNutsState> count_sample_4d_nuts_{};
-    block_nuts::BlockNutsState count_hyper_nuts_{};
-    block_nuts::BlockNutsState cotx_nuts_{};
 
     void update_samples(int iteration);
     void update_mean_coi(int iteration);

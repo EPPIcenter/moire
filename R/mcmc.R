@@ -199,12 +199,13 @@
 #'  within-host evenness. The default centres \eqn{\kappa} near 0.5, an
 #'  uneven host whose second strain is a minority, with a unit log sd.
 #' @param within_host_sampler Character, `"rw"` (default) or `"nuts"`. Selects
-#'  the transition kernel for continuous within-host blocks under the count
-#'  observation model (`eps_pos`, `eps_neg`, `kappa`, and the evenness
-#'  hyperparameters) and the co-transmission model (`omega`, `psi`): `"rw"`
-#'  runs MOIRE's random-walk, slice, and ridge-MH updates; `"nuts"` runs
-#'  dense-mass dynamic multinomial NUTS targeting the same posterior. Only used
-#'  with `count_observation = TRUE` or `co_transmission = TRUE`.
+#'  the transition kernel for each sample's continuous observation parameters
+#'  under the read-count observation model (false-positive rate,
+#'  false-negative rate, and within-host evenness): `"rw"` runs the default
+#'  random-walk updates; `"nuts"` updates those three coordinates jointly per
+#'  sample with dense-mass dynamic multinomial NUTS, followed by the exact
+#'  conjugate Gibbs update for the within-host evenness hierarchy. Only used
+#'  with `count_observation = TRUE`.
 #' @param kappa_sigma_shape,kappa_sigma_scale Inverse-gamma prior on the
 #'  variance of log \eqn{\kappa} across samples.
 #' @param co_transmission Logical. Model within-host relatedness through the
