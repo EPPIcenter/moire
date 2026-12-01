@@ -436,7 +436,10 @@ class SiteFieldNutsProbe
                 const double len_n =
                     std::exp(log_lmin + s_l * (log_lmax - log_lmin));
                 const double nu_n = sigmoid_p(z[2]);
-                f.build_kernel(len_n, nu_n);
+                if (!f.build_kernel(len_n, nu_n))
+                {
+                    Rcpp::stop("build_kernel failed in score_hyper");
+                }
                 f.variance = v_n;
                 double tot = f.hyper_log_prior();
                 for (int l = 0; l < num_loci; ++l)
@@ -459,7 +462,10 @@ class SiteFieldNutsProbe
             };
             const double lp_h1 = score_hyper(z0);
             const double lp_h2 = score_hyper(z2);
-            f.build_kernel(old_l, old_nu);
+            if (!f.build_kernel(old_l, old_nu))
+            {
+                Rcpp::stop("build_kernel restore failed in score_hyper");
+            }
             f.variance = old_v;
             score_hyper(z0);
             c.prior = c.calc_new_prior();

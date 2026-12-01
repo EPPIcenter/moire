@@ -92,7 +92,7 @@ this file when a feature changes state.
 ## Exploratory (Paper 2 — off by default, do not publish in Paper 1)
 
 - Site-field NUTS sampler (`site_field_sampler = "nuts"`, default `"rw"`;
-  `src/block_nuts.h`, `src/helmert_ilr.h`, `src/site_field.cpp`): opt-in
+  ADR-0022; `src/block_nuts.h`, `src/helmert_ilr.h`, `src/site_field.cpp`): opt-in
   Hamiltonian transition kernel targeting the same site-field posterior
   (exact reverse-mode gradients through `TransmissionProcess` and
   `UrnFounderLaw`, checkpoint/store bit-identical resumption, Geweke and

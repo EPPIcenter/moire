@@ -203,6 +203,7 @@ test_that("all three site_field NUTS potentials match finite differences and pos
   expect_gt(res_full$num_families, 0L)
   expect_gt(res_full$num_partial, 0L)
   expect_gt(res_full$num_outsiders, 0L)
+  expect_gt(res_full$num_outcross, 0L)
   expect_lt(res_full$joint$max_rel_err, 1e-7)
   expect_lt(res_full$anc_held_max_rel_err, 1e-7)
   expect_lt(res_full$hyper_centered$max_rel_err, 1e-7)

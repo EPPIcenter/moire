@@ -3,12 +3,12 @@
 # (R CMD INSTALL --preclean -l <lib> .).
 #
 # Usage (from package root):
-#   Rscript data-raw/profiling/ws2_site_field_nuts_bench.R <lib> bench \
+#   Rscript data-raw/profiling/site_field_nuts_bench.R <lib> bench \
 #     [--burnin=1000] [--draws=2000] [--rw-burnin=<n>] [--rw-draws=<n>] \
 #     [--seeds=4] [--plain=false] [--out=<rds>]
-#   Rscript data-raw/profiling/ws2_site_field_nuts_bench.R <lib> equiv \
+#   Rscript data-raw/profiling/site_field_nuts_bench.R <lib> equiv \
 #     [--burnin=600] [--draws=2000] [--seeds=4] [--out=<rds>]
-#   Rscript data-raw/profiling/ws2_site_field_nuts_bench.R <lib> moves \
+#   Rscript data-raw/profiling/site_field_nuts_bench.R <lib> moves \
 #     [--burnin=300] [--draws=100]
 
 args <- commandArgs(trailingOnly = TRUE)
