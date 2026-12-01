@@ -285,10 +285,16 @@ void MCMC::sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
     {
         run("split_merge", [&] { chain.update_split_merge(step); });
     }
-    run("latent_genotypes", [&] { chain.update_latent_genotypes(step); });
+    if (!params.marginalize_latents)
+    {
+        run("latent_genotypes", [&] { chain.update_latent_genotypes(step); });
+    }
     run("m", [&] { chain.update_m(step); });
     within_host_moves(chain, step, after_move);
-    run("samples", [&] { chain.update_samples(step); });
+    if (!params.marginalize_latents)
+    {
+        run("samples", [&] { chain.update_samples(step); });
+    }
     // Outside the eff-COI and mean-COI pair, whose cached terms read the
     // founders.
     if (params.clone_sharing)
@@ -698,9 +704,26 @@ void MCMC::sample(int step)
 
             if (params.record_latent_genotypes)
             {
-                for (size_t kk = 0; kk < genotyping_data.num_loci; ++kk)
+                if (params.marginalize_latents)
                 {
-                    latent_genotypes_store[jj][kk].push_back(chain.latent_genotypes_new[kk][jj]);
+                    const long long iter =
+                        static_cast<long long>(params.burnin) + step + 1;
+                    std::vector<int> drawn;
+                    for (size_t kk = 0; kk < genotyping_data.num_loci; ++kk)
+                    {
+                        chain.sample_conditional_latent_genotype(
+                            static_cast<int>(jj), static_cast<int>(kk), iter,
+                            drawn);
+                        latent_genotypes_store[jj][kk].push_back(drawn);
+                    }
+                }
+                else
+                {
+                    for (size_t kk = 0; kk < genotyping_data.num_loci; ++kk)
+                    {
+                        latent_genotypes_store[jj][kk].push_back(
+                            chain.latent_genotypes_new[kk][jj]);
+                    }
                 }
             }
         }

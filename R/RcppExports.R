@@ -105,6 +105,18 @@ mcmc_driver_result <- function(driver) {
     .Call(`_moire_mcmc_driver_result`, driver)
 }
 
+egf_marginal_probe <- function(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, founders = integerVector(), mismatch_rate = 0.0) {
+    .Call(`_moire_egf_marginal_probe`, obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, founders, mismatch_rate)
+}
+
+egf_sample_probe <- function(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, num_draws, seed = 1L, founders = integerVector(), mismatch_rate = 0.0) {
+    .Call(`_moire_egf_sample_probe`, obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, num_draws, seed, founders, mismatch_rate)
+}
+
+egf_salt_tree_probe <- function(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, alleles, new_p_vals, accept_flags) {
+    .Call(`_moire_egf_salt_tree_probe`, obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, alleles, new_p_vals, accept_flags)
+}
+
 fsync_path <- function(path) {
     invisible(.Call(`_moire_fsync_path`, path))
 }

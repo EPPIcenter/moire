@@ -10,6 +10,7 @@
 #include <limits>
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
+#include "egf_marginal.h"
 #include "family_founder_law.h"
 #include "genotyping_data.h"
 #include "lineage_law.h"
@@ -72,6 +73,10 @@ class Chain
     // How likely a latent genotype is given a frequency table and a
     // lineage-count law (src/transmission_process.h).
     TransmissionProcess transmission_;
+    // Exact positive-term EGF marginalizer for latent genotypes under the
+    // binary observation model (src/egf_marginal.h). Active when
+    // params.marginalize_latents is true.
+    mutable EgfMarginal egf_marginal_;
     // Scratch for the allele-frequency proposals.
     std::vector<float> p_logit_{};
     std::vector<float> p_prop_{};
@@ -117,6 +122,11 @@ class Chain
         }
     };
     std::vector<LocusMemberTerms> p_member_terms_{};
+    // Per-member lazy-scale SALT product trees used inside update_p when
+    // params.marginalize_latents is true. Reads the member's observed barcode,
+    // law, error rates, and current locus table; valid only within one locus's
+    // SALT loop.
+    std::vector<EgfMarginal::SaltTree> p_egf_trees_{};
     void prepare_member_terms(int pop, int locus);
     void refresh_member_terms(int pop, int locus, int allele);
     double score_member_terms(int pop, int locus, int allele);
@@ -317,6 +327,15 @@ class Chain
     /// table.
     float sample_transmission(int sample, int locus,
                               std::vector<float> const &table);
+    /// Per-allele false-positive and false-negative rates for sample at locus.
+    void binary_per_allele_rates(int sample, int locus, double &q_pos,
+                                 double &q_neg) const;
+    /// Marginalized log-likelihood P(y_{sample,locus} | law, founders, table,
+    /// q_pos, q_neg) via EgfMarginal.
+    float marginalized_locus_llik(int sample, int locus,
+                                  std::vector<float> const &table,
+                                  LineageLaw const &law,
+                                  std::vector<int> const &founders);
 
     std::vector<float> calc_obs_genotype_lliks(
         std::vector<int> const &obs_genotype,
@@ -2353,6 +2372,15 @@ class Chain
     }
 
     std::vector<int> sample_accept{};
+
+    /// Exact conditional latent-genotype draw via backward DP when
+    /// params.marginalize_latents is true (for record_latent_genotypes = TRUE).
+    /// Stateless RNG seeded from (params.seed, iteration, sample, locus) so
+    /// recording never perturbs the MCMC stream and is bit-identical across
+    /// checkpoint reloads.
+    void sample_conditional_latent_genotype(int sample, int locus,
+                                            long long iteration,
+                                            std::vector<int> &out) const;
 
     Chain(GenotypingData genotyping_data, Parameters params, float temp,
           std::uint32_t seed);

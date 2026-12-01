@@ -254,9 +254,20 @@ void Chain::start_given_clones()
                     continue;
                 }
                 ++observed;
-                for (const int a : latent_genotypes_new[l][i])
+                if (params.marginalize_latents)
                 {
-                    ++count[a];
+                    const auto &obs = genotyping_data.get_observed_alleles(l, i);
+                    for (std::size_t a = 0; a < obs.size(); ++a)
+                    {
+                        count[a] += (obs[a] & 1);
+                    }
+                }
+                else
+                {
+                    for (const int a : latent_genotypes_new[l][i])
+                    {
+                        ++count[a];
+                    }
                 }
             }
             const int most = *std::max_element(count.begin(), count.end());
@@ -311,6 +322,12 @@ std::vector<int> const &Chain::founders_at(int sample, int locus)
 float Chain::founder_transmission(int sample, int locus,
                                   std::vector<int> const &founders)
 {
+    if (params.marginalize_latents)
+    {
+        return marginalized_locus_llik(sample, locus,
+                                       frequency_table(sample, locus),
+                                       sample_law(sample), founders);
+    }
     return calc_transmission_process(latent_genotypes_new[locus][sample],
                                      frequency_table(sample, locus),
                                      sample_law(sample), founders);
@@ -339,6 +356,18 @@ void Chain::founder_row(int sample, int locus, int except,
         {
             founder_plus_.push_back(clone_founders[c][locus]);
         }
+    }
+    if (params.marginalize_latents)
+    {
+        double q_pos = 0.0;
+        double q_neg = 0.0;
+        binary_per_allele_rates(sample, locus, q_pos, q_neg);
+        ++tx_evals_;
+        egf_marginal_.founder_row(
+            genotyping_data.get_observed_alleles(locus, sample),
+            frequency_table(sample, locus), q_pos, q_neg, sample_law(sample),
+            founder_plus_, founder_mismatch_rate, row, base);
+        return;
     }
     base = founder_transmission(sample, locus, founder_plus_);
     // A founder outside the latent genotype cannot be present, so adding
@@ -1057,9 +1086,24 @@ void Chain::update_clone_slots(int iteration)
                 for (std::size_t l = 0; l < num_loci; ++l)
                 {
                     slot_latent_[l].assign(genotyping_data.num_alleles[l], 0);
-                    for (const int a : latent_genotypes_new[l][i])
+                    if (params.marginalize_latents)
                     {
-                        slot_latent_[l][a] = 1;
+                        if (!genotyping_data.is_missing(l, i))
+                        {
+                            const auto &obs =
+                                genotyping_data.get_observed_alleles(l, i);
+                            for (std::size_t a = 0; a < obs.size(); ++a)
+                            {
+                                slot_latent_[l][a] = (obs[a] & 1) ? 1 : 0;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (const int a : latent_genotypes_new[l][i])
+                        {
+                            slot_latent_[l][a] = 1;
+                        }
                     }
                 }
             }
@@ -1553,6 +1597,18 @@ void Chain::group_locus_classes(CloneGroup const &group, int locus,
         const int c = group.clones[q];
         out.alleles[q].clear();
         out.rest[q].clear();
+        if (params.marginalize_latents)
+        {
+            // Under EGF marginalization every allele can belong to a latent
+            // genotype via dropout and carries its own frequency, so no two
+            // alleles share an equivalence class.
+            out.alleles[q].resize(num_alleles);
+            std::iota(out.alleles[q].begin(), out.alleles[q].end(), 0);
+            out.radix[q] = num_alleles;
+            out.configurations = std::min(out.configurations * out.radix[q],
+                                          max_group_founder_classes + 1);
+            continue;
+        }
         std::fill(seen.begin(), seen.end(), 0);
         for (const int i : group.samples)
         {
@@ -1615,7 +1671,11 @@ void Chain::carrier_class_terms(std::vector<int> const &samples,
                                        ? classes.alleles[q][d]
                                        : classes.rest[q][0]);
             }
-            terms[key] = calc_transmission_process(latent, table, law, founders);
+            terms[key] = params.marginalize_latents
+                             ? marginalized_locus_llik(i, locus, table, law,
+                                                       founders)
+                             : calc_transmission_process(latent, table, law,
+                                                         founders);
         }
     }
 }

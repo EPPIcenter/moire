@@ -93,6 +93,7 @@ validate_shape_options <- function(args, supplied = character(0)) {
   }
   args$num_populations <- num_populations
   require_flag(args$allow_relatedness, "allow_relatedness")
+  require_flag(args$marginalize_latents, "marginalize_latents")
   require_flag(args$co_transmission, "co_transmission")
   require_flag(args$clone_sharing, "clone_sharing")
   require_flag(args$clone_families, "clone_families")
@@ -581,6 +582,14 @@ default_founder_mismatch_beta <- function(clone_families, group_parents = 2L) {
 check_option_rules <- function(args, changed) {
   if (args$fixed_labels) {
     check_fixed_label_rules(args, changed)
+  }
+  if (args$marginalize_latents && args$count_observation) {
+    stop(
+      "`marginalize_latents = TRUE` cannot be combined with ",
+      "`count_observation = TRUE`; exact latent-genotype marginalization ",
+      "applies only to the binary observation model",
+      call. = FALSE
+    )
   }
   if (args$co_transmission && !args$allow_relatedness) {
     stop(
