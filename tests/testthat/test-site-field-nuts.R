@@ -225,6 +225,8 @@ test_that("all three site_field NUTS potentials match finite differences and pos
     family_join_alpha = 5, family_join_beta = 1,
     descent_share = TRUE, descent_share_alpha = 5, descent_share_beta = 1,
     outsider_local_alpha = 1, outsider_local_beta = 5,
+    # Low outcross_concentration keeps the outcross branch populated under the
+    # raised clone-strain lineage law so the outcross adjoints stay exercised.
     outcross = TRUE, outcross_concentration = 0.3,
     parent_likeness_alpha = 2, parent_likeness_beta = 3,
     parent_sides = TRUE, member_side_alpha = 3, member_side_beta = 2,

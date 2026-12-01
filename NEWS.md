@@ -2,6 +2,14 @@
 
 ## Breaking Changes
 
+* Under `clone_sharing = TRUE`, each carried clone now contributes its own
+  lineage to the within-host lineage law
+  (`d = b + Binom(m - b, 1 - r)`, `b = max(1, clones carried)`), removing the
+  prior-only relatedness degeneracy on multi-clone carriers (ADR-0014, amended
+  2026-11-29). `summarize_relatedness()` and `summarize_effective_coi()` report
+  within-host relatedness and effective COI across all strains of a sample,
+  changing reported values for samples carrying two or more clones.
+
 * `run_mcmc()` now uses log-space allele frequencies with no `1e-12` simplex
   floor (ADR-0028) and defaults to No-U-Turn Sampling (NUTS) for continuous
   parameter blocks (ADR-0029): `freq_sampler = "nuts"` (was `"salt"`),

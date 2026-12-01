@@ -1165,15 +1165,15 @@ double TransmissionProcess::log_likelihood_and_grad(
     }
     constexpr double neg_inf = -std::numeric_limits<double>::infinity();
     const int k = static_cast<int>(latent.size());
-    if (k == 0)
-    {
-        return 0.0;
-    }
     const int num_founders = static_cast<int>(founders.size());
     const int top = law_over_strains.max_lineages();
     if (k > top || num_founders > top)
     {
         return neg_inf;
+    }
+    if (k == 0)
+    {
+        return 0.0;
     }
     if (top >= static_cast<int>(log_fact_double_.size()))
     {

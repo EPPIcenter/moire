@@ -1378,7 +1378,6 @@ class Chain
 
    private:
     void initialize_clones();
-    /// Number of shared clones sample i carries; 0 without clone sharing.
     /// The fewest lineages a sample has at a locus under the relatedness
     /// model: one, or one per shared clone it carries, each clone's strain
     /// being a lineage of its own (ADR-0014, amended 2026-11-29). COI at
@@ -1388,6 +1387,7 @@ class Chain
     {
         return std::max(1, carried_count(sample));
     }
+    /// Number of shared clones sample i carries; 0 without clone sharing.
     int carried_count(int sample) const
     {
         return params.clone_sharing
@@ -3084,11 +3084,11 @@ class Chain
     float split_mean_coi_scale(std::vector<int> const &members) const;
 
     // Relatedness, derived from m and the effective COI
-    // e = b + (m - b)(1 - r), b = lineage_base, by update_eff_coi; proposed directly only by update_samples. With
-    // params.co_transmission it is not a parameter: it is written from
-    // (J, B, psi) after every move as the relatedness a COI of J + B would
-    // need to give the same effective COI, for reporting only, and nothing
-    // reads it.
+    // e = b + (m - b)(1 - r), b = lineage_base, by update_eff_coi; proposed
+    // directly only by update_samples. With params.co_transmission it is not a
+    // parameter: it is written from (J, B, psi) after every move as the
+    // relatedness a COI of J + B would need to give the same effective COI, for
+    // reporting only, and nothing reads it.
     std::vector<float> r{};
     std::vector<float> r_var{};
 
