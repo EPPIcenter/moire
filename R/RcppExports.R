@@ -169,7 +169,7 @@ block_nuts_gaussian_probe <- function(mu, prec, burnin = 600L, draws = 2000L, se
     .Call(`_moire_block_nuts_gaussian_probe`, mu, prec, burnin, draws, seed)
 }
 
-within_host_geweke_probe <- function(args, burn, sweeps, thin, start, redraw_obs = TRUE) {
-    .Call(`_moire_within_host_geweke_probe`, args, burn, sweeps, thin, start, redraw_obs)
+within_host_geweke_probe <- function(args, burn, sweeps, thin, start, redraw_obs = TRUE, drop_logit_jacobian = FALSE) {
+    .Call(`_moire_within_host_geweke_probe`, args, burn, sweeps, thin, start, redraw_obs, drop_logit_jacobian)
 }
 

@@ -170,13 +170,18 @@ test_that("checkpoint reload is bit-identical and adaptation freezes at burn-in"
   tr <- moire:::checkpoint_trace_probe(cargs, sweeps = 24L, checkpoint_every = 6L)
   expect_identical(tr$resumed, tr$in_place)
 
-  # Adaptation freezes strictly at iteration >= burnin (step 12..24).
-  ch_burn <- tr$in_place[[12]]$chains[[1]]$`within_host_nuts.count_sample`[[1]]
-  ch_final <- tr$in_place[[24]]$chains[[1]]$`within_host_nuts.count_sample`[[1]]
+  # Adaptation freezes strictly at iteration >= burnin (step 12..24), including
+  # the update_samples logit proposal SDs synced from the NUTS mass matrix.
+  st_burn <- tr$in_place[[12]]$chains[[1]]
+  st_final <- tr$in_place[[24]]$chains[[1]]
+  ch_burn <- st_burn$`within_host_nuts.count_sample`[[1]]
+  ch_final <- st_final$`within_host_nuts.count_sample`[[1]]
   expect_true(ch_burn$frozen)
   expect_true(ch_final$frozen)
   expect_identical(ch_burn$step_size, ch_final$step_size)
   expect_identical(ch_burn$metric.blocks, ch_final$metric.blocks)
+  expect_identical(st_burn$eps_pos_var, st_final$eps_pos_var)
+  expect_identical(st_burn$eps_neg_var, st_final$eps_neg_var)
 })
 
 test_that("run_mcmc returns clean diagnostics for within_host_sampler = 'nuts'", {

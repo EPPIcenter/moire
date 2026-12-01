@@ -125,8 +125,8 @@
 //     kin_founder_change_, kin_founder_proposed_, outcross_targets_,
 //     outcross_weights_, outcross_joined_, outcross_side_weights_,
 //     outcross_saved_clones_, within_host_nuts_scratch_, count_eval_cache_,
-//     count_obs_row_, count_latent_row_, nuts_q_, force_accept_ &
-//     last_split_merge_log_ratio_ (probe-only).
+//     count_obs_row_, count_latent_row_, nuts_q_, probe_drop_eps_neg_jacobian_,
+//     force_accept_ & last_split_merge_log_ratio_ (probe-only).
 //
 // Chain::CloneMeta (src/chain.h)
 //   State: carriers (also recounted in canonicalize()), population (origin

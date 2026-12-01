@@ -595,8 +595,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // within_host_geweke_probe
-Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, Rcpp::List start, bool redraw_obs);
-RcppExport SEXP _moire_within_host_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP startSEXP, SEXP redraw_obsSEXP) {
+Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps, int thin, Rcpp::List start, bool redraw_obs, bool drop_logit_jacobian);
+RcppExport SEXP _moire_within_host_geweke_probe(SEXP argsSEXP, SEXP burnSEXP, SEXP sweepsSEXP, SEXP thinSEXP, SEXP startSEXP, SEXP redraw_obsSEXP, SEXP drop_logit_jacobianSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -606,7 +606,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type thin(thinSEXP);
     Rcpp::traits::input_parameter< Rcpp::List >::type start(startSEXP);
     Rcpp::traits::input_parameter< bool >::type redraw_obs(redraw_obsSEXP);
-    rcpp_result_gen = Rcpp::wrap(within_host_geweke_probe(args, burn, sweeps, thin, start, redraw_obs));
+    Rcpp::traits::input_parameter< bool >::type drop_logit_jacobian(drop_logit_jacobianSEXP);
+    rcpp_result_gen = Rcpp::wrap(within_host_geweke_probe(args, burn, sweeps, thin, start, redraw_obs, drop_logit_jacobian));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -654,7 +655,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_within_host_nuts_gradient_probe", (DL_FUNC) &_moire_within_host_nuts_gradient_probe, 4},
     {"_moire_within_host_nuts_potential_probe", (DL_FUNC) &_moire_within_host_nuts_potential_probe, 3},
     {"_moire_block_nuts_gaussian_probe", (DL_FUNC) &_moire_block_nuts_gaussian_probe, 5},
-    {"_moire_within_host_geweke_probe", (DL_FUNC) &_moire_within_host_geweke_probe, 6},
+    {"_moire_within_host_geweke_probe", (DL_FUNC) &_moire_within_host_geweke_probe, 7},
     {NULL, NULL, 0}
 };
 

@@ -460,6 +460,10 @@ class WithinHostNutsProbe
         c.initialize_likelihood();
     }
 
+    void set_drop_eps_neg_jacobian(bool drop)
+    {
+        c.probe_drop_eps_neg_jacobian_ = drop;
+    }
     bool has_evenness() const { return c.obs_.has_evenness(); }
     WithinHostEvenness const &evenness() const { return c.obs_.evenness(); }
 
@@ -633,7 +637,8 @@ Rcpp::List block_nuts_gaussian_probe(Rcpp::NumericVector mu,
 // [[Rcpp::export]]
 Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps,
                                     int thin, Rcpp::List start,
-                                    bool redraw_obs = true)
+                                    bool redraw_obs = true,
+                                    bool drop_logit_jacobian = false)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -654,6 +659,7 @@ Rcpp::List within_host_geweke_probe(Rcpp::List args, int burn, int sweeps,
         }
     }
     WithinHostNutsProbe probe(chain);
+    probe.set_drop_eps_neg_jacobian(drop_logit_jacobian);
     probe.put_exact_start(start);
     if (redraw_obs and params.count_observation)
     {

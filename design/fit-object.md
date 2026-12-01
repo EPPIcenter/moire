@@ -364,10 +364,11 @@ unless `"auto"` with K > 1).
 `within_host_nuts_diagnostics` (present on the chain only when
 `count_observation = TRUE` and `within_host_sampler = "nuts"`, ADR-0024):
 a list with one entry `count_sample` summarizing the cold chain's per-sample
-3D NUTS transitions across samples: `attempts`, `accepts`, `mean_accept_stat`,
-`divergences`, `divergence_rate`, `burnin_divergences`,
-`mean_leapfrog_steps`, `max_depth_hits`, `infeasible_starts`, and `step_sizes`
-(numeric vector over samples).
+3D NUTS transitions across samples: post-burn-in `attempts`, `accepts`,
+`mean_accept_stat`, `divergences`, `divergence_rate`, `mean_leapfrog_steps`,
+and `max_depth_hits`, plus `burnin_divergences`, `infeasible_starts` (counted
+across both burn-in and post-burn-in transitions, unlike `attempts`), and
+`step_sizes` (numeric vector over samples).
 
 ## How summaries tell which model was fit
 

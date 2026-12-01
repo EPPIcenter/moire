@@ -1,5 +1,5 @@
 ---
-status: proposed (opt-in exploratory)
+status: proposed
 date: 2026-11-30
 ---
 
@@ -15,8 +15,8 @@ strongly coupled continuous observation parameters: its **false-positive rate**
 **within-host evenness** ($\kappa_i$). Under the default random-walk updates
 (`update_eps_neg`, `update_eps_pos`, `update_kappa`), each parameter moves
 one-at-a-time and rebuilds the full per-sample observation cache on every
-proposal. Along the ridge where low evenness and high assay dropout trade off
-against unreported alleles, coordinate-wise random-walk proposals mix slowly
+proposal. Along the ridge where low evenness and high false-negative rate trade
+off against unreported alleles, coordinate-wise random-walk proposals mix slowly
 and spend most of their time rebuilding the cache table.
 
 ## Decision
@@ -47,15 +47,26 @@ $(\mu_\kappa, \sigma_\kappa)$:
    allocations. Adaptation is strictly frozen at `iteration >= burnin`, and all
    `BlockNutsState` fields are serialized in `src/checkpoint.cpp` /
    `src/state_io.h` for exact Window-grid checkpoint/resume parity.
-3. **Strict float write-back guard and diagnostics.** Before committing a NUTS
-   proposal back into `float` chain state, `update_within_host_count_nuts()`
-   verifies that the float-rounded false-positive rate, false-negative rate,
-   and within-host evenness lie strictly inside their open bounds (retaining
-   the previous state otherwise). Non-finite starts are counted in
-   `infeasible_starts` and exposed alongside divergences, `burnin_divergences`,
+3. **Exact open-bound potential guard, defensive write-back, and diagnostics.**
+   `count_sample_potential_and_grad()` returns $+\infty$ whenever the
+   `float`-rounded false-positive rate, false-negative rate, or within-host
+   evenness hits its open boundary; enforcing this inside the Hamiltonian
+   potential makes the NUTS transition kernel exact on the `float`-representable
+   domain. The matching check in `update_within_host_count_nuts()` before
+   writing back into `float` chain state is purely defensive. Non-finite starts
+   are counted across both burn-in and sampling in `infeasible_starts` and
+   exposed alongside post-burn-in divergences, `burnin_divergences`,
    `max_depth_hits`, mean leapfrog steps, and step sizes in
    `chain$within_host_nuts_diagnostics$count_sample`.
-4. **Bit-identical default.** When `within_host_sampler = "rw"` (default) or
+4. **Burn-in sync for `update_samples` proposal scales.** Because
+   `update_eps_pos()` and `update_eps_neg()` do not run when
+   `within_host_sampler = "nuts"`, `update_within_host_count_nuts()` syncs
+   `Chain::eps_pos_var[i]` and `Chain::eps_neg_var[i]` (used as logit-scale
+   proposal SDs by `Chain::update_samples()`) from the adapted diagonal of the
+   NUTS inverse mass matrix ($\sqrt{\Sigma_{00}}, \sqrt{\Sigma_{11}}$, clamped
+   to $[0.01, 5.0]$) during `iteration < burnin`, and leaves them strictly
+   frozen for `iteration >= burnin`.
+5. **Bit-identical default.** When `within_host_sampler = "rw"` (default) or
    when `count_observation = FALSE`, none of the NUTS paths execute and chains
    remain bit-identical to pre-ADR-0024 builds.
 
@@ -89,12 +100,60 @@ $(\mu_\kappa, \sigma_\kappa)$:
 
 ## Consequences
 
-- On read-count cohorts, `within_host_sampler = "nuts"` delivers 2×–7× higher
-  ESS/CPU-second on within-host evenness, false-positive rate, and
-  false-negative rate (and ~1.8×–2× on the evenness hierarchy through faster
-  $\kappa_i$ mixing) with negligible divergence rates and comparable or faster
-  per-sweep wall time than `"rw"`.
-- The option starts as opt-in exploratory (`within_host_sampler = "rw"`
-  default) while real-data amplicon panels and store diagnostics are gathered;
-  promoting it to default for `count_observation = TRUE` requires a separate
-  decision.
+- **Validation (2026-11-30, `data-raw/count_vs_binary/geweke_within_host_nuts.R`).**
+  - Exact with-data successive-conditional Geweke (`temp = 1`,
+    `detection_reads = 0`, `detection_floor = 0.005`, depth `2000`, 64 chains ×
+    6,000 sweeps, 4,608,000 NUTS transitions): `max |z_prior| = 2.01 < 3.5`
+    across `mean_coi`, `mean_eps_pos`, `mean_eps_neg`, `kappa_mu`,
+    `kappa_sigma`, and `mean_log_kappa` (`1` divergence, `0.00002%`, `0`
+    infeasible starts; paired NUTS vs RW `max |z| = 1.18`).
+  - Planted-error sensitivity arm (`drop_logit_jacobian = TRUE`, omitting the
+    `logit` Jacobian on $\epsilon^-_i$, 16 chains × 3,000 sweeps):
+    `z_eps_neg = -170.66`.
+  - Fixed-data posterior parity at `detection_reads = 20`
+    (`detection_floor = 0.01`, $N = 16, L = 12, A = 6$, 16 chains × 3,000 draws
+    per arm): cohort `max |z| = 1.77 < 3.5`, per-sample `max |z| = 3.03 < 3.5`
+    across all 64 `(coi, eps_pos, eps_neg, log_kappa)` coordinates.
+- **Benchmarking (2026-11-30, `data-raw/profiling/within_host_nuts_bench.R`,
+  `-O2`, 4 chains × 600 burn-in + 1,200 draws per replicate).**
+  - **Suite 1A (default priors, $N = 60, L = 40, A = 8, \kappa = 0.5$, depth
+    300–2,500, 3 replicates):** NUTS runs ~10% faster per sweep than RW
+    (`99.5` vs `110.6` CPU-s; `0.0059%–0.0094%` divergences, `0` infeasible
+    starts, mean `5.50` leapfrog steps) and improves ESS/CPU-s across every
+    monitored metric: $\kappa$ min/p10/med `1.96× / 2.54× / 3.44×`,
+    $\epsilon^-$ `6.01× / 5.20× / 5.31×`, $\epsilon^+$ `5.67× / 6.46× / 6.57×`,
+    per-sample COI (non-degenerate samples) `1.79× / 1.64× / 1.20×`,
+    $\mu_\kappa$ `3.23×`, $\sigma_\kappa$ `2.60×`, `llik` `1.80×`, and
+    `mean_coi` `1.14×`. Syncing `eps_pos_var` / `eps_neg_var` from NUTS's
+    adapted posterior SDs (`1.24 / 0.33` vs RW's 1D-tuned `7.11 / 1.87`) raises
+    `Chain::update_samples()` acceptance from `0.68%` to `5.38%` (`7.89×`).
+  - **Suite 1B (weak `Beta(1,1)` error priors, low depth 100–500,
+    $\kappa = 0.3$, $N = 60, L = 40, A = 8$, 3 replicates):** NUTS runs with
+    ~4% CPU overhead (`116.2` vs `111.2` CPU-s; `0.0003%–0.0014%` divergences,
+    `0` infeasible starts, mean `5.72` leapfrog steps) and delivers
+    $\kappa$ min/p10/med `1.76× / 1.84× / 2.54×`, $\epsilon^-$
+    `1.53× / 1.77× / 2.40×`, $\epsilon^+$ `1.19× / 1.89× / 1.98×`, per-sample
+    COI `1.25× / 1.29× / 0.93×`, $\mu_\kappa$ `1.55×`, $\sigma_\kappa$ `1.84×`,
+    `llik` `1.24×`, and `mean_coi` `0.90×`, while raising `update_samples()`
+    acceptance from `0.65%` to `4.38%` (`6.70×`; adapted SDs `1.12 / 1.42` vs
+    RW's `4.99 / 7.00`).
+  - **Suite 1C (parallel tempering, `pt_chains = 4`, $N = 60, L = 40, A = 8,
+    \kappa = 0.5$, 1 replicate):** NUTS is ~2% faster (`516.5` vs `528.0`
+    CPU-s; `0.0097%` divergences, `0` infeasible starts, mean `5.51` leapfrog
+    steps) with $\kappa$ `1.56× / 2.36× / 3.94×`, $\epsilon^-$
+    `6.21× / 5.39× / 4.78×`, $\epsilon^+$ `4.81× / 6.00× / 6.46×`,
+    `update_samples()` acceptance `7.89×` (`0.69%` to `5.48%`), COI med
+    `1.06×` (`min/p10` `0.52× / 0.74×` on 1 replicate), $\mu_\kappa$ `2.55×`,
+    $\sigma_\kappa$ `2.81×`, `llik` `1.13×`, and `mean_coi` `1.13×`.
+  - **Suite 1D (150-locus panel, $N = 60, L = 150, A = 8, \kappa = 0.5$, depth
+    300–2,500, 1 replicate):** NUTS is ~15% faster per sweep (`345.6` vs
+    `404.7` CPU-s; `0.0194%` divergences, `0` infeasible starts, mean `5.49`
+    leapfrog steps) with $\kappa$ `2.20× / 2.49× / 3.04×`, $\epsilon^-$
+    `4.97× / 5.29× / 5.11×`, $\epsilon^+$ `4.90× / 5.15× / 6.03×`, per-sample
+    COI `1.26× / 6.63× / 1.41×`, `update_samples()` acceptance `7.34×`
+    (`0.33%` to `2.45%`; adapted SDs `1.21 / 0.32` vs RW's `6.64 / 1.80`),
+    $\mu_\kappa$ `2.45×`, $\sigma_\kappa$ `3.87×`, `llik` `2.23×`, and
+    `mean_coi` `0.86×`.
+- The option remains opt-in (`within_host_sampler = "rw"` default) while
+  real-data amplicon panels and store diagnostics are gathered; promoting it to
+  default for `count_observation = TRUE` requires a separate decision.

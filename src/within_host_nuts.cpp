@@ -3,6 +3,7 @@
 #include "count_observation_model.h"
 #include "math_fast.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -12,6 +13,11 @@ namespace
 // Per-sample 3D dense-mass NUTS configuration for the read-count observation
 // parameters (logit(eps_pos), logit(eps_neg), log(kappa)). A max_tree_depth
 // of 4 allows up to 2^4 - 1 = 15 leapfrog steps per transition.
+// target_accept = 0.8 follows Hoffman & Gelman (2014) for well-conditioned
+// low-dimensional targets (higher values increase leapfrog cost without
+// materially reducing the already <0.01% divergence rate); initial_step = 0.2
+// is conservative on the logit/log scale so adaptation avoids immediate
+// boundary overshoot before find_reasonable_step_size() refines it.
 constexpr int count_sample_nuts_dim = 3;
 constexpr int count_sample_max_tree_depth = 4;
 constexpr double count_sample_target_accept = 0.8;
@@ -24,6 +30,13 @@ constexpr block_nuts::BlockNutsConfig count_sample_nuts_cfg{
     block_nuts::default_min_step_size,
     block_nuts::default_max_step_size,
     block_nuts::default_divergence_threshold};
+
+// Proposal-SD bounds when syncing Chain::eps_pos_var / eps_neg_var (used by
+// Chain::update_samples via Sampler::sample_constrained on the logit scale)
+// from NUTS's adapted diagonal posterior SD during burn-in. Lower bound matches
+// update_eps_pos() / update_eps_neg().
+constexpr float nuts_sample_prop_sd_min = 0.01f;
+constexpr float nuts_sample_prop_sd_max = 5.0f;
 
 // Numerical domain boundaries matching MOIRE's float state guards in
 // update_eps_pos(), update_eps_neg(), and update_kappa().
@@ -149,10 +162,13 @@ double Chain::count_sample_potential_and_grad(int sample, const double *q,
 
     const double a_en = static_cast<double>(params.eps_neg_alpha);
     const double b_en = static_cast<double>(params.eps_neg_beta);
-    const double lp_en = a_en * math_fast::log_sigmoid(u_en) +
-                         b_en * math_fast::log1m_sigmoid(u_en) -
+    const double jac_en = probe_drop_eps_neg_jacobian_ ? 0.0 : 1.0;
+    const double a_en_eff = (a_en - 1.0) + jac_en;
+    const double b_en_eff = (b_en - 1.0) + jac_en;
+    const double lp_en = a_en_eff * math_fast::log_sigmoid(u_en) +
+                         b_en_eff * math_fast::log1m_sigmoid(u_en) -
                          log_beta_fn(a_en, b_en);
-    const double d_lp_en = a_en - (a_en + b_en) * en;
+    const double d_lp_en = a_en_eff - (a_en_eff + b_en_eff) * en;
 
     // Lognormal prior on within-host evenness + log-transform Jacobian:
     // (-0.5 * ((v - mu)/sigma)^2 - log(sigma) - v) + v.
@@ -201,6 +217,22 @@ void Chain::update_within_host_count_nuts(int iteration)
             count_sample_nuts_[i], nuts_q_, eval_fn, normal01, uniform01,
             iteration, params.burnin, count_sample_nuts_cfg,
             within_host_nuts_scratch_);
+        // Keep Chain::update_samples()'s logit proposal SDs aligned with the
+        // NUTS-adapted marginal posterior SDs during burn-in, then leave them
+        // strictly frozen for iteration >= burnin so the joint proposal kernel
+        // remains time-homogeneous.
+        if (iteration < params.burnin and
+            !count_sample_nuts_[i].metric.blocks.empty())
+        {
+            const auto &inv_m = count_sample_nuts_[i].metric.blocks[0].inv_m;
+            eps_pos_var[i] = std::clamp(
+                static_cast<float>(std::sqrt(inv_m[0])),
+                nuts_sample_prop_sd_min, nuts_sample_prop_sd_max);
+            eps_neg_var[i] = std::clamp(
+                static_cast<float>(
+                    std::sqrt(inv_m[count_sample_nuts_dim + 1])),
+                nuts_sample_prop_sd_min, nuts_sample_prop_sd_max);
+        }
         if (moved)
         {
             const float new_ep =

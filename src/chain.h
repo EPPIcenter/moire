@@ -297,11 +297,17 @@ class Chain
 
     // Scratch for read-count within-host dense-mass NUTS
     // (src/within_host_nuts.cpp, non-state, never serialized).
+    // count_eval_cache_ summarizes one sample's non-missing observations and
+    // current latent_genotypes_new[l][sample] via prepare_count_eval_cache();
+    // it is valid only across that sample's single NUTS transition.
     block_nuts::BlockNutsScratch within_host_nuts_scratch_{};
     CountSampleEvalCache count_eval_cache_{};
     std::vector<Observation> count_obs_row_{};
     std::vector<const std::vector<int> *> count_latent_row_{};
     std::vector<double> nuts_q_{};
+    // Probe-only flag (never set in production run_mcmc) to verify that the
+    // Geweke check detects a missing logit Jacobian on eps_neg.
+    bool probe_drop_eps_neg_jacobian_{false};
 
     void initialize_within_host_nuts();
     void prepare_count_eval_cache(int sample);

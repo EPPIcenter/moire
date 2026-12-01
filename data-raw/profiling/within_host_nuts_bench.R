@@ -5,8 +5,10 @@
 #   Rscript data-raw/profiling/within_host_nuts_bench.R <lib>
 #
 # Reports per-sample min / p10 / median ESS/CPU-s for within-host evenness
-# (kappa), false-negative rate (eps_neg), and false-positive rate (eps_pos),
-# plus cohort-level kappa_mu, kappa_sigma, llik, and mean_coi across:
+# (kappa), false-negative rate (eps_neg), false-positive rate (eps_pos), and
+# COI (over samples with positive posterior COI variance), plus cohort-level
+# kappa_mu, kappa_sigma, llik, mean_coi, update_samples acceptance rate
+# (full_sample_accept), and adapted eps_pos_var / eps_neg_var medians across:
 #   1. Default priors (N=60, L=40, A=8, kappa=0.5, depth 300..2500) x 3 replicates
 #   2. Weak error priors & low depth (Beta(1,1), kappa=0.3, depth 100..500) x 3 replicates
 #   3. Parallel tempering (pt_chains = 4, N=60, L=40, A=8, kappa=0.5)
@@ -89,10 +91,29 @@ run_one_arm <- function(sim, sampler_mode, extra_args = list(), seed = 100L) {
   ess_kappa <- sample_ess_vec(chains, "within_host_evenness")
   ess_en <- sample_ess_vec(chains, "eps_neg")
   ess_ep <- sample_ess_vec(chains, "eps_pos")
+  ess_coi_all <- sample_ess_vec(chains, "coi")
+  # Exclude degenerate monoclonal samples with constant posterior COI across
+  # every chain (zero variance, undefined ESS) so min/p10 reflect mixing.
+  coi_var <- vapply(seq_along(ess_coi_all), function(s) {
+    any(vapply(chains, function(ch) stats::var(as.numeric(ch$coi[[s]])) > 0, logical(1)))
+  }, logical(1))
+  ess_coi <- if (any(coi_var)) ess_coi_all[coi_var] else ess_coi_all
+
   ess_kmu <- pooled_ess(lapply(chains, `[[`, "evenness_log_mean"))
   ess_ksd <- pooled_ess(lapply(chains, `[[`, "evenness_log_sd"))
   ess_llik <- pooled_ess(lapply(chains, `[[`, "llik_sample"))
   ess_mcoi <- pooled_ess(lapply(chains, `[[`, "mean_coi"))
+
+  # Cold-chain update_samples acceptance rate and adapted error-rate proposal SDs.
+  full_acc_vec <- unlist(lapply(chains, function(ch) {
+    ch$acceptance_rates[[1]]$full_sample_accept / (burnin + draws)
+  }))
+  ep_var_med <- stats::median(unlist(lapply(chains, function(ch) {
+    ch$sampling_variances[[1]]$eps_pos_var
+  })))
+  en_var_med <- stats::median(unlist(lapply(chains, function(ch) {
+    ch$sampling_variances[[1]]$eps_neg_var
+  })))
 
   div_rate <- NA_real_
   mean_lf <- NA_real_
@@ -126,6 +147,13 @@ run_one_arm <- function(sim, sampler_mode, extra_args = list(), seed = 100L) {
     kappa = q_rate(ess_kappa),
     eps_neg = q_rate(ess_en),
     eps_pos = q_rate(ess_ep),
+    coi = q_rate(ess_coi),
+    coi_n_var = sum(coi_var),
+    coi_n_tot = length(coi_var),
+    full_sample_accept_mean = mean(full_acc_vec),
+    full_sample_accept_med = stats::median(full_acc_vec),
+    eps_pos_var_med = ep_var_med,
+    eps_neg_var_med = en_var_med,
     kappa_mu = ess_kmu / cpu_total,
     kappa_sigma = ess_ksd / cpu_total,
     llik = ess_llik / cpu_total,
@@ -135,7 +163,7 @@ run_one_arm <- function(sim, sampler_mode, extra_args = list(), seed = 100L) {
 
 format_row <- function(r) {
   sprintf(
-    "%-4s | %5.1fs (%5.2f ms/sw) | div=%6.4f%% lf=%4.2f md=%4.0f inf=%1.0f | k[min/p10/med]=%5.2f/%5.2f/%5.2f | en=%5.2f/%5.2f/%5.2f | ep=%5.2f/%5.2f/%5.2f | kmu=%5.2f ksd=%5.2f llik=%5.2f mcoi=%5.2f",
+    "%-4s | %5.1fs (%5.2f ms/sw) | div=%6.4f%% lf=%4.2f md=%4.0f inf=%1.0f | k=%5.2f/%5.2f/%5.2f | en=%5.2f/%5.2f/%5.2f | ep=%5.2f/%5.2f/%5.2f | coi(%2d/%2d)=%5.2f/%5.2f/%5.2f | us_acc=%.4f(epv=%.2f,env=%.2f) | kmu=%5.2f ksd=%5.2f llik=%5.2f mcoi=%5.2f",
     r$sampler, r$cpu_s, r$ms_per_sweep,
     ifelse(is.na(r$div_pct), 0, r$div_pct),
     ifelse(is.na(r$mean_lf), 0, r$mean_lf),
@@ -144,6 +172,8 @@ format_row <- function(r) {
     r$kappa["min"], r$kappa["p10"], r$kappa["med"],
     r$eps_neg["min"], r$eps_neg["p10"], r$eps_neg["med"],
     r$eps_pos["min"], r$eps_pos["p10"], r$eps_pos["med"],
+    r$coi_n_var, r$coi_n_tot, r$coi["min"], r$coi["p10"], r$coi["med"],
+    r$full_sample_accept_mean, r$eps_pos_var_med, r$eps_neg_var_med,
     r$kappa_mu, r$kappa_sigma, r$llik, r$mean_coi
   )
 }
@@ -179,12 +209,16 @@ summarize_replicates <- function(title, rw_list, nuts_list) {
     ratio_tbl(function(r) r$eps_pos["min"], "eps_pos_min"),
     ratio_tbl(function(r) r$eps_pos["p10"], "eps_pos_p10"),
     ratio_tbl(function(r) r$eps_pos["med"], "eps_pos_med"),
+    ratio_tbl(function(r) r$coi["min"], "coi_min"),
+    ratio_tbl(function(r) r$coi["p10"], "coi_p10"),
+    ratio_tbl(function(r) r$coi["med"], "coi_med"),
+    ratio_tbl(function(r) r$full_sample_accept_mean, "update_samples_acc"),
     ratio_tbl(function(r) r$kappa_mu, "kappa_mu"),
     ratio_tbl(function(r) r$kappa_sigma, "kappa_sigma"),
     ratio_tbl(function(r) r$llik, "llik"),
     ratio_tbl(function(r) r$mean_coi, "mean_coi")
   )
-  cat("\n  Summary ESS/CPU-s & speedup (NUTS / RW):\n")
+  cat("\n  Summary ESS/CPU-s (and update_samples_acc) & ratio (NUTS / RW):\n")
   print(tbl, digits = 3, row.names = FALSE)
   flush.console()
 }
