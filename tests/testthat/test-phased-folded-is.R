@@ -527,7 +527,8 @@ test_that("PSIS k_hat tracks known tail index and agrees with loo::psis when ins
   for (nm in names(lw_cases)) {
     lw <- lw_cases[[nm]]
     ours <- moire:::phased_psis_cpp(lw, s_n)
-    ref <- suppressWarnings(loo::psis(matrix(lw, ncol = 1L), r_eff = 1.0))
+    psis_fn <- getExportedValue("loo", "psis")
+    ref <- suppressWarnings(psis_fn(matrix(lw, ncol = 1L), r_eff = 1.0))
     ref_k <- as.numeric(ref$diagnostics$pareto_k)
     expect_lt(abs(ours$k_hat - ref_k), 0.08)
   }
@@ -884,4 +885,43 @@ test_that("end-to-end run_mcmc() -> phase_samples() works on moire_fit, moire_st
     }, mc.cores = 2L)
     expect_true(all(vapply(fork_res, is.finite, logical(1))))
   }
+
+  # 6) Internal .Call boundary checks reject out-of-range locus_lengths, eps, p, and AF dims
+  cm_bad <- matrix(c(10L, 5L, 0L, 8L, 2L, 0L), nrow = 2L, byrow = TRUE)
+  af_ok <- matrix(c(0.5, 0.3, 0.2, 0.4, 0.4, 0.2), nrow = 2L, byrow = TRUE)
+  expect_error(
+    moire:::phased_folded_is_cohort_cpp(
+      counts_list = list(cm_bad), active_list = list(c(TRUE, TRUE)),
+      locus_lengths = c(3L, 4L), af_draws_list = list(list(af_ok)), max_coi = 2L
+    ),
+    "locus_lengths"
+  )
+  expect_error(
+    moire:::phased_target_eval_cpp(
+      counts = cm_bad, locus_lengths = c(3L, 4L), coi = 2L, x = c(0, 0, 4.6),
+      allele_freqs = af_ok
+    ),
+    "locus_lengths"
+  )
+  expect_error(
+    moire:::phased_target_eval_cpp(
+      counts = cm_bad, locus_lengths = c(3L, 3L), coi = 2L, x = c(0, 0, 4.6),
+      allele_freqs = matrix(0.5, nrow = 2L, ncol = 2L)
+    ),
+    "allele_freqs"
+  )
+  expect_error(
+    moire:::phased_dp_eval_cpp(
+      counts = cm_bad, locus_lengths = c(3L, 3L), p = c(0.6, 0.4),
+      read_disp = 100, eps = 1.5
+    ),
+    "eps"
+  )
+  expect_error(
+    moire:::phased_dp_eval_cpp(
+      counts = cm_bad, locus_lengths = c(3L, 3L), p = c(0.6, 0.6),
+      read_disp = 100, eps = 0.01
+    ),
+    "sum to 1"
+  )
 })

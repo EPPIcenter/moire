@@ -223,7 +223,9 @@ SingleSampleFoldedResult combine_af_draw_results(
         const double wn = w[s] / sum_w;
         acc += wn;
         cdf[s] = acc;
-        rel_var_within += wn * wn * sub_res[s].log_z_se * sub_res[s].log_z_se;
+        if (wn > 0.0 && std::isfinite(sub_res[s].log_z_se)) {
+            rel_var_within += wn * wn * sub_res[s].log_z_se * sub_res[s].log_z_se;
+        }
         const double rel_diff = n_af_d * wn - 1.0;
         rel_var_between += rel_diff * rel_diff;
         if (std::isfinite(sub_res[s].psis_k_hat)) max_k = std::max(max_k, sub_res[s].psis_k_hat);
@@ -298,6 +300,19 @@ Rcpp::List phased_dp_eval_cpp(
     const int max_alleles = counts.ncol();
     const int coi = static_cast<int>(p.size());
     validate_coi_bounds(coi, dropout_enabled, "length(p)");
+    if (!std::isfinite(eps) || eps < 0.0 || eps >= 1.0) {
+        Rcpp::stop("`eps` must be finite in [0, 1)");
+    }
+    double sum_p = 0.0;
+    for (int j = 0; j < coi; ++j) {
+        if (!std::isfinite(p[j]) || p[j] <= 0.0) {
+            Rcpp::stop("`p` entries must be finite and strictly positive");
+        }
+        sum_p += p[j];
+    }
+    if (std::abs(sum_p - 1.0) > 1e-4) {
+        Rcpp::stop("`p` must sum to 1");
+    }
     if (locus_lengths.size() != num_loci) {
         Rcpp::stop("`locus_lengths` must have length nrow(counts)");
     }
@@ -599,6 +614,11 @@ Rcpp::List phased_folded_is_cohort_cpp(
             Rcpp::stop("Per-sample count matrix and active vector must match `locus_lengths`");
         }
         inputs[i].max_alleles = cm.ncol();
+        for (int l = 0; l < num_loci; ++l) {
+            if (lengths[l] < 1 || lengths[l] > inputs[i].max_alleles) {
+                Rcpp::stop("`locus_lengths` entry out of range [1, ncol(counts)]");
+            }
+        }
         copy_counts_row_major(cm, inputs[i].counts_rm, inputs[i].totals);
         inputs[i].active.resize(num_loci);
         for (int l = 0; l < num_loci; ++l) inputs[i].active[l] = (av[l] == TRUE) ? 1u : 0u;
@@ -743,16 +763,27 @@ Rcpp::List phased_target_eval_cpp(
     const int num_loci = counts.nrow();
     const int max_alleles = counts.ncol();
     validate_coi_bounds(coi, dropout_enabled, "coi");
+    if (locus_lengths.size() != num_loci) {
+        Rcpp::stop("`locus_lengths` must have length nrow(counts)");
+    }
 
     std::vector<int32_t> counts_rm, totals;
     copy_counts_row_major(counts, counts_rm, totals);
     std::vector<int32_t> lengths(num_loci);
-    for (int l = 0; l < num_loci; ++l) lengths[l] = locus_lengths[l];
+    for (int l = 0; l < num_loci; ++l) {
+        if (locus_lengths[l] < 1 || locus_lengths[l] > max_alleles) {
+            Rcpp::stop("`locus_lengths` entry out of range [1, ncol(counts)]");
+        }
+        lengths[l] = locus_lengths[l];
+    }
 
     std::vector<double> af_rm;
     const double* af_ptr = nullptr;
     if (allele_freqs.isNotNull()) {
         Rcpp::NumericMatrix af_mat(allele_freqs);
+        if (af_mat.nrow() != num_loci || af_mat.ncol() != max_alleles) {
+            Rcpp::stop("`allele_freqs` dimensions must match `counts`");
+        }
         copy_double_row_major(af_mat, af_rm);
         af_ptr = af_rm.data();
     }

@@ -164,8 +164,13 @@ public:
         active_threads_ = std::clamp(num_threads, 1, max_hw);
         const int spawn = std::max(0, active_threads_ - 1);
         workers_.reserve(spawn);
-        for (int w = 0; w < spawn; ++w) {
-            workers_.emplace_back([this] { worker_loop(); });
+        try {
+            for (int w = 0; w < spawn; ++w) {
+                workers_.emplace_back([this] { worker_loop(); });
+            }
+        } catch (...) {
+            shutdown_workers();
+            throw;
         }
     }
 
@@ -173,6 +178,11 @@ public:
     ScopedThreadPool& operator=(const ScopedThreadPool&) = delete;
 
     ~ScopedThreadPool() {
+        shutdown_workers();
+    }
+
+private:
+    void shutdown_workers() noexcept {
         {
             std::lock_guard<std::mutex> lk(mu_);
             stop_ = true;
@@ -181,7 +191,10 @@ public:
         for (auto& t : workers_) {
             if (t.joinable()) t.join();
         }
+        workers_.clear();
     }
+
+public:
 
     int num_threads() const noexcept { return active_threads_; }
 
@@ -1031,7 +1044,7 @@ struct SingleSamplePriorSpec {
 struct SingleSampleFoldedConfig {
     int is_samples = 2048;
     int is_max_samples = 4096;
-    double student_t_df = 7.0;                 // Heavy-tailed Student-t proposal degrees of freedom
+    double student_t_df = 4.0;                 // Student-t proposal df (<= log_disp_df so tails cover prior)
     double cov_inflate = 1.15;                 // Proposal covariance inflation factor for tail coverage
     double psis_k_threshold = 0.70;            // Vehtari et al. (2024) PSIS diagnostic threshold
     double mahal_thresh = 3.5;                 // Adjacent-swap Mahalanobis distance for tie clustering

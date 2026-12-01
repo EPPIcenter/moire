@@ -1,4 +1,4 @@
-# WS6 Fair 2x2 Cross-Simulator Benchmark & Proportion-Prior Sensitivity Check
+# Fair 2x2 Cross-Simulator Benchmark & Proportion-Prior Sensitivity Check
 #
 # Run against an optimized (-O2) install:
 #   TMP_LIB=$(mktemp -d)
@@ -10,7 +10,7 @@ suppressPackageStartupMessages({
 })
 
 cat("==========================================================================\n")
-cat("WS6 Post-hoc Phasing: Fair 2x2 Cross-Simulator Benchmark (3 Replicates)\n")
+cat("Post-hoc Phasing: Fair 2x2 Cross-Simulator Benchmark (3 Replicates)\n")
 cat("==========================================================================\n\n")
 
 # ----------------------------------------------------------------------------
@@ -393,6 +393,13 @@ for (rep_i in seq_len(n_reps)) {
     is_samples = 1024L, is_max_samples = 2048L, num_draws = 300L,
     num_threads = 4L, seed = 6000L + rep_i
   )
+  phB_drop_free <- phase_samples(
+    fit = fitB_m5, data = datB, max_coi = 5L, af_mode = "mean",
+    dropout = TRUE, relatedness = TRUE, read_dispersion = "free",
+    include_zero_read_loci = TRUE,
+    is_samples = 1024L, is_max_samples = 2048L, num_draws = 300L,
+    num_threads = 4L, seed = 6000L + rep_i
+  )
   phB_auto <- phase_samples(
     fit = fitB_m5, data = datB, max_coi = 5L, af_mode = "mean",
     dropout = TRUE, relatedness = TRUE, read_dispersion = "auto",
@@ -408,6 +415,9 @@ for (rep_i in seq_len(n_reps)) {
   add_row("SimB_Unphased", "Stage6A rel-only (free disp)", phB_rel$samples$coi_map, phB_rel$samples$post_coi_mean,
           trB$true_coi, k_hat = phB_rel$samples$psis_k_hat,
           ms_per_s = phB_rel$settings$total_runtime_ms / nrow(trB))
+  add_row("SimB_Unphased", "Stage6A drop+rel (free disp)", phB_drop_free$samples$coi_map, phB_drop_free$samples$post_coi_mean,
+          trB$true_coi, k_hat = phB_drop_free$samples$psis_k_hat,
+          ms_per_s = phB_drop_free$settings$total_runtime_ms / nrow(trB))
   add_row("SimB_Unphased", "Stage6A drop+rel (auto/est disp)", phB_auto$samples$coi_map, phB_auto$samples$post_coi_mean,
           trB$true_coi, k_hat = phB_auto$samples$psis_k_hat,
           ms_per_s = phB_auto$settings$total_runtime_ms / nrow(trB),

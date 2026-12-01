@@ -149,7 +149,8 @@ this file when a feature changes state.
   $O(J_l 3^m)$ allele-subset DP (with optional Poisson template-scale allelic
   dropout and exchangeable Pólya-urn relatedness `urn_r`) and Helmert-ILR
   Weyl-cone folded Student-t importance sampling with Vehtari PSIS diagnostics
-  and non-oracle cohort read-overdispersion anchoring (`read_dispersion = "auto"`).
+  and opt-in cohort read-overdispersion anchoring (`read_dispersion = "estimate"`
+  or `"auto"`, default `"free"`).
   Supersedes the parked "Phased strain proportions" entry below; in-MCMC
   phasing (Stage 6B) is dropped due to $O(J_l 3^m)$/$O(J_l 4^m)$ sweep cost
   and cross-simulator trade-offs.
@@ -189,3 +190,7 @@ this file when a feature changes state.
 - Rank-one continuous spatial surface (`spatial = TRUE`, ADR-0012; removed
   pre-Paper 1 in favour of per-allele `site_field = TRUE` for neutral
   isolation by distance; history preserved through `0c395ab`).
+- In-MCMC phased read-count observation model (ADR-0026, Stage 6B): dropped
+  due to $O(J_l 3^m\text{–}4^m)$ scaling at $m \ge 5$, trans-dimensional move
+  complexity, and regime-dependent accuracy; retained only as post-hoc
+  `phase_samples()`.

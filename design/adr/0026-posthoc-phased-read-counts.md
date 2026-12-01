@@ -77,7 +77,8 @@ per-COI marginal log-likelihoods, and COI posterior weights:
    modes in the fundamental Weyl cone $\mathcal{F}_{S_m}$; adjacent-swap
    Mahalanobis distances detect local tie stabilizers $H_c \le S_m$ (such as
    equal-$p$ clusters) and construct $H_c$-Reynolds-averaged heavy-tailed
-   Student-$t_7$ mixture proposals folded onto $\mathcal{F}_{S_m}$ with exact
+   Student-$t_4$ mixture proposals (matching the `log_disp_df = 4` prior tail
+   so proposal tails cover the prior) folded onto $\mathcal{F}_{S_m}$ with exact
    $O(n_{\mathrm{modes}})$ mixture density evaluation, Vehtari (2024) PSIS
    $\hat{k}$ diagnostics with adaptive doubling, and systematic SIR resampling.
    - **Proper target density**: all unconstrained coordinates are evaluated
@@ -88,22 +89,29 @@ per-COI marginal log-likelihoods, and COI posterior weights:
      helpers (matching `DESCRIPTION` and `src/Makevars`), explicit per-thread
      `DpScratch` workspaces (zero non-trivial `thread_local` objects), a
      `ScopedThreadPool` that joins on scope exit (fork-safe across
-     `parallel::mclapply`) with an epoch-safe exception barrier, and
-     `Rcpp::checkUserInterrupt()` checked on the main thread between sample
-     batches. Results are bitwise identical across `num_threads`.
+     `parallel::mclapply`) with constructor rollback and an epoch-safe
+     exception barrier, and `Rcpp::checkUserInterrupt()` checked on the main
+     thread between sample batches. Results are bitwise identical across
+     `num_threads`.
 
-3. **Non-oracle cohort read-overdispersion anchoring (`read_dispersion = "auto"`).**
-   When `dropout = TRUE`, jointly estimating free per-sample
-   $(\log B_{\mathrm{tpl}}, \log \phi_{\mathrm{read}})$ produces a hyperbolic
+3. **Sample-independent default (`read_dispersion = "free"`) and opt-in cohort anchoring (`"estimate"` / `"auto"`).**
+   By default (`read_dispersion = "free"`), each sample estimates its own
+   scalar $\log \phi_{\mathrm{read}}$ under `log_read_dispersion_prior`, so
+   each sample's posterior depends only on that sample's data. When
+   `dropout = TRUE`, jointly estimating free per-sample
+   $(\log B_{\mathrm{tpl}}, \log \phi_{\mathrm{read}})$ introduces a hyperbolic
    ridge through $\phi_{\mathrm{eff}} = \phi_{\mathrm{read}} W / (\phi_{\mathrm{read}} + W + 1)$
-   that degrades IS tail behavior (PSIS $\hat{k} < 0.70$ drops to ~59%). Under
-   `read_dispersion = "auto"` (the default), cohorts with `dropout = TRUE` and
-   $\ge 2$ samples run a fast non-oracle Pass 1 without dropout across
-   multi-allelic samples and anchor a panel-wide $\hat{\phi}_{\mathrm{read}}$
-   at the 75th percentile of Pass-1 polyclonal posterior medians (isolating
-   high-template samples from low-template attenuation), breaking the ridge
-   without any oracle input. Users can also pass `"free"`, `"estimate"`, or a
-   fixed positive scalar/per-locus vector.
+   that lowers IS tail pass rates (PSIS $\hat{k} < 0.70$ around 52–56%).
+   Opting into `read_dispersion = "estimate"` (or `"auto"`, which selects
+   `"estimate"` when `dropout = TRUE` and `length(samples) >= 2`) runs a fast
+   two-pass non-oracle Pass 1 without dropout across multi-allelic samples and
+   anchors a panel-wide $\hat{\phi}_{\mathrm{read}}$ at the 75th percentile of
+   Pass-1 polyclonal posterior medians. Because `"estimate"` / `"auto"` pool
+   information across the selected cohort, each sample's result depends on
+   which other samples are passed in `samples`, and trades higher PSIS pass
+   rates against a modest COI-RMSE penalty on simulated phased cohorts (see
+   benchmark below). Users can also pass a fixed positive scalar or per-locus
+   vector.
 
 4. **Plug-in allele-frequency consumption (`af_mode`).**
    `af_mode = "mean"` (default) plugs in each sample's membership-weighted
@@ -149,37 +157,46 @@ per-COI marginal log-likelihoods, and COI posterior weights:
 - **Bit-identity**: `data-raw/profiling/bit_identity.R` confirms 100%
   bit-identical `run_mcmc()` output vs `11d6c1c`.
 
-### Fair 2×2 Cross-Simulator Benchmark (2026-12-01, `-O2`, 3 Replicates, Zero Oracle Inputs)
+### Fair 2×2 Cross-Simulator Benchmark (2026-12-01, `-O2`, 3 Replicates, Known Site Labels)
 
 Run via `data-raw/phased_read_counts/benchmark.R` (48 samples × 30 loci × 8
-alleles, 2 populations, `drift = 0.15`, `num_threads = 4`, reporting
-`mean [min, max]` across 3 replicates). Both MOIRE unphased and `phase_samples`
-are evaluated on MAP COI exact accuracy and posterior-mean COI RMSE;
-`phase_samples` consumes only MOIRE's fitted allele frequencies and fitted
-COI rate (`read_dispersion = "auto"` estimates panel dispersion from data).
+alleles, 2 known sites passed as `population_labels = tr$pop`, `drift = 0.15`,
+`num_threads = 4`, reporting `mean [min, max]` across 3 replicates). MOIRE
+unphased fits ran single chains (`400` burn-in + `400` draws) with known site
+labels and no convergence check; `phase_samples` consumes only MOIRE's fitted
+allele frequencies and fitted COI rate (no ground-truth `coi_rate` or
+`read_dispersion`). Both models are evaluated on MAP COI exact accuracy and
+posterior-mean COI RMSE.
 
 | Simulator | Model | MAP COI Acc | Mean COI RMSE | Minor Prop RMSE | `urn_r` MAE | PSIS $\hat{k} < 0.7$ (%) | Median $\hat{k}$ | ms / sample | Est. $\hat{\phi}_{\mathrm{read}}$ |
 |---|---|---|---|---|---|---|---|---|---|
-| Sim A (Phased) | MOIRE unphased (`max_coi=5`) | 0.465 [0.458, 0.479] | 0.962 [0.930, 0.984] | — | — | — | — | 101.3 [98.6, 103.6] | — |
-| Sim A (Phased) | MOIRE unphased (`max_coi=20`) | 0.451 [0.438, 0.479] | 1.098 [1.026, 1.194] | — | — | — | — | 110.6 [106.4, 113.8] | — |
-| Sim A (Phased) | `phase_samples` rel-only (`free`) | 0.771 [0.688, 0.854] | 0.538 [0.516, 0.550] | 0.0826 [0.0756, 0.0885] | 0.108 [0.096, 0.116] | 78.5 [75.0, 83.3] | 0.530 [0.494, 0.551] | 104.2 [100.4, 109.1] | — |
-| Sim A (Phased) | `phase_samples` drop+rel (`free`) | 0.750 [0.729, 0.792] | 0.587 [0.560, 0.618] | 0.0748 [0.0715, 0.0771] | 0.124 [0.117, 0.130] | 59.0 [58.3, 60.4] | 0.678 [0.674, 0.686] | 477.3 [431.8, 504.6] | — |
-| Sim A (Phased) | `phase_samples` drop+rel (`auto`) | 0.722 [0.667, 0.792] | 0.647 [0.628, 0.659] | 0.0647 [0.0516, 0.0759] | 0.120 [0.117, 0.123] | 74.3 [64.6, 83.3] | 0.576 [0.561, 0.600] | 446.5 [422.9, 493.3] | 83.1 [80.2, 86.4] |
-| Sim B (Unphased) | MOIRE unphased (`max_coi=5`) | 0.910 [0.896, 0.917] | 0.262 [0.243, 0.284] | — | — | — | — | 82.1 [78.8, 86.6] | — |
-| Sim B (Unphased) | MOIRE unphased (`max_coi=20`) | 0.917 [0.875, 0.938] | 0.259 [0.228, 0.305] | — | — | — | — | 88.1 [84.2, 92.6] | — |
-| Sim B (Unphased) | `phase_samples` rel-only (`free`) | 0.875 [0.854, 0.917] | 0.360 [0.310, 0.418] | — | — | 86.8 [77.1, 95.8] | 0.574 [0.548, 0.591] | 79.8 [75.5, 85.5] | — |
-| Sim B (Unphased) | `phase_samples` drop+rel (`auto`) | 0.896 [0.875, 0.917] | 0.333 [0.253, 0.389] | — | — | 72.9 [68.8, 79.2] | 0.515 [0.348, 0.681] | 391.3 [363.5, 421.9] | 7.0 [5.6, 9.1] |
+| Sim A (Phased) | MOIRE unphased (`max_coi=5`) | 0.465 [0.458, 0.479] | 0.962 [0.930, 0.984] | — | — | — | — | 111.3 [109.7, 113.2] | — |
+| Sim A (Phased) | MOIRE unphased (`max_coi=20`) | 0.451 [0.438, 0.479] | 1.098 [1.026, 1.194] | — | — | — | — | 124.2 [119.9, 130.1] | — |
+| Sim A (Phased) | `phase_samples` rel-only (`free`) | 0.771 [0.667, 0.854] | 0.533 [0.513, 0.550] | 0.0828 [0.0737, 0.0890] | 0.111 [0.099, 0.123] | 85.4 [79.2, 89.6] | 0.491 [0.471, 0.527] | 107.9 [106.2, 109.1] | — |
+| Sim A (Phased) | `phase_samples` drop+rel (`free`) | 0.722 [0.646, 0.833] | 0.587 [0.567, 0.618] | 0.0772 [0.0701, 0.0842] | 0.127 [0.121, 0.135] | 56.2 [54.2, 58.3] | 0.682 [0.680, 0.684] | 518.7 [466.7, 565.2] | — |
+| Sim A (Phased) | `phase_samples` drop+rel (`auto`/`est`) | 0.715 [0.667, 0.771] | 0.648 [0.637, 0.656] | 0.0651 [0.0512, 0.0770] | 0.122 [0.121, 0.124] | 84.0 [77.1, 89.6] | 0.540 [0.507, 0.561] | 449.7 [424.6, 478.6] | 86.4 [81.3, 89.4] |
+| Sim B (Unphased) | MOIRE unphased (`max_coi=5`) | 0.910 [0.896, 0.917] | 0.262 [0.243, 0.284] | — | — | — | — | 88.4 [84.2, 92.0] | — |
+| Sim B (Unphased) | MOIRE unphased (`max_coi=20`) | 0.917 [0.875, 0.938] | 0.259 [0.228, 0.305] | — | — | — | — | 97.8 [96.2, 99.6] | — |
+| Sim B (Unphased) | `phase_samples` rel-only (`free`) | 0.875 [0.854, 0.917] | 0.357 [0.309, 0.410] | — | — | 88.2 [79.2, 95.8] | 0.538 [0.514, 0.550] | 81.4 [78.0, 87.2] | — |
+| Sim B (Unphased) | `phase_samples` drop+rel (`free`) | 0.875 [0.812, 0.917] | 0.357 [0.284, 0.468] | — | — | 52.1 [45.8, 56.2] | 0.710 [0.667, 0.785] | 465.4 [439.6, 479.5] | — |
+| Sim B (Unphased) | `phase_samples` drop+rel (`auto`/`est`) | 0.882 [0.875, 0.896] | 0.329 [0.255, 0.388] | — | — | 79.2 [72.9, 89.6] | 0.553 [0.455, 0.644] | 404.4 [353.4, 445.3] | 6.8 [5.3, 9.6] |
 
-### Proportion-Prior Sensitivity Check (Sim A Rep 1, `drop+rel`, `read_dispersion = "auto"`)
+### Proportion-Prior Sensitivity Check (Single Replicate, Sim A Rep 1, `drop+rel`, `auto`/`est`)
+
+Single-replicate, single-seed check illustrating sensitivity of Bayes-factor
+COI weights to the proportion prior (COI RMSE ranges from `0.540` to `0.797`
+across priors; tighter priors `logistic_normal(0.75)` and `dirichlet(2.0)`
+outperform the broader default `logistic_normal(1.25)` on this cohort, and
+single-seed noise is ~0.01–0.04 in MAP accuracy):
 
 | Prior | Param | MAP COI Acc | Mean COI RMSE | Minor Prop RMSE | `urn_r` MAE | PSIS $\hat{k} < 0.7$ (%) | Median $\hat{k}$ |
 |---|---|---|---|---|---|---|---|
-| `logistic_normal` | 0.75 | 0.708 | 0.560 | 0.0633 | 0.125 | 79.2 | 0.595 |
-| `logistic_normal` | 1.25 | 0.708 | 0.651 | 0.0769 | 0.121 | 75.0 | 0.641 |
-| `logistic_normal` | 2.00 | 0.667 | 0.770 | 0.0909 | 0.120 | 68.8 | 0.606 |
-| `dirichlet` | 0.50 | 0.646 | 0.790 | 0.0930 | 0.119 | 72.9 | 0.635 |
-| `dirichlet` | 1.00 | 0.646 | 0.622 | 0.0855 | 0.120 | 66.7 | 0.587 |
-| `dirichlet` | 2.00 | 0.729 | 0.539 | 0.0621 | 0.123 | 79.2 | 0.613 |
+| `logistic_normal` | 0.75 | 0.708 | 0.561 | 0.0605 | 0.121 | 79.2 | 0.597 |
+| `logistic_normal` | 1.25 | 0.667 | 0.660 | 0.0757 | 0.124 | 75.0 | 0.598 |
+| `logistic_normal` | 2.00 | 0.625 | 0.797 | 0.0984 | 0.128 | 72.9 | 0.595 |
+| `dirichlet` | 0.50 | 0.625 | 0.791 | 0.0934 | 0.125 | 75.0 | 0.624 |
+| `dirichlet` | 1.00 | 0.667 | 0.622 | 0.0760 | 0.127 | 72.9 | 0.627 |
+| `dirichlet` | 2.00 | 0.729 | 0.540 | 0.0608 | 0.125 | 81.2 | 0.622 |
 
 ## Consequences
 
@@ -190,9 +207,15 @@ COI rate (`read_dispersion = "auto"` estimates panel dispersion from data).
   gains substantial COI and minor-strain accuracy when strain proportions are
   shared across loci (Sim A), whereas MOIRE's unphased read-count model remains
   stronger when per-locus read fractions vary independently (Sim B).
-- Non-oracle cohort anchoring (`read_dispersion = "auto"`) raises dropout PSIS
-  $\hat{k} < 0.70$ pass rates from 59.0% to 74.3% and improves minor-proportion
-  RMSE from 0.0748 to 0.0647 without oracle inputs.
+- On Sim A, the no-dropout variant (`rel-only`, `free`) achieves the lowest
+  COI RMSE (`0.533`) and highest MAP accuracy (`0.771`, PSIS $\hat{k} < 0.70$
+  = `85.4%`). Under `dropout = TRUE`, cohort anchoring (`read_dispersion = "estimate"`)
+  substantially improves PSIS $\hat{k} < 0.70$ pass rates (Sim A: `56.2% → 84.0%`;
+  Sim B: `52.1% → 79.2%`), cuts Sim A minor-proportion RMSE (`0.0772 → 0.0651`)
+  and Sim B COI RMSE (`0.357 → 0.329`), but worsens Sim A posterior-mean COI
+  RMSE in all three replicates (`0.587 → 0.648`) and couples each sample's
+  estimate to the cohort passed in `samples`. For that reason `"free"` remains
+  the default and `"estimate"` / `"auto"` are opt-in.
 - Real-data validation (comparing phased vs unphased read-count fits on field
   amplicon panels) remains Paper 2 follow-up work before promotion out of
   exploratory status.

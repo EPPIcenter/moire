@@ -58,13 +58,18 @@
 #'  concentration parameter for `"dirichlet"`.
 #' @param read_dispersion Read-count Dirichlet-multinomial overdispersion
 #'  concentration (distinct from MOIRE's within-host evenness). Accepts:
-#'  - `"auto"` (default): `"free"` when `dropout = FALSE` or a single sample is
-#'    phased; `"estimate"` (two-pass non-oracle cohort empirical-Bayes anchor)
-#'    when `dropout = TRUE` on two or more samples to break the
-#'    `(log template_scale, log read_dispersion)` ridge.
-#'  - `"estimate"`: two-pass cohort estimator using a fast classical pass
-#'    without dropout to anchor a panel-wide scalar concentration.
-#'  - `"free"`: estimate a per-sample scalar under `log_read_dispersion_prior`.
+#'  - `"free"` (default): estimate a per-sample scalar under
+#'    `log_read_dispersion_prior` so each sample's posterior depends only on
+#'    that sample's data.
+#'  - `"estimate"`: two-pass non-oracle cohort estimator using a fast classical
+#'    pass without dropout to anchor a panel-wide scalar concentration. Improves
+#'    PSIS \eqn{\hat{k}} under `dropout = TRUE` by breaking the
+#'    `(log template_scale, log read_dispersion)` ridge, at the cost of making
+#'    each sample depend on the selected cohort `samples` and modestly
+#'    increasing posterior-mean COI RMSE on simulated phased cohorts (ADR-0026).
+#'  - `"auto"`: `"estimate"` when `dropout = TRUE` on two or more samples,
+#'    otherwise `"free"` (note: a single sample phased alone uses `"free"` while
+#'    a multi-sample call uses `"estimate"`).
 #'  - A positive numeric scalar or per-locus vector fixing read overdispersion.
 #' @param log_read_dispersion_prior Named numeric vector `c(loc, scale, df)`
 #'  for the Student-t prior on global log read overdispersion when estimated.
@@ -113,7 +118,7 @@ phase_samples <- function(
     coi_rate = NULL,
     proportion_prior = c("logistic_normal", "dirichlet"),
     proportion_prior_param = 1.25,
-    read_dispersion = "auto",
+    read_dispersion = "free",
     log_read_dispersion_prior = c(loc = 4.6, scale = 1.5, df = 4.0),
     eps_fixed = NULL,
     eps_max = 0.05,
@@ -475,7 +480,9 @@ print.moire_phased <- function(x, ...) {
   n_s <- nrow(x$samples)
   high_k <- sum(is.finite(x$samples$psis_k_hat) &
                 x$samples$psis_k_hat >= x$settings$psis_k_threshold)
-  at_cap <- sum(is.finite(x$samples$p_at_max_coi) & x$samples$p_at_max_coi >= 0.05)
+  # Flag samples placing >= 5% posterior mass at the COI truncation cap.
+  cap_warn_prob <- 0.05
+  at_cap <- sum(is.finite(x$samples$p_at_max_coi) & x$samples$p_at_max_coi >= cap_warn_prob)
   cat(sprintf(
     "MOIRE post-hoc phasing: %d sample(s), max_coi = %d, dropout = %s, relatedness = %s\n",
     n_s, x$settings$max_coi, x$settings$dropout, x$settings$relatedness
@@ -612,6 +619,18 @@ estimate_cohort_read_dispersion <- function(
     rowSums(counts_list[[i]]) > 0L
   })
 
+  # Unused placeholder priors (dropout and relatedness are off in Pass 1) and
+  # safe Pass-1 seed offset (avoids 32-bit integer overflow near INT_MAX).
+  pass1_unused_tscale_fixed <- -1.0
+  pass1_unused_tscale_loc <- 4.5
+  pass1_unused_tscale_sd <- 2.0
+  pass1_unused_urn_fixed <- -1.0
+  pass1_unused_urn_alpha <- 1.0
+  pass1_unused_urn_beta <- 3.0
+  pass1_psis_k_threshold <- 0.70
+  pass1_seed_offset <- 17
+  pass1_seed <- as.integer(((as.numeric(seed) + pass1_seed_offset - 1) %% 2147483646) + 1)
+
   res1 <- phased_folded_is_cohort_cpp(
     counts_list = counts_list[cand],
     active_list = act_pass1,
@@ -630,18 +649,18 @@ estimate_cohort_read_dispersion <- function(
     log_disp_loc = as.numeric(log_read_dispersion_prior[["loc"]]),
     log_disp_scale = as.numeric(log_read_dispersion_prior[["scale"]]),
     log_disp_df = as.numeric(log_read_dispersion_prior[["df"]]),
-    template_scale_fixed = -1.0,
-    log_template_loc = 4.5,
-    log_template_scale = 2.0,
-    urn_r_fixed = -1.0,
-    urn_r_prior_alpha = 1.0,
-    urn_r_prior_beta = 3.0,
+    template_scale_fixed = pass1_unused_tscale_fixed,
+    log_template_loc = pass1_unused_tscale_loc,
+    log_template_scale = pass1_unused_tscale_sd,
+    urn_r_fixed = pass1_unused_urn_fixed,
+    urn_r_prior_alpha = pass1_unused_urn_alpha,
+    urn_r_prior_beta = pass1_unused_urn_beta,
     is_samples = pass1_is_samples,
     is_max_samples = pass1_is_samples,
-    psis_k_threshold = 0.70,
+    psis_k_threshold = pass1_psis_k_threshold,
     num_draws = pass1_num_draws,
     num_threads = num_threads,
-    seed = seed + 17L
+    seed = pass1_seed
   )
 
   poly_disp <- numeric(0)

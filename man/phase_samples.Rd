@@ -18,7 +18,7 @@ phase_samples(
   coi_rate = NULL,
   proportion_prior = c("logistic_normal", "dirichlet"),
   proportion_prior_param = 1.25,
-  read_dispersion = "auto",
+  read_dispersion = "free",
   log_read_dispersion_prior = c(loc = 4.6, scale = 1.5, df = 4),
   eps_fixed = NULL,
   eps_max = 0.05,
@@ -82,13 +82,18 @@ concentration parameter for \code{"dirichlet"}.}
 \item{read_dispersion}{Read-count Dirichlet-multinomial overdispersion
 concentration (distinct from MOIRE's within-host evenness). Accepts:
 \itemize{
-\item \code{"auto"} (default): \code{"free"} when \code{dropout = FALSE} or a single sample is
-phased; \code{"estimate"} (two-pass non-oracle cohort empirical-Bayes anchor)
-when \code{dropout = TRUE} on two or more samples to break the
-\verb{(log template_scale, log read_dispersion)} ridge.
-\item \code{"estimate"}: two-pass cohort estimator using a fast classical pass
-without dropout to anchor a panel-wide scalar concentration.
-\item \code{"free"}: estimate a per-sample scalar under \code{log_read_dispersion_prior}.
+\item \code{"free"} (default): estimate a per-sample scalar under
+\code{log_read_dispersion_prior} so each sample's posterior depends only on
+that sample's data.
+\item \code{"estimate"}: two-pass non-oracle cohort estimator using a fast classical
+pass without dropout to anchor a panel-wide scalar concentration. Improves
+PSIS \eqn{\hat{k}} under \code{dropout = TRUE} by breaking the
+\verb{(log template_scale, log read_dispersion)} ridge, at the cost of making
+each sample depend on the selected cohort \code{samples} and modestly
+increasing posterior-mean COI RMSE on simulated phased cohorts (ADR-0026).
+\item \code{"auto"}: \code{"estimate"} when \code{dropout = TRUE} on two or more samples,
+otherwise \code{"free"} (note: a single sample phased alone uses \code{"free"} while
+a multi-sample call uses \code{"estimate"}).
 \item A positive numeric scalar or per-locus vector fixing read overdispersion.
 }}
 
