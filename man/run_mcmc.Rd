@@ -642,7 +642,8 @@ sampler for allele frequencies and the F-model drift hierarchy: \code{"salt"}
 uses MOIRE's single-allele logit random walk (SALT) and scalar drift
 Metropolis moves; \code{"nuts"} uses Helmert-ILR No-U-Turn sampling on allele
 and ancestral frequencies and dense-mass centered/non-centered NUTS on the
-drift hierarchy. Cannot be combined with \code{site_field = TRUE}.}
+drift hierarchy. Cannot be combined with \code{site_field = TRUE}, and is
+disabled with a warning when \code{site_freqs} fixes the frequency tables.}
 
 \item{site_field}{Logical, or \code{NULL}. With \code{population_labels}, give the
 sites' tables a prior that lets nearby sites agree, in place of each

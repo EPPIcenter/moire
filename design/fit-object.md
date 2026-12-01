@@ -359,19 +359,19 @@ and nothing for κ, ω, ψ or the per-locus latent-genotype move.
 `label_schedule[[r]]`: named numeric, `gibbs_interval` (the **Gibbs label
 pass** cadence in force after burn-in: 1, 10, or the fixed
 `label_gibbs_interval`; 1 when K = 1), `velocity_gibbs`, `velocity_mixed`,
+`switches_gibbs`, `switches_mh`, `cost_gibbs`, `cost_mh`, `cost_other` (NaN
+unless `"auto"` with K > 1).
 
 `freq_nuts_diagnostics` (present only when `sampler_args$freq_use_nuts` is `TRUE`;
-ADR-0023): named list over the six NUTS blocks of tempered chain 0 (`p`, `p_anc`,
-`joint_locus`, `drift_centered`, `drift_nc`, `drift_hyper`). Scalar blocks hold
+ADR-0023): named list over the six NUTS updates of tempered chain 0 (`p`, `p_anc`,
+`joint_locus`, `drift_centered`, `drift_nc`, `drift_hyper`). Scalar updates hold
 `dim`, `step_size`, `frozen`, `attempts`, `accepts`, `mean_accept_stat`,
 `divergences`, `warmup_divergences`, `infeasible_starts`, `mean_leapfrog_steps`,
-and `max_depth_hits`; vector blocks (`p`, `p_anc`, `joint_locus`) aggregate the
-counts across active blocks and report `blocks` and `step_sizes`. `attempts`,
+and `max_depth_hits`; vector updates (`p`, `p_anc`, `joint_locus`) aggregate the
+counts across active elements and report `blocks` and `step_sizes`. `attempts`,
 `accepts`, `divergences`, `mean_accept_stat`, `mean_leapfrog_steps`, and
 `max_depth_hits` accumulate during sampling only; `infeasible_starts` counts
 any call whose initial point or gradient was non-finite (burn-in or sampling).
-`switches_gibbs`, `switches_mh`, `cost_gibbs`, `cost_mh`, `cost_other` (NaN
-unless `"auto"` with K > 1).
 
 ## How summaries tell which model was fit
 

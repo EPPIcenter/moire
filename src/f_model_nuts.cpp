@@ -30,13 +30,10 @@ namespace
 {
 // Floor on simplex entries enforced by NUTS in binary32 storage precision.
 // sample_dirichlet(..., 1e-12f) clamps to float(1e-12) = 9.99999996e-13f and
-// divides by a float sum near 1.0f, so its draws stay above 9.99e-13f; checking
-// static_cast<float>(p[a]) >= freq_table_floor_nuts_f (9.9e-13f) guarantees
-// that (1) every sample_dirichlet(..., 1e-12f) draw is strictly interior, and
-// (2) any accepted NUTS proposal committed as float survives double-precision
-// simplex_to_ilr -> ilr_to_simplex round-tripping on the next sweep without
-// falling below the floor (a half float-ULP margin of ~6e-8 relative vs ~1e-14
-// ILR round-trip error).
+// divides by a float sum near 1.0f, so its draws stay above 9.99e-13f (~1%
+// above freq_table_floor_nuts_f = 9.9e-13f). Checking static_cast<float>(p[a])
+// >= freq_table_floor_nuts_f keeps newly drawn tables strictly interior and
+// avoids spurious binary32-to-double rounding rejections on reload.
 constexpr float freq_table_floor_nuts_f = 9.9e-13f;
 // Double-precision aliases for F-model bounds and hyperpriors from chain.h.
 constexpr double freq_min_drift = static_cast<double>(min_drift);

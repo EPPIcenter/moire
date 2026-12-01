@@ -77,11 +77,9 @@ C++17 with zero external dependencies:
    Enforce `static_cast<float>(p[a]) >= 9.9e-13f` (`freq_table_floor_nuts_f`)
    by returning $+\infty$ potential energy. Because `sample_dirichlet(..., 1e-12f)`
    (used by `draw_empty_population_from_prior` and split-merge proposals)
-   produces binary32 values $\ge 9.99 \times 10^{-13}$, and any committed NUTS
-   float value sits at least one-half binary32 ULP ($\approx 6 \times 10^{-8}$
-   relative, vs $\approx 10^{-14}$ ILR round-trip error) above the support
-   cutoff, initial points on newly reoccupied populations are guaranteed
-   feasible (`infeasible_starts == 0`).
+   produces binary32 values $\ge 9.99 \times 10^{-13}$ (roughly 1% above
+   `9.9e-13f`), initial points on newly reoccupied populations stay strictly
+   interior and feasible (`infeasible_starts == 0`).
 8. **Stay opt-in (`freq_sampler = "salt"` default)**:
    Default `"salt"` stays 100% bit-identical to pre-ADR-0023 runs.
    `freq_sampler = "nuts"` is refused when `site_field = TRUE` (the site field
@@ -89,7 +87,7 @@ C++17 with zero external dependencies:
    `site_freqs` fixes the tables. Diagnostics are exported on tempered chain 0
    as `freq_nuts_diagnostics` when `freq_use_nuts` is active.
 
-## Caveat: `table_floor` Boundary Divergences Under Unlabelled Mixtures
+## Caveat: simplex-floor boundary divergences under unlabelled mixtures
 
 On unlabelled overfitted mixtures with `ancestral_offset = 0` (such as Zambezi
 $K = 4$), spare or lightly occupied populations contain unobserved alleles
@@ -142,9 +140,9 @@ remains opt-in rather than replacing `"salt"` globally.
   - **Zambezi $K=4$ unlabelled** (label-invariant + ECR active pops): `p_med`
     **6.00× `[4.63–8.23]`**, `p_q10` **3.23× `[1.55–6.06]`**, `anc` **3.08×
     `[2.74–3.32]`**, sorted `F_med` **4.28× `[1.22–10.93]`**, sorted `F_min`
-    **3.06× `[0.46–8.86]`**, `zero_v = 4` (out of ~3,000 traces, from rare
-    unobserved alleles hitting the `9.9e-13f` boundary under
-    `ancestral_offset = 0`), `div = 13.96%`.
+    **3.06× `[0.46–8.86]`**, `zero_v = 4` (out of ~3,000 traces; `infeasible_starts = 0`,
+    from rare-allele / dominant-allele binary32 saturation or non-finite ESS on
+    extreme `ancestral_offset = 0` traces), `div = 13.96%`.
   - **Namibia $K=8$ known sites**: `p_med` **6.22× `[6.17–6.30]`**, `p_q10`
     **5.45× `[5.18–5.57]`**, global `p_min` **1.17× `[0.64–2.01]`**, `anc`
     **6.11× `[5.54–6.73]`**, `F_med` **2.82× `[2.08–3.58]`**, `F_min` **4.85×
@@ -157,8 +155,8 @@ remains opt-in rather than replacing `"salt"` globally.
     `p_med` **3.58× / 5.80× / 6.70× / 7.91×**, `p_q10` **2.10× / 2.61× /
     3.37× / 3.73×**, `anc` **3.40× / 4.36× / 3.36× / 2.86×**, `F_med` **4.09× /
     2.03× / 1.68× / 1.47×**; worst single rare unobserved allele `p_min` is
-    `0.44×–1.28×` (`zero_v = 2` at $A_l = 25, 40$ from the `9.9e-13f` boundary
-    cliff, `div = 1.68% / 4.45% / 10.92% / 18.65%`).
+    `0.44×–1.28×` (`zero_v = 2` at $A_l = 25, 40$ with `infeasible_starts = 0`,
+    `div = 1.68% / 4.45% / 10.92% / 18.65%`).
   - **Low-drift $F = 0.01$ funnel stress test** ($K=4$ sites, $L=20$, $A_l=10$):
     `p_med` **6.86× `[6.28–7.58]`**, `anc` **10.94× `[10.22–12.05]`**, `F_med`
     **3.64× `[2.19–4.69]`**, `F_min` **4.51× `[2.16–5.87]`**, `zero_v = 0`,

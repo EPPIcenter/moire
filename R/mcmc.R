@@ -449,7 +449,8 @@
 #'  uses MOIRE's single-allele logit random walk (SALT) and scalar drift
 #'  Metropolis moves; `"nuts"` uses Helmert-ILR No-U-Turn sampling on allele
 #'  and ancestral frequencies and dense-mass centered/non-centered NUTS on the
-#'  drift hierarchy. Cannot be combined with `site_field = TRUE`.
+#'  drift hierarchy. Cannot be combined with `site_field = TRUE`, and is
+#'  disabled with a warning when `site_freqs` fixes the frequency tables.
 #' @param site_field Logical, or `NULL`. With `population_labels`, give the
 #'  sites' tables a prior that lets nearby sites agree, in place of each
 #'  site's independent drift from the ancestral table: each site's log allele

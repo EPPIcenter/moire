@@ -416,8 +416,8 @@ test_that("prior-only F-model drift recovery works under freq_sampler = 'nuts'",
   sim$is_missing[] <- TRUE
   sites <- rep(c("a", "b"), each = 3)
   # Use ancestral_offset = 1 so every Dirichlet concentration >= 1 and the
-  # table_floor = 1e-12 support boundary removes negligible prior mass; the
-  # exact marginal prior on each F_k is then Beta(2, 8) (mean 0.2).
+  # simplex support floor removes negligible prior mass; the exact marginal
+  # prior on each F_k is then Beta(2, 8) (mean 0.2).
   fit <- moire::run_mcmc(
     sim, is_missing = sim$is_missing, population_labels = sites,
     hierarchical_drift = FALSE, drift_alpha = 2, drift_beta = 8,

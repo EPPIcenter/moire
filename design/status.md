@@ -109,9 +109,11 @@ this file when a feature changes state.
   `src/block_nuts.h`, `src/helmert_ilr.h`, and `src/math_fast.h`. Verified by
   gradient parity, state probes, checkpoint/resume bit-identity, Geweke, and
   `same_posterior`, with 3.6×–12.3× higher median allele-frequency ESS/CPU-second
-  than SALT across all alleles; kept opt-in while default `"salt"` stays
-  bit-identical and while rare-allele boundary divergences under unlabelled
-  mixtures with `ancestral_offset = 0` are evaluated.
+  than SALT across all alleles (though the single worst rare unobserved allele
+  `p_min` can be slower, down to 0.44× under $K > 1$ with `ancestral_offset = 0`);
+  kept opt-in while default `"salt"` stays bit-identical and while rare-allele
+  boundary divergences under unlabelled mixtures with `ancestral_offset = 0`
+  are evaluated.
 
 ## Parked
 
