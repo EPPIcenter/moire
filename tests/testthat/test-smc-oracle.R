@@ -1,4 +1,4 @@
-# Adaptive-tempering SMC validation oracle (Stage 7A) tests (src/smc.h,
+# Adaptive-tempering SMC validation oracle tests (src/smc.h,
 # src/smc.cpp): observation-only state error, exact-enumeration log Z agreement,
 # planted-error detection, and schedule flags.
 
@@ -449,7 +449,7 @@ test_that("smc_oracle_probe reports log_z = 0 when missing and flags max_stages"
   expect_false(res_cap$nonfinite_exit)
 })
 
-test_that("Stage 7A SMC matches exact analytical log_z on slot_probe_data (full model)", {
+test_that("SMC oracle matches exact analytical log_z on slot_probe_data (full model)", {
   data <- slot_probe_data()
   args <- probe_args(
     data,
@@ -483,7 +483,7 @@ test_that("Stage 7A SMC matches exact analytical log_z on slot_probe_data (full 
   expect_lt(abs(smc$mean_lam_coi[1] - exact$mean_lam), 0.08)
 })
 
-test_that("Stage 7A SMC matches exact analytical log_z on small K = 2 unlabelled fixture", {
+test_that("SMC oracle matches exact analytical log_z on small K = 2 unlabelled fixture", {
   set.seed(7)
   sim <- moire::simulate_data(
     coi_rate = 1, num_samples = 3,
@@ -527,7 +527,7 @@ test_that("Stage 7A SMC matches exact analytical log_z on small K = 2 unlabelled
   expect_lt(max(abs(smc$population_summary$co_assignment - exact$co_assignment)), 0.1)
 })
 
-test_that("Stage 7A SMC matches exact state enumeration with clone_sharing and clone_families", {
+test_that("SMC oracle matches exact state enumeration with clone_sharing and clone_families", {
   set.seed(1)
   data <- moire::simulate_data(
     coi_rate = 1.5, num_samples = 2,
@@ -583,7 +583,7 @@ test_that("Stage 7A SMC matches exact state enumeration with clone_sharing and c
   }
 })
 
-test_that("Stage 7A SMC detects planted kernel, initialization, and skipped-move errors", {
+test_that("SMC oracle detects planted kernel, initialization, and skipped-move errors", {
   data <- slot_probe_data()
   args <- probe_args(
     data,

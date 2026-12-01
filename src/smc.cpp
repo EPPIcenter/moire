@@ -457,6 +457,7 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
                                               params.kappa_mu_sd);
                 const float prec = sampler.sample_gamma(
                     params.kappa_sigma_shape, 1.0f / params.kappa_sigma_scale);
+                // Matches WithinHostEvenness::update_hyper's [1e-3, 10] clamp.
                 ev.sigma = std::clamp(
                     std::sqrt(1.0f / std::max(prec, smc_min_kappa_precision)),
                     smc_min_kappa_sigma, smc_max_kappa_sigma);
@@ -1629,7 +1630,7 @@ SmcSingleResult SmcEngine::run_single(GenotypingData const &genotyping_data,
     return res;
 }
 
-/// Adaptive-tempering SMC validation oracle (Stage 7A).
+/// Adaptive-tempering SMC validation oracle.
 /// Initializes `num_particles` Chain particles from exact generative prior
 /// draws at beta = 0, adapts the observation temperature beta: 0 -> 1 by ESS
 /// bisection, resamples systematically, and rejuvenates each particle with

@@ -389,13 +389,6 @@ void MCMC::sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
                 after_move);
 }
 
-bool MCMC::is_skipped(const char *move) const
-{
-    return !skipped_moves.empty() and
-           std::find(skipped_moves.begin(), skipped_moves.end(), move) !=
-               skipped_moves.end();
-}
-
 bool MCMC::split_merge_due(int step) const
 {
     return params.split_merge_interval > 0 and

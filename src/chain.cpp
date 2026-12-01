@@ -4037,8 +4037,11 @@ double Chain::calc_f_model_prior()
 void Chain::resync_totals()
 {
     genotyping_llik_total_.reset(genotyping_llik_new);
-    genotyping_tx_total_.reset(genotyping_tx_part_new);
-    genotyping_obs_total_.reset(genotyping_obs_part_new);
+    if (temper_obs_only_)
+    {
+        genotyping_tx_total_.reset(genotyping_tx_part_new);
+        genotyping_obs_total_.reset(genotyping_obs_part_new);
+    }
     sample_prior_total_.reset(eps_neg_prior_new);
     // clone_slot_prior_new is empty without clone sharing.
     for (const auto *terms : {&eps_pos_prior_new, &relatedness_prior_new,
@@ -4059,8 +4062,11 @@ void Chain::resync_totals()
         }
     }
     founder_prior_total_.reset(founder_prior_new);
-    tx_llik = genotyping_tx_total_.value();
-    obs_llik = genotyping_obs_total_.value();
+    if (temper_obs_only_)
+    {
+        tx_llik = genotyping_tx_total_.value();
+        obs_llik = genotyping_obs_total_.value();
+    }
     accept_llik(calc_new_likelihood());
     prior = calc_new_prior();
 }

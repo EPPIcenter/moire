@@ -1,11 +1,11 @@
-# WS7 Stage 7A validation & scaling script (adaptive-tempering SMC oracle).
+# Adaptive-tempering SMC validation oracle benchmark & scaling script.
 #
 # Run against an optimized build installed with `R CMD INSTALL --preclean`:
-#   Rscript data-raw/smc_checks/ws7_smc_bench.R <lib_dir>
+#   Rscript data-raw/smc_checks/smc_oracle_bench.R <lib_dir>
 
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) < 1L) {
-  stop("usage: Rscript data-raw/smc_checks/ws7_smc_bench.R <lib_dir>")
+  stop("usage: Rscript data-raw/smc_checks/smc_oracle_bench.R <lib_dir>")
 }
 lib <- args[1]
 suppressMessages(library(moire, lib.loc = lib))
@@ -15,7 +15,7 @@ source("tests/testthat/helper-probe.R")
 source("tests/testthat/helper-slot-probe.R")
 
 cat("=========================================================================\n")
-cat("WS7 Stage 7A: Optimized Exact-Enumeration & Scale Validation\n")
+cat("SMC Oracle: Optimized Exact-Enumeration & Scale Validation\n")
 cat("=========================================================================\n")
 cat(sprintf("OpenMP enabled: %s\n\n", moire:::openmp_enabled()))
 
@@ -23,7 +23,7 @@ cat(sprintf("OpenMP enabled: %s\n\n", moire:::openmp_enabled()))
 test_exprs <- parse("tests/testthat/test-smc-oracle.R")
 eval(test_exprs[1:2])
 
-# 7A.1: slot_probe_data full continuous+discrete K=1
+# 1: slot_probe_data full continuous+discrete K=1
 data_k1 <- slot_probe_data()
 args_k1 <- probe_args(
   data_k1, allow_relatedness = FALSE, max_coi = 2L,
@@ -37,12 +37,12 @@ smc_k1 <- moire:::smc_oracle_probe(
   args_k1, num_particles = 512L, rejuv_sweeps = 5L, ess_fraction = 0.5,
   replicates = 4L
 )
-cat(sprintf("7A.1 K=1 full (slot_probe_data, %d states): exact=%.5f  smc=%.5f  diff=%+.5f  se=%.5f  stages=%d  time=%.3fs\n",
+cat(sprintf("[1] K=1 full (slot_probe_data, %d states): exact=%.5f  smc=%.5f  diff=%+.5f  se=%.5f  stages=%d  time=%.3fs\n",
             ex_k1$num_states, ex_k1$log_z, smc_k1$log_z,
             smc_k1$log_z - ex_k1$log_z, smc_k1$log_z_se,
             smc_k1$n_stages, smc_k1$runtime_seconds))
 
-# 7A.2: K=2 unlabelled full F-model
+# 2: K=2 unlabelled full F-model
 set.seed(7)
 sim_k2 <- moire::simulate_data(
   coi_rate = 1, num_samples = 3,
@@ -62,11 +62,11 @@ smc_k2 <- moire:::smc_oracle_probe(
   args_k2, num_particles = 512L, rejuv_sweeps = 6L, ess_fraction = 0.5,
   replicates = 4L
 )
-cat(sprintf("7A.2 K=2 unlabelled (3 samples, 2 loci):    exact=%.5f  smc=%.5f  diff=%+.5f  se=%.5f  stages=%d  time=%.3fs\n",
+cat(sprintf("[2] K=2 unlabelled (3 samples, 2 loci):    exact=%.5f  smc=%.5f  diff=%+.5f  se=%.5f  stages=%d  time=%.3fs\n",
             ex_k2$log_z, smc_k2$log_z, smc_k2$log_z - ex_k2$log_z,
             smc_k2$log_z_se, smc_k2$n_stages, smc_k2$runtime_seconds))
 
-# 7A.3: clone_sharing + clone_families (urn M=0 and parent law M=2)
+# 3: clone_sharing + clone_families (urn M=0 and parent law M=2)
 set.seed(1)
 sim_cl <- moire::simulate_data(
   coi_rate = 1.5, num_samples = 2,
@@ -95,13 +95,13 @@ for (gp in c(0L, 2L)) {
     args_cl, num_particles = 512L, rejuv_sweeps = 5L, ess_fraction = 0.5,
     replicates = 4L, skip = held_moves, fixed_scenario = ex_cl$scenario
   )
-  cat(sprintf("7A.3 clone_families (gp=%d, %5d states):  exact=%.5f  smc=%.5f  diff=%+.5f  se=%.5f  stages=%d  time=%.3fs\n",
+  cat(sprintf("[3] clone_families (gp=%d, %5d states):  exact=%.5f  smc=%.5f  diff=%+.5f  se=%.5f  stages=%d  time=%.3fs\n",
               gp, ex_cl$num_states, ex_cl$log_z, smc_cl$log_z,
               smc_cl$log_z - ex_cl$log_z, smc_cl$log_z_se,
               smc_cl$n_stages, smc_cl$runtime_seconds))
 }
 
-# 7A.4: Planted-error detection summary
+# 4: Planted-error detection summary
 b_ratio <- moire:::smc_oracle_probe(
   args_k1, num_particles = 512L, rejuv_sweeps = 5L, ess_fraction = 0.5,
   replicates = 4L, rejuv_temp_scale = 0.5
@@ -125,7 +125,7 @@ cat(sprintf("  skipped latent/m/samples: smc=%.5f  diff=%+.5f  se=%.5f  (z = %+.
             b_skip$log_z, b_skip$log_z - ex_k1$log_z, b_skip$log_z_se,
             (b_skip$log_z - ex_k1$log_z) / max(b_skip$log_z_se, 1e-6)))
 
-# 7A.5: Intractable 20-sample fixtures timing (optimized build, 1 vs 8 threads)
+# 5: Intractable 20-sample fixtures timing (optimized build, 1 vs 8 threads)
 set.seed(1)
 sim_med <- moire::simulate_data(
   coi_rate = 2.0, num_samples = 20,
@@ -145,7 +145,7 @@ smc_med_p8 <- moire:::smc_oracle_probe(
   args_med_plain, num_particles = 256L, rejuv_sweeps = 3L, ess_fraction = 0.5,
   replicates = 1L, num_threads = 8L
 )
-cat(sprintf("\n7A.5a Medium fixture (20 samples, 10 loci, related_strains, P=256, R=3):\n"))
+cat(sprintf("\n[5a] Medium fixture (20 samples, 10 loci, related_strains, P=256, R=3):\n"))
 cat(sprintf("  1 thread:  log_z=%.3f (se=%.3f), stages=%d, sweeps=%d, unique=%d/256, time=%.2fs\n",
             smc_med_p1$log_z, smc_med_p1$log_z_se, smc_med_p1$n_stages,
             smc_med_p1$total_sweeps, tail(smc_med_p1$unique_ancestors_trace, 1),
@@ -164,7 +164,7 @@ smc_med_f8 <- moire:::smc_oracle_probe(
   args_med_fam, num_particles = 256L, rejuv_sweeps = 3L, ess_fraction = 0.5,
   replicates = 1L, num_threads = 8L
 )
-cat(sprintf("7A.5b Medium fixture (20 samples, 10 loci, clone_families gp=2, P=256, R=3, 8 threads):\n"))
+cat(sprintf("[5b] Medium fixture (20 samples, 10 loci, clone_families gp=2, P=256, R=3, 8 threads):\n"))
 cat(sprintf("  log_z=%.3f (se=%.3f), stages=%d, sweeps=%d, unique=%d/256, time=%.2fs\n",
             smc_med_f8$log_z, smc_med_f8$log_z_se, smc_med_f8$n_stages,
             smc_med_f8$total_sweeps, tail(smc_med_f8$unique_ancestors_trace, 1),

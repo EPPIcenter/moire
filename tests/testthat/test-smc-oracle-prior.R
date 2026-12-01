@@ -1,4 +1,4 @@
-# Adaptive-tempering SMC validation oracle (Stage 7A): beta = 0 prior
+# Adaptive-tempering SMC validation oracle: beta = 0 prior
 # invariance across every model layer and medium-scale smoke check.
 
 check_prior_invariance <- function(args, cols, num_particles = 200L,
@@ -157,7 +157,7 @@ test_that("exact prior is invariant under beta = 0 sweeps for count obs, site fi
   )
 })
 
-test_that("Stage 7A SMC scales cleanly to a 20-sample fixture intractable for enumeration", {
+test_that("SMC oracle scales cleanly to a 20-sample fixture intractable for enumeration", {
   set.seed(1)
   sim <- moire::simulate_data(
     coi_rate = 2.5, num_samples = 20,

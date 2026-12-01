@@ -177,7 +177,6 @@ class MCMC
     // move whose variables another move also updates can be left out
     // without changing the target.
     std::vector<std::string> skipped_moves{};
-    bool is_skipped(const char *move) const;
     bool split_merge_due(int step) const;
     // Whether `step` is in clone formation (Parameters), when clone
     // families are held.
