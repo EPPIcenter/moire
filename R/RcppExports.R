@@ -169,6 +169,30 @@ count_dropout_probability <- function(kappa, size, depth, q_neg, floor_fraction,
     .Call(`_moire_count_dropout_probability`, kappa, size, depth, q_neg, floor_fraction, floor_reads, detection_reads)
 }
 
+phased_dp_eval_cpp <- function(counts, locus_lengths, p, read_disp, eps, allele_freqs = NULL, obs_active = NULL, panel_alleles = NULL, locus_efficiency = NULL, dropout_enabled = FALSE, template_scale = 100.0, relatedness_enabled = FALSE, urn_r = 0.0, unobs_surv_allowed = TRUE, eps_stab = 1e-12, want_grad = TRUE) {
+    .Call(`_moire_phased_dp_eval_cpp`, counts, locus_lengths, p, read_disp, eps, allele_freqs, obs_active, panel_alleles, locus_efficiency, dropout_enabled, template_scale, relatedness_enabled, urn_r, unobs_surv_allowed, eps_stab, want_grad)
+}
+
+phased_folded_is_sample_cpp <- function(counts, locus_lengths, coi, allele_freqs = NULL, obs_active = NULL, read_disp = NULL, dropout_enabled = FALSE, relatedness_enabled = FALSE, proportion_prior = "logistic_normal", proportion_prior_param = 1.25, eps_fixed = -1.0, eps_logit_mean = -1.8718021769015913, eps_logit_sd = 0.8118050189166082, eps_max = 0.05, log_disp_loc = 4.6, log_disp_scale = 1.5, log_disp_df = 4.0, template_scale_fixed = -1.0, log_template_loc = 4.5, log_template_scale = 2.0, urn_r_fixed = -1.0, urn_r_prior_alpha = 1.0, urn_r_prior_beta = 3.0, is_samples = 2048L, is_max_samples = 4096L, psis_k_threshold = 0.70, num_draws = 500L, num_threads = 1L, seed = 1L) {
+    .Call(`_moire_phased_folded_is_sample_cpp`, counts, locus_lengths, coi, allele_freqs, obs_active, read_disp, dropout_enabled, relatedness_enabled, proportion_prior, proportion_prior_param, eps_fixed, eps_logit_mean, eps_logit_sd, eps_max, log_disp_loc, log_disp_scale, log_disp_df, template_scale_fixed, log_template_loc, log_template_scale, urn_r_fixed, urn_r_prior_alpha, urn_r_prior_beta, is_samples, is_max_samples, psis_k_threshold, num_draws, num_threads, seed)
+}
+
+phased_folded_is_cohort_cpp <- function(counts_list, active_list, locus_lengths, af_draws_list, max_coi, read_disp = NULL, dropout_enabled = FALSE, relatedness_enabled = FALSE, proportion_prior = "logistic_normal", proportion_prior_param = 1.25, eps_fixed = -1.0, eps_logit_mean = -1.8718021769015913, eps_logit_sd = 0.8118050189166082, eps_max = 0.05, log_disp_loc = 4.6, log_disp_scale = 1.5, log_disp_df = 4.0, template_scale_fixed = -1.0, log_template_loc = 4.5, log_template_scale = 2.0, urn_r_fixed = -1.0, urn_r_prior_alpha = 1.0, urn_r_prior_beta = 3.0, is_samples = 2048L, is_max_samples = 4096L, psis_k_threshold = 0.70, num_draws = 500L, num_threads = 1L, seed = 1L) {
+    .Call(`_moire_phased_folded_is_cohort_cpp`, counts_list, active_list, locus_lengths, af_draws_list, max_coi, read_disp, dropout_enabled, relatedness_enabled, proportion_prior, proportion_prior_param, eps_fixed, eps_logit_mean, eps_logit_sd, eps_max, log_disp_loc, log_disp_scale, log_disp_df, template_scale_fixed, log_template_loc, log_template_scale, urn_r_fixed, urn_r_prior_alpha, urn_r_prior_beta, is_samples, is_max_samples, psis_k_threshold, num_draws, num_threads, seed)
+}
+
+phased_target_eval_cpp <- function(counts, locus_lengths, coi, x, allele_freqs = NULL, read_disp = NULL, dropout_enabled = FALSE, relatedness_enabled = FALSE, proportion_prior = "logistic_normal", proportion_prior_param = 1.25, eps_fixed = -1.0, eps_logit_mean = -1.8718021769015913, eps_logit_sd = 0.8118050189166082, eps_max = 0.05, log_disp_loc = 4.6, log_disp_scale = 1.5, log_disp_df = 4.0, template_scale_fixed = -1.0, log_template_loc = 4.5, log_template_scale = 2.0, urn_r_fixed = -1.0, urn_r_prior_alpha = 1.0, urn_r_prior_beta = 3.0) {
+    .Call(`_moire_phased_target_eval_cpp`, counts, locus_lengths, coi, x, allele_freqs, read_disp, dropout_enabled, relatedness_enabled, proportion_prior, proportion_prior_param, eps_fixed, eps_logit_mean, eps_logit_sd, eps_max, log_disp_loc, log_disp_scale, log_disp_df, template_scale_fixed, log_template_loc, log_template_scale, urn_r_fixed, urn_r_prior_alpha, urn_r_prior_beta)
+}
+
+phased_psis_cpp <- function(log_weights, s_total = -1L) {
+    .Call(`_moire_phased_psis_cpp`, log_weights, s_total)
+}
+
+phased_pool_stress_probe_cpp <- function(batch_sizes, num_threads = 4L, throw_at_batch = -1L, throw_at_item = -1L) {
+    .Call(`_moire_phased_pool_stress_probe_cpp`, batch_sizes, num_threads, throw_at_batch, throw_at_item)
+}
+
 start_profiler <- function(str) {
     .Call(`_moire_start_profiler`, str)
 }

@@ -171,6 +171,41 @@ _Avoid_: coverage (that is sequencing depth), completeness
 The expected number of a sample's lineages that clear the reporting floor.
 _Avoid_: observed COI, naive COI
 
+### Post-hoc phasing
+
+**Post-hoc phasing**:
+Inferring per-sample ordered **Strain proportions**, per-COI marginal
+likelihoods, and COI posteriors from read counts via `phase_samples()`,
+plugging in posterior allele frequencies and COI rate from a MOIRE fit
+(ADR-0026).
+_Avoid_: deconvolution, joint phasing
+
+**Strain proportions** (\(p_1 \le \dots \le p_m\)):
+Ordered simplex weights of a sample's \(m\) strains shared across all loci in
+post-hoc phasing, parameterized in Helmert ILR coordinates.
+_Avoid_: clone fractions, mixing weights (those belong to populations)
+
+**Read overdispersion** (\(\phi_{\mathrm{read}}\)):
+Dirichlet-multinomial concentration governing read-count variance around
+expected allele fractions in post-hoc phasing; distinct from
+**Within-host evenness** (\(\kappa_i\)).
+_Avoid_: kappa in prose, evenness
+
+**Template scale** (\(B_{\mathrm{tpl}}\)):
+Expected number of input templates per locus in post-hoc phasing's Poisson
+allelic-dropout model (`dropout = TRUE`); distinct from
+**Co-transmitting inoculation** (\(B\)).
+_Avoid_: B in prose
+
+**Urn relatedness** (\(r_{\mathrm{urn}}\)):
+Exchangeable Pólya-urn allele-sharing parameter in post-hoc phasing
+(`relatedness = TRUE`, `urn_r`). Matches MOIRE's constant-\(r\)
+**Relatedness** identically at \(m = 2\); at \(m \ge 3\) strain \(k\)'s
+conditional sharing probability is
+\((k - 1) r_{\mathrm{urn}} / (1 - r_{\mathrm{urn}} + (k - 1) r_{\mathrm{urn}})\),
+distinct from MOIRE's \(d = 1 + \mathrm{Binom}(m - 1, 1 - r)\) lineage-count law.
+_Avoid_: IBD, kinship
+
 ### Clone sharing
 
 **Shared clone**:
