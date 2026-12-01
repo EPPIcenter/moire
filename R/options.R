@@ -179,6 +179,20 @@ resolve_model_shape <- function(args, data, supplied = character(0)) {
     args$parent_sides <- args$clone_families && args$group_parents == 2L
   }
   require_flag(args$parent_sides, "parent_sides")
+  # Default NUTS samplers fall back silently when omitted alongside a mode that
+  # cannot use them; explicit `freq_sampler = "nuts"` or
+  # `site_field_sampler = "nuts"` still errors in `check_option_rules()`.
+  if (args$site_field && !("freq_sampler" %in% supplied)) {
+    args$freq_sampler <- "salt"
+  }
+  if (args$marginalize_latents) {
+    if (!("freq_sampler" %in% supplied)) {
+      args$freq_sampler <- "salt"
+    }
+    if (args$site_field && !("site_field_sampler" %in% supplied)) {
+      args$site_field_sampler <- "rw"
+    }
+  }
   args
 }
 
@@ -583,7 +597,7 @@ option_layers <- list(
       }
       args$site_field_sampler <- sf_sampler
       args$site_field_use_nuts <- args$site_field &&
-        identical(sf_sampler, "nuts")
+        identical(sf_sampler, "nuts") && !args$marginalize_latents
       if (!args$site_field) {
         return(args)
       }
@@ -592,7 +606,7 @@ option_layers <- list(
   ),
   freq_sampler = list(
     used = function(model) !model$site_field && !model$fixed_site_freqs,
-    without = "sampled allele-frequency tables (disabled when `site_freqs` fixes the tables)",
+    without = "sampled allele-frequency tables (disabled with `site_field = TRUE` or `site_freqs`)",
     options = c("freq_sampler"),
     resolve = function(args, data) {
       freq_sampler <- args$freq_sampler
@@ -602,7 +616,7 @@ option_layers <- list(
       }
       args$freq_sampler <- freq_sampler
       args$freq_use_nuts <- identical(freq_sampler, "nuts") &&
-        is.null(args$site_freqs)
+        is.null(args$site_freqs) && !args$site_field && !args$marginalize_latents
       args
     }
   )

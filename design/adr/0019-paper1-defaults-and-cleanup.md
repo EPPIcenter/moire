@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted (amended by ADR-0029: NUTS promoted to default for freq_sampler, site_field_sampler, and within_host_sampler)
 date: 2026-11-29
 ---
 

@@ -64,6 +64,21 @@ test_that("freq_sampler option validation and site_field incompatibility", {
     ),
     "cannot be combined with `site_field = TRUE`"
   )
+  # Omitting freq_sampler alongside site_field = TRUE works with zero warning
+  # and activates site-field NUTS while disabling F-model NUTS.
+  expect_no_warning(
+    fit_sf <- moire::run_mcmc(
+      sim,
+      population_labels = rep(c("a", "b", "c"), length.out = 12),
+      site_coordinates = coords,
+      burnin = 5, samples_per_chain = 5, pt_chains = 1, seed = 1L,
+      verbose = FALSE
+    )
+  )
+  expect_false(fit_sf$sampler_args$freq_use_nuts)
+  expect_true(fit_sf$sampler_args$site_field_use_nuts)
+  expect_null(fit_sf$chains[[1]]$freq_nuts_diagnostics)
+  expect_false(is.null(fit_sf$chains[[1]]$site_field_nuts_diagnostics))
 })
 
 test_that("finite-difference gradient parity <= 1e-7 across plain, F-model, clones, and families", {

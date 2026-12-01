@@ -246,21 +246,24 @@ test_that("site_field_sampler options are validated and checkpoint resume is bit
 
   r_def <- resolve(population_labels = labels, site_field = TRUE,
                    site_coordinates = nuts_test_coords)
-  expect_identical(r_def$args$site_field_sampler, "rw")
-  expect_false(r_def$args$site_field_use_nuts)
+  expect_identical(r_def$args$site_field_sampler, "nuts")
+  expect_true(r_def$args$site_field_use_nuts)
+  expect_false(r_def$args$freq_use_nuts)
 
-  r_nuts <- resolve(population_labels = labels, site_field = TRUE,
-                    site_coordinates = nuts_test_coords,
-                    site_field_sampler = "nuts")
-  expect_identical(r_nuts$args$site_field_sampler, "nuts")
-  expect_true(r_nuts$args$site_field_use_nuts)
+  r_rw <- resolve(population_labels = labels, site_field = TRUE,
+                  site_coordinates = nuts_test_coords,
+                  site_field_sampler = "rw")
+  expect_identical(r_rw$args$site_field_sampler, "rw")
+  expect_false(r_rw$args$site_field_use_nuts)
 
   expect_error(
     resolve(population_labels = labels, site_field = TRUE,
             site_coordinates = nuts_test_coords, site_field_sampler = "hmc"),
     '`site_field_sampler` must be "rw" or "nuts"'
   )
-  expect_warning(resolve(site_field = FALSE, site_field_sampler = "nuts"),
+  expect_no_warning(r_off <- resolve(site_field = FALSE))
+  expect_false(r_off$args$site_field_use_nuts)
+  expect_warning(resolve(site_field = FALSE, site_field_sampler = "rw"),
                  "no effect without `site_field = TRUE`")
 
   # Checkpoint trace across both burnin and post-burnin windows: bit-identical.
@@ -342,4 +345,72 @@ test_that("prior-only site_field NUTS recovers exact prior moments", {
   expect_lt(diag_data$joint$divergence_rate, 0.01)
   expect_lt(diag_data$anc_held$divergence_rate, 0.01)
   expect_lt(diag_data$hyper_centered$divergence_rate, 0.01)
+})
+
+test_that("unified clone_families + site_field + read counts works under default NUTS with bit-identical Parquet resume", {
+  set.seed(113L)
+  sim <- moire::simulate_data(
+    coi_rate = 2.0, num_samples = 18L,
+    locus_freq_alphas = replicate(5L, rep(1, 5L), simplify = FALSE),
+    epsilon_pos = 0.01, epsilon_neg = 0.08,
+    within_host_evenness = 0.8, read_depth = c(300, 1500),
+    detection_floor = 0.01,
+    clone_sharing_fraction = 0.4, clone_concentration = 2,
+    clone_families = TRUE, group_drift = 0.6, family_joining_rate = 0.6
+  )
+  labels <- nuts_test_labels(sim)
+
+  args <- probe_args(
+    sim, population_labels = labels, site_coordinates = nuts_test_coords,
+    clone_families = TRUE, max_coi = 6,
+    burnin = 10, samples_per_chain = 10, seed = 114L
+  )
+  expect_true(args$site_field_use_nuts)
+  expect_true(args$within_host_use_nuts)
+  expect_false(args$freq_use_nuts)
+
+  sp <- moire:::sweep_state_probe(args, sweeps = 16L)
+  bad <- sp[sp$fresh > 1e-3 | sp$saved > 0 | sp$total > 1e-3, ]
+  expect_identical(nrow(bad), 0L)
+  expect_true("within_host_count_nuts" %in% sp$move)
+  expect_true("p" %in% sp$move)
+
+  fit <- moire::run_mcmc(
+    sim, population_labels = labels, site_coordinates = nuts_test_coords,
+    clone_families = TRUE, max_coi = 6,
+    burnin = 20, samples_per_chain = 20, pt_chains = 1,
+    seed = 115L, verbose = FALSE
+  )
+  ch <- fit$chains[[1]]
+  expect_true(all(is.finite(ch$llik_sample)))
+  expect_true(all(is.finite(ch$prior_sample)))
+  expect_false(is.null(ch$site_field_nuts_diagnostics))
+  expect_false(is.null(ch$within_host_nuts_diagnostics))
+  expect_null(ch$freq_nuts_diagnostics)
+
+  skip_if_not_installed("nanoparquet")
+  skip_if_not_installed("jsonlite")
+  dir_full <- tempfile("moire_unified_full_")
+  dir_ext <- tempfile("moire_unified_ext_")
+  on.exit(unlink(c(dir_full, dir_ext), recursive = TRUE), add = TRUE)
+
+  st_full <- moire::run_mcmc(
+    sim, population_labels = labels, site_coordinates = nuts_test_coords,
+    clone_families = TRUE, max_coi = 6,
+    burnin = 12, samples_per_chain = 24, pt_chains = 1,
+    output_dir = dir_full, window = 12L, seed = 116L, verbose = FALSE
+  )
+  moire::run_mcmc(
+    sim, population_labels = labels, site_coordinates = nuts_test_coords,
+    clone_families = TRUE, max_coi = 6,
+    burnin = 12, samples_per_chain = 12, pt_chains = 1,
+    output_dir = dir_ext, window = 12L, seed = 116L, verbose = FALSE
+  )
+  st_ext <- moire::resume_mcmc(dir_ext, samples_per_chain = 24, verbose = FALSE)
+
+  rs_full <- moire::read_store_table(st_full, "run_scalars", phase = "sampling")
+  rs_ext <- moire::read_store_table(st_ext, "run_scalars", phase = "sampling")
+  expect_identical(rs_full$posterior, rs_ext$posterior)
+  expect_identical(rs_full$site_field_variance, rs_ext$site_field_variance)
+  expect_identical(rs_full$kappa_mu, rs_ext$kappa_mu)
 })

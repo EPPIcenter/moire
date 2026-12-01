@@ -489,15 +489,15 @@ test_that("thin and window are validated in option_layers$run$resolve", {
   )
 })
 
-test_that("freq_sampler is validated in option_layers$freq_sampler and warns with site_freqs", {
+test_that("freq_sampler defaults to nuts, falls back implicitly, and validates rules", {
   data <- options_data()
   r_def <- resolve(data)
-  expect_identical(r_def$args$freq_sampler, "salt")
-  expect_false(r_def$args$freq_use_nuts)
+  expect_identical(r_def$args$freq_sampler, "nuts")
+  expect_true(r_def$args$freq_use_nuts)
 
-  r_nuts <- resolve(data, freq_sampler = "nuts")
-  expect_identical(r_nuts$args$freq_sampler, "nuts")
-  expect_true(r_nuts$args$freq_use_nuts)
+  r_salt <- resolve(data, freq_sampler = "salt")
+  expect_identical(r_salt$args$freq_sampler, "salt")
+  expect_false(r_salt$args$freq_use_nuts)
 
   for (bad in list("hmc", "", NA_character_, 1L, c("salt", "nuts"), NULL)) {
     expect_error(
@@ -509,21 +509,63 @@ test_that("freq_sampler is validated in option_layers$freq_sampler and warns wit
   sites <- rep(c("a", "b"), each = 6)
   coords <- cbind(c(0, 10), c(0, 0))
   rownames(coords) <- c("a", "b")
+
+  # site_field = TRUE with omitted freq_sampler works with zero error/warning
+  # and disables F-model NUTS cleanly while activating site-field NUTS.
+  expect_no_warning(
+    r_sf <- resolve(data, population_labels = sites, site_coordinates = coords)
+  )
+  expect_identical(r_sf$args$freq_sampler, "salt")
+  expect_false(r_sf$args$freq_use_nuts)
+  expect_identical(r_sf$args$site_field_sampler, "nuts")
+  expect_true(r_sf$args$site_field_use_nuts)
+
+  # Explicit freq_sampler = "nuts" with site_field = TRUE still errors.
   expect_error(
     resolve(data, population_labels = sites, site_coordinates = coords,
             freq_sampler = "nuts"),
     '`freq_sampler = "nuts"` cannot be combined with `site_field = TRUE`'
   )
-
-  # Fixed site_freqs makes freq_sampler unused: warn and turn freq_use_nuts off.
-  sf <- replicate(2, replicate(3, rep(0.25, 4), simplify = FALSE), simplify = FALSE)
+  # Explicit freq_sampler = "salt" with site_field = TRUE warns (away from default).
   expect_warning(
-    r_fixed <- resolve(data, population_labels = sites, site_freqs = sf,
-                       freq_sampler = "nuts"),
+    r_sf_salt <- resolve(data, population_labels = sites, site_coordinates = coords,
+                         freq_sampler = "salt"),
     "`freq_sampler` has no effect"
   )
-  expect_false(r_fixed$args$freq_use_nuts)
+  expect_false(r_sf_salt$args$freq_use_nuts)
 
+  # Fixed site_freqs: omitting freq_sampler has no warning and disables NUTS;
+  # explicit freq_sampler = "salt" (away from default) warns.
+  sf <- replicate(2, replicate(3, rep(0.25, 4), simplify = FALSE), simplify = FALSE)
+  expect_no_warning(
+    r_fixed_def <- resolve(data, population_labels = sites, site_freqs = sf)
+  )
+  expect_false(r_fixed_def$args$freq_use_nuts)
+  expect_warning(
+    r_fixed_salt <- resolve(data, population_labels = sites, site_freqs = sf,
+                            freq_sampler = "salt"),
+    "`freq_sampler` has no effect"
+  )
+  expect_false(r_fixed_salt$args$freq_use_nuts)
+
+  # marginalize_latents = TRUE with omitted samplers falls back silently to
+  # "salt" / "rw" with zero error/warning.
+  expect_no_warning(
+    r_marg <- resolve(data, marginalize_latents = TRUE)
+  )
+  expect_identical(r_marg$args$freq_sampler, "salt")
+  expect_false(r_marg$args$freq_use_nuts)
+
+  expect_no_warning(
+    r_marg_sf <- resolve(data, population_labels = sites, site_coordinates = coords,
+                         marginalize_latents = TRUE)
+  )
+  expect_identical(r_marg_sf$args$freq_sampler, "salt")
+  expect_false(r_marg_sf$args$freq_use_nuts)
+  expect_identical(r_marg_sf$args$site_field_sampler, "rw")
+  expect_false(r_marg_sf$args$site_field_use_nuts)
+
+  # Explicit "nuts" alongside marginalize_latents = TRUE still errors.
   expect_error(
     resolve(data, marginalize_latents = TRUE, freq_sampler = "nuts"),
     '`marginalize_latents = TRUE` cannot be combined with `freq_sampler = "nuts"`'

@@ -94,7 +94,9 @@ Where the two differ:
 | `pt_chains` | as passed, count or ladder | the starting ladder; the final one is `chain$temp_gradient` |
 | `population_labels` | as passed, may be `NULL`, named, character or factor | integer 1..K in sample order, or `NULL`; also `sites` (the site names, population order: factor levels or sorted values), `fixed_labels`, and `initial_population_labels`, `split_merge_interval` (0) and `label_gibbs_auto` (`FALSE`) set to match |
 | `detection_reads`, `kappa_*` | as passed | numeric; plus `floor_fraction`, `floor_reads` from `args$data$detection_floor` |
-| `freq_sampler` | `"salt"` (default) or `"nuts"` | same; plus `freq_use_nuts` (`TRUE` when `"nuts"` and `site_freqs` is `NULL`) |
+| `freq_sampler` | `"nuts"` (default) or `"salt"` | resolved (`"salt"` when omitted alongside `site_field = TRUE` or `marginalize_latents = TRUE`); plus `freq_use_nuts` (`TRUE` when `"nuts"` and `site_freqs` is `NULL`, `site_field = FALSE`, and `marginalize_latents = FALSE`) |
+| `site_field_sampler` | `"nuts"` (default) or `"rw"` | resolved (`"rw"` when omitted alongside `site_field = TRUE` and `marginalize_latents = TRUE`); plus `site_field_use_nuts` (`TRUE` when `site_field = TRUE`, `"nuts"`, and `marginalize_latents = FALSE`) |
+| `within_host_sampler` | `"nuts"` (default) or `"rw"` | same; plus `within_host_use_nuts` (`TRUE` when `count_observation = TRUE` and `"nuts"`) |
 | `within_chain_threads` | positive integer (default `1L`) | integer, capped at hardware concurrency with a warning if exceeded (ADR-0027) |
 
 ## Chain fields
