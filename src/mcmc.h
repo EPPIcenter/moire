@@ -7,6 +7,7 @@
 #include "genotyping_data.h"
 #include "initialization_diagnostics.h"
 #include "parameters.h"
+#include "smc.h"
 
 #include <Rcpp.h>
 #include <functional>
@@ -26,6 +27,7 @@ class MCMC
     std::vector<Chain> chains{};
     bool initialization_failed = false;
     InitializationDiagnostics initialization_diagnostics{};
+    SmcWarmupSummary smc_warmup{};
 
     std::vector<std::vector<int>> m_store{};
     // [population][locus][step] -> allele frequency vector
@@ -160,10 +162,18 @@ class MCMC
     // hold_families / start_families transitions (CloneFormation vs Burnin /
     // Sampling) and whether Chain::update_z adapts its label schedule
     // (anything before Sampling). Split-merge runs only when `split_merge`.
+    static void sweep_chain(Chain &chain, Parameters const &params,
+                            std::vector<std::string> const &skipped_moves,
+                            int step, SweepPhase phase, bool split_merge,
+                            const MoveHook &after_move = nullptr);
+    static void within_host_moves_for(
+        Chain &chain, Parameters const &params,
+        std::vector<std::string> const &skipped_moves, int step,
+        const MoveHook &after_move = nullptr);
     void sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
-               const MoveHook &after_move = nullptr);
+               const MoveHook &after_move = nullptr) const;
     void within_host_moves(Chain &chain, int step,
-                           const MoveHook &after_move = nullptr);
+                           const MoveHook &after_move = nullptr) const;
     // Moves, by the names sweep gives the hook, that sweep leaves out. Only
     // the Geweke probe sets it, to find which move biases the joint; a
     // move whose variables another move also updates can be left out

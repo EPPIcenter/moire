@@ -525,6 +525,18 @@
 #'  an explicit `window` canonicalizes caches and carried RNG state at every
 #'  Window boundary so the in-memory run matches a store run with the same
 #'  `seed` and `window`.
+#' @param warmup Warm-up strategy: `"mcmc"` (default) runs standard
+#'  initialization and burn-in; `"smc"` initializes the chain state at
+#'  temperature 1 using adaptive-tempering sequential Monte Carlo from exact
+#'  prior draws before running any remaining burn-in and sampling sweeps.
+#' @param smc_particles Positive integer (at least 2, default `32L`). Number
+#'  of particles used when `warmup = "smc"`. Only used with `warmup = "smc"`.
+#' @param smc_rejuv_sweeps Positive integer (default `2L`). Number of MCMC
+#'  rejuvenation sweeps per tempering stage when `warmup = "smc"`. Only used
+#'  with `warmup = "smc"`.
+#' @param smc_ess_fraction Number in `(0.05, 0.99)` (default `0.5`). Target
+#'  effective sample size fraction for adaptive temperature bisection when
+#'  `warmup = "smc"`. Only used with `warmup = "smc"`.
 #'
 #' @section Population structure:
 #' When `num_populations > 1`, allele frequencies are indexed by population and
@@ -899,7 +911,11 @@ run_mcmc <-
            kin_neighbours = 0L,
            slot_group_limit = 20L,
            output_dir = NULL,
-           window = NULL) {
+           window = NULL,
+           warmup = "mcmc",
+           smc_particles = 32L,
+           smc_rejuv_sweeps = 2L,
+           smc_ess_fraction = 0.5) {
     start_time <- Sys.time()
     call <- sys.call()
     supplied <- setdiff(names(match.call())[-1], "data")

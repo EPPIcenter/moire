@@ -24,15 +24,16 @@ BEGIN_RCPP
 END_RCPP
 }
 // sweep_state_probe
-Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps, int reload_every);
-RcppExport SEXP _moire_sweep_state_probe(SEXP argsSEXP, SEXP sweepsSEXP, SEXP reload_everySEXP) {
+Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps, int reload_every, double obs_temp);
+RcppExport SEXP _moire_sweep_state_probe(SEXP argsSEXP, SEXP sweepsSEXP, SEXP reload_everySEXP, SEXP obs_tempSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
     Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
     Rcpp::traits::input_parameter< int >::type reload_every(reload_everySEXP);
-    rcpp_result_gen = Rcpp::wrap(sweep_state_probe(args, sweeps, reload_every));
+    Rcpp::traits::input_parameter< double >::type obs_temp(obs_tempSEXP);
+    rcpp_result_gen = Rcpp::wrap(sweep_state_probe(args, sweeps, reload_every, obs_temp));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -133,6 +134,24 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type group_drift(group_driftSEXP);
     Rcpp::traits::input_parameter< double >::type coi_rate(coi_rateSEXP);
     rcpp_result_gen = Rcpp::wrap(coi_slot_probe(args, z, rho, gamma, eta, draws, moves, xi, group_drift, coi_rate));
+    return rcpp_result_gen;
+END_RCPP
+}
+// exact_coi_slot_log_z
+Rcpp::List exact_coi_slot_log_z(Rcpp::List args, Rcpp::IntegerVector z, double rho, double gamma, double eta, double xi, double group_drift, double coi_rate);
+RcppExport SEXP _moire_exact_coi_slot_log_z(SEXP argsSEXP, SEXP zSEXP, SEXP rhoSEXP, SEXP gammaSEXP, SEXP etaSEXP, SEXP xiSEXP, SEXP group_driftSEXP, SEXP coi_rateSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< double >::type rho(rhoSEXP);
+    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< double >::type xi(xiSEXP);
+    Rcpp::traits::input_parameter< double >::type group_drift(group_driftSEXP);
+    Rcpp::traits::input_parameter< double >::type coi_rate(coi_rateSEXP);
+    rcpp_result_gen = Rcpp::wrap(exact_coi_slot_log_z(args, z, rho, gamma, eta, xi, group_drift, coi_rate));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -522,6 +541,27 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// smc_oracle_probe
+Rcpp::List smc_oracle_probe(Rcpp::List args, int num_particles, int rejuv_sweeps, double ess_fraction, int replicates, int num_threads, Rcpp::CharacterVector skip, double rejuv_temp_scale, std::string init_mode, Rcpp::Nullable<Rcpp::List> fixed_scenario, int max_stages);
+RcppExport SEXP _moire_smc_oracle_probe(SEXP argsSEXP, SEXP num_particlesSEXP, SEXP rejuv_sweepsSEXP, SEXP ess_fractionSEXP, SEXP replicatesSEXP, SEXP num_threadsSEXP, SEXP skipSEXP, SEXP rejuv_temp_scaleSEXP, SEXP init_modeSEXP, SEXP fixed_scenarioSEXP, SEXP max_stagesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type num_particles(num_particlesSEXP);
+    Rcpp::traits::input_parameter< int >::type rejuv_sweeps(rejuv_sweepsSEXP);
+    Rcpp::traits::input_parameter< double >::type ess_fraction(ess_fractionSEXP);
+    Rcpp::traits::input_parameter< int >::type replicates(replicatesSEXP);
+    Rcpp::traits::input_parameter< int >::type num_threads(num_threadsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type skip(skipSEXP);
+    Rcpp::traits::input_parameter< double >::type rejuv_temp_scale(rejuv_temp_scaleSEXP);
+    Rcpp::traits::input_parameter< std::string >::type init_mode(init_modeSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type fixed_scenario(fixed_scenarioSEXP);
+    Rcpp::traits::input_parameter< int >::type max_stages(max_stagesSEXP);
+    rcpp_result_gen = Rcpp::wrap(smc_oracle_probe(args, num_particles, rejuv_sweeps, ess_fraction, replicates, num_threads, skip, rejuv_temp_scale, init_mode, fixed_scenario, max_stages));
+    return rcpp_result_gen;
+END_RCPP
+}
 // transmission_probe
 Rcpp::List transmission_probe(Rcpp::IntegerVector latent, Rcpp::NumericVector frequencies, int base, int trials, double rate, int max_coi, bool point_mass_shortcut, Rcpp::IntegerVector founders, double mismatch_rate);
 RcppExport SEXP _moire_transmission_probe(SEXP latentSEXP, SEXP frequenciesSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP point_mass_shortcutSEXP, SEXP foundersSEXP, SEXP mismatch_rateSEXP) {
@@ -555,12 +595,13 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_moire_label_kernel_probe", (DL_FUNC) &_moire_label_kernel_probe, 3},
-    {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 3},
+    {"_moire_sweep_state_probe", (DL_FUNC) &_moire_sweep_state_probe, 4},
     {"_moire_geweke_probe", (DL_FUNC) &_moire_geweke_probe, 10},
     {"_moire_sweep_timing_probe", (DL_FUNC) &_moire_sweep_timing_probe, 3},
     {"_moire_clone_slot_probe", (DL_FUNC) &_moire_clone_slot_probe, 17},
     {"_moire_group_label_probe", (DL_FUNC) &_moire_group_label_probe, 10},
     {"_moire_coi_slot_probe", (DL_FUNC) &_moire_coi_slot_probe, 10},
+    {"_moire_exact_coi_slot_log_z", (DL_FUNC) &_moire_exact_coi_slot_log_z, 8},
     {"_moire_founder_law_probe", (DL_FUNC) &_moire_founder_law_probe, 12},
     {"_moire_origin_log_mass_probe", (DL_FUNC) &_moire_origin_log_mass_probe, 3},
     {"_moire_log_product_probe", (DL_FUNC) &_moire_log_product_probe, 1},
@@ -591,6 +632,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_count_dropout_probability", (DL_FUNC) &_moire_count_dropout_probability, 7},
     {"_moire_start_profiler", (DL_FUNC) &_moire_start_profiler, 1},
     {"_moire_stop_profiler", (DL_FUNC) &_moire_stop_profiler, 0},
+    {"_moire_smc_oracle_probe", (DL_FUNC) &_moire_smc_oracle_probe, 11},
     {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 9},
     {"_moire_mcmc_samplers", (DL_FUNC) &_moire_mcmc_samplers, 1},
     {NULL, NULL, 0}

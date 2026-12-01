@@ -106,7 +106,11 @@ run_mcmc(
   kin_neighbours = 0L,
   slot_group_limit = 20L,
   output_dir = NULL,
-  window = NULL
+  window = NULL,
+  warmup = "mcmc",
+  smc_particles = 32L,
+  smc_rejuv_sweeps = 2L,
+  smc_ess_fraction = 0.5
 )
 }
 \arguments{
@@ -714,6 +718,22 @@ Without \code{output_dir}, \code{NULL} runs without Window canonicalization; pas
 an explicit \code{window} canonicalizes caches and carried RNG state at every
 Window boundary so the in-memory run matches a store run with the same
 \code{seed} and \code{window}.}
+
+\item{warmup}{Warm-up strategy: \code{"mcmc"} (default) runs standard
+initialization and burn-in; \code{"smc"} initializes the chain state at
+temperature 1 using adaptive-tempering sequential Monte Carlo from exact
+prior draws before running any remaining burn-in and sampling sweeps.}
+
+\item{smc_particles}{Positive integer (at least 2, default \code{32L}). Number
+of particles used when \code{warmup = "smc"}. Only used with \code{warmup = "smc"}.}
+
+\item{smc_rejuv_sweeps}{Positive integer (default \code{2L}). Number of MCMC
+rejuvenation sweeps per tempering stage when \code{warmup = "smc"}. Only used
+with \code{warmup = "smc"}.}
+
+\item{smc_ess_fraction}{Number in \verb{(0.05, 0.99)} (default \code{0.5}). Target
+effective sample size fraction for adaptive temperature bisection when
+\code{warmup = "smc"}. Only used with \code{warmup = "smc"}.}
 }
 \value{
 List with elements:

@@ -108,6 +108,12 @@ validate_shape_options <- function(args, supplied = character(0)) {
     stop("`kin_table_shift` must be a single number, 0 or more", call. = FALSE)
   }
   args$kin_table_shift <- as.numeric(shift)
+  warmup <- args$warmup
+  if (!is.character(warmup) || length(warmup) != 1L || is.na(warmup) ||
+      !warmup %in% c("mcmc", "smc")) {
+    stop("`warmup` must be \"mcmc\" or \"smc\"", call. = FALSE)
+  }
+  args$warmup <- warmup
   args
 }
 
@@ -535,6 +541,35 @@ option_layers <- list(
         return(args)
       }
       resolve_site_field(args)
+    }
+  ),
+  smc_warmup = list(
+    used = function(model) identical(model$warmup, "smc"),
+    without = "`warmup = \"smc\"`",
+    options = c("smc_particles", "smc_rejuv_sweeps", "smc_ess_fraction"),
+    resolve = function(args, data) {
+      n_part <- suppressWarnings(as.integer(args$smc_particles))
+      if (length(n_part) != 1L || is.na(n_part) || n_part < 2L ||
+          n_part != args$smc_particles) {
+        stop("`smc_particles` must be a single integer of at least 2",
+             call. = FALSE)
+      }
+      args$smc_particles <- n_part
+      rejuv <- suppressWarnings(as.integer(args$smc_rejuv_sweeps))
+      if (length(rejuv) != 1L || is.na(rejuv) || rejuv < 1L ||
+          rejuv != args$smc_rejuv_sweeps) {
+        stop("`smc_rejuv_sweeps` must be a single positive integer",
+             call. = FALSE)
+      }
+      args$smc_rejuv_sweeps <- rejuv
+      ess_frac <- args$smc_ess_fraction
+      if (!is.numeric(ess_frac) || length(ess_frac) != 1L ||
+          !is.finite(ess_frac) || ess_frac <= 0.05 || ess_frac >= 0.99) {
+        stop("`smc_ess_fraction` must be a single number in (0.05, 0.99)",
+             call. = FALSE)
+      }
+      args$smc_ess_fraction <- as.numeric(ess_frac)
+      args
     }
   )
 )

@@ -5,8 +5,8 @@ label_kernel_probe <- function(args, sweeps, split_merge_attempts) {
     .Call(`_moire_label_kernel_probe`, args, sweeps, split_merge_attempts)
 }
 
-sweep_state_probe <- function(args, sweeps, reload_every = 0L) {
-    .Call(`_moire_sweep_state_probe`, args, sweeps, reload_every)
+sweep_state_probe <- function(args, sweeps, reload_every = 0L, obs_temp = -1.0) {
+    .Call(`_moire_sweep_state_probe`, args, sweeps, reload_every, obs_temp)
 }
 
 geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L, skip = as.character( c()), start = NULL, reload_every = 0L) {
@@ -27,6 +27,10 @@ group_label_probe <- function(args, coi, z, latent, carried, family, tables, eta
 
 coi_slot_probe <- function(args, z, rho, gamma, eta, draws, moves, xi = 0.5, group_drift = 0.5, coi_rate = 0.0) {
     .Call(`_moire_coi_slot_probe`, args, z, rho, gamma, eta, draws, moves, xi, group_drift, coi_rate)
+}
+
+exact_coi_slot_log_z <- function(args, z, rho, gamma, eta, xi = 0.5, group_drift = 0.5, coi_rate = 0.0) {
+    .Call(`_moire_exact_coi_slot_log_z`, args, z, rho, gamma, eta, xi, group_drift, coi_rate)
 }
 
 founder_law_probe <- function(table, founders, parents, mismatch, drift = 0.5, shares = NULL, share = 1.0, fresh = NULL, share_fresh = NULL, outcross = NULL, likeness = 0.0, sides = NULL) {
@@ -147,6 +151,10 @@ start_profiler <- function(str) {
 
 stop_profiler <- function() {
     .Call(`_moire_stop_profiler`)
+}
+
+smc_oracle_probe <- function(args, num_particles = 256L, rejuv_sweeps = 5L, ess_fraction = 0.5, replicates = 1L, num_threads = 1L, skip = as.character( c()), rejuv_temp_scale = 1.0, init_mode = "exact_prior", fixed_scenario = NULL, max_stages = 250L) {
+    .Call(`_moire_smc_oracle_probe`, args, num_particles, rejuv_sweeps, ess_fraction, replicates, num_threads, skip, rejuv_temp_scale, init_mode, fixed_scenario, max_stages)
 }
 
 transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE, founders = integerVector(), mismatch_rate = 0.0) {

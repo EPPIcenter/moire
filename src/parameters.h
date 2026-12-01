@@ -25,6 +25,11 @@ class Parameters
     int temp_adapt_steps;
     int max_initialization_tries;
     float max_runtime;
+    // Adaptive-tempering SMC warmup (Stage 7B): off by default (`warmup = "mcmc"`).
+    bool warmup_smc{false};
+    int smc_particles{32};
+    int smc_rejuv_sweeps{2};
+    double smc_ess_fraction{0.5};
 
     bool record_latent_genotypes;
 

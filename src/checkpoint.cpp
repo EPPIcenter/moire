@@ -58,7 +58,10 @@
 //   Caches (rebuilt by Chain::canonicalize() from primary state):
 //     latent_genotypes_old; obs_'s live_ and saved_ observation terms;
 //     genotyping_llik_new/old, genotyping_tx_part_new/old,
-//     genotyping_obs_part_new/old, genotyping_llik_total_;
+//     genotyping_obs_part_new/old, genotyping_llik_total_,
+//     genotyping_tx_total_, genotyping_obs_total_;
+//     tx_llik, obs_llik, temper_obs_only_ (SMC-only mode, always false on
+//     checkpointed runs);
 //     eps_neg_prior_new/old, eps_pos_prior_new/old, kappa_prior_new/old,
 //     coi_prior_new/old, relatedness_prior_new/old, clone_slot_prior_new/old,
 //     sample_prior_total_; mean_coi_hyper_prior_new/old;
@@ -173,7 +176,7 @@
 //     swap_acceptances, swap_barriers (raw accumulator), temp_gradient,
 //     num_swaps, even_swap.
 //   Constant: genotyping_data, params, initialization_failed,
-//     initialization_diagnostics.
+//     initialization_diagnostics, smc_warmup.
 //   Probe-only: skipped_moves.
 //   Recorded draw series (never saved in checkpoints): all *_store vectors,
 //     llik_burnin, llik_sample, prior_burnin, prior_sample, posterior_burnin,
