@@ -39,9 +39,16 @@ test_that("within_host_sampler validates and warns without count observation", {
   )
 
   bsim <- wh_binary_sim(n = 10L, loci = 4L)
+  expect_no_warning(
+    fit_bin_def <- moire::run_mcmc(bsim, is_missing = bsim$is_missing,
+                                   burnin = 5, samples_per_chain = 5,
+                                   pt_chains = 1, seed = 1L, verbose = FALSE)
+  )
+  expect_null(fit_bin_def$chains[[1]]$within_host_nuts_diagnostics)
+
   expect_warning(
     fit <- moire::run_mcmc(bsim, is_missing = bsim$is_missing,
-                           within_host_sampler = "nuts",
+                           within_host_sampler = "rw",
                            burnin = 5, samples_per_chain = 5,
                            pt_chains = 1, seed = 1L, verbose = FALSE),
     "within_host_sampler"
@@ -52,7 +59,7 @@ test_that("within_host_sampler validates and warns without count observation", {
   expect_warning(
     fit_ct <- moire::run_mcmc(bsim, is_missing = bsim$is_missing,
                               co_transmission = TRUE,
-                              within_host_sampler = "nuts",
+                              within_host_sampler = "rw",
                               burnin = 5, samples_per_chain = 5,
                               pt_chains = 1, seed = 1L, verbose = FALSE),
     "within_host_sampler"
@@ -60,19 +67,25 @@ test_that("within_host_sampler validates and warns without count observation", {
   expect_null(fit_ct$chains[[1]]$within_host_nuts_diagnostics)
 })
 
-test_that("default rw path is bit-identical with explicit within_host_sampler = 'rw'", {
+test_that("default nuts path is bit-identical with explicit within_host_sampler = 'nuts' and 'rw' opt-in stays available", {
   csim <- wh_count_sim(n = 12L, loci = 8L)
   f1 <- moire::run_mcmc(csim, is_missing = csim$is_missing,
                         burnin = 15, samples_per_chain = 15,
                         pt_chains = 1, seed = 7L, verbose = FALSE)
   f2 <- moire::run_mcmc(csim, is_missing = csim$is_missing,
-                        within_host_sampler = "rw",
+                        within_host_sampler = "nuts",
                         burnin = 15, samples_per_chain = 15,
                         pt_chains = 1, seed = 7L, verbose = FALSE)
   expect_identical(f1$chains[[1]]$llik_sample, f2$chains[[1]]$llik_sample)
   expect_identical(f1$chains[[1]]$within_host_evenness,
                    f2$chains[[1]]$within_host_evenness)
-  expect_null(f1$chains[[1]]$within_host_nuts_diagnostics)
+  expect_false(is.null(f1$chains[[1]]$within_host_nuts_diagnostics))
+
+  f_rw <- moire::run_mcmc(csim, is_missing = csim$is_missing,
+                          within_host_sampler = "rw",
+                          burnin = 15, samples_per_chain = 15,
+                          pt_chains = 1, seed = 7L, verbose = FALSE)
+  expect_null(f_rw$chains[[1]]$within_host_nuts_diagnostics)
 })
 
 test_that("block_nuts::step recovers an anisotropic 3D Gaussian with zero reallocations", {

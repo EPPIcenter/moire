@@ -57,7 +57,9 @@
 #' @param marginalize_latents Logical. Sum out latent genotypes exactly at each
 #'  locus under the binary observation model using positive-term exponential
 #'  generating functions, skipping the latent-genotype and joint sample moves.
-#'  Cannot be combined with `count_observation = TRUE`. When
+#'  Cannot be combined with `count_observation = TRUE`, or with explicit
+#'  `freq_sampler = "nuts"` or `site_field_sampler = "nuts"` (when those sampler
+#'  arguments are omitted, they fall back silently to `"salt"` and `"rw"`). When
 #'  `record_latent_genotypes = TRUE`, conditional latent genotypes are drawn on
 #'  demand via backward dynamic programming at recorded sweeps. Default `FALSE`.
 #' @param num_chains Total number of chains to run, possibly simultaneously
@@ -214,13 +216,13 @@
 #' @param kappa_mu_mean,kappa_mu_sd Normal prior on the log of the mean
 #'  within-host evenness. The default centres \eqn{\kappa} near 0.5, an
 #'  uneven host whose second strain is a minority, with a unit log sd.
-#' @param within_host_sampler Character, `"rw"` (default) or `"nuts"`. Selects
+#' @param within_host_sampler Character, `"nuts"` (default) or `"rw"`. Selects
 #'  the transition kernel for each sample's continuous observation parameters
 #'  under the read-count observation model (false-positive rate,
-#'  false-negative rate, and within-host evenness): `"rw"` runs the default
-#'  random-walk updates; `"nuts"` updates those three coordinates jointly per
-#'  sample with dense-mass dynamic multinomial NUTS, followed by the exact
-#'  conjugate Gibbs update for the within-host evenness hierarchy. Only used
+#'  false-negative rate, and within-host evenness): `"nuts"` updates those
+#'  three coordinates jointly per sample with dense-mass dynamic multinomial
+#'  NUTS, followed by the exact conjugate Gibbs update for the within-host
+#'  evenness hierarchy; `"rw"` runs the opt-in random-walk fallback. Only used
 #'  with `count_observation = TRUE`.
 #' @param kappa_sigma_shape,kappa_sigma_scale Inverse-gamma prior on the
 #'  variance of log \eqn{\kappa} across samples.
@@ -468,13 +470,16 @@
 #'  (in the order of the sites' labels), each holding one frequency vector
 #'  per locus. For validation on simulations, where the true tables are
 #'  known.
-#' @param freq_sampler Character, `"salt"` (default) or `"nuts"`. Selects the
-#'  sampler for allele frequencies and the F-model drift hierarchy: `"salt"`
-#'  uses MOIRE's single-allele logit random walk (SALT) and scalar drift
-#'  Metropolis moves; `"nuts"` uses Helmert-ILR No-U-Turn sampling on allele
-#'  and ancestral frequencies and dense-mass centered/non-centered NUTS on the
-#'  drift hierarchy. Cannot be combined with `site_field = TRUE`, and is
-#'  disabled with a warning when `site_freqs` fixes the frequency tables.
+#' @param freq_sampler Character, `"nuts"` (default) or `"salt"`. Selects the
+#'  sampler for allele frequencies and the F-model drift hierarchy: `"nuts"`
+#'  uses Helmert-ILR No-U-Turn sampling on allele and ancestral frequencies
+#'  and dense-mass centered/non-centered NUTS on the drift hierarchy; `"salt"`
+#'  runs MOIRE's opt-in single-allele logit random walk (SALT) and scalar drift
+#'  Metropolis fallback. Cannot be combined explicitly with `site_field = TRUE`
+#'  or `marginalize_latents = TRUE`; when omitted alongside `site_field = TRUE`,
+#'  `site_freqs`, or `marginalize_latents = TRUE`, it falls back silently
+#'  (`"salt"` under `marginalize_latents = TRUE`, disabled under
+#'  `site_field = TRUE` or `site_freqs`).
 #' @param site_field Logical, or `NULL`. With `population_labels`, give the
 #'  sites' tables a prior that lets nearby sites agree, in place of each
 #'  site's independent drift from the ancestral table: each site's log allele
@@ -492,12 +497,14 @@
 #'  shortest and longest correlation length, in kilometres; the length is
 #'  log-uniform between them. The default runs from half the shortest
 #'  distance between two sites to twice the longest.
-#' @param site_field_sampler Character, `"rw"` (default) or `"nuts"`. Selects
-#'  the sampler for the site field and its hyperparameters: `"rw"` uses
-#'  random-walk and Crank-Nicolson moves; `"nuts"` uses Hamiltonian
-#'  (No-U-Turn) moves targeting the same posterior, which mixes the field's
-#'  hyperparameters and ancestral frequencies faster. Only used with
-#'  `site_field = TRUE`.
+#' @param site_field_sampler Character, `"nuts"` (default) or `"rw"`. Selects
+#'  the sampler for the site field and its hyperparameters: `"nuts"` uses
+#'  Hamiltonian (No-U-Turn) moves targeting the site-field posterior, which
+#'  mixes the field's hyperparameters and ancestral frequencies faster; `"rw"`
+#'  runs the opt-in random-walk and Crank-Nicolson fallback. Cannot be combined
+#'  explicitly with `marginalize_latents = TRUE`; when omitted alongside
+#'  `marginalize_latents = TRUE`, it falls back silently to `"rw"`. Only used
+#'  with `site_field = TRUE`.
 #' @param kin_table_moves Logical, `TRUE` by default. With clone sharing,
 #'  moves that form or dissolve kin in one step: a sample joins or leaves a
 #'  shared clone, gains or drops a clone of a related group, two samples
@@ -893,7 +900,7 @@ run_mcmc <-
            kappa_mu_sd = 1,
            kappa_sigma_shape = 2,
            kappa_sigma_scale = 0.5,
-           within_host_sampler = "rw",
+           within_host_sampler = "nuts",
            clone_sharing = FALSE,
            max_shared_clones = 4L,
            clone_fill_alpha = 1,
@@ -931,11 +938,11 @@ run_mcmc <-
            partial_side_alpha = 1,
            partial_side_beta = 1,
            site_freqs = NULL,
-           freq_sampler = "salt",
+           freq_sampler = "nuts",
            site_field = NULL,
            site_coordinates = NULL,
            site_field_length_range = NULL,
-           site_field_sampler = "rw",
+           site_field_sampler = "nuts",
            kin_table_moves = TRUE,
            kin_table_shift = 0,
            kin_neighbours = 0L,

@@ -1,5 +1,5 @@
 ---
-status: accepted (amended by ADR-0028: log-space frequency state and removal of the 1e-12 simplex floor)
+status: accepted (amended by ADR-0028: log-space frequency state and removal of the 1e-12 simplex floor; amended by ADR-0029: promoted to default)
 date: 2026-11-30
 ---
 

@@ -99,7 +99,7 @@ checkpoint_args <- function(data, ...) {
 
 test_that("checkpoint_trace_probe matches for K = 1 plain across burn-in, sampling and PT swaps", {
   data <- checkpoint_sim()
-  args <- checkpoint_args(data, pt_chains = c(1, 0.85, 0.6))
+  args <- checkpoint_args(data, pt_chains = c(1, 0.92, 0.8))
   trace <- expect_trace_match(args, sweeps = 22L, checkpoint_every = 5L)
   expect_gt(sum(trace$in_place[[22L]]$swap_acceptances), 0)
   # Also exercise single-point resume at a specific checkpoint boundary.

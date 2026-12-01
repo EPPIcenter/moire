@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted (amended by ADR-0029: promoted to default)
 date: 2026-11-30
 ---
 

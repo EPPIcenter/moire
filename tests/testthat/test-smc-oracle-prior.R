@@ -31,6 +31,7 @@ test_that("exact prior is invariant under beta = 0 observation-only sweeps acros
   args_rel <- probe_args(
     sim, allow_relatedness = TRUE, max_coi = 4L,
     mean_coi_shape = 2, mean_coi_scale = 0.5,
+    freq_sampler = "salt",
     burnin = 0L, seed = 701L
   )
   check_prior_invariance(
@@ -44,6 +45,7 @@ test_that("exact prior is invariant under beta = 0 observation-only sweeps acros
     sim, co_transmission = TRUE, max_coi = 4L,
     mean_coi_shape = 2, mean_coi_scale = 0.5,
     omega_alpha = 2, omega_beta = 3, psi_alpha = 2, psi_beta = 4,
+    freq_sampler = "salt",
     burnin = 0L, seed = 702L
   )
   check_prior_invariance(
@@ -59,6 +61,7 @@ test_that("exact prior is invariant under beta = 0 observation-only sweeps acros
     allow_relatedness = TRUE, max_coi = 3L,
     mean_coi_shape = 2, mean_coi_scale = 0.5,
     split_merge_interval = 1L, label_gibbs_interval = 1L,
+    freq_sampler = "salt",
     burnin = 0L, seed = 703L
   )
   check_prior_invariance(
@@ -81,6 +84,7 @@ test_that("exact prior is invariant under beta = 0 sweeps for count obs, site fi
   args_cnt <- probe_args(
     sim_cnt, count_observation = TRUE, allow_relatedness = TRUE, max_coi = 4L,
     mean_coi_shape = 2, mean_coi_scale = 0.5,
+    freq_sampler = "salt", within_host_sampler = "rw",
     burnin = 0L, seed = 704L
   )
   check_prior_invariance(
@@ -103,6 +107,7 @@ test_that("exact prior is invariant under beta = 0 sweeps for count obs, site fi
     site_coordinates = coords, site_field = TRUE,
     allow_relatedness = TRUE, max_coi = 3L,
     mean_coi_shape = 2, mean_coi_scale = 0.5,
+    site_field_sampler = "rw",
     burnin = 0L, seed = 705L
   )
   check_prior_invariance(
@@ -143,6 +148,7 @@ test_that("exact prior is invariant under beta = 0 sweeps for count obs, site fi
     family_join_beta = 2,
     descent_share_alpha = 2,
     descent_share_beta = 2,
+    freq_sampler = "salt",
     burnin = 0L,
     seed = 706L
   )
@@ -173,6 +179,7 @@ test_that("SMC oracle scales cleanly to a 20-sample fixture intractable for enum
     clone_families = TRUE,
     group_parents = 2L,
     max_coi = 8L,
+    freq_sampler = "salt",
     burnin = 0L,
     seed = 505L
   )

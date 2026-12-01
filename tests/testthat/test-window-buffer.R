@@ -675,7 +675,28 @@ test_that("known sites with site_field omits populations when no value column is
   expect_identical(reshaped$ancestral_freqs, acc_res$ancestral_freqs)
 
   wb_expect_acceptance_parity(win_run$steps, acc_res, cargs)
-  acc_tbl <- wb_rbind_table(win_run$steps, "acceptance")
+
+  # RW site-field counters (site_field_pcn, site_field_hyper, site_field_anc)
+  # are populated under site_field_sampler = "rw".
+  resolved_rw <- resolve_mcmc_args(
+    sim,
+    verbose = FALSE,
+    burnin = 12,
+    samples_per_chain = 12,
+    thin = 2,
+    population_labels = site_labels,
+    site_field = TRUE,
+    site_coordinates = site_coords,
+    site_field_sampler = "rw",
+    pt_chains = 1,
+    seed = 203L
+  )
+  cargs_rw <- chain_args(resolved_rw, 1L)
+  acc_run_rw <- wb_run_driver(cargs_rw, window = 6L, sink = "accumulate")
+  acc_res_rw <- mcmc_driver_result(acc_run_rw$driver)
+  win_run_rw <- wb_run_driver(cargs_rw, window = 6L, sink = "window")
+  wb_expect_acceptance_parity(win_run_rw$steps, acc_res_rw, cargs_rw)
+  acc_tbl <- wb_rbind_table(win_run_rw$steps, "acceptance")
   for (sf_name in c("site_field_pcn", "site_field_hyper", "site_field_anc")) {
     rows <- acc_tbl$sampler == sf_name
     expect_true(any(rows))

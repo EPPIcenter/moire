@@ -430,7 +430,8 @@ test_that("observation-only tempering keeps Chain state error at zero across mov
 test_that("smc_oracle_probe reports log_z = 0 when missing and flags max_stages", {
   sim <- slot_probe_data()
   sim$is_missing[,] <- TRUE
-  args <- probe_args(sim, allow_relatedness = FALSE, max_coi = 2L, seed = 42L)
+  args <- probe_args(sim, allow_relatedness = FALSE, max_coi = 2L,
+                     freq_sampler = "salt", seed = 42L)
   res <- moire:::smc_oracle_probe(args, num_particles = 64L, rejuv_sweeps = 2L)
   expect_equal(res$log_z, 0, tolerance = 1e-12)
   expect_identical(res$n_stages, 1L)
@@ -440,7 +441,8 @@ test_that("smc_oracle_probe reports log_z = 0 when missing and flags max_stages"
 
   # Cutting max_stages below the adaptive schedule flags hit_max_stages = TRUE.
   sim_obs <- slot_probe_data()
-  args_obs <- probe_args(sim_obs, allow_relatedness = FALSE, max_coi = 2L, seed = 42L)
+  args_obs <- probe_args(sim_obs, allow_relatedness = FALSE, max_coi = 2L,
+                         freq_sampler = "salt", seed = 42L)
   res_cap <- moire:::smc_oracle_probe(
     args_obs, num_particles = 64L, rejuv_sweeps = 1L,
     ess_fraction = 0.9, max_stages = 1L
@@ -461,6 +463,7 @@ test_that("SMC oracle matches exact analytical log_z on slot_probe_data (full mo
     eps_pos_beta = 19,
     eps_neg_alpha = 2,
     eps_neg_beta = 18,
+    freq_sampler = "salt",
     burnin = 0L,
     seed = 101L
   )
@@ -509,6 +512,7 @@ test_that("SMC oracle matches exact analytical log_z on small K = 2 unlabelled f
     eps_neg_beta = 18,
     split_merge_interval = 1L,
     label_gibbs_interval = 1L,
+    freq_sampler = "salt",
     burnin = 0L,
     seed = 202L
   )
@@ -553,6 +557,7 @@ test_that("SMC oracle matches exact state enumeration with clone_sharing and clo
       parent_sides = FALSE,
       max_coi = 2L,
       max_shared_clones = 2L,
+      freq_sampler = "salt",
       burnin = 0L,
       seed = 303L + gp
     )
@@ -595,6 +600,7 @@ test_that("SMC oracle detects planted kernel, initialization, and skipped-move e
     eps_pos_beta = 19,
     eps_neg_alpha = 2,
     eps_neg_beta = 18,
+    freq_sampler = "salt",
     burnin = 0L,
     seed = 404L
   )

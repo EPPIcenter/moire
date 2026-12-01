@@ -63,7 +63,7 @@ run_mcmc(
   kappa_mu_sd = 1,
   kappa_sigma_shape = 2,
   kappa_sigma_scale = 0.5,
-  within_host_sampler = "rw",
+  within_host_sampler = "nuts",
   clone_sharing = FALSE,
   max_shared_clones = 4L,
   clone_fill_alpha = 1,
@@ -101,11 +101,11 @@ run_mcmc(
   partial_side_alpha = 1,
   partial_side_beta = 1,
   site_freqs = NULL,
-  freq_sampler = "salt",
+  freq_sampler = "nuts",
   site_field = NULL,
   site_coordinates = NULL,
   site_field_length_range = NULL,
-  site_field_sampler = "rw",
+  site_field_sampler = "nuts",
   kin_table_moves = TRUE,
   kin_table_shift = 0,
   kin_neighbours = 0L,
@@ -186,7 +186,9 @@ the size of the output object significantly.}
 \item{marginalize_latents}{Logical. Sum out latent genotypes exactly at each
 locus under the binary observation model using positive-term exponential
 generating functions, skipping the latent-genotype and joint sample moves.
-Cannot be combined with \code{count_observation = TRUE}. When
+Cannot be combined with \code{count_observation = TRUE}, or with explicit
+\code{freq_sampler = "nuts"} or \code{site_field_sampler = "nuts"} (when those sampler
+arguments are omitted, they fall back silently to \code{"salt"} and \code{"rw"}). When
 \code{record_latent_genotypes = TRUE}, conditional latent genotypes are drawn on
 demand via backward dynamic programming at recorded sweeps. Default \code{FALSE}.}
 
@@ -215,10 +217,10 @@ per-sample and per-locus moves (ADR-0027). With \code{within_chain_threads = 1L}
 the chain runs serially on the default PRNG stream; with
 \code{within_chain_threads > 1L}, parallelizable moves use a deterministic
 counter-based PRNG so draws are bit-identical across thread counts
-(\code{2, 4, 8, ...}) for a fixed seed (\code{1L} and \code{> 1L} produce
-different, equally valid draws from the same posterior for the same seed).
-Cannot be combined with \code{pt_num_threads > 1L}. Values above hardware
-concurrency are capped with a warning.}
+(\verb{2, 4, 8, ...}) for a fixed seed (\code{1L} and \verb{> 1L} produce different,
+equally valid draws from the same posterior for the same seed). Cannot be
+combined with \code{pt_num_threads > 1L}. Values above hardware concurrency are
+capped with a warning.}
 
 \item{adapt_temp}{Logical indicating whether or not to adapt the parallel
 tempering temperatures. If TRUE, the temperatures will be adapted during the
@@ -408,13 +410,13 @@ uneven host whose second strain is a minority, with a unit log sd.}
 \item{kappa_sigma_shape, kappa_sigma_scale}{Inverse-gamma prior on the
 variance of log \eqn{\kappa} across samples.}
 
-\item{within_host_sampler}{Character, \code{"rw"} (default) or \code{"nuts"}. Selects
+\item{within_host_sampler}{Character, \code{"nuts"} (default) or \code{"rw"}. Selects
 the transition kernel for each sample's continuous observation parameters
 under the read-count observation model (false-positive rate,
-false-negative rate, and within-host evenness): \code{"rw"} runs the default
-random-walk updates; \code{"nuts"} updates those three coordinates jointly per
-sample with dense-mass dynamic multinomial NUTS, followed by the exact
-conjugate Gibbs update for the within-host evenness hierarchy. Only used
+false-negative rate, and within-host evenness): \code{"nuts"} updates those
+three coordinates jointly per sample with dense-mass dynamic multinomial
+NUTS, followed by the exact conjugate Gibbs update for the within-host
+evenness hierarchy; \code{"rw"} runs the opt-in random-walk fallback. Only used
 with \code{count_observation = TRUE}.}
 
 \item{clone_sharing}{Logical. Let samples carry shared clones: strains
@@ -668,13 +670,16 @@ frequencies, fixed rather than sampled: a list with one list per site
 per locus. For validation on simulations, where the true tables are
 known.}
 
-\item{freq_sampler}{Character, \code{"salt"} (default) or \code{"nuts"}. Selects the
-sampler for allele frequencies and the F-model drift hierarchy: \code{"salt"}
-uses MOIRE's single-allele logit random walk (SALT) and scalar drift
-Metropolis moves; \code{"nuts"} uses Helmert-ILR No-U-Turn sampling on allele
-and ancestral frequencies and dense-mass centered/non-centered NUTS on the
-drift hierarchy. Cannot be combined with \code{site_field = TRUE}, and is
-disabled with a warning when \code{site_freqs} fixes the frequency tables.}
+\item{freq_sampler}{Character, \code{"nuts"} (default) or \code{"salt"}. Selects the
+sampler for allele frequencies and the F-model drift hierarchy: \code{"nuts"}
+uses Helmert-ILR No-U-Turn sampling on allele and ancestral frequencies
+and dense-mass centered/non-centered NUTS on the drift hierarchy; \code{"salt"}
+runs MOIRE's opt-in single-allele logit random walk (SALT) and scalar drift
+Metropolis fallback. Cannot be combined explicitly with \code{site_field = TRUE}
+or \code{marginalize_latents = TRUE}; when omitted alongside \code{site_field = TRUE},
+\code{site_freqs}, or \code{marginalize_latents = TRUE}, it falls back silently
+(\code{"salt"} under \code{marginalize_latents = TRUE}, disabled under
+\code{site_field = TRUE} or \code{site_freqs}).}
 
 \item{site_field}{Logical, or \code{NULL}. With \code{population_labels}, give the
 sites' tables a prior that lets nearby sites agree, in place of each
@@ -696,12 +701,14 @@ shortest and longest correlation length, in kilometres; the length is
 log-uniform between them. The default runs from half the shortest
 distance between two sites to twice the longest.}
 
-\item{site_field_sampler}{Character, \code{"rw"} (default) or \code{"nuts"}. Selects
-the sampler for the site field and its hyperparameters: \code{"rw"} uses
-random-walk and Crank-Nicolson moves; \code{"nuts"} uses Hamiltonian
-(No-U-Turn) moves targeting the same posterior, which mixes the field's
-hyperparameters and ancestral frequencies faster. Only used with
-\code{site_field = TRUE}.}
+\item{site_field_sampler}{Character, \code{"nuts"} (default) or \code{"rw"}. Selects
+the sampler for the site field and its hyperparameters: \code{"nuts"} uses
+Hamiltonian (No-U-Turn) moves targeting the site-field posterior, which
+mixes the field's hyperparameters and ancestral frequencies faster; \code{"rw"}
+runs the opt-in random-walk and Crank-Nicolson fallback. Cannot be combined
+explicitly with \code{marginalize_latents = TRUE}; when omitted alongside
+\code{marginalize_latents = TRUE}, it falls back silently to \code{"rw"}. Only used
+with \code{site_field = TRUE}.}
 
 \item{kin_table_moves}{Logical, \code{TRUE} by default. With clone sharing,
 moves that form or dissolve kin in one step: a sample joins or leaves a
