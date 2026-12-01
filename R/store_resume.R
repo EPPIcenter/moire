@@ -119,6 +119,10 @@ resume_chain_args <- function(analysis, run_dir, manifest, chain_number,
   if (!is.null(interrupt_after)) {
     cargs$interrupt_after <- interrupt_after
   }
+  parallel_kernels <- getOption("moire.parallel_kernels")
+  if (!is.null(parallel_kernels)) {
+    cargs$parallel_kernels <- isTRUE(parallel_kernels)
+  }
   cargs
 }
 

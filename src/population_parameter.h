@@ -28,6 +28,16 @@ class PopulationParameter
 
     /// Log prior of sample i's state were its population's value `value`.
     virtual double member_log_prior(Chain &chain, int i, float value) const = 0;
+    /// Prepare any read-only lookup tables before parallel per-sample label
+    /// scoring.
+    virtual void prepare_member_prior(Chain &chain) const { (void)chain; }
+    /// Thread-safe log prior of sample i's state under population `pop`
+    /// (requires prepare_member_prior() to have run on the main thread).
+    virtual double member_log_prior_const(Chain const &chain, int i,
+                                          int pop) const = 0;
+    /// Thread-safe write of sample i's prior slot (without touching shared
+    /// running totals; caller resyncs totals after the parallel pass).
+    virtual void commit_member_local(Chain &chain, int i) const = 0;
 
     /// Draw from the conditional given `members`; the prior with none.
     virtual float draw(Chain &chain, std::vector<int> const &members) const = 0;
@@ -55,6 +65,10 @@ class MeanCoiParameter : public PopulationParameter
     float value(Chain const &chain, int pop) const override;
     void set(Chain &chain, int pop, float value) const override;
     double member_log_prior(Chain &chain, int i, float value) const override;
+    void prepare_member_prior(Chain &chain) const override;
+    double member_log_prior_const(Chain const &chain, int i,
+                                  int pop) const override;
+    void commit_member_local(Chain &chain, int i) const override;
     float draw(Chain &chain, std::vector<int> const &members) const override;
     float log_density(Chain &chain, float x,
                       std::vector<int> const &members) const override;
@@ -74,6 +88,10 @@ class CoTransmissionFractionParameter : public PopulationParameter
     float value(Chain const &chain, int pop) const override;
     void set(Chain &chain, int pop, float value) const override;
     double member_log_prior(Chain &chain, int i, float value) const override;
+    void prepare_member_prior(Chain &chain) const override;
+    double member_log_prior_const(Chain const &chain, int i,
+                                  int pop) const override;
+    void commit_member_local(Chain &chain, int i) const override;
     float draw(Chain &chain, std::vector<int> const &members) const override;
     float log_density(Chain &chain, float x,
                       std::vector<int> const &members) const override;

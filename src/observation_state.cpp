@@ -18,22 +18,29 @@ void ObservationState::reset(int num_samples, int num_loci)
 void ObservationState::compute(int sample, const SampleErrorState &state,
                                const GenotypingData &data)
 {
+    compute(sample, state, data, row_);
+}
+
+void ObservationState::compute(int sample, const SampleErrorState &state,
+                               const GenotypingData &data,
+                               std::vector<Observation> &row_scratch)
+{
     SampleObservation &s = live_[sample];
     const std::size_t num_loci = data.num_loci;
     if (model_->uses_reads())
     {
-        row_.assign(num_loci, Observation{});
+        row_scratch.assign(num_loci, Observation{});
         for (std::size_t l = 0; l < num_loci; ++l)
         {
             if (data.is_missing(l, sample))
             {
                 continue;
             }
-            row_[l] = data.get_observation(l, sample);
-            row_[l].locus = static_cast<int>(l);
+            row_scratch[l] = data.get_observation(l, sample);
+            row_scratch[l].locus = static_cast<int>(l);
         }
         model_->compute_sample_cache(state, GenotypingData::bucket_depths,
-                                     row_, s.cache);
+                                     row_scratch, s.cache);
     }
     for (std::size_t l = 0; l < num_loci; ++l)
     {

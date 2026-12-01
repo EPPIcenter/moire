@@ -112,13 +112,14 @@ double expit(double x) { return 1.0 / (1.0 + std::exp(-x)); }
 // to fill the rest (as update_p_anc): writes the proposal into `out` and
 // returns the log Jacobian term, or false in `ok` if an entry falls below
 // the floor.
+template <typename Rng>
 double propose_simplex_entry(std::vector<float> const &table, int idx, float sd,
-                             Sampler &sampler, std::vector<float> &out, bool &ok)
+                             Rng &rng, std::vector<float> &out, bool &ok)
 {
     const int k = static_cast<int>(table.size());
     auto logit_prop = UtilFunctions::logitVec(table);
     const float logit_curr = logit_prop[idx];
-    const float logit_new = sampler.sample_epsilon(logit_curr, sd);
+    const float logit_new = rng.sample_epsilon(logit_curr, sd);
     const auto curr_pq = UtilFunctions::log_pq(logit_curr);
     const auto prop_pq = UtilFunctions::log_pq(logit_new);
     logit_prop.erase(logit_prop.begin() + idx);
@@ -387,177 +388,438 @@ void Chain::update_site_field(int iteration)
     site_field_ancestor(iteration, false);
 }
 
+template <typename Rng, bool Parallel>
+void Chain::site_field_site_locus(
+    int d, int l, int iteration, Rng &rng, std::vector<float> &p_prev,
+    std::vector<LocusMemberTerms> &member_terms,
+    std::vector<EgfMarginal::PowerSumSalt> &egf_salt, TransmissionProcess &tp,
+    EgfMarginal &egf, UrnFounderLaw &law, FamilyLawInputScratch &fi,
+    std::vector<int> &founder_buf, long long &tx_counter,
+    double &field_prior_delta)
+{
+    auto &f = site_field_;
+    const int n = f.num_sites;
+    const auto &members = samples_by_population_[d];
+    const std::size_t num_loci = genotyping_data.num_loci;
+
+    if (params.marginalize_latents)
+    {
+        prepare_member_terms_with(d, l, member_terms, egf_salt, tp, egf);
+    }
+    const int k = static_cast<int>(p[d][l].size());
+    for (int rep = 0; rep < k; ++rep)
+    {
+        const int a = rng.sample_random_int(0, k - 1);
+        float &sd = p_prop_var[d][l][a];
+        ++p_attempt[d][l][a];
+        const double eps = rng.sample_epsilon(0.0f, sd);
+        auto &x = f.g[l][a];
+        const double q_new = f.quad[l][a] + 2.0 * eps * f.precision_g[l][a][d] +
+                             eps * eps * f.precision[d * n + d];
+        const double term_new = f.log_density(q_new, f.scale(p_anc[l][a]));
+        const double term_old = f.term[l][a];
+
+        p_prev = p[d][l];
+        x[d] += eps;
+        if (!site_field_table(d, l, p[d][l]))
+        {
+            x[d] -= eps;
+            p[d][l] = p_prev;
+            continue;
+        }
+        // Moving one entry g[l][a][d] rescales every other allele in
+        // p[d][l] by a common softmax factor, matching SALT's
+        // structure. Under marginalize_latents, score via PowerSumSalt
+        // and leave live terms untouched on rejection.
+        bool written = false;
+        double log_ratio = 0.0;
+        double new_llik = 0.0;
+        double new_prior = 0.0;
+
+        if constexpr (!Parallel)
+        {
+            if (params.marginalize_latents)
+            {
+                const double change = score_member_terms_with(
+                    d, l, a, p_prev, member_terms, egf_salt, tp, egf,
+                    founder_buf, tx_counter);
+                written = std::isnan(change);
+                new_llik = calc_new_likelihood() + change;
+                if (written)
+                {
+                    write_member_terms_with<false>(d, l, member_terms);
+                    new_llik = calc_new_likelihood();
+                }
+            }
+            else
+            {
+                for (const int i : members)
+                {
+                    calculate_genotype_likelihood(i, l);
+                }
+                written = true;
+                new_llik = calc_new_likelihood();
+            }
+            calculate_founder_prior(l, d);
+            site_field_prior_ += term_new - term_old;
+            new_prior = calc_new_prior();
+            log_ratio = tempered_llik_change(new_llik) + new_prior - prior;
+        }
+        else
+        {
+            LocalDelta prior_d;
+            double d_llik = 0.0;
+            if (params.marginalize_latents)
+            {
+                const double change = score_member_terms_with(
+                    d, l, a, p_prev, member_terms, egf_salt, tp, egf,
+                    founder_buf, tx_counter);
+                if (!std::isnan(change))
+                {
+                    d_llik = static_cast<double>(tx_temp()) * change;
+                }
+                else
+                {
+                    written = true;
+                    write_member_terms_with<true>(d, l, member_terms);
+                    LocalDelta llik_d;
+                    for (std::size_t m_i = 0; m_i < members.size(); ++m_i)
+                    {
+                        if (member_terms[m_i].missing)
+                        {
+                            continue;
+                        }
+                        const std::size_t gidx =
+                            static_cast<std::size_t>(members[m_i]) * num_loci +
+                            static_cast<std::size_t>(l);
+                        llik_d.add_term(genotyping_llik_old[gidx],
+                                        genotyping_llik_new[gidx]);
+                    }
+                    d_llik = llik_d.delta(static_cast<double>(tx_temp()));
+                }
+            }
+            else
+            {
+                written = true;
+                LocalDelta tx_d;
+                LocalDelta obs_d;
+                LocalDelta llik_d;
+                for (const int i : members)
+                {
+                    const std::size_t gidx =
+                        static_cast<std::size_t>(i) * num_loci +
+                        static_cast<std::size_t>(l);
+                    if (genotyping_data.is_missing(l, i))
+                    {
+                        write_genotype_term_local(gidx, 0.0f, 0.0f);
+                        continue;
+                    }
+                    const float new_tx = sample_transmission_with(
+                        i, l, frequency_table(i, l), tp, egf, founder_buf,
+                        tx_counter);
+                    const float new_obs =
+                        obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
+                    write_genotype_term_local(gidx, new_tx, new_obs);
+                    if (temper_obs_only_)
+                    {
+                        tx_d.add_term(genotyping_tx_part_old[gidx], new_tx);
+                        obs_d.add_term(genotyping_obs_part_old[gidx], new_obs);
+                    }
+                    else
+                    {
+                        llik_d.add_term(genotyping_llik_old[gidx],
+                                        new_tx + new_obs);
+                    }
+                }
+                d_llik =
+                    temper_obs_only_
+                        ? combine_local_deltas(
+                              tx_d.delta(1.0),
+                              obs_d.delta(temp == 0.0f
+                                              ? 0.0
+                                              : static_cast<double>(temp)))
+                        : llik_d.delta(static_cast<double>(tx_temp()));
+            }
+            if (params.clone_sharing)
+            {
+                const float new_fp = static_cast<float>(
+                    founder_prior_for_pop_with(l, d, law, fi));
+                prior_d.add_term(founder_prior_old[l], new_fp);
+                founder_prior_new[l] = new_fp;
+            }
+            log_ratio = combine_local_deltas(
+                combine_local_deltas(d_llik, prior_d.delta(1.0)),
+                term_new - term_old);
+        }
+
+        if (mh_reject_rng(rng, log_ratio))
+        {
+            x[d] -= eps;
+            p[d][l] = p_prev;
+            if constexpr (!Parallel)
+            {
+                site_field_prior_ -= term_new - term_old;
+                if (written)
+                {
+                    for (const int i : members)
+                    {
+                        restore_genotype_likelihood(i, l);
+                    }
+                }
+                restore_founder_prior(l);
+            }
+            else
+            {
+                if (written)
+                {
+                    for (const int i : members)
+                    {
+                        restore_genotype_term_local(
+                            static_cast<std::size_t>(i) * num_loci +
+                            static_cast<std::size_t>(l));
+                    }
+                }
+                if (params.clone_sharing)
+                {
+                    founder_prior_new[l] = founder_prior_old[l];
+                }
+            }
+        }
+        else
+        {
+            if constexpr (!Parallel)
+            {
+                if (!written)
+                {
+                    write_member_terms_with<false>(d, l, member_terms);
+                }
+                accept_llik(calc_new_likelihood());
+                prior = new_prior;
+                for (const int i : members)
+                {
+                    save_genotype_likelihood(i, l);
+                }
+                if (params.marginalize_latents)
+                {
+                    refresh_member_terms_with(d, l, a, member_terms, egf_salt,
+                                              tp, egf);
+                }
+                save_founder_prior(l);
+                keep_founder_terms(l);
+            }
+            else
+            {
+                if (!written)
+                {
+                    write_member_terms_with<true>(d, l, member_terms);
+                }
+                for (const int i : members)
+                {
+                    save_genotype_term_local(
+                        static_cast<std::size_t>(i) * num_loci +
+                        static_cast<std::size_t>(l));
+                }
+                if (params.marginalize_latents)
+                {
+                    refresh_member_terms_with(d, l, a, member_terms, egf_salt,
+                                              tp, egf);
+                }
+                if (params.clone_sharing)
+                {
+                    founder_prior_old[l] = founder_prior_new[l];
+                    keep_founder_terms(l);
+                }
+                field_prior_delta += term_new - term_old;
+            }
+            f.quad[l][a] = q_new;
+            f.term[l][a] = term_new;
+            auto &pg = f.precision_g[l][a];
+            for (int e = 0; e < n; ++e)
+            {
+                pg[e] += eps * f.precision[e * n + d];
+            }
+            ++p_accept[d][l][a];
+        }
+        adapt(sd, p_accept[d][l][a], p_attempt[d][l][a], iteration,
+              params.burnin, 5.0f);
+    }
+}
+
 void Chain::site_field_sites(int iteration)
 {
     auto &f = site_field_;
     const int n = f.num_sites;
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    std::vector<int> loci(num_loci);
-    std::iota(loci.begin(), loci.end(), 0);
     // The founder prior's terms, indexed once for the move: each site's
     // proposals rescore and keep their own.
     index_all_founder_terms();
-    for (int d = 0; d < n; ++d)
+    if (!use_parallel_kernels())
     {
-        const auto &members = samples_by_population_[d];
-        sampler.shuffle_vec(loci);
-        for (const int l : loci)
+        std::vector<int> loci(num_loci);
+        std::iota(loci.begin(), loci.end(), 0);
+        double unused_delta = 0.0;
+        for (int d = 0; d < n; ++d)
         {
-            if (params.marginalize_latents)
+            sampler.shuffle_vec(loci);
+            for (const int l : loci)
             {
-                prepare_member_terms(d, l);
-            }
-            const int k = static_cast<int>(p[d][l].size());
-            for (int rep = 0; rep < k; ++rep)
-            {
-                const int a = sampler.sample_random_int(0, k - 1);
-                float &sd = p_prop_var[d][l][a];
-                ++p_attempt[d][l][a];
-                const double eps = sampler.sample_epsilon(0.0f, sd);
-                auto &x = f.g[l][a];
-                const double q_new = f.quad[l][a] + 2.0 * eps * f.precision_g[l][a][d] +
-                                     eps * eps * f.precision[d * n + d];
-                const double term_new = f.log_density(q_new, f.scale(p_anc[l][a]));
-                const double term_old = f.term[l][a];
-
-                p_prev_ = p[d][l];
-                x[d] += eps;
-                if (!site_field_table(d, l, p[d][l]))
-                {
-                    x[d] -= eps;
-                    p[d][l] = p_prev_;
-                    continue;
-                }
-                // Moving one entry g[l][a][d] rescales every other allele in
-                // p[d][l] by a common softmax factor, matching SALT's
-                // structure. Under marginalize_latents, score via PowerSumSalt
-                // and leave live terms untouched on rejection.
-                bool written = false;
-                double new_llik = 0.0;
-                if (params.marginalize_latents)
-                {
-                    const double change = score_member_terms(d, l, a);
-                    written = std::isnan(change);
-                    new_llik = calc_new_likelihood() + change;
-                    if (written)
-                    {
-                        write_member_terms(d, l);
-                        new_llik = calc_new_likelihood();
-                    }
-                }
-                else
-                {
-                    for (const int i : members)
-                    {
-                        calculate_genotype_likelihood(i, l);
-                    }
-                    written = true;
-                    new_llik = calc_new_likelihood();
-                }
-                calculate_founder_prior(l, d);
-                site_field_prior_ += term_new - term_old;
-                const double new_prior = calc_new_prior();
-                if (mh_reject(tempered_llik_change(new_llik) + new_prior - prior))
-                {
-                    x[d] -= eps;
-                    p[d][l] = p_prev_;
-                    site_field_prior_ -= term_new - term_old;
-                    if (written)
-                    {
-                        for (const int i : members)
-                        {
-                            restore_genotype_likelihood(i, l);
-                        }
-                    }
-                    restore_founder_prior(l);
-                }
-                else
-                {
-                    if (!written)
-                    {
-                        write_member_terms(d, l);
-                    }
-                    accept_llik(calc_new_likelihood());
-                    prior = new_prior;
-                    for (const int i : members)
-                    {
-                        save_genotype_likelihood(i, l);
-                    }
-                    if (params.marginalize_latents)
-                    {
-                        refresh_member_terms(d, l, a);
-                    }
-                    save_founder_prior(l);
-                    keep_founder_terms(l);
-                    f.quad[l][a] = q_new;
-                    f.term[l][a] = term_new;
-                    auto &pg = f.precision_g[l][a];
-                    for (int e = 0; e < n; ++e)
-                    {
-                        pg[e] += eps * f.precision[e * n + d];
-                    }
-                    ++p_accept[d][l][a];
-                }
-                adapt(sd, p_accept[d][l][a], p_attempt[d][l][a], iteration,
-                      params.burnin, 5.0f);
+                site_field_site_locus<Sampler, false>(
+                    d, l, iteration, sampler, p_prev_, p_member_terms_,
+                    p_egf_salt_, transmission_, egf_marginal_, family_law(),
+                    serial_family_inputs_, founder_scratch_, tx_evals_,
+                    unused_delta);
             }
         }
     }
+    else
+    {
+        std::vector<double> delta_l(num_loci, 0.0);
+        ensure_worker_scratch();
+        for (int d = 0; d < n; ++d)
+        {
+            std::fill(delta_l.begin(), delta_l.end(), 0.0);
+            dispatch_parallel_for(
+                static_cast<std::size_t>(num_loci),
+                [&](std::size_t l_sz, std::size_t tid) {
+                    const int l = static_cast<int>(l_sz);
+                    auto &ws = worker_scratch_.slots[tid];
+                    moire_parallel::DetRng rng(
+                        chain_seed_, static_cast<std::uint64_t>(iteration),
+                        moire_parallel::DetMoveTag::SiteFieldSites,
+                        static_cast<std::uint32_t>(d * num_loci + l));
+                    site_field_site_locus<moire_parallel::DetRng, true>(
+                        d, l, iteration, rng, ws.p_prev, ws.p_member_terms,
+                        ws.p_egf_salt, ws.transmission, ws.egf_marginal,
+                        ws.urn_law, ws.family_inputs, ws.founder_scratch,
+                        ws.tx_evals, delta_l[l]);
+                });
+            for (int l = 0; l < num_loci; ++l)
+            {
+                site_field_prior_ += delta_l[l];
+            }
+        }
+        flush_worker_tx_evals();
+        resync_totals();
+    }
 }
 
-void Chain::site_field_pcn(int iteration)
+template <typename Rng, bool Parallel>
+void Chain::site_field_pcn_locus(
+    int l, int iteration, Rng &rng,
+    std::vector<std::vector<float>> &saved_tables, std::vector<double> &z_buf,
+    TransmissionProcess &tp, EgfMarginal &egf, UrnFounderLaw &law,
+    FamilyLawInputScratch &fi, std::vector<int> &founder_buf,
+    long long &tx_counter, double &field_prior_delta)
 {
     auto &f = site_field_;
     const int n = f.num_sites;
-    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const std::size_t num_loci = genotyping_data.num_loci;
     const int num_samples = static_cast<int>(genotyping_data.num_samples);
-    std::vector<std::vector<float>> saved_tables(n);
-    std::vector<double> z(n);
-    for (int l = 0; l < num_loci; ++l)
+    saved_tables.resize(n);
+    z_buf.resize(n);
+
+    const int k = static_cast<int>(p_anc[l].size());
+    for (int a = 0; a < k; ++a)
     {
-        const int k = static_cast<int>(p_anc[l].size());
-        for (int a = 0; a < k; ++a)
+        float &beta = f.pcn_beta[l][a];
+        ++f.pcn_attempt[l][a];
+        const double b = std::min(0.99, static_cast<double>(beta));
+        const double keep = std::sqrt(1.0 - b * b);
+        const double root_s = std::sqrt(f.scale(p_anc[l][a]));
+        for (double &zi : z_buf)
         {
-            float &beta = f.pcn_beta[l][a];
-            ++f.pcn_attempt[l][a];
-            const double b = std::min(0.99, static_cast<double>(beta));
-            const double keep = std::sqrt(1.0 - b * b);
-            const double root_s = std::sqrt(f.scale(p_anc[l][a]));
-            for (double &zi : z)
-            {
-                zi = sampler.sample_epsilon(0.0f, 1.0f);
-            }
-            const auto u = dense::chol_multiply(f.lower, z);
-            auto &x = f.g[l][a];
-            const auto saved_x = x;
+            zi = rng.sample_epsilon(0.0f, 1.0f);
+        }
+        const auto u = dense::chol_multiply(f.lower, z_buf);
+        auto &x = f.g[l][a];
+        const auto saved_x = x;
+        for (int d = 0; d < n; ++d)
+        {
+            x[d] = keep * x[d] + b * root_s * u[d];
+            saved_tables[d] = p[d][l];
+        }
+        const auto restore_tables = [&] {
+            x = saved_x;
             for (int d = 0; d < n; ++d)
             {
-                x[d] = keep * x[d] + b * root_s * u[d];
-                saved_tables[d] = p[d][l];
+                p[d][l] = saved_tables[d];
             }
-            const auto restore_tables = [&] {
-                x = saved_x;
-                for (int d = 0; d < n; ++d)
-                {
-                    p[d][l] = saved_tables[d];
-                }
-            };
-            if (!site_field_locus_tables(l))
-            {
-                restore_tables();
-                continue;
-            }
+        };
+        if (!site_field_locus_tables(l))
+        {
+            restore_tables();
+            continue;
+        }
+
+        double log_ratio = 0.0;
+        double new_llik = 0.0;
+        if constexpr (!Parallel)
+        {
             for (int i = 0; i < num_samples; ++i)
             {
                 calculate_genotype_likelihood(i, l);
             }
             calculate_founder_prior(l);
-            const double new_llik = calc_new_likelihood();
+            new_llik = calc_new_likelihood();
             // The field's prior term is unchanged here: the step keeps it.
             const double new_prior = calc_new_prior();
-            if (mh_reject(tempered_llik_change(new_llik) + new_prior - prior))
+            log_ratio = tempered_llik_change(new_llik) + new_prior - prior;
+        }
+        else
+        {
+            LocalDelta tx_d;
+            LocalDelta obs_d;
+            LocalDelta llik_d;
+            LocalDelta prior_d;
+            for (int i = 0; i < num_samples; ++i)
             {
-                restore_tables();
+                const std::size_t gidx =
+                    static_cast<std::size_t>(i) * num_loci +
+                    static_cast<std::size_t>(l);
+                if (genotyping_data.is_missing(l, i))
+                {
+                    write_genotype_term_local(gidx, 0.0f, 0.0f);
+                    continue;
+                }
+                const float new_tx = sample_transmission_with(
+                    i, l, frequency_table(i, l), tp, egf, founder_buf,
+                    tx_counter);
+                const float new_obs =
+                    obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
+                write_genotype_term_local(gidx, new_tx, new_obs);
+                if (temper_obs_only_)
+                {
+                    tx_d.add_term(genotyping_tx_part_old[gidx], new_tx);
+                    obs_d.add_term(genotyping_obs_part_old[gidx], new_obs);
+                }
+                else
+                {
+                    llik_d.add_term(genotyping_llik_old[gidx],
+                                    new_tx + new_obs);
+                }
+            }
+            const double d_llik =
+                temper_obs_only_
+                    ? combine_local_deltas(
+                          tx_d.delta(1.0),
+                          obs_d.delta(temp == 0.0f ? 0.0
+                                                   : static_cast<double>(temp)))
+                    : llik_d.delta(static_cast<double>(tx_temp()));
+            if (params.clone_sharing)
+            {
+                const float new_fp =
+                    static_cast<float>(founder_prior_sum_with(l, law, fi));
+                prior_d.add_term(founder_prior_old[l], new_fp);
+                founder_prior_new[l] = new_fp;
+            }
+            log_ratio = combine_local_deltas(d_llik, prior_d.delta(1.0));
+        }
+
+        if (mh_reject_rng(rng, log_ratio))
+        {
+            restore_tables();
+            if constexpr (!Parallel)
+            {
                 for (int i = 0; i < num_samples; ++i)
                 {
                     restore_genotype_likelihood(i, l);
@@ -566,22 +828,98 @@ void Chain::site_field_pcn(int iteration)
             }
             else
             {
+                for (int i = 0; i < num_samples; ++i)
+                {
+                    restore_genotype_term_local(
+                        static_cast<std::size_t>(i) * num_loci +
+                        static_cast<std::size_t>(l));
+                }
+                if (params.clone_sharing)
+                {
+                    founder_prior_new[l] = founder_prior_old[l];
+                }
+            }
+        }
+        else
+        {
+            f.refresh(l, a);
+            const double term_new =
+                f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
+            if constexpr (!Parallel)
+            {
                 accept_llik(new_llik);
                 for (int i = 0; i < num_samples; ++i)
                 {
                     save_genotype_likelihood(i, l);
                 }
                 save_founder_prior(l);
-                f.refresh(l, a);
-                const double term_new = f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
                 site_field_prior_ += term_new - f.term[l][a];
                 f.term[l][a] = term_new;
                 prior = calc_new_prior();
-                ++f.pcn_accept[l][a];
             }
-            adapt(beta, f.pcn_accept[l][a], f.pcn_attempt[l][a], iteration,
-                  params.burnin, 0.99f);
+            else
+            {
+                for (int i = 0; i < num_samples; ++i)
+                {
+                    save_genotype_term_local(
+                        static_cast<std::size_t>(i) * num_loci +
+                        static_cast<std::size_t>(l));
+                }
+                if (params.clone_sharing)
+                {
+                    founder_prior_old[l] = founder_prior_new[l];
+                }
+                field_prior_delta += term_new - f.term[l][a];
+                f.term[l][a] = term_new;
+            }
+            ++f.pcn_accept[l][a];
         }
+        adapt(beta, f.pcn_accept[l][a], f.pcn_attempt[l][a], iteration,
+              params.burnin, 0.99f);
+    }
+}
+
+void Chain::site_field_pcn(int iteration)
+{
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    if (!use_parallel_kernels())
+    {
+        std::vector<std::vector<float>> saved_tables(site_field_.num_sites);
+        std::vector<double> z(site_field_.num_sites);
+        double unused_delta = 0.0;
+        for (int l = 0; l < num_loci; ++l)
+        {
+            site_field_pcn_locus<Sampler, false>(
+                l, iteration, sampler, saved_tables, z, transmission_,
+                egf_marginal_, family_law(), serial_family_inputs_,
+                founder_scratch_, tx_evals_, unused_delta);
+        }
+    }
+    else
+    {
+        std::vector<double> delta_l(num_loci, 0.0);
+        ensure_worker_scratch();
+        dispatch_parallel_for(
+            static_cast<std::size_t>(num_loci),
+            [&](std::size_t l_sz, std::size_t tid) {
+                const int l = static_cast<int>(l_sz);
+                auto &ws = worker_scratch_.slots[tid];
+                moire_parallel::DetRng rng(
+                    chain_seed_, static_cast<std::uint64_t>(iteration),
+                    moire_parallel::DetMoveTag::SiteFieldPcn,
+                    static_cast<std::uint32_t>(l));
+                site_field_pcn_locus<moire_parallel::DetRng, true>(
+                    l, iteration, rng, ws.site_field_nuts.saved_tables,
+                    ws.site_field_nuts.gx_buf, ws.transmission, ws.egf_marginal,
+                    ws.urn_law, ws.family_inputs, ws.founder_scratch,
+                    ws.tx_evals, delta_l[l]);
+            });
+        for (int l = 0; l < num_loci; ++l)
+        {
+            site_field_prior_ += delta_l[l];
+        }
+        flush_worker_tx_evals();
+        resync_totals();
     }
 }
 
@@ -718,13 +1056,57 @@ void Chain::site_field_hyper(int iteration, int which, bool transported)
         restore();
         return;
     }
-    for (int l = 0; l < num_loci; ++l)
+    if (!use_parallel_kernels())
     {
-        for (int i = 0; i < num_samples; ++i)
+        for (int l = 0; l < num_loci; ++l)
         {
-            calculate_genotype_likelihood(i, l);
+            for (int i = 0; i < num_samples; ++i)
+            {
+                calculate_genotype_likelihood(i, l);
+            }
+            calculate_founder_prior(l);
         }
-        calculate_founder_prior(l);
+    }
+    else
+    {
+        ensure_worker_scratch();
+        dispatch_parallel_for(
+            static_cast<std::size_t>(num_loci),
+            [&](std::size_t l_sz, std::size_t tid) {
+                const int l = static_cast<int>(l_sz);
+                auto &ws = worker_scratch_.slots[tid];
+                for (int i = 0; i < num_samples; ++i)
+                {
+                    const std::size_t gidx =
+                        static_cast<std::size_t>(i) *
+                            static_cast<std::size_t>(num_loci) +
+                        static_cast<std::size_t>(l);
+                    if (genotyping_data.is_missing(l, i))
+                    {
+                        write_genotype_term_local(gidx, 0.0f, 0.0f);
+                        continue;
+                    }
+                    const float new_tx = sample_transmission_with(
+                        i, l, frequency_table(i, l), ws.transmission,
+                        ws.egf_marginal, ws.founder_scratch, ws.tx_evals);
+                    const float new_obs =
+                        obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
+                    write_genotype_term_local(gidx, new_tx, new_obs);
+                }
+                if (params.clone_sharing)
+                {
+                    founder_prior_new[l] = static_cast<float>(
+                        founder_prior_sum_with(l, ws.urn_law, ws.family_inputs));
+                }
+            });
+        flush_worker_tx_evals();
+        genotyping_llik_total_.reset(genotyping_llik_new);
+        if (temper_obs_only_)
+        {
+            genotyping_tx_total_.reset(genotyping_tx_part_new);
+            genotyping_obs_total_.reset(genotyping_obs_part_new);
+        }
+        founder_prior_total_.reset(founder_prior_new);
     }
     const double new_llik = calc_new_likelihood();
     // site_field_prior_ is still the old one: the founders' change only.
@@ -776,119 +1158,215 @@ void Chain::site_field_hyper(int iteration, int which, bool transported)
 // in log anc and only the field's prior changes. With g held, the tables
 // move. Either way each allele's scale follows its new ancestral frequency.
 // The flat Dirichlet prior on the table adds nothing.
-void Chain::site_field_ancestor(int iteration, bool hold_tables)
+template <typename Rng, bool Parallel>
+void Chain::site_field_ancestor_locus(
+    int l, int iteration, bool hold_tables, Rng &rng,
+    std::vector<float> &proposal, std::vector<std::vector<float>> &saved_tables,
+    TransmissionProcess &tp, EgfMarginal &egf, UrnFounderLaw &law,
+    FamilyLawInputScratch &fi, std::vector<int> &founder_buf,
+    long long &tx_counter, double &field_prior_delta)
 {
     auto &f = site_field_;
     const int n = f.num_sites;
-    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const std::size_t num_loci = genotyping_data.num_loci;
     const int num_samples = static_cast<int>(genotyping_data.num_samples);
-    std::vector<float> proposal;
-    std::vector<std::vector<float>> saved_tables(n);
-    for (int l = 0; l < num_loci; ++l)
+    saved_tables.resize(n);
+
+    const int k = static_cast<int>(p_anc[l].size());
+    for (int rep = 0; rep < k; ++rep)
     {
-        const int k = static_cast<int>(p_anc[l].size());
-        for (int rep = 0; rep < k; ++rep)
+        const int idx = rng.sample_random_int(0, k - 1);
+        // The held and moving variants adapt apart.
+        const int mode = hold_tables ? 0 : 1;
+        float &sd = f.anc_sd[mode][l][idx];
+        int &accepted = f.anc_accept[mode][l][idx];
+        ++f.anc_attempt[mode][l][idx];
+        bool ok = true;
+        const double log_adj =
+            propose_simplex_entry(p_anc[l], idx, sd, rng, proposal, ok);
+        if (!ok)
         {
-            const int idx = sampler.sample_random_int(0, k - 1);
-            // The held and moving variants adapt apart.
-            const int mode = hold_tables ? 0 : 1;
-            float &sd = f.anc_sd[mode][l][idx];
-            int &accepted = f.anc_accept[mode][l][idx];
-            ++f.anc_attempt[mode][l][idx];
-            bool ok = true;
-            const double log_adj =
-                propose_simplex_entry(p_anc[l], idx, sd, sampler, proposal, ok);
-            if (!ok)
-            {
-                continue;
-            }
-            const auto saved_anc = p_anc[l];
-            const auto saved_g = f.g[l];
-            const auto saved_pg = f.precision_g[l];
-            const auto saved_quad = f.quad[l];
-            const auto saved_term = f.term[l];
-            const double saved_field_prior = site_field_prior_;
+            continue;
+        }
+        const auto saved_anc = p_anc[l];
+        const auto saved_g = f.g[l];
+        const auto saved_pg = f.precision_g[l];
+        const auto saved_quad = f.quad[l];
+        const auto saved_term = f.term[l];
+        double saved_field_prior = 0.0;
+        if constexpr (!Parallel)
+        {
+            saved_field_prior = site_field_prior_;
+        }
 
-            double change = 0.0;
-            for (int a = 0; a < k; ++a)
-            {
-                const double s_new = f.scale(proposal[a]);
-                if (hold_tables)
-                {
-                    const double shift = std::log(static_cast<double>(proposal[a])) -
-                                         std::log(static_cast<double>(p_anc[l][a]));
-                    auto &x = f.g[l][a];
-                    auto &pg = f.precision_g[l][a];
-                    double ones_pg = 0.0;
-                    for (int d = 0; d < n; ++d)
-                    {
-                        ones_pg += pg[d];
-                    }
-                    f.quad[l][a] += -2.0 * shift * ones_pg + shift * shift * f.ones_quad;
-                    for (int d = 0; d < n; ++d)
-                    {
-                        x[d] -= shift;
-                        pg[d] -= shift * f.precision_ones[d];
-                    }
-                }
-                const double term_new = f.log_density(f.quad[l][a], s_new);
-                change += term_new - f.term[l][a];
-                f.term[l][a] = term_new;
-            }
-            p_anc[l] = proposal;
-            site_field_prior_ += change;
-
-            const auto restore_field = [&] {
-                p_anc[l] = saved_anc;
-                f.g[l] = saved_g;
-                f.precision_g[l] = saved_pg;
-                f.quad[l] = saved_quad;
-                f.term[l] = saved_term;
-                site_field_prior_ = saved_field_prior;
-            };
-
+        double change = 0.0;
+        for (int a = 0; a < k; ++a)
+        {
+            const double s_new = f.scale(proposal[a]);
             if (hold_tables)
             {
-                const double new_prior = calc_new_prior();
-                if (mh_reject(new_prior - prior + log_adj))
+                const double shift = std::log(static_cast<double>(proposal[a])) -
+                                     std::log(static_cast<double>(p_anc[l][a]));
+                auto &x = f.g[l][a];
+                auto &pg = f.precision_g[l][a];
+                double ones_pg = 0.0;
+                for (int d = 0; d < n; ++d)
                 {
-                    restore_field();
+                    ones_pg += pg[d];
                 }
-                else
+                f.quad[l][a] +=
+                    -2.0 * shift * ones_pg + shift * shift * f.ones_quad;
+                for (int d = 0; d < n; ++d)
                 {
-                    prior = new_prior;
-                    ++accepted;
+                    x[d] -= shift;
+                    pg[d] -= shift * f.precision_ones[d];
                 }
+            }
+            const double term_new = f.log_density(f.quad[l][a], s_new);
+            change += term_new - f.term[l][a];
+            f.term[l][a] = term_new;
+        }
+        p_anc[l] = proposal;
+        if constexpr (!Parallel)
+        {
+            site_field_prior_ += change;
+        }
+
+        const auto restore_field = [&] {
+            p_anc[l] = saved_anc;
+            f.g[l] = saved_g;
+            f.precision_g[l] = saved_pg;
+            f.quad[l] = saved_quad;
+            f.term[l] = saved_term;
+            if constexpr (!Parallel)
+            {
+                site_field_prior_ = saved_field_prior;
+            }
+        };
+
+        if (hold_tables)
+        {
+            double log_ratio = 0.0;
+            double new_prior = 0.0;
+            if constexpr (!Parallel)
+            {
+                new_prior = calc_new_prior();
+                log_ratio = new_prior - prior + log_adj;
             }
             else
             {
+                log_ratio = change + log_adj;
+            }
+            if (mh_reject_rng(rng, log_ratio))
+            {
+                restore_field();
+            }
+            else
+            {
+                if constexpr (!Parallel)
+                {
+                    prior = new_prior;
+                }
+                else
+                {
+                    field_prior_delta += change;
+                }
+                ++accepted;
+            }
+        }
+        else
+        {
+            for (int d = 0; d < n; ++d)
+            {
+                saved_tables[d] = p[d][l];
+            }
+            if (!site_field_locus_tables(l))
+            {
+                restore_field();
                 for (int d = 0; d < n; ++d)
                 {
-                    saved_tables[d] = p[d][l];
+                    p[d][l] = saved_tables[d];
                 }
-                if (!site_field_locus_tables(l))
-                {
-                    restore_field();
-                    for (int d = 0; d < n; ++d)
-                    {
-                        p[d][l] = saved_tables[d];
-                    }
-                    continue;
-                }
+                continue;
+            }
+            double log_ratio = 0.0;
+            double new_llik = 0.0;
+            double new_prior = 0.0;
+            if constexpr (!Parallel)
+            {
                 for (int i = 0; i < num_samples; ++i)
                 {
                     calculate_genotype_likelihood(i, l);
                 }
                 calculate_founder_prior(l);
-                const double new_llik = calc_new_likelihood();
-                const double new_prior = calc_new_prior();
-                if (mh_reject(tempered_llik_change(new_llik) + new_prior - prior + log_adj))
+                new_llik = calc_new_likelihood();
+                new_prior = calc_new_prior();
+                log_ratio =
+                    tempered_llik_change(new_llik) + new_prior - prior + log_adj;
+            }
+            else
+            {
+                LocalDelta tx_d;
+                LocalDelta obs_d;
+                LocalDelta llik_d;
+                LocalDelta prior_d;
+                for (int i = 0; i < num_samples; ++i)
                 {
-                    restore_field();
-                    for (int d = 0; d < n; ++d)
+                    const std::size_t gidx =
+                        static_cast<std::size_t>(i) * num_loci +
+                        static_cast<std::size_t>(l);
+                    if (genotyping_data.is_missing(l, i))
                     {
-                        p[d][l] = saved_tables[d];
+                        write_genotype_term_local(gidx, 0.0f, 0.0f);
+                        continue;
                     }
+                    const float new_tx = sample_transmission_with(
+                        i, l, frequency_table(i, l), tp, egf, founder_buf,
+                        tx_counter);
+                    const float new_obs =
+                        obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
+                    write_genotype_term_local(gidx, new_tx, new_obs);
+                    if (temper_obs_only_)
+                    {
+                        tx_d.add_term(genotyping_tx_part_old[gidx], new_tx);
+                        obs_d.add_term(genotyping_obs_part_old[gidx], new_obs);
+                    }
+                    else
+                    {
+                        llik_d.add_term(genotyping_llik_old[gidx],
+                                        new_tx + new_obs);
+                    }
+                }
+                const double d_llik =
+                    temper_obs_only_
+                        ? combine_local_deltas(
+                              tx_d.delta(1.0),
+                              obs_d.delta(temp == 0.0f
+                                              ? 0.0
+                                              : static_cast<double>(temp)))
+                        : llik_d.delta(static_cast<double>(tx_temp()));
+                if (params.clone_sharing)
+                {
+                    const float new_fp =
+                        static_cast<float>(founder_prior_sum_with(l, law, fi));
+                    prior_d.add_term(founder_prior_old[l], new_fp);
+                    founder_prior_new[l] = new_fp;
+                }
+                log_ratio = combine_local_deltas(
+                                combine_local_deltas(d_llik, prior_d.delta(1.0)),
+                                change) +
+                            log_adj;
+            }
+
+            if (mh_reject_rng(rng, log_ratio))
+            {
+                restore_field();
+                for (int d = 0; d < n; ++d)
+                {
+                    p[d][l] = saved_tables[d];
+                }
+                if constexpr (!Parallel)
+                {
                     for (int i = 0; i < num_samples; ++i)
                     {
                         restore_genotype_likelihood(i, l);
@@ -897,6 +1375,22 @@ void Chain::site_field_ancestor(int iteration, bool hold_tables)
                 }
                 else
                 {
+                    for (int i = 0; i < num_samples; ++i)
+                    {
+                        restore_genotype_term_local(
+                            static_cast<std::size_t>(i) * num_loci +
+                            static_cast<std::size_t>(l));
+                    }
+                    if (params.clone_sharing)
+                    {
+                        founder_prior_new[l] = founder_prior_old[l];
+                    }
+                }
+            }
+            else
+            {
+                if constexpr (!Parallel)
+                {
                     accept_llik(new_llik);
                     prior = new_prior;
                     for (int i = 0; i < num_samples; ++i)
@@ -904,12 +1398,73 @@ void Chain::site_field_ancestor(int iteration, bool hold_tables)
                         save_genotype_likelihood(i, l);
                     }
                     save_founder_prior(l);
-                    ++accepted;
                 }
+                else
+                {
+                    for (int i = 0; i < num_samples; ++i)
+                    {
+                        save_genotype_term_local(
+                            static_cast<std::size_t>(i) * num_loci +
+                            static_cast<std::size_t>(l));
+                    }
+                    if (params.clone_sharing)
+                    {
+                        founder_prior_old[l] = founder_prior_new[l];
+                    }
+                    field_prior_delta += change;
+                }
+                ++accepted;
             }
-            adapt(sd, accepted, f.anc_attempt[mode][l][idx], iteration,
-                  params.burnin, 5.0f);
         }
+        adapt(sd, accepted, f.anc_attempt[mode][l][idx], iteration,
+              params.burnin, 5.0f);
+    }
+}
+
+void Chain::site_field_ancestor(int iteration, bool hold_tables)
+{
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    if (!use_parallel_kernels())
+    {
+        std::vector<float> proposal;
+        std::vector<std::vector<float>> saved_tables(site_field_.num_sites);
+        double unused_delta = 0.0;
+        for (int l = 0; l < num_loci; ++l)
+        {
+            site_field_ancestor_locus<Sampler, false>(
+                l, iteration, hold_tables, sampler, proposal, saved_tables,
+                transmission_, egf_marginal_, family_law(),
+                serial_family_inputs_, founder_scratch_, tx_evals_,
+                unused_delta);
+        }
+    }
+    else
+    {
+        std::vector<double> delta_l(num_loci, 0.0);
+        ensure_worker_scratch();
+        const auto tag = hold_tables
+                             ? moire_parallel::DetMoveTag::SiteFieldAncHeld
+                             : moire_parallel::DetMoveTag::SiteFieldAncMove;
+        dispatch_parallel_for(
+            static_cast<std::size_t>(num_loci),
+            [&](std::size_t l_sz, std::size_t tid) {
+                const int l = static_cast<int>(l_sz);
+                auto &ws = worker_scratch_.slots[tid];
+                moire_parallel::DetRng rng(
+                    chain_seed_, static_cast<std::uint64_t>(iteration), tag,
+                    static_cast<std::uint32_t>(l));
+                site_field_ancestor_locus<moire_parallel::DetRng, true>(
+                    l, iteration, hold_tables, rng, ws.site_field_nuts.proposal,
+                    ws.site_field_nuts.saved_tables, ws.transmission,
+                    ws.egf_marginal, ws.urn_law, ws.family_inputs,
+                    ws.founder_scratch, ws.tx_evals, delta_l[l]);
+            });
+        for (int l = 0; l < num_loci; ++l)
+        {
+            site_field_prior_ += delta_l[l];
+        }
+        flush_worker_tx_evals();
+        resync_totals();
     }
 }
 
@@ -917,9 +1472,12 @@ void Chain::site_field_ancestor(int iteration, bool hold_tables)
 // NUTS updates for the site field (site_field_sampler = "nuts")
 // ---------------------------------------------------------------------------
 
-double Chain::site_field_locus_llik_and_grad(
+double Chain::site_field_locus_llik_and_grad_with(
     int locus, std::vector<std::vector<double>> const &tables,
-    std::vector<std::vector<double>> &grad_tables)
+    std::vector<std::vector<double>> &grad_tables, TransmissionProcess &tp,
+    UrnFounderLaw &law, FamilyLawInputScratch &fi,
+    std::vector<double> &grad_fresh, std::vector<int> &founder_buf,
+    long long & /*tx_counter*/) const
 {
     constexpr double neg_inf = -std::numeric_limits<double>::infinity();
     const int n = site_field_.num_sites;
@@ -944,25 +1502,25 @@ double Chain::site_field_locus_llik_and_grad(
             continue;
         }
         const int site = z[i];
-        const LineageLaw law = sample_law(i);
+        const LineageLaw llaw = sample_law(i);
         double ll = 0.0;
         if (!params.clone_sharing || carried_clones[i].empty())
         {
-            ll = transmission_.log_likelihood_and_grad(
-                latent_genotypes_new[locus][i], tables[site], law,
-                grad_tables[site], w);
+            ll = tp.log_likelihood_and_grad(latent_genotypes_new[locus][i],
+                                            tables[site], llaw,
+                                            grad_tables[site], w);
         }
         else
         {
-            carrier_founders_.clear();
+            founder_buf.clear();
             for (const int c : carried_clones[i])
             {
-                carrier_founders_.push_back(clone_founders[c][locus]);
+                founder_buf.push_back(clone_founders[c][locus]);
             }
-            ll = transmission_.log_likelihood_and_grad(
-                latent_genotypes_new[locus][i], tables[site], law,
-                carrier_founders_, static_cast<double>(founder_mismatch_rate),
-                grad_tables[site], w);
+            ll = tp.log_likelihood_and_grad(
+                latent_genotypes_new[locus][i], tables[site], llaw, founder_buf,
+                static_cast<double>(founder_mismatch_rate), grad_tables[site],
+                w);
         }
         if (!std::isfinite(ll))
         {
@@ -975,7 +1533,6 @@ double Chain::site_field_locus_llik_and_grad(
     {
         if (params.clone_families)
         {
-            auto &grad_fresh = site_field_.nuts_grad_fresh;
             for (int fam = 0; fam < static_cast<int>(family_members_.size());
                  ++fam)
             {
@@ -985,57 +1542,22 @@ double Chain::site_field_locus_llik_and_grad(
                     continue;
                 }
                 const int origin = clones_[members[0]].population;
-                family_founders_.clear();
-                family_shares_.clear();
-                family_fresh_.clear();
-                family_sides_.clear();
                 bool partial = false;
                 bool crossed = false;
                 bool sided = false;
-                if (outcross_active())
-                {
-                    family_outcross_.clear();
-                }
-                for (const int c : members)
-                {
-                    const int a = clone_founders[c][locus];
-                    family_founders_.push_back(a);
-                    if (descent_active())
-                    {
-                        family_shares_.push_back(descent_share_of(c));
-                        const int src_site =
-                            (two_origins() && clones_[c].is_partial())
-                                ? clones_[c].outsider
-                                : origin;
-                        family_fresh_.push_back(tables[src_site][a]);
-                        partial = partial || clones_[c].is_partial();
-                    }
-                    if (outcross_active())
-                    {
-                        family_outcross_.push_back(clones_[c].outcross);
-                        crossed = crossed || clones_[c].in_outcross();
-                    }
-                    if (sides_active())
-                    {
-                        family_sides_.push_back(side_index(clones_[c].side));
-                        sided = sided || clones_[c].has_side();
-                    }
-                }
-                if (crossed)
-                {
-                    crossed = keep_outcross_blocks(family_outcross_);
-                }
+                fill_family_law_inputs_double(fi, tables, members, origin,
+                                              locus, partial, crossed, sided);
                 if (partial)
                 {
                     grad_fresh.assign(members.size(), 0.0);
                 }
-                const double fm = family_law().collapsed_log_mass_and_grad(
-                    tables[origin], family_founders_, grad_tables[origin],
-                    partial ? &family_shares_ : nullptr,
-                    partial ? &family_fresh_ : nullptr,
+                const double fm = law.collapsed_log_mass_and_grad(
+                    tables[origin], fi.founders, grad_tables[origin],
+                    partial ? &fi.shares : nullptr,
+                    partial ? &fi.fresh : nullptr,
                     partial ? &grad_fresh : nullptr,
-                    crossed ? &family_outcross_ : nullptr, likeness_of(fam),
-                    sided ? &family_sides_ : nullptr);
+                    crossed ? &fi.outcross : nullptr, likeness_of(fam),
+                    sided ? &fi.sides : nullptr);
                 if (!std::isfinite(fm))
                 {
                     return neg_inf;
@@ -1046,7 +1568,7 @@ double Chain::site_field_locus_llik_and_grad(
                     for (std::size_t idx = 0; idx < members.size(); ++idx)
                     {
                         const int c = members[idx];
-                        const int a = family_founders_[idx];
+                        const int a = fi.founders[idx];
                         const int src_site =
                             (two_origins() && clones_[c].is_partial())
                                 ? clones_[c].outsider
@@ -1075,38 +1597,48 @@ double Chain::site_field_locus_llik_and_grad(
     return log_val;
 }
 
-double Chain::site_field_anc_held_potential(int locus,
-                                            std::vector<double> const &ones_pg,
-                                            std::vector<double> const &log_anc0,
-                                            const double *w, double *grad_u)
+double Chain::site_field_locus_llik_and_grad(
+    int locus, std::vector<std::vector<double>> const &tables,
+    std::vector<std::vector<double>> &grad_tables)
+{
+    return site_field_locus_llik_and_grad_with(
+        locus, tables, grad_tables, transmission_, family_law(),
+        serial_family_inputs_, site_field_.nuts_grad_fresh, carrier_founders_,
+        tx_evals_);
+}
+
+double Chain::site_field_anc_held_potential_with(
+    int locus, std::vector<double> const &ones_pg,
+    std::vector<double> const &log_anc0, const double *w, double *grad_u,
+    SiteFieldNutsWorkerScratch &sc) const
 {
     constexpr double pos_inf = std::numeric_limits<double>::infinity();
-    auto &f = site_field_;
+    auto const &f = site_field_;
     const int n = f.num_sites;
     const int k = static_cast<int>(p_anc[locus].size());
 
-    f.nuts_v_anc.resize(k);
-    f.nuts_p_anc.resize(k);
-    const double sum_log_anc = helmert_ilr::ilr_to_simplex(
-        w, k, f.nuts_v_anc.data(), f.nuts_p_anc.data());
+    sc.v_anc.resize(k);
+    sc.p_anc.resize(k);
+    const double sum_log_anc =
+        helmert_ilr::ilr_to_simplex(w, k, sc.v_anc.data(), sc.p_anc.data());
     for (int a = 0; a < k; ++a)
     {
-        if (!(f.nuts_p_anc[a] >= table_floor) ||
-            !(static_cast<float>(f.nuts_p_anc[a]) >= table_floor))
+        if (!(sc.p_anc[a] >= table_floor) ||
+            !(static_cast<float>(sc.p_anc[a]) >= table_floor))
         {
             return pos_inf;
         }
     }
 
     double log_post = sum_log_anc;
-    f.nuts_grad_v_anc.assign(k, 0.0);
-    helmert_ilr::add_ilr_jacobian_grad_clr(f.nuts_p_anc.data(), k,
-                                           f.nuts_grad_v_anc.data());
-    f.nuts_d_log_p.assign(k, 0.0);
+    sc.grad_v_anc.assign(k, 0.0);
+    helmert_ilr::add_ilr_jacobian_grad_clr(sc.p_anc.data(), k,
+                                           sc.grad_v_anc.data());
+    sc.d_log_p.assign(k, 0.0);
     double sum_d_log_p = 0.0;
     for (int a = 0; a < k; ++a)
     {
-        const double pa = f.nuts_p_anc[a];
+        const double pa = sc.p_anc[a];
         const double delta = std::log(pa) - log_anc0[a];
         const double q_a = f.quad[locus][a] - 2.0 * delta * ones_pg[a] +
                            delta * delta * f.ones_quad;
@@ -1119,22 +1651,29 @@ double Chain::site_field_anc_held_potential(int locus,
         {
             dlp += 0.5 * n - 0.5 * q_a / s_a;
         }
-        f.nuts_d_log_p[a] = dlp;
+        sc.d_log_p[a] = dlp;
         sum_d_log_p += dlp;
     }
     for (int a = 0; a < k; ++a)
     {
-        f.nuts_grad_v_anc[a] +=
-            f.nuts_d_log_p[a] - f.nuts_p_anc[a] * sum_d_log_p;
+        sc.grad_v_anc[a] += sc.d_log_p[a] - sc.p_anc[a] * sum_d_log_p;
     }
-    f.nuts_grad_w_anc.resize(k - 1);
-    helmert_ilr::helmert_adj(f.nuts_grad_v_anc.data(), k,
-                             f.nuts_grad_w_anc.data());
+    sc.grad_w_anc.resize(k - 1);
+    helmert_ilr::helmert_adj(sc.grad_v_anc.data(), k, sc.grad_w_anc.data());
     for (int j = 0; j < k - 1; ++j)
     {
-        grad_u[j] = -f.nuts_grad_w_anc[j];
+        grad_u[j] = -sc.grad_w_anc[j];
     }
     return -log_post;
+}
+
+double Chain::site_field_anc_held_potential(int locus,
+                                            std::vector<double> const &ones_pg,
+                                            std::vector<double> const &log_anc0,
+                                            const double *w, double *grad_u)
+{
+    return site_field_anc_held_potential_with(
+        locus, ones_pg, log_anc0, w, grad_u, serial_sf_nuts_scratch_);
 }
 
 double Chain::site_field_hyper_centered_potential(std::vector<double> const &sg,
@@ -1306,50 +1845,50 @@ double Chain::site_field_joint_potential(const double *q, double *grad_u)
     double total_log_post = 0.0;
     double dot_gx_g_all = 0.0;
     f.nuts_grad_lower.assign(nn, 0.0);
-    f.nuts_tables.resize(n);
-    f.nuts_grad_x.resize(n);
-    f.nuts_gx_buf.resize(n);
-    f.nuts_gu_buf.resize(n);
 
-    int off = 0;
-    for (int l = 0; l < num_loci; ++l)
-    {
+    auto eval_joint_locus = [&](int l, int off_l,
+                                SiteFieldNutsWorkerScratch &lsc,
+                                TransmissionProcess &tp, UrnFounderLaw &law,
+                                FamilyLawInputScratch &fi,
+                                std::vector<int> &founder_buf,
+                                long long &tx_counter, double &l_log_post,
+                                double &l_dot_gx_g,
+                                double *l_grad_lower) -> bool {
         const int k = static_cast<int>(p_anc[l].size());
         const int u_dim = n * k;
-        const double *q_u = q + off;
+        const double *q_u = q + off_l;
         const double *q_w = q_u + u_dim;
-        double *gu_u = grad_u + off;
+        double *gu_u = grad_u + off_l;
         double *gu_w = gu_u + u_dim;
-        off += u_dim + (k - 1);
 
-        f.nuts_v_anc.resize(k);
-        f.nuts_p_anc.resize(k);
+        lsc.v_anc.resize(k);
+        lsc.p_anc.resize(k);
         const double sum_log_anc = helmert_ilr::ilr_to_simplex(
-            q_w, k, f.nuts_v_anc.data(), f.nuts_p_anc.data());
+            q_w, k, lsc.v_anc.data(), lsc.p_anc.data());
         for (int a = 0; a < k; ++a)
         {
-            if (!(f.nuts_p_anc[a] >= table_floor) ||
-                !(static_cast<float>(f.nuts_p_anc[a]) >= table_floor))
+            if (!(lsc.p_anc[a] >= table_floor) ||
+                !(static_cast<float>(lsc.p_anc[a]) >= table_floor))
             {
-                return pos_inf;
+                return false;
             }
         }
 
+        lsc.tables.resize(n);
         for (int d = 0; d < n; ++d)
         {
-            f.nuts_tables[d].resize(k);
+            lsc.tables[d].resize(k);
         }
-        f.nuts_g_buf.resize(static_cast<std::size_t>(k) * n);
+        lsc.g_buf.resize(static_cast<std::size_t>(k) * n);
         double u_prior_quad = 0.0;
         for (int a = 0; a < k; ++a)
         {
-            const double anc_a = f.nuts_p_anc[a];
+            const double anc_a = lsc.p_anc[a];
             const double root_s =
                 std::sqrt(v / std::max(anc_a, SiteField::scale_floor));
             const double log_anc_a = std::log(anc_a);
             const double *u_a = q_u + static_cast<std::size_t>(a) * n;
-            double *g_a =
-                f.nuts_g_buf.data() + static_cast<std::size_t>(a) * n;
+            double *g_a = lsc.g_buf.data() + static_cast<std::size_t>(a) * n;
             for (int d = 0; d < n; ++d)
             {
                 u_prior_quad += u_a[d] * u_a[d];
@@ -1361,12 +1900,12 @@ double Chain::site_field_joint_potential(const double *q, double *grad_u)
                 }
                 const double ga_d = root_s * lv;
                 g_a[d] = ga_d;
-                f.nuts_tables[d][a] = log_anc_a + ga_d;
+                lsc.tables[d][a] = log_anc_a + ga_d;
             }
         }
         for (int d = 0; d < n; ++d)
         {
-            auto &row = f.nuts_tables[d];
+            auto &row = lsc.tables[d];
             double top = row[0];
             for (int a = 1; a < k; ++a)
             {
@@ -1385,86 +1924,166 @@ double Chain::site_field_joint_potential(const double *q, double *grad_u)
                 if (!(row[a] >= table_floor) ||
                     !(static_cast<float>(row[a]) >= table_floor))
                 {
-                    return pos_inf;
+                    return false;
                 }
             }
         }
 
-        const double ll = site_field_locus_llik_and_grad(l, f.nuts_tables,
-                                                         f.nuts_grad_tables);
+        const double ll = site_field_locus_llik_and_grad_with(
+            l, lsc.tables, lsc.grad_tables, tp, law, fi, lsc.grad_fresh,
+            founder_buf, tx_counter);
         if (!std::isfinite(ll))
         {
-            return pos_inf;
+            return false;
         }
-        total_log_post += sum_log_anc - 0.5 * u_prior_quad + ll;
+        l_log_post += sum_log_anc - 0.5 * u_prior_quad + ll;
 
+        lsc.grad_x.resize(n);
         for (int d = 0; d < n; ++d)
         {
-            f.nuts_grad_x[d].resize(k);
-            helmert_ilr::softmax_vjp(f.nuts_tables[d].data(),
-                                     f.nuts_grad_tables[d].data(), k,
-                                     f.nuts_grad_x[d].data());
+            lsc.grad_x[d].resize(k);
+            helmert_ilr::softmax_vjp(lsc.tables[d].data(),
+                                     lsc.grad_tables[d].data(), k,
+                                     lsc.grad_x[d].data());
         }
 
-        f.nuts_grad_v_anc.assign(k, 0.0);
-        helmert_ilr::add_ilr_jacobian_grad_clr(f.nuts_p_anc.data(), k,
-                                               f.nuts_grad_v_anc.data());
-        f.nuts_h_vals.assign(k, 0.0);
+        lsc.grad_v_anc.assign(k, 0.0);
+        helmert_ilr::add_ilr_jacobian_grad_clr(lsc.p_anc.data(), k,
+                                               lsc.grad_v_anc.data());
+        lsc.h_vals.assign(k, 0.0);
+        lsc.gx_buf.resize(n);
+        lsc.gu_buf.resize(n);
         double sum_h = 0.0;
         for (int a = 0; a < k; ++a)
         {
-            const double anc_a = f.nuts_p_anc[a];
+            const double anc_a = lsc.p_anc[a];
             const double root_s =
                 std::sqrt(v / std::max(anc_a, SiteField::scale_floor));
             const double *g_a =
-                f.nuts_g_buf.data() + static_cast<std::size_t>(a) * n;
+                lsc.g_buf.data() + static_cast<std::size_t>(a) * n;
             const double *u_a = q_u + static_cast<std::size_t>(a) * n;
             double sum_gx = 0.0;
             double dot_gx_g = 0.0;
             for (int i = 0; i < n; ++i)
             {
-                const double gx_i = f.nuts_grad_x[i][a];
-                f.nuts_gx_buf[i] = gx_i;
+                const double gx_i = lsc.grad_x[i][a];
+                lsc.gx_buf[i] = gx_i;
                 sum_gx += gx_i;
                 dot_gx_g += gx_i * g_a[i];
                 const double scaled_gx = root_s * gx_i;
                 double *gl_row =
-                    f.nuts_grad_lower.data() + static_cast<std::size_t>(i) * n;
+                    l_grad_lower + static_cast<std::size_t>(i) * n;
                 for (int j = 0; j <= i; ++j)
                 {
                     gl_row[j] += scaled_gx * u_a[j];
                 }
             }
-            dot_gx_g_all += dot_gx_g;
-            dense::chol_transpose_multiply(f.nuts_lower, f.nuts_gx_buf.data(),
-                                           n, f.nuts_gu_buf.data());
+            l_dot_gx_g += dot_gx_g;
+            dense::chol_transpose_multiply(f.nuts_lower, lsc.gx_buf.data(), n,
+                                           lsc.gu_buf.data());
             double *gu_out = gu_u + static_cast<std::size_t>(a) * n;
             for (int d = 0; d < n; ++d)
             {
-                gu_out[d] = u_a[d] - root_s * f.nuts_gu_buf[d];
+                gu_out[d] = u_a[d] - root_s * lsc.gu_buf[d];
             }
             // For each site d, x_{d,a} = g_{d,a} + v_a - logsumexp(v), so
             // d(log L)/dv_a = sum_d (gx_{d,a} - p_anc_a * sum_b gx_{d,b}).
             // softmax_vjp produces zero-sum rows (sum_b gx_{d,b} == 0), so
             // the -p_anc_a * sum_b gx_{d,b} term vanishes identically.
-            f.nuts_grad_v_anc[a] += sum_gx;
+            lsc.grad_v_anc[a] += sum_gx;
             if (anc_a > SiteField::scale_floor)
             {
-                f.nuts_h_vals[a] = -0.5 * dot_gx_g;
-                sum_h += f.nuts_h_vals[a];
+                lsc.h_vals[a] = -0.5 * dot_gx_g;
+                sum_h += lsc.h_vals[a];
             }
         }
         for (int a = 0; a < k; ++a)
         {
-            f.nuts_grad_v_anc[a] +=
-                f.nuts_h_vals[a] - f.nuts_p_anc[a] * sum_h;
+            lsc.grad_v_anc[a] += lsc.h_vals[a] - lsc.p_anc[a] * sum_h;
         }
-        f.nuts_grad_w_anc.resize(k - 1);
-        helmert_ilr::helmert_adj(f.nuts_grad_v_anc.data(), k,
-                                 f.nuts_grad_w_anc.data());
+        lsc.grad_w_anc.resize(k - 1);
+        helmert_ilr::helmert_adj(lsc.grad_v_anc.data(), k,
+                                 lsc.grad_w_anc.data());
         for (int j = 0; j < k - 1; ++j)
         {
-            gu_w[j] = -f.nuts_grad_w_anc[j];
+            gu_w[j] = -lsc.grad_w_anc[j];
+        }
+        return true;
+    };
+
+    if (!use_parallel_kernels())
+    {
+        int off = 0;
+        for (int l = 0; l < num_loci; ++l)
+        {
+            const int k = static_cast<int>(p_anc[l].size());
+            const int off_l = off;
+            off += n * k + (k - 1);
+            if (!eval_joint_locus(l, off_l, serial_sf_nuts_scratch_,
+                                  transmission_, family_law(),
+                                  serial_family_inputs_, carrier_founders_,
+                                  tx_evals_, total_log_post, dot_gx_g_all,
+                                  f.nuts_grad_lower.data()))
+            {
+                return pos_inf;
+            }
+        }
+    }
+    else
+    {
+        f.nuts_locus_off.resize(num_loci);
+        int off = 0;
+        for (int l = 0; l < num_loci; ++l)
+        {
+            f.nuts_locus_off[l] = off;
+            const int k = static_cast<int>(p_anc[l].size());
+            off += n * k + (k - 1);
+        }
+        f.nuts_valid_l.assign(num_loci, 1);
+        f.nuts_log_post_l.assign(num_loci, 0.0);
+        f.nuts_dot_gx_g_l.assign(num_loci, 0.0);
+        f.nuts_grad_lower_l.assign(
+            static_cast<std::size_t>(num_loci) * nn, 0.0);
+        ensure_worker_scratch();
+        dispatch_parallel_for(
+            static_cast<std::size_t>(num_loci),
+            [&](std::size_t l_sz, std::size_t tid) {
+                const int l = static_cast<int>(l_sz);
+                auto &ws = worker_scratch_.slots[tid];
+                double l_lp = 0.0;
+                double l_dot = 0.0;
+                double *l_gl = f.nuts_grad_lower_l.data() +
+                               static_cast<std::size_t>(l) * nn;
+                if (!eval_joint_locus(l, f.nuts_locus_off[l],
+                                      ws.site_field_nuts, ws.transmission,
+                                      ws.urn_law, ws.family_inputs,
+                                      ws.founder_scratch, ws.tx_evals, l_lp,
+                                      l_dot, l_gl))
+                {
+                    f.nuts_valid_l[l] = 0;
+                    return;
+                }
+                f.nuts_log_post_l[l] = l_lp;
+                f.nuts_dot_gx_g_l[l] = l_dot;
+            });
+        for (int l = 0; l < num_loci; ++l)
+        {
+            if (!f.nuts_valid_l[l])
+            {
+                return pos_inf;
+            }
+            total_log_post += f.nuts_log_post_l[l];
+            dot_gx_g_all += f.nuts_dot_gx_g_l[l];
+            const double *l_gl = f.nuts_grad_lower_l.data() +
+                                 static_cast<std::size_t>(l) * nn;
+            for (int i = 0; i < n; ++i)
+            {
+                const std::size_t row = static_cast<std::size_t>(i) * n;
+                for (int j = 0; j <= i; ++j)
+                {
+                    f.nuts_grad_lower[row + j] += l_gl[row + j];
+                }
+            }
         }
     }
 
@@ -1644,25 +2263,83 @@ void Chain::site_field_nuts_joint(int iteration)
     }
 
     double total = f.hyper_log_prior();
-    for (int l = 0; l < num_loci; ++l)
+    if (!use_parallel_kernels())
     {
-        for (std::size_t a = 0; a < f.g[l].size(); ++a)
+        for (int l = 0; l < num_loci; ++l)
         {
-            f.refresh(l, a);
-            f.term[l][a] = f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
-            total += f.term[l][a];
+            for (std::size_t a = 0; a < f.g[l].size(); ++a)
+            {
+                f.refresh(l, a);
+                f.term[l][a] =
+                    f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
+                total += f.term[l][a];
+            }
+            for (int i = 0; i < num_samples; ++i)
+            {
+                calculate_genotype_likelihood(i, l);
+                save_genotype_likelihood(i, l);
+            }
+            calculate_founder_prior(l);
+            save_founder_prior(l);
         }
-        for (int i = 0; i < num_samples; ++i)
-        {
-            calculate_genotype_likelihood(i, l);
-            save_genotype_likelihood(i, l);
-        }
-        calculate_founder_prior(l);
-        save_founder_prior(l);
+        site_field_prior_ = total;
+        accept_llik(calc_new_likelihood());
+        prior = calc_new_prior();
     }
-    site_field_prior_ = total;
-    accept_llik(calc_new_likelihood());
-    prior = calc_new_prior();
+    else
+    {
+        std::vector<double> total_l(num_loci, 0.0);
+        ensure_worker_scratch();
+        dispatch_parallel_for(
+            static_cast<std::size_t>(num_loci),
+            [&](std::size_t l_sz, std::size_t tid) {
+                const int l = static_cast<int>(l_sz);
+                auto &ws = worker_scratch_.slots[tid];
+                double lt = 0.0;
+                for (std::size_t a = 0; a < f.g[l].size(); ++a)
+                {
+                    f.refresh(l, static_cast<int>(a));
+                    f.term[l][a] =
+                        f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
+                    lt += f.term[l][a];
+                }
+                total_l[l] = lt;
+                for (int i = 0; i < num_samples; ++i)
+                {
+                    const std::size_t gidx =
+                        static_cast<std::size_t>(i) *
+                            static_cast<std::size_t>(num_loci) +
+                        static_cast<std::size_t>(l);
+                    if (genotyping_data.is_missing(l, i))
+                    {
+                        write_genotype_term_local(gidx, 0.0f, 0.0f);
+                        save_genotype_term_local(gidx);
+                        continue;
+                    }
+                    const float new_tx = sample_transmission_with(
+                        i, l, frequency_table(i, l), ws.transmission,
+                        ws.egf_marginal, ws.founder_scratch, ws.tx_evals);
+                    const float new_obs =
+                        obs_log_likelihood(i, l, latent_genotypes_new[l][i]);
+                    write_genotype_term_local(gidx, new_tx, new_obs);
+                    save_genotype_term_local(gidx);
+                }
+                if (params.clone_sharing)
+                {
+                    const float fp = static_cast<float>(founder_prior_sum_with(
+                        l, ws.urn_law, ws.family_inputs));
+                    founder_prior_new[l] = fp;
+                    founder_prior_old[l] = fp;
+                }
+            });
+        for (int l = 0; l < num_loci; ++l)
+        {
+            total += total_l[l];
+        }
+        site_field_prior_ = total;
+        flush_worker_tx_evals();
+        resync_totals();
+    }
 }
 
 void Chain::update_site_field_nuts(int iteration)
@@ -1676,14 +2353,129 @@ void Chain::update_site_field_nuts(int iteration)
     site_field_nuts_hyper_centered(iteration);
 }
 
-void Chain::site_field_nuts_anc_held(int iteration)
+template <typename Rng, bool Parallel>
+void Chain::site_field_nuts_anc_held_locus(int l, int iteration,
+                                           double cond_scale,
+                                           double inv_cond_scale, Rng &rng,
+                                           SiteFieldNutsWorkerScratch &sc,
+                                           double &field_prior_delta)
 {
     auto &f = site_field_;
     const int n = f.num_sites;
-    const int num_loci = static_cast<int>(genotyping_data.num_loci);
+    const int k = static_cast<int>(p_anc[l].size());
     block_nuts::BlockNutsConfig cfg;
     cfg.max_tree_depth = nuts_anc_held_max_depth;
     cfg.target_accept_prob = nuts_hyper_target_accept;
+
+    sc.ones_pg.assign(k, 0.0);
+    sc.log_anc0.resize(k);
+    sc.anc_d.resize(k);
+    double anc_sum = 0.0;
+    for (int a = 0; a < k; ++a)
+    {
+        sc.anc_d[a] = static_cast<double>(p_anc[l][a]);
+        anc_sum += sc.anc_d[a];
+        sc.log_anc0[a] = std::log(sc.anc_d[a]);
+        double s = 0.0;
+        for (int d = 0; d < n; ++d)
+        {
+            s += f.precision_g[l][a][d];
+        }
+        sc.ones_pg[a] = s;
+    }
+    for (int a = 0; a < k; ++a)
+    {
+        sc.anc_d[a] /= anc_sum;
+    }
+    sc.q.resize(k - 1);
+    sc.w_raw.resize(k - 1);
+    helmert_ilr::simplex_to_ilr(sc.anc_d.data(), k, sc.w_raw.data());
+    for (int j = 0; j < k - 1; ++j)
+    {
+        sc.q[j] = sc.w_raw[j] * inv_cond_scale;
+    }
+
+    auto normal01 = [&]() -> double {
+        return static_cast<double>(rng.sample_normal(0.0f, 1.0f));
+    };
+    auto uniform01 = [&]() -> double {
+        return static_cast<double>(rng.sample_unif());
+    };
+
+    auto eval_fn = [&](const double *w_scaled, double *grad_u) -> double {
+        for (int j = 0; j < k - 1; ++j)
+        {
+            sc.w_raw[j] = w_scaled[j] * cond_scale;
+        }
+        const double u_val = site_field_anc_held_potential_with(
+            l, sc.ones_pg, sc.log_anc0, sc.w_raw.data(), grad_u, sc);
+        if (std::isfinite(u_val))
+        {
+            for (int j = 0; j < k - 1; ++j)
+            {
+                grad_u[j] *= cond_scale;
+            }
+        }
+        return u_val;
+    };
+    const bool moved = block_nuts::step(
+        f.nuts_anc_held[l], sc.q, eval_fn, normal01, uniform01, iteration,
+        params.burnin, cfg, sc.nuts_scratch);
+    if (!moved)
+    {
+        return;
+    }
+
+    for (int j = 0; j < k - 1; ++j)
+    {
+        sc.w_raw[j] = sc.q[j] * cond_scale;
+    }
+    sc.v_anc.resize(k);
+    sc.p_anc.resize(k);
+    helmert_ilr::ilr_to_simplex(sc.w_raw.data(), k, sc.v_anc.data(),
+                                sc.p_anc.data());
+    bool ok = true;
+    for (int a = 0; a < k; ++a)
+    {
+        ok = ok && (static_cast<float>(sc.p_anc[a]) >= table_floor);
+    }
+    if (!ok)
+    {
+        return;
+    }
+
+    double prior_delta = 0.0;
+    for (int a = 0; a < k; ++a)
+    {
+        const float new_anc = static_cast<float>(sc.p_anc[a]);
+        const double shift =
+            std::log(static_cast<double>(new_anc)) - sc.log_anc0[a];
+        p_anc[l][a] = new_anc;
+        for (int d = 0; d < n; ++d)
+        {
+            f.g[l][a][d] -= shift;
+        }
+        f.refresh(l, a);
+        const double term_new =
+            f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
+        prior_delta += term_new - f.term[l][a];
+        f.term[l][a] = term_new;
+    }
+    if constexpr (!Parallel)
+    {
+        site_field_prior_ += prior_delta;
+        prior = calc_new_prior();
+    }
+    else
+    {
+        field_prior_delta += prior_delta;
+    }
+}
+
+void Chain::site_field_nuts_anc_held(int iteration)
+{
+    auto &f = site_field_;
+    const int num_loci = static_cast<int>(genotyping_data.num_loci);
 
     // Rescale ILR coordinates by sqrt(variance / (1' R^{-1} 1)) so the
     // conditional curvature stays O(1) as (variance, length, nugget) move.
@@ -1692,108 +2484,37 @@ void Chain::site_field_nuts_anc_held(int iteration)
                   std::max(f.ones_quad, anc_cond_quad_floor));
     const double inv_cond_scale = 1.0 / cond_scale;
 
-    auto normal01 = [&]() -> double {
-        return static_cast<double>(sampler.sample_normal(0.0f, 1.0f));
-    };
-    auto uniform01 = [&]() -> double {
-        return static_cast<double>(sampler.sample_unif());
-    };
-
-    std::vector<double> ones_pg;
-    std::vector<double> log_anc0;
-    std::vector<double> anc_d;
-    std::vector<double> w_raw;
-    for (int l = 0; l < num_loci; ++l)
+    if (!use_parallel_kernels())
     {
-        const int k = static_cast<int>(p_anc[l].size());
-        ones_pg.assign(k, 0.0);
-        log_anc0.resize(k);
-        anc_d.resize(k);
-        double anc_sum = 0.0;
-        for (int a = 0; a < k; ++a)
+        double unused_delta = 0.0;
+        for (int l = 0; l < num_loci; ++l)
         {
-            anc_d[a] = static_cast<double>(p_anc[l][a]);
-            anc_sum += anc_d[a];
-            log_anc0[a] = std::log(anc_d[a]);
-            double s = 0.0;
-            for (int d = 0; d < n; ++d)
-            {
-                s += f.precision_g[l][a][d];
-            }
-            ones_pg[a] = s;
+            site_field_nuts_anc_held_locus<Sampler, false>(
+                l, iteration, cond_scale, inv_cond_scale, sampler,
+                serial_sf_nuts_scratch_, unused_delta);
         }
-        for (int a = 0; a < k; ++a)
+    }
+    else
+    {
+        std::vector<double> delta_l(num_loci, 0.0);
+        ensure_worker_scratch();
+        dispatch_parallel_for(
+            static_cast<std::size_t>(num_loci),
+            [&](std::size_t l_sz, std::size_t tid) {
+                const int l = static_cast<int>(l_sz);
+                auto &ws = worker_scratch_.slots[tid];
+                moire_parallel::DetRng rng(
+                    chain_seed_, static_cast<std::uint64_t>(iteration),
+                    moire_parallel::DetMoveTag::SiteFieldAncHeldNuts,
+                    static_cast<std::uint32_t>(l));
+                site_field_nuts_anc_held_locus<moire_parallel::DetRng, true>(
+                    l, iteration, cond_scale, inv_cond_scale, rng,
+                    ws.site_field_nuts, delta_l[l]);
+            });
+        for (int l = 0; l < num_loci; ++l)
         {
-            anc_d[a] /= anc_sum;
+            site_field_prior_ += delta_l[l];
         }
-        f.nuts_q.resize(k - 1);
-        w_raw.resize(k - 1);
-        helmert_ilr::simplex_to_ilr(anc_d.data(), k, w_raw.data());
-        for (int j = 0; j < k - 1; ++j)
-        {
-            f.nuts_q[j] = w_raw[j] * inv_cond_scale;
-        }
-
-        auto eval_fn = [&](const double *w_scaled, double *grad_u) -> double {
-            for (int j = 0; j < k - 1; ++j)
-            {
-                w_raw[j] = w_scaled[j] * cond_scale;
-            }
-            const double u_val = site_field_anc_held_potential(
-                l, ones_pg, log_anc0, w_raw.data(), grad_u);
-            if (std::isfinite(u_val))
-            {
-                for (int j = 0; j < k - 1; ++j)
-                {
-                    grad_u[j] *= cond_scale;
-                }
-            }
-            return u_val;
-        };
-        const bool moved = block_nuts::step(
-            f.nuts_anc_held[l], f.nuts_q, eval_fn, normal01, uniform01,
-            iteration, params.burnin, cfg, f.nuts_scratch);
-        if (!moved)
-        {
-            continue;
-        }
-
-        for (int j = 0; j < k - 1; ++j)
-        {
-            w_raw[j] = f.nuts_q[j] * cond_scale;
-        }
-        f.nuts_v_anc.resize(k);
-        f.nuts_p_anc.resize(k);
-        helmert_ilr::ilr_to_simplex(w_raw.data(), k, f.nuts_v_anc.data(),
-                                    f.nuts_p_anc.data());
-        bool ok = true;
-        for (int a = 0; a < k; ++a)
-        {
-            ok = ok && (static_cast<float>(f.nuts_p_anc[a]) >= table_floor);
-        }
-        if (!ok)
-        {
-            continue;
-        }
-
-        double prior_delta = 0.0;
-        for (int a = 0; a < k; ++a)
-        {
-            const float new_anc = static_cast<float>(f.nuts_p_anc[a]);
-            const double shift =
-                std::log(static_cast<double>(new_anc)) - log_anc0[a];
-            p_anc[l][a] = new_anc;
-            for (int d = 0; d < n; ++d)
-            {
-                f.g[l][a][d] -= shift;
-            }
-            f.refresh(l, a);
-            const double term_new =
-                f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
-            prior_delta += term_new - f.term[l][a];
-            f.term[l][a] = term_new;
-        }
-        site_field_prior_ += prior_delta;
         prior = calc_new_prior();
     }
 }
@@ -1803,24 +2524,66 @@ void Chain::site_field_nuts_hyper_centered(int iteration)
     auto &f = site_field_;
     const int n = f.num_sites;
     const int num_loci = static_cast<int>(genotyping_data.num_loci);
-    std::vector<double> sg(static_cast<std::size_t>(n) * n, 0.0);
+    const std::size_t nn = static_cast<std::size_t>(n) * n;
+    std::vector<double> sg(nn, 0.0);
     int total_alleles = 0;
-    for (int l = 0; l < num_loci; ++l)
+    if (!use_parallel_kernels())
     {
-        const int k = static_cast<int>(p_anc[l].size());
-        total_alleles += k;
-        for (int a = 0; a < k; ++a)
+        for (int l = 0; l < num_loci; ++l)
         {
-            const double wt = std::max(static_cast<double>(p_anc[l][a]),
-                                       SiteField::scale_floor);
-            auto const &x = f.g[l][a];
-            for (int i = 0; i < n; ++i)
+            const int k = static_cast<int>(p_anc[l].size());
+            total_alleles += k;
+            for (int a = 0; a < k; ++a)
             {
-                const double wxi = wt * x[i];
-                for (int j = 0; j < n; ++j)
+                const double wt = std::max(static_cast<double>(p_anc[l][a]),
+                                           SiteField::scale_floor);
+                auto const &x = f.g[l][a];
+                for (int i = 0; i < n; ++i)
                 {
-                    sg[static_cast<std::size_t>(i) * n + j] += wxi * x[j];
+                    const double wxi = wt * x[i];
+                    for (int j = 0; j < n; ++j)
+                    {
+                        sg[static_cast<std::size_t>(i) * n + j] += wxi * x[j];
+                    }
                 }
+            }
+        }
+    }
+    else
+    {
+        std::vector<double> sg_l(static_cast<std::size_t>(num_loci) * nn, 0.0);
+        for (int l = 0; l < num_loci; ++l)
+        {
+            total_alleles += static_cast<int>(p_anc[l].size());
+        }
+        dispatch_parallel_for(
+            static_cast<std::size_t>(num_loci),
+            [&](std::size_t l_sz, std::size_t /*tid*/) {
+                const int l = static_cast<int>(l_sz);
+                const int k = static_cast<int>(p_anc[l].size());
+                double *dst = sg_l.data() + static_cast<std::size_t>(l) * nn;
+                for (int a = 0; a < k; ++a)
+                {
+                    const double wt = std::max(static_cast<double>(p_anc[l][a]),
+                                               SiteField::scale_floor);
+                    auto const &x = f.g[l][a];
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const double wxi = wt * x[i];
+                        for (int j = 0; j < n; ++j)
+                        {
+                            dst[static_cast<std::size_t>(i) * n + j] +=
+                                wxi * x[j];
+                        }
+                    }
+                }
+            });
+        for (int l = 0; l < num_loci; ++l)
+        {
+            const double *src = sg_l.data() + static_cast<std::size_t>(l) * nn;
+            for (std::size_t idx = 0; idx < nn; ++idx)
+            {
+                sg[idx] += src[idx];
             }
         }
     }
@@ -1865,13 +2628,39 @@ void Chain::site_field_nuts_hyper_centered(int iteration)
     }
     f.variance = v_new;
     double total = f.hyper_log_prior();
-    for (int l = 0; l < num_loci; ++l)
+    if (!use_parallel_kernels())
     {
-        for (std::size_t a = 0; a < f.g[l].size(); ++a)
+        for (int l = 0; l < num_loci; ++l)
         {
-            f.refresh(l, a);
-            f.term[l][a] = f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
-            total += f.term[l][a];
+            for (std::size_t a = 0; a < f.g[l].size(); ++a)
+            {
+                f.refresh(l, a);
+                f.term[l][a] =
+                    f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
+                total += f.term[l][a];
+            }
+        }
+    }
+    else
+    {
+        std::vector<double> total_l(num_loci, 0.0);
+        dispatch_parallel_for(
+            static_cast<std::size_t>(num_loci),
+            [&](std::size_t l_sz, std::size_t /*tid*/) {
+                const int l = static_cast<int>(l_sz);
+                double lt = 0.0;
+                for (std::size_t a = 0; a < f.g[l].size(); ++a)
+                {
+                    f.refresh(l, static_cast<int>(a));
+                    f.term[l][a] =
+                        f.log_density(f.quad[l][a], f.scale(p_anc[l][a]));
+                    lt += f.term[l][a];
+                }
+                total_l[l] = lt;
+            });
+        for (int l = 0; l < num_loci; ++l)
+        {
+            total += total_l[l];
         }
     }
     site_field_prior_ = total;

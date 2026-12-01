@@ -148,61 +148,123 @@ double Chain::family_locus_log_mass(int family, std::vector<float> const &table,
     bool partial = false;
     bool crossed = false;
     bool sided = false;
-    fill_family_law_inputs(table, clones, except, locus, partial, crossed, sided);
+    auto &in = serial_family_inputs_;
+    fill_family_law_inputs_into(in, table, clones, except, locus, partial,
+                                crossed, sided);
     return family_law().locus_log_mass(
-        family, locus, table, family_founders_, predictive,
-        partial ? &family_shares_ : nullptr, partial ? &family_fresh_ : nullptr,
-        crossed ? &family_outcross_ : nullptr, likeness_of(family),
-        sided ? &family_sides_ : nullptr, predictive != nullptr ? side_predictives : nullptr);
+        family, locus, table, in.founders, predictive,
+        partial ? &in.shares : nullptr, partial ? &in.fresh : nullptr,
+        crossed ? &in.outcross : nullptr, likeness_of(family),
+        sided ? &in.sides : nullptr,
+        predictive != nullptr ? side_predictives : nullptr);
 }
 
-void Chain::fill_family_law_inputs(std::vector<float> const &table,
-                                   std::vector<int> const &clones, int except, int locus,
-                                   bool &partial, bool &crossed, bool &sided)
+void Chain::fill_family_law_inputs_into(FamilyLawInputScratch &in,
+                                        std::vector<float> const &table,
+                                        std::vector<int> const &clones,
+                                        int except, int locus, bool &partial,
+                                        bool &crossed, bool &sided) const
 {
-    family_founders_.clear();
-    family_shares_.clear();
-    family_fresh_.clear();
-    family_sides_.clear();
+    in.founders.clear();
+    in.shares.clear();
+    in.fresh.clear();
+    in.sides.clear();
     sided = false;
-    // With descent shares, each founder's share and the mass of its allele
-    // where its other alleles are drawn from; all members is the law as it
-    // is without them, and takes its path. With outcrosses, each founder's
-    // outcross id; one whose partner is `except` is alone in its block,
-    // its level read again.
     partial = false;
     crossed = false;
     if (outcross_active())
     {
-        family_outcross_.clear();
+        in.outcross.clear();
     }
     for (const int c : clones)
     {
         if (c != except)
         {
             const int a = clone_founders[c][locus];
-            family_founders_.push_back(a);
+            in.founders.push_back(a);
             if (descent_active())
             {
-                family_shares_.push_back(descent_share_of(c));
-                family_fresh_.push_back(clone_fresh(c, table, locus, a));
+                in.shares.push_back(descent_share_of(c));
+                in.fresh.push_back(clone_fresh(c, table, locus, a));
                 partial = partial or clones_[c].is_partial();
             }
             if (outcross_active())
             {
-                family_outcross_.push_back(clones_[c].outcross);
+                in.outcross.push_back(clones_[c].outcross);
                 crossed = crossed or clones_[c].in_outcross();
             }
             if (sides_active())
             {
-                family_sides_.push_back(side_index(clones_[c].side));
+                in.sides.push_back(side_index(clones_[c].side));
                 sided = sided or clones_[c].has_side();
             }
         }
     }
     if (crossed)
     {
-        crossed = keep_outcross_blocks(family_outcross_);
+        crossed = keep_outcross_blocks(in.outcross);
+    }
+}
+
+void Chain::fill_family_law_inputs_double(
+    FamilyLawInputScratch &in, std::vector<std::vector<double>> const &tables,
+    std::vector<int> const &clones, int origin, int locus, bool &partial,
+    bool &crossed, bool &sided) const
+{
+    in.founders.clear();
+    in.shares.clear();
+    in.fresh.clear();
+    in.sides.clear();
+    sided = false;
+    partial = false;
+    crossed = false;
+    if (outcross_active())
+    {
+        in.outcross.clear();
+    }
+    for (const int c : clones)
+    {
+        const int a = clone_founders[c][locus];
+        in.founders.push_back(a);
+        if (descent_active())
+        {
+            in.shares.push_back(descent_share_of(c));
+            const int src_site =
+                (two_origins() && clones_[c].is_partial()) ? clones_[c].outsider
+                                                           : origin;
+            in.fresh.push_back(tables[src_site][a]);
+            partial = partial or clones_[c].is_partial();
+        }
+        if (outcross_active())
+        {
+            in.outcross.push_back(clones_[c].outcross);
+            crossed = crossed or clones_[c].in_outcross();
+        }
+        if (sides_active())
+        {
+            in.sides.push_back(side_index(clones_[c].side));
+            sided = sided or clones_[c].has_side();
+        }
+    }
+    if (crossed)
+    {
+        crossed = keep_outcross_blocks(in.outcross);
+    }
+}
+
+void Chain::fill_family_law_inputs(std::vector<float> const &table,
+                                   std::vector<int> const &clones, int except, int locus,
+                                   bool &partial, bool &crossed, bool &sided)
+{
+    fill_family_law_inputs_into(serial_family_inputs_, table, clones, except,
+                                locus, partial, crossed, sided);
+    family_founders_ = serial_family_inputs_.founders;
+    family_shares_ = serial_family_inputs_.shares;
+    family_fresh_ = serial_family_inputs_.fresh;
+    family_sides_ = serial_family_inputs_.sides;
+    if (outcross_active())
+    {
+        family_outcross_ = serial_family_inputs_.outcross;
     }
 }
 

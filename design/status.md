@@ -154,6 +154,19 @@ this file when a feature changes state.
   Supersedes the parked "Phased strain proportions" entry below; in-MCMC
   phasing (Stage 6B) is dropped due to $O(J_l 3^m)$/$O(J_l 4^m)$ sweep cost
   and cross-simulator trade-offs.
+- Within-chain parallelism (`within_chain_threads = 1L` default; ADR-0027):
+  opt-in epoch-safe C++17 `ThreadPool` (`src/thread_pool.h`), counter-based
+  SplitMix64 `DetRng` (`src/det_rng.h`), and unified single-kernel per-sample
+  and per-locus parallelism across `chain.cpp`, `f_model_nuts.cpp`,
+  `site_field.cpp`, and `within_host_nuts.cpp` (with zero move duplication and
+  clean pool teardown before R returns so `parallel::mclapply()` forks safely).
+  Verified 26/26 bit-identical on the default path (`bit_identity.R`), 100%
+  bit-identical across thread counts `1 (DetRng) == 2 == 4 == 8` across all 7
+  model regimes, checkpoint/Parquet resume bit-identical at 4 threads, Geweke
+  `max |z| <= 2.33` (32 chains × 4,000 sweeps), and `3.9×–7.3×` wall-clock
+  speedup at 8 threads on Zambezi plain/F-model/site-field and 150-locus
+  read-count NUTS (`1.43×` on `clone_families` paper config due to serial
+  slot/family moves, at `1.03×` CPU).
 
 ## Parked
 

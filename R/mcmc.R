@@ -74,6 +74,16 @@
 #'  process parallel tempered chains
 #'  num_cores * pt_num_threads should not exceed the number of cores available
 #'  on your system.
+#' @param within_chain_threads Positive integer (default `1L`). Number of
+#'  worker threads used within each chain to parallelize independent
+#'  per-sample and per-locus moves (ADR-0027). With `within_chain_threads = 1L`,
+#'  the chain runs serially on the default PRNG stream; with
+#'  `within_chain_threads > 1L`, parallelizable moves use a deterministic
+#'  counter-based PRNG so draws are bit-identical across thread counts
+#'  (`2, 4, 8, ...`) for a fixed seed (`1L` and `> 1L` produce different,
+#'  equally valid draws from the same posterior for the same seed). Cannot be
+#'  combined with `pt_num_threads > 1L`. Values above hardware concurrency are
+#'  capped with a warning.
 #' @param adapt_temp Logical indicating whether or not to adapt the parallel
 #' tempering temperatures. If TRUE, the temperatures will be adapted during the
 #' `burnin` period, starting after `pre_adapt_steps` steps. The adaptation will
@@ -851,6 +861,7 @@ run_mcmc <-
            pt_chains = 1,
            pt_grad = 1,
            pt_num_threads = 1,
+           within_chain_threads = 1L,
            adapt_temp = TRUE,
            pre_adapt_steps = 25,
            temp_adapt_steps = 25,

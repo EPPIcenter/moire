@@ -24,6 +24,15 @@ float sample_founder_latent_genotype(ObservationModel const &model,
                                      double mismatch_rate,
                                      std::vector<int> &latent);
 
+float sample_founder_latent_genotype(ObservationModel const &model,
+                                     moire_parallel::DetRng &rng,
+                                     Observation const &obs,
+                                     int max_lineages,
+                                     SampleErrorState const &state,
+                                     std::vector<int> const &founders,
+                                     double mismatch_rate,
+                                     std::vector<int> &latent);
+
 // The log probability that sample_founder_latent_genotype draws `latent`:
 // the sum over the kept set K of distinct founders, each in K unless all
 // its copies are dropped, of P(K) times the observation model's

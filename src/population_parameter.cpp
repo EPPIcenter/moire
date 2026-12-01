@@ -19,6 +19,25 @@ double MeanCoiParameter::member_log_prior(Chain &chain, int i, float value) cons
     return chain.sampler.get_coi_log_prior(chain.m[i], value);
 }
 
+void MeanCoiParameter::prepare_member_prior(Chain &chain) const
+{
+    chain.prepare_coi_prior_logs();
+}
+
+double MeanCoiParameter::member_log_prior_const(Chain const &chain, int i,
+                                                int pop) const
+{
+    return chain.sampler.dztpois(chain.m[i], chain.coi_prior_logs_[pop]);
+}
+
+void MeanCoiParameter::commit_member_local(Chain &chain, int i) const
+{
+    const float val = chain.sampler.dztpois(
+        chain.m[i], chain.coi_prior_logs_[chain.coi_group(i)]);
+    chain.coi_prior_new[i] = val;
+    chain.coi_prior_old[i] = val;
+}
+
 float MeanCoiParameter::draw(Chain &chain, std::vector<int> const &members) const
 {
     if (members.empty())
@@ -90,6 +109,23 @@ double CoTransmissionFractionParameter::member_log_prior(Chain &chain, int i,
                                                          float value) const
 {
     return chain.log_b_prior(chain.m[i], chain.b[i], value);
+}
+
+void CoTransmissionFractionParameter::prepare_member_prior(Chain &) const {}
+
+double CoTransmissionFractionParameter::member_log_prior_const(
+    Chain const &chain, int i, int pop) const
+{
+    return chain.log_b_prior(chain.m[i], chain.b[i], chain.omega[pop]);
+}
+
+void CoTransmissionFractionParameter::commit_member_local(Chain &chain,
+                                                          int i) const
+{
+    const float val = static_cast<float>(chain.log_b_prior(
+        chain.m[i], chain.b[i], chain.omega[chain.omega_group(i)]));
+    chain.relatedness_prior_new[i] = val;
+    chain.relatedness_prior_old[i] = val;
 }
 
 float CoTransmissionFractionParameter::draw(Chain &chain,

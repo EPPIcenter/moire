@@ -1,5 +1,6 @@
 #include "binary_observation_model.h"
 
+#include "det_rng.h"
 #include "parameters.h"
 #include "sampler.h"
 
@@ -37,7 +38,8 @@ double log_choose(int n, int k)
 // Binomial(n, q) by inverting its CDF from one uniform. The latent
 // proposal's success chances are an error rate over the allele count, so
 // the walk rarely passes k = 1: one uniform, not one per trial.
-int sample_binomial(Sampler &sampler, int n, float q)
+template <typename Rng>
+int sample_binomial(Rng &sampler, int n, float q)
 {
     if (n <= 0)
     {
@@ -195,9 +197,19 @@ float BinaryObservationModel::log_density_of_counts(
     return static_cast<float>(log_prob);
 }
 
-float BinaryObservationModel::sample_latent_genotype(
-    Sampler &sampler, const Observation &obs, int max_lineages,
-    const SampleErrorState &state, std::vector<int> &latent) const
+namespace
+{
+template <typename Rng>
+float sample_binary_latent_impl(Rng &sampler, const Observation &obs,
+                                int max_lineages,
+                                const SampleErrorState &state,
+                                std::vector<int> &latent,
+                                float (*log_density_fn)(int, int, int, int, int,
+                                                        float, float),
+                                std::pair<int, int> (*fn_bounds_fn)(int, int,
+                                                                    int),
+                                std::pair<int, int> (*fp_bounds_fn)(int, int,
+                                                                    int))
 {
     const std::vector<int> &obs_genotype = *obs.calls;
     const float epsilon_pos = state.eps_pos;
@@ -229,21 +241,21 @@ float BinaryObservationModel::sample_latent_genotype(
     const float q_neg = epsilon_neg / total_alleles;
     const float q_pos = epsilon_pos / total_alleles;
 
-    const auto fn = false_negative_bounds(total_obs_positives,
-                                          total_obs_negatives, max_lineages);
+    const auto fn =
+        fn_bounds_fn(total_obs_positives, total_obs_negatives, max_lineages);
     const int total_false_negatives =
-        fn.lo + sample_binomial(sampler, fn.hi - fn.lo, q_neg);
+        fn.first + sample_binomial(sampler, fn.second - fn.first, q_neg);
 
-    const auto fp = false_positive_bounds(total_obs_positives,
-                                          total_false_negatives, max_lineages);
-    if (fp.hi < fp.lo)
+    const auto fp = fp_bounds_fn(total_obs_positives, total_false_negatives,
+                                 max_lineages);
+    if (fp.second < fp.first)
     {
         // Unreachable when fn <= max_lineages and max_lineages >= 1; avoid NaN.
         latent.clear();
         return -std::numeric_limits<float>::infinity();
     }
     const int total_false_positives =
-        fp.lo + sample_binomial(sampler, fp.hi - fp.lo, q_pos);
+        fp.first + sample_binomial(sampler, fp.second - fp.first, q_pos);
     const int total_true_positives = total_obs_positives - total_false_positives;
 
     sampler.shuffle_prefix(latent, 0, total_obs_positives,
@@ -261,9 +273,44 @@ float BinaryObservationModel::sample_latent_genotype(
 
     assert(latent.size() > 0);
 
-    return log_density_of_counts(total_obs_positives, total_obs_negatives,
-                                 max_lineages, total_false_negatives,
-                                 total_false_positives, q_pos, q_neg);
+    return log_density_fn(total_obs_positives, total_obs_negatives,
+                          max_lineages, total_false_negatives,
+                          total_false_positives, q_pos, q_neg);
+}
+}  // namespace
+
+float BinaryObservationModel::sample_latent_genotype(
+    Sampler &sampler, const Observation &obs, int max_lineages,
+    const SampleErrorState &state, std::vector<int> &latent) const
+{
+    auto fn_b = [](int p, int n, int m) {
+        auto b = BinaryObservationModel::false_negative_bounds(p, n, m);
+        return std::make_pair(b.lo, b.hi);
+    };
+    auto fp_b = [](int p, int f, int m) {
+        auto b = BinaryObservationModel::false_positive_bounds(p, f, m);
+        return std::make_pair(b.lo, b.hi);
+    };
+    return sample_binary_latent_impl(sampler, obs, max_lineages, state, latent,
+                                     &BinaryObservationModel::log_density_of_counts,
+                                     fn_b, fp_b);
+}
+
+float BinaryObservationModel::sample_latent_genotype(
+    moire_parallel::DetRng &rng, const Observation &obs, int max_lineages,
+    const SampleErrorState &state, std::vector<int> &latent) const
+{
+    auto fn_b = [](int p, int n, int m) {
+        auto b = BinaryObservationModel::false_negative_bounds(p, n, m);
+        return std::make_pair(b.lo, b.hi);
+    };
+    auto fp_b = [](int p, int f, int m) {
+        auto b = BinaryObservationModel::false_positive_bounds(p, f, m);
+        return std::make_pair(b.lo, b.hi);
+    };
+    return sample_binary_latent_impl(rng, obs, max_lineages, state, latent,
+                                     &BinaryObservationModel::log_density_of_counts,
+                                     fn_b, fp_b);
 }
 
 float BinaryObservationModel::latent_genotype_log_density(

@@ -71,6 +71,11 @@ class ObservationState
     // Recompute one sample's live terms at these error parameters.
     void compute(int sample, const SampleErrorState &state,
                  const GenotypingData &data);
+    // Thread-safe overload using caller-owned scratch for the sample's
+    // locus-ordered observation row.
+    void compute(int sample, const SampleErrorState &state,
+                 const GenotypingData &data,
+                 std::vector<Observation> &row_scratch);
     void save(int sample) { saved_[sample] = live_[sample]; }
     void restore(int sample) { live_[sample] = saved_[sample]; }
 

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 #include "mcmc_utils.h"
 
@@ -21,7 +22,7 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
     {
         if ((any_side(sides) or side_predictives != nullptr) and parents != 2)
         {
-            Rcpp::stop("a side needs two parents");
+            throw std::logic_error("a side needs two parents");
         }
         if (likeness > 0.0 and parents == 2)
         {
@@ -33,11 +34,11 @@ double UrnFounderLaw::collapsed_log_mass(std::vector<float> const &table,
     }
     if (any_outcross(outcross))
     {
-        Rcpp::stop("an outcross needs the parent law");
+        throw std::logic_error("an outcross needs the parent law");
     }
     if (any_side(sides))
     {
-        Rcpp::stop("a side needs the parent law");
+        throw std::logic_error("a side needs the parent law");
     }
     const std::size_t num_alleles = table.size();
     const int n = static_cast<int>(founders.size());
@@ -690,7 +691,7 @@ double UrnFounderLaw::locus_log_mass(int family, int locus,
     }
     if (any_outcross(outcross))
     {
-        Rcpp::stop("an outcross needs the parent law");
+        throw std::logic_error("an outcross needs the parent law");
     }
     auto const &log_q = log_tables[family][locus];
     double res = table_log_density(table, {}, log_q);
@@ -1533,7 +1534,7 @@ double UrnFounderLaw::collapsed_log_mass_and_grad(
     {
         if (any_side(sides) && parents != 2)
         {
-            Rcpp::stop("a side needs two parents");
+            throw std::logic_error("a side needs two parents");
         }
         const int n = static_cast<int>(founders.size());
         if (likeness > 0.0 && parents == 2 && n >= 2)
@@ -1582,11 +1583,11 @@ double UrnFounderLaw::collapsed_log_mass_and_grad(
     }
     if (any_outcross(outcross))
     {
-        Rcpp::stop("an outcross needs the parent law");
+        throw std::logic_error("an outcross needs the parent law");
     }
     if (any_side(sides))
     {
-        Rcpp::stop("a side needs the parent law");
+        throw std::logic_error("a side needs the parent law");
     }
     const std::size_t num_alleles = table.size();
     const int n = static_cast<int>(founders.size());

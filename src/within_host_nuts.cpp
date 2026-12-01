@@ -88,29 +88,37 @@ void Chain::initialize_within_host_nuts()
     }
 }
 
-void Chain::prepare_count_eval_cache(int sample)
+void Chain::prepare_count_eval_cache_into(int sample,
+                                          CountSampleNutsScratch &sc) const
 {
     const std::size_t num_loci = genotyping_data.num_loci;
-    count_obs_row_.assign(num_loci, Observation{});
-    count_latent_row_.assign(num_loci, nullptr);
+    sc.obs_row.assign(num_loci, Observation{});
+    sc.latent_row.assign(num_loci, nullptr);
     for (std::size_t l = 0; l < num_loci; ++l)
     {
         if (genotyping_data.is_missing(l, sample))
         {
             continue;
         }
-        count_obs_row_[l] = observation_at(static_cast<int>(l), sample);
-        count_latent_row_[l] = &latent_genotypes_new[l][sample];
+        sc.obs_row[l] = observation_at(static_cast<int>(l), sample);
+        sc.latent_row[l] = &latent_genotypes_new[l][sample];
     }
     const auto &model =
         static_cast<const CountObservationModel &>(obs_.model());
-    model.prepare_eval_cache(count_obs_row_, count_latent_row_,
+    model.prepare_eval_cache(sc.obs_row, sc.latent_row,
                              GenotypingData::bucket_depths,
-                             error_state(sample).max_latent, count_eval_cache_);
+                             error_state(sample).max_latent, sc.eval_cache);
 }
 
-double Chain::count_sample_potential_and_grad(int sample, const double *q,
-                                              double *grad_u)
+void Chain::prepare_count_eval_cache(int sample)
+{
+    prepare_count_eval_cache_into(sample, serial_count_nuts_scratch_);
+    count_eval_cache_ = serial_count_nuts_scratch_.eval_cache;
+}
+
+double Chain::count_sample_potential_and_grad_with(
+    int sample, const double *q, double *grad_u,
+    CountSampleEvalCache &cache) const
 {
     const double pos_inf = std::numeric_limits<double>::infinity();
     const double u_ep = q[0];
@@ -142,8 +150,8 @@ double Chain::count_sample_potential_and_grad(int sample, const double *q,
     double d_ep = 0.0;
     double d_en = 0.0;
     double d_k = 0.0;
-    const double ll = model.log_likelihood_and_grad(count_eval_cache_, ep, en,
-                                                    k, d_ep, d_en, d_k);
+    const double ll =
+        model.log_likelihood_and_grad(cache, ep, en, k, d_ep, d_en, d_k);
     if (!std::isfinite(ll))
     {
         return pos_inf;
@@ -187,67 +195,69 @@ double Chain::count_sample_potential_and_grad(int sample, const double *q,
     return -log_target;
 }
 
-void Chain::update_within_host_count_nuts(int iteration)
+double Chain::count_sample_potential_and_grad(int sample, const double *q,
+                                              double *grad_u)
 {
-    if (!obs_.has_evenness())
-    {
-        return;
-    }
+    return count_sample_potential_and_grad_with(sample, q, grad_u,
+                                                count_eval_cache_);
+}
+
+template <typename Rng, bool Parallel>
+void Chain::update_within_host_count_nuts_sample(
+    int i, int iteration, Rng &rng, CountSampleNutsScratch &sc,
+    Sampler::BetaLogTerms const &ep_terms,
+    Sampler::BetaLogTerms const &en_terms)
+{
     WithinHostEvenness &ev = obs_.evenness();
-    const auto &indices = samples_in_order();
-    const auto normal01 = [this]() -> double {
-        return static_cast<double>(sampler.sample_normal(0.0f, 1.0f));
+    const auto normal01 = [&rng]() -> double {
+        return static_cast<double>(rng.sample_normal(0.0f, 1.0f));
     };
-    const auto uniform01 = [this]() -> double {
-        return static_cast<double>(sampler.sample_unif());
+    const auto uniform01 = [&rng]() -> double {
+        return static_cast<double>(rng.sample_unif());
     };
 
-    nuts_q_.resize(count_sample_nuts_dim);
-    for (const int i : indices)
+    prepare_count_eval_cache_into(i, sc);
+    sc.q.resize(count_sample_nuts_dim);
+    sc.q[0] = math_fast::logit(static_cast<double>(eps_pos[i]));
+    sc.q[1] = math_fast::logit(static_cast<double>(eps_neg[i]));
+    sc.q[2] = std::log(static_cast<double>(ev.kappa[i]));
+
+    auto eval_fn = [this, i, &sc](const double *q, double *g) -> double {
+        return count_sample_potential_and_grad_with(i, q, g, sc.eval_cache);
+    };
+    const bool moved = block_nuts::step(
+        count_sample_nuts_[i], sc.q, eval_fn, normal01, uniform01, iteration,
+        params.burnin, count_sample_nuts_cfg, sc.nuts_scratch);
+    // Keep Chain::update_samples()'s logit proposal SDs aligned with the
+    // NUTS-adapted marginal posterior SDs during burn-in, then leave them
+    // strictly frozen for iteration >= burnin so the joint proposal kernel
+    // remains time-homogeneous.
+    if (iteration < params.burnin and
+        !count_sample_nuts_[i].metric.blocks.empty())
     {
-        prepare_count_eval_cache(i);
-        nuts_q_[0] = math_fast::logit(static_cast<double>(eps_pos[i]));
-        nuts_q_[1] = math_fast::logit(static_cast<double>(eps_neg[i]));
-        nuts_q_[2] = std::log(static_cast<double>(ev.kappa[i]));
-
-        auto eval_fn = [this, i](const double *q, double *g) -> double {
-            return count_sample_potential_and_grad(i, q, g);
-        };
-        const bool moved = block_nuts::step(
-            count_sample_nuts_[i], nuts_q_, eval_fn, normal01, uniform01,
-            iteration, params.burnin, count_sample_nuts_cfg,
-            within_host_nuts_scratch_);
-        // Keep Chain::update_samples()'s logit proposal SDs aligned with the
-        // NUTS-adapted marginal posterior SDs during burn-in, then leave them
-        // strictly frozen for iteration >= burnin so the joint proposal kernel
-        // remains time-homogeneous.
-        if (iteration < params.burnin and
-            !count_sample_nuts_[i].metric.blocks.empty())
+        const auto &inv_m = count_sample_nuts_[i].metric.blocks[0].inv_m;
+        eps_pos_var[i] = std::clamp(static_cast<float>(std::sqrt(inv_m[0])),
+                                    nuts_sample_prop_sd_min,
+                                    nuts_sample_prop_sd_max);
+        eps_neg_var[i] = std::clamp(
+            static_cast<float>(std::sqrt(inv_m[count_sample_nuts_dim + 1])),
+            nuts_sample_prop_sd_min, nuts_sample_prop_sd_max);
+    }
+    if (moved)
+    {
+        const float new_ep = static_cast<float>(math_fast::sigmoid(sc.q[0]));
+        const float new_en = static_cast<float>(math_fast::sigmoid(sc.q[1]));
+        const float new_k = static_cast<float>(std::exp(sc.q[2]));
+        if (!valid_count_sample_floats(new_ep, new_en, new_k))
         {
-            const auto &inv_m = count_sample_nuts_[i].metric.blocks[0].inv_m;
-            eps_pos_var[i] = std::clamp(
-                static_cast<float>(std::sqrt(inv_m[0])),
-                nuts_sample_prop_sd_min, nuts_sample_prop_sd_max);
-            eps_neg_var[i] = std::clamp(
-                static_cast<float>(
-                    std::sqrt(inv_m[count_sample_nuts_dim + 1])),
-                nuts_sample_prop_sd_min, nuts_sample_prop_sd_max);
+            return;
         }
-        if (moved)
-        {
-            const float new_ep =
-                static_cast<float>(math_fast::sigmoid(nuts_q_[0]));
-            const float new_en =
-                static_cast<float>(math_fast::sigmoid(nuts_q_[1]));
-            const float new_k = static_cast<float>(std::exp(nuts_q_[2]));
-            if (!valid_count_sample_floats(new_ep, new_en, new_k))
-            {
-                continue;
-            }
-            eps_pos[i] = new_ep;
-            eps_neg[i] = new_en;
-            ev.kappa[i] = new_k;
+        eps_pos[i] = new_ep;
+        eps_neg[i] = new_en;
+        ev.kappa[i] = new_k;
 
+        if constexpr (!Parallel)
+        {
             calculate_eps_pos_likelihood(i);
             calculate_eps_neg_likelihood(i);
             calculate_kappa_likelihood(i);
@@ -262,12 +272,81 @@ void Chain::update_within_host_count_nuts(int iteration)
                 rescore_observation(i, static_cast<int>(l));
                 save_genotype_likelihood(i, static_cast<int>(l));
             }
-            ++eps_pos_accept[i];
-            ++eps_neg_accept[i];
-            ++ev.accept[i];
         }
+        else
+        {
+            const float ep_p = Sampler::log_dbeta_safe(new_ep, ep_terms);
+            const float en_p = Sampler::log_dbeta_safe(new_en, en_terms);
+            const float kp_p = ev.log_prior(i);
+            eps_pos_prior_new[i] = ep_p;
+            eps_pos_prior_old[i] = ep_p;
+            eps_neg_prior_new[i] = en_p;
+            eps_neg_prior_old[i] = en_p;
+            kappa_prior_new[i] = kp_p;
+            kappa_prior_old[i] = kp_p;
+
+            obs_.compute(i, error_state(i), genotyping_data, sc.compute_row);
+            obs_.save(i);
+            const std::size_t num_loci = genotyping_data.num_loci;
+            const std::size_t row_base = static_cast<std::size_t>(i) * num_loci;
+            for (std::size_t l = 0; l < num_loci; ++l)
+            {
+                if (genotyping_data.is_missing(l, i))
+                {
+                    continue;
+                }
+                const std::size_t idx = row_base + l;
+                const float obs_val = obs_log_likelihood(
+                    i, static_cast<int>(l), latent_genotypes_new[l][i]);
+                write_genotype_term_local(idx, genotyping_tx_part_new[idx],
+                                          obs_val);
+                save_genotype_term_local(idx);
+            }
+        }
+        ++eps_pos_accept[i];
+        ++eps_neg_accept[i];
+        ++ev.accept[i];
     }
-    accept_llik(calc_new_likelihood());
+}
+
+void Chain::update_within_host_count_nuts(int iteration)
+{
+    if (!obs_.has_evenness())
+    {
+        return;
+    }
+    const auto &indices = samples_in_order();
+    const Sampler::BetaLogTerms ep_terms =
+        sampler.beta_log_terms(params.eps_pos_alpha, params.eps_pos_beta);
+    const Sampler::BetaLogTerms en_terms =
+        sampler.beta_log_terms(params.eps_neg_alpha, params.eps_neg_beta);
+
+    if (!use_parallel_kernels())
+    {
+        for (const int i : indices)
+        {
+            update_within_host_count_nuts_sample<Sampler, false>(
+                i, iteration, sampler, serial_count_nuts_scratch_, ep_terms,
+                en_terms);
+        }
+        accept_llik(calc_new_likelihood());
+    }
+    else
+    {
+        ensure_worker_scratch();
+        const std::size_t n = indices.size();
+        dispatch_parallel_for(n, [&](std::size_t idx, std::size_t tid) {
+            const int i = indices[idx];
+            moire_parallel::DetRng rng(
+                chain_seed_, static_cast<std::uint64_t>(iteration),
+                moire_parallel::DetMoveTag::UpdateWithinHostCountNuts,
+                static_cast<std::uint32_t>(i));
+            update_within_host_count_nuts_sample<moire_parallel::DetRng, true>(
+                i, iteration, rng, worker_scratch_.slots[tid].count_nuts,
+                ep_terms, en_terms);
+        });
+        resync_totals();
+    }
 
     // Exact conjugate Gibbs update for the within-host evenness hierarchy
     // (ev.mu, ev.sigma) and refreshed log-prior total.

@@ -309,13 +309,19 @@ double Chain::clone_slot_log_prior(int coi, int carried) const
     return res;
 }
 
-std::vector<int> const &Chain::founders_at(int sample, int locus)
+void Chain::founders_at_into(int sample, int locus,
+                             std::vector<int> &out) const
 {
-    founder_scratch_.clear();
+    out.clear();
     for (const int c : carried_clones[sample])
     {
-        founder_scratch_.push_back(clone_founders[c][locus]);
+        out.push_back(clone_founders[c][locus]);
     }
+}
+
+std::vector<int> const &Chain::founders_at(int sample, int locus)
+{
+    founders_at_into(sample, locus, founder_scratch_);
     return founder_scratch_;
 }
 
@@ -618,6 +624,70 @@ void Chain::index_all_founder_terms()
     {
         index_founder_terms(l);
     }
+}
+
+double Chain::family_founder_term_with(int family, int locus,
+                                       UrnFounderLaw &law,
+                                       FamilyLawInputScratch &in) const
+{
+    auto const &members = family_members_[family];
+    auto const &table = p[clones_[members[0]].population][locus];
+    bool partial = false;
+    bool crossed = false;
+    bool sided = false;
+    fill_family_law_inputs_into(in, table, members, -1, locus, partial, crossed,
+                                sided);
+    return law.locus_log_mass(
+        family, locus, table, in.founders, nullptr,
+        partial ? &in.shares : nullptr, partial ? &in.fresh : nullptr,
+        crossed ? &in.outcross : nullptr, likeness_of(family),
+        sided ? &in.sides : nullptr, nullptr);
+}
+
+double Chain::founder_prior_sum_with(int locus, UrnFounderLaw &law,
+                                     FamilyLawInputScratch &in) const
+{
+    double res = 0.0;
+    if (params.clone_families)
+    {
+        for (int f = 0; f < static_cast<int>(family_members_.size()); ++f)
+        {
+            if (!family_members_[f].empty())
+            {
+                res += family_founder_term_with(f, locus, law, in);
+            }
+        }
+    }
+    for (std::size_t c = 0; c < clone_founders.size(); ++c)
+    {
+        if (clones_[c].is_live() and !in_family(static_cast<int>(c)))
+        {
+            res += lone_founder_term(static_cast<int>(c), locus);
+        }
+    }
+    return res;
+}
+
+double Chain::founder_prior_for_pop_with(int locus, int population,
+                                         UrnFounderLaw &law,
+                                         FamilyLawInputScratch &in)
+{
+    if (!params.clone_sharing)
+    {
+        return 0.0;
+    }
+    auto &terms = founder_terms_[locus];
+    double res = 0.0;
+    for (std::size_t t = 0; t < terms.value.size(); ++t)
+    {
+        const int unit = terms.unit[t];
+        terms.proposed[t] =
+            !founder_term_reads(terms, t, population) ? terms.value[t]
+            : unit >= 0 ? family_founder_term_with(unit, locus, law, in)
+                        : lone_founder_term(-1 - unit, locus);
+        res += terms.proposed[t];
+    }
+    return res;
 }
 
 void Chain::calculate_founder_prior(int locus, int population)
@@ -1496,22 +1566,50 @@ void Chain::adapt_logit_step(float &var, int accepted, int iteration,
     }
 }
 
+template <typename Rng>
+float Chain::sample_latent_proposal_with(Rng &rng, int sample, int locus,
+                                         int bound,
+                                         SampleErrorState const &state,
+                                         std::vector<int> &latent,
+                                         std::vector<int> &founder_buf) const
+{
+    founders_at_into(sample, locus, founder_buf);
+    return sample_founder_latent_genotype(
+        obs_.model(), rng, observation_at(locus, sample), bound, state,
+        founder_buf, founder_mismatch_rate, latent);
+}
+
+template float Chain::sample_latent_proposal_with<Sampler>(
+    Sampler &, int, int, int, SampleErrorState const &, std::vector<int> &,
+    std::vector<int> &) const;
+template float Chain::sample_latent_proposal_with<moire_parallel::DetRng>(
+    moire_parallel::DetRng &, int, int, int, SampleErrorState const &,
+    std::vector<int> &, std::vector<int> &) const;
+
+float Chain::latent_proposal_log_density_with(
+    int sample, int locus, int bound, SampleErrorState const &state,
+    std::vector<int> const &latent, std::vector<int> &founder_buf) const
+{
+    founders_at_into(sample, locus, founder_buf);
+    return founder_latent_genotype_log_density(
+        obs_.model(), observation_at(locus, sample), bound, state, founder_buf,
+        founder_mismatch_rate, latent);
+}
+
 float Chain::sample_latent_proposal(int sample, int locus, int bound,
                                     SampleErrorState const &state,
                                     std::vector<int> &latent)
 {
-    return sample_founder_latent_genotype(
-        obs_.model(), sampler, observation_at(locus, sample), bound, state,
-        founders_at(sample, locus), founder_mismatch_rate, latent);
+    return sample_latent_proposal_with(sampler, sample, locus, bound, state,
+                                       latent, founder_scratch_);
 }
 
 float Chain::latent_proposal_log_density(int sample, int locus, int bound,
                                          SampleErrorState const &state,
                                          std::vector<int> const &latent)
 {
-    return founder_latent_genotype_log_density(
-        obs_.model(), observation_at(locus, sample), bound, state,
-        founders_at(sample, locus), founder_mismatch_rate, latent);
+    return latent_proposal_log_density_with(sample, locus, bound, state, latent,
+                                            founder_scratch_);
 }
 
 std::vector<Chain::CloneGroup> Chain::find_clone_groups() const

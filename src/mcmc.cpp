@@ -192,6 +192,16 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
         chains.push_back(std::move(*p));
     }
 
+    if (params.within_chain_threads > 1)
+    {
+        thread_pool_ = std::make_unique<moire_parallel::ThreadPool>(
+            static_cast<std::size_t>(params.within_chain_threads));
+        for (auto &chain : chains)
+        {
+            chain.set_thread_pool(thread_pool_.get());
+        }
+    }
+
     std::iota(swap_indices.begin(), swap_indices.end(), 0);
 };
 
@@ -435,7 +445,7 @@ void MCMC::burnin(int step)
     const bool cold_held_before = window_buffer_ != nullptr &&
                                   params.clone_families &&
                                   chains[swap_indices[0]].families_held();
-#pragma omp parallel for
+#pragma omp parallel for if (params.within_chain_threads <= 1 && params.pt_num_threads > 1)
     for (auto &chain : chains)
     {
         sweep(chain, step, phase, split_merge_due(step));
@@ -634,7 +644,7 @@ void MCMC::sample(int step)
         chains[swap_indices[0]].label_schedule_.stage !=
             Chain::LabelSchedule::Stage::Frozen;
 
-#pragma omp parallel for
+#pragma omp parallel for if (params.within_chain_threads <= 1 && params.pt_num_threads > 1)
     for (auto &chain : chains)
     {
         sweep(chain, params.burnin + step, SweepPhase::Sampling,
@@ -1040,6 +1050,16 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params, LoadMode)
     for (auto &p : constructed)
     {
         chains.push_back(std::move(*p));
+    }
+
+    if (params.within_chain_threads > 1)
+    {
+        thread_pool_ = std::make_unique<moire_parallel::ThreadPool>(
+            static_cast<std::size_t>(params.within_chain_threads));
+        for (auto &chain : chains)
+        {
+            chain.set_thread_pool(thread_pool_.get());
+        }
     }
 
     std::iota(swap_indices.begin(), swap_indices.end(), 0);

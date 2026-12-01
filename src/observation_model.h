@@ -6,6 +6,10 @@
 
 class Parameters;
 class Sampler;
+namespace moire_parallel
+{
+class DetRng;
+}
 
 // The error process linking a sample's latent genotype at a locus (the set
 // of alleles it carries) to what the assay reported there. The transmission
@@ -173,6 +177,12 @@ class ObservationModel
     // max_lineages), which is the COI under both models that have one but
     // is J + B under the co-transmission model, not J.
     virtual float sample_latent_genotype(Sampler &sampler,
+                                         const Observation &obs,
+                                         int max_lineages,
+                                         const SampleErrorState &state,
+                                         std::vector<int> &latent) const = 0;
+
+    virtual float sample_latent_genotype(moire_parallel::DetRng &rng,
                                          const Observation &obs,
                                          int max_lineages,
                                          const SampleErrorState &state,

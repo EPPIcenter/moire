@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <algorithm>
+#include <limits>
 
 #include <random>
 #include <array>
@@ -138,6 +139,37 @@ class Sampler
             lp += (t.beta - 1.0) * std::log1p(-static_cast<double>(x));
         }
         return static_cast<float>(lp);
+    }
+    /// Thread-safe log dbeta handling boundary values without calling R::dbeta.
+    static float log_dbeta_safe(float x, BetaLogTerms const &t)
+    {
+        if (x > 0.0f && x < 1.0f)
+        {
+            return log_dbeta(x, t);
+        }
+        if (x <= 0.0f)
+        {
+            if (x < 0.0f)
+            {
+                return -std::numeric_limits<float>::infinity();
+            }
+            if (t.alpha == 1.0f)
+            {
+                return static_cast<float>(-t.log_beta);
+            }
+            return t.alpha > 1.0f ? -std::numeric_limits<float>::infinity()
+                                  : std::numeric_limits<float>::infinity();
+        }
+        if (x > 1.0f)
+        {
+            return -std::numeric_limits<float>::infinity();
+        }
+        if (t.beta == 1.0f)
+        {
+            return static_cast<float>(-t.log_beta);
+        }
+        return t.beta > 1.0f ? -std::numeric_limits<float>::infinity()
+                             : std::numeric_limits<float>::infinity();
     }
     float dpois(int x, float mean, bool return_log);
     float dbinom(int x, int size, float prob);

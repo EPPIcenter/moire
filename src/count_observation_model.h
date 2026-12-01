@@ -120,6 +120,10 @@ class CountObservationModel : public ObservationModel
                                  int max_lineages,
                                  const SampleErrorState &state,
                                  std::vector<int> &latent) const override;
+    float sample_latent_genotype(moire_parallel::DetRng &rng,
+                                 const Observation &obs, int max_lineages,
+                                 const SampleErrorState &state,
+                                 std::vector<int> &latent) const override;
 
     float latent_genotype_log_density(
         const Observation &obs, int max_lineages,
@@ -164,6 +168,11 @@ class CountObservationModel : public ObservationModel
                                    double &d_kappa) const;
 
    private:
+    template <typename Rng>
+    float sample_latent_genotype_impl(Rng &rng, const Observation &obs,
+                                      int max_lineages,
+                                      const SampleErrorState &state,
+                                      std::vector<int> &latent) const;
     // Per-allele inclusion probability of the proposal, which both the draw
     // and its density are built from. Written once so the two cannot drift.
     // The overload taking `hidden` is the one the loops call: the Beta tail

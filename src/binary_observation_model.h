@@ -32,6 +32,10 @@ class BinaryObservationModel : public ObservationModel
                                  int max_lineages,
                                  const SampleErrorState &state,
                                  std::vector<int> &latent) const override;
+    float sample_latent_genotype(moire_parallel::DetRng &rng,
+                                 const Observation &obs, int max_lineages,
+                                 const SampleErrorState &state,
+                                 std::vector<int> &latent) const override;
 
     float latent_genotype_log_density(
         const Observation &obs, int max_lineages,
