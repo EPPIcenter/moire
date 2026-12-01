@@ -108,6 +108,12 @@ validate_shape_options <- function(args, supplied = character(0)) {
     stop("`kin_table_shift` must be a single number, 0 or more", call. = FALSE)
   }
   args$kin_table_shift <- as.numeric(shift)
+  wh_sampler <- args$within_host_sampler
+  if (!is.character(wh_sampler) || length(wh_sampler) != 1L ||
+      is.na(wh_sampler) || !wh_sampler %in% c("rw", "nuts")) {
+    stop('`within_host_sampler` must be "rw" or "nuts"', call. = FALSE)
+  }
+  args$within_host_sampler <- wh_sampler
   args
 }
 
@@ -396,6 +402,18 @@ option_layers <- list(
       } else {
         as.numeric(floor$min_reads)
       }
+      args
+    }
+  ),
+  within_host_sampler = list(
+    used = function(model) {
+      model$observation == "counts" || model$within_host == "co_transmission"
+    },
+    without = "the count observation model or `co_transmission = TRUE`",
+    options = c("within_host_sampler"),
+    resolve = function(args, data) {
+      args$within_host_use_nuts <- identical(args$within_host_sampler, "nuts") &&
+        (isTRUE(args$count_observation) || isTRUE(args$co_transmission))
       args
     }
   ),

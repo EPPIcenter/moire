@@ -157,3 +157,15 @@ mcmc_samplers <- function(args) {
     .Call(`_moire_mcmc_samplers`, args)
 }
 
+within_host_nuts_gradient_probe <- function(args, sample_1based = 1L, eps_fd = 1e-6, warmup_sweeps = 5L) {
+    .Call(`_moire_within_host_nuts_gradient_probe`, args, sample_1based, eps_fd, warmup_sweeps)
+}
+
+within_host_nuts_potential_probe <- function(args, sample_1based = 1L, warmup_sweeps = 5L) {
+    .Call(`_moire_within_host_nuts_potential_probe`, args, sample_1based, warmup_sweeps)
+}
+
+within_host_geweke_probe <- function(args, burn, sweeps, thin, start, redraw_obs = TRUE, prior_only = FALSE) {
+    .Call(`_moire_within_host_geweke_probe`, args, burn, sweeps, thin, start, redraw_obs, prior_only)
+}
+

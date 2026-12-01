@@ -87,6 +87,14 @@ class Parameters
     // Hold psi at its prior mean instead of sampling it.
     bool fixed_psi;
 
+    // Opt-in dense-mass NUTS for within-host continuous blocks
+    // (count_observation and co_transmission). Default false keeps the
+    // random-walk / slice / conjugate kernels bit-identical.
+    bool within_host_use_nuts{false};
+    // Optional experimental toggle to include effective COI e_i in the
+    // per-sample count-observation NUTS block when m_i > 1 (default false).
+    bool within_host_nuts_include_ecoi{false};
+
     // Shared clones (ADR-0014). A sample has min(m, max_shared_clones)
     // clone slots; each holds a shared clone with the clone fill rate rho ~
     // Beta(clone_fill_alpha, clone_fill_beta), and filled slots seat at

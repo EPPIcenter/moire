@@ -423,6 +423,7 @@ void Chain::initialize_parameters()
     initialize_p();
     initialize_clones();
     initialize_likelihood();
+    initialize_within_host_nuts();
 }
 
 float Chain::latent_reverse_log_density(int sample, int lo_bound)

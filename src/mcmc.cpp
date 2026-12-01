@@ -219,13 +219,30 @@ void MCMC::within_host_moves(Chain &chain, int step, const MoveHook &after_move)
     {
         run("jb", [&] { chain.update_jb(step); });
         run("mean_coi", [&] { chain.update_mean_coi(step); });
-        run("omega", [&] { chain.update_omega(step); });
-        run("psi", [&] { chain.update_psi(step); });
+        if (params.within_host_use_nuts)
+        {
+            run("co_transmission_nuts",
+                [&] { chain.update_co_transmission_nuts(step); });
+        }
+        else
+        {
+            run("omega", [&] { chain.update_omega(step); });
+            run("psi", [&] { chain.update_psi(step); });
+        }
         return;
     }
     if (params.allow_relatedness)
     {
-        run("eff_coi", [&] { chain.update_eff_coi(step); });
+        if (params.count_observation and params.within_host_use_nuts and
+            params.within_host_nuts_include_ecoi)
+        {
+            run("within_host_count_ecoi_nuts",
+                [&] { chain.update_within_host_count_ecoi_nuts(step); });
+        }
+        else
+        {
+            run("eff_coi", [&] { chain.update_eff_coi(step); });
+        }
     }
     run("mean_coi", [&] { chain.update_mean_coi(step); });
 }
@@ -260,9 +277,24 @@ void MCMC::sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
             run("start_families", [&] { chain.start_families(step); });
         }
     }
-    run("eps_neg", [&] { chain.update_eps_neg(step); });
-    run("eps_pos", [&] { chain.update_eps_pos(step); });
-    run("kappa", [&] { chain.update_kappa(step); });
+    const bool count_4d_in_within_host =
+        params.count_observation and params.within_host_use_nuts and
+        params.within_host_nuts_include_ecoi and params.allow_relatedness and
+        !params.co_transmission;
+    if (params.count_observation and params.within_host_use_nuts)
+    {
+        if (!count_4d_in_within_host)
+        {
+            run("within_host_count_nuts",
+                [&] { chain.update_within_host_count_nuts(step); });
+        }
+    }
+    else
+    {
+        run("eps_neg", [&] { chain.update_eps_neg(step); });
+        run("eps_pos", [&] { chain.update_eps_pos(step); });
+        run("kappa", [&] { chain.update_kappa(step); });
+    }
     // Known tables (site_freqs) stay put, and so does what only they inform.
     if (!params.fixed_site_freqs)
     {

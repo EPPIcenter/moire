@@ -3,6 +3,51 @@
 
 #include "observation_model.h"
 
+// Precomputed per-sample read-count summary for fixed latent genotypes, reused
+// across leapfrog steps of the within-host NUTS block.
+struct CountLocusSummary
+{
+    int num_alleles{0};
+    int s_eff{1};
+    int floor_slot{-1};
+    int clear_tp_slot{-1};
+    int tp{0};
+    int fn{0};
+    int fp{0};
+    int tn{0};
+    int reported{0};
+    double tau{0.0};
+    double depth{0.0};
+    double lgamma_depth_p1{0.0};
+    bool has_dm{false};
+    int tp_reads_begin{0};
+    int tp_reads_end{0};
+    int fp_reads_begin{0};
+    int fp_reads_end{0};
+};
+
+struct CountFloorKey
+{
+    double tau{0.0};
+    int size{2};
+};
+
+struct CountSampleEvalCache
+{
+    bool has_empty_latent{false};
+    std::vector<CountLocusSummary> loci{};
+    std::vector<CountFloorKey> unique_floors{};
+    std::vector<double> tp_reads{};
+    std::vector<double> tp_lgamma_p1{};
+    std::vector<double> fp_reads{};
+    std::vector<double> fp_lgamma_p1{};
+    // Per-evaluation scratch (non-state, sized to unique_floors.size()).
+    std::vector<double> floor_val{};
+    std::vector<double> floor_dk{};
+    std::vector<double> clear_val{};
+    std::vector<double> log_clear_dk{};
+};
+
 // Read counts from a host whose strains are present in unequal proportions.
 //
 // The presence/absence model gives a sample one false-negative rate and
@@ -101,6 +146,22 @@ class CountObservationModel : public ObservationModel
 
     // 1 - I_tau(a, b): the chance that a share Beta(a, b) clears tau.
     static double clear_probability(double a, double b, double tau);
+
+    // Summarize one sample's observed loci and fixed latent genotypes into
+    // `cache` so repeated leapfrog evaluations avoid rescanning observations
+    // and deduplicate incomplete-beta tail calls.
+    void prepare_eval_cache(
+        const std::vector<Observation> &observations,
+        const std::vector<const std::vector<int> *> &latents,
+        const std::vector<float> &bucket_depths, int max_latent,
+        CountSampleEvalCache &cache) const;
+
+    // Double-precision observation log-likelihood and partial derivatives
+    // with respect to (eps_pos, eps_neg, kappa) for a cached sample.
+    double log_likelihood_and_grad(CountSampleEvalCache &cache, double eps_pos,
+                                   double eps_neg, double kappa,
+                                   double &d_eps_pos, double &d_eps_neg,
+                                   double &d_kappa) const;
 
    private:
     // Per-allele inclusion probability of the proposal, which both the draw

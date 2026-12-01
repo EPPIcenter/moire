@@ -51,7 +51,11 @@
 //       label_schedule_ (LabelSchedule: all 18 fields); tx_evals_ (restored
 //       across canonicalize()); site_field_ (SiteField state when
 //       params.site_field); obs_.evenness() (WithinHostEvenness when
-//       obs_.has_evenness()); sampler.eng (Sampler engine, restored last).
+//       obs_.has_evenness()); within-host NUTS states (when
+//       params.within_host_use_nuts: count_sample_nuts_,
+//       count_sample_4d_nuts_, count_hyper_nuts_ when obs_.has_evenness();
+//       cotx_nuts_ when params.co_transmission); sampler.eng (Sampler engine,
+//       restored last).
 //     Note: some saved fields are also refreshed by canonicalize()
 //     (clones_[c].carriers, clones_[c].population without free_origin,
 //     families_[g].clones, families_[g].population, and p under site_field).
@@ -121,7 +125,10 @@
 //     phase_pairs_, kin_log_tables_, kin_log_filled_, kin_founder_prior_,
 //     kin_founder_change_, kin_founder_proposed_, outcross_targets_,
 //     outcross_weights_, outcross_joined_, outcross_side_weights_,
-//     outcross_saved_clones_, force_accept_ & last_split_merge_log_ratio_
+//     outcross_saved_clones_, within_host_nuts_scratch_, count_eval_cache_,
+//     count_obs_row_, count_latent_row_, cotx_eval_cache_, nuts_q_,
+//     ecoi_w_prev_, ecoi_dw_, ecoi_grad_lik_, ecoi_grad_dlik_, ecoi_grad_t_,
+//     ecoi_grad_dt_, force_accept_ & last_split_merge_log_ratio_
 //     (probe-only).
 //
 // Chain::CloneMeta (src/chain.h)
@@ -323,6 +330,16 @@ Rcpp::List Chain::save_state() const
 #define MOIRE_PUT(field) w.put("evenness." #field, e.field);
         MOIRE_EVENNESS_STATE(MOIRE_PUT)
 #undef MOIRE_PUT
+        if (params.within_host_use_nuts)
+        {
+            w.put("within_host_nuts.count_sample", count_sample_nuts_);
+            w.put("within_host_nuts.count_sample_4d", count_sample_4d_nuts_);
+            w.put("within_host_nuts.count_hyper", count_hyper_nuts_);
+        }
+    }
+    if (params.co_transmission and params.within_host_use_nuts)
+    {
+        w.put("within_host_nuts.cotx", cotx_nuts_);
     }
     w.put("engine", sampler.engine_state());
     return w.list();
@@ -369,6 +386,16 @@ void Chain::load_state(Rcpp::List state)
 #define MOIRE_GET(field) in.get("evenness." #field, e.field);
         MOIRE_EVENNESS_STATE(MOIRE_GET)
 #undef MOIRE_GET
+        if (params.within_host_use_nuts)
+        {
+            in.get("within_host_nuts.count_sample", count_sample_nuts_);
+            in.get("within_host_nuts.count_sample_4d", count_sample_4d_nuts_);
+            in.get("within_host_nuts.count_hyper", count_hyper_nuts_);
+        }
+    }
+    if (params.co_transmission and params.within_host_use_nuts)
+    {
+        in.get("within_host_nuts.cotx", cotx_nuts_);
     }
 
     // Read the engine before finishing, then restore it after canonicalize()
