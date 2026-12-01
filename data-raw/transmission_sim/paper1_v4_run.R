@@ -159,11 +159,15 @@ if (!arm %in% c("none", "none_cnt")) {
 }
 
 t0 <- Sys.time()
+minutes_file <- file.path(store_out, "mcmc_minutes.rds")
+prev_minutes <- if (file.exists(minutes_file)) as.numeric(readRDS(minutes_file)) else 0
 run_status <- "completed"
+ran_mcmc <- FALSE
 if (store_is_finished(store_out)) {
   stamp("store already finished at %s; proceeding to summaries", store_out)
 } else if (file.exists(file.path(store_out, "analysis.rds"))) {
   stamp("resuming %s %s at %s", prefix, arm, store_out)
+  ran_mcmc <- TRUE
   run_status <- tryCatch(
     {
       moire::resume_mcmc(store_out, num_cores = cores, verbose = TRUE)
@@ -177,6 +181,7 @@ if (store_is_finished(store_out)) {
 } else {
   stamp("fitting %s %s (n=%d, L=%d, %d chains x %d+%d, window=%d, wthreads=%d)",
         prefix, arm, nrow(sampled), num_loci, chains, burnin, samples, window, within_threads)
+  ran_mcmc <- TRUE
   run_status <- tryCatch(
     {
       do.call(moire::run_mcmc, call)
@@ -187,6 +192,11 @@ if (store_is_finished(store_out)) {
       "interrupted"
     }
   )
+}
+
+elapsed_min <- as.numeric(difftime(Sys.time(), t0, units = "mins"))
+if (ran_mcmc && dir.exists(store_out)) {
+  saveRDS(prev_minutes + elapsed_min, minutes_file)
 }
 
 if (identical(run_status, "interrupted")) {
@@ -202,7 +212,7 @@ if (identical(run_status, "interrupted")) {
   quit(status = 0L)
 }
 
-minutes <- as.numeric(difftime(Sys.time(), t0, units = "mins"))
+minutes <- if (ran_mcmc) (prev_minutes + elapsed_min) else prev_minutes
 stamp("MCMC done in %.2f min; opening store", minutes)
 store <- moire::open_moire_store(store_out)
 
@@ -338,14 +348,15 @@ if (!file.exists(arm_out)) {
     chain_kin_rate_sd <- stats::sd(ch_kin)
   }
 
-  utils::capture.output(flags <- moire::check_fit(store))
+  invisible(utils::capture.output(flags <- moire::check_fit(store)))
 
-  split_rhat_fn  <- getFromNamespace("split_rhat", "moire")
-  ess_chains_fn  <- getFromNamespace("ess_chains", "moire")
-  fit_series_fn  <- getFromNamespace("fit_series", "moire")
-  fit_view_fn    <- getFromNamespace("fit_view", "moire")
-  sample_ecoi_fn <- getFromNamespace("sample_effective_coi", "moire")
-  ecoi_fields_fn <- getFromNamespace("effective_coi_fields", "moire")
+  split_rhat_fn        <- getFromNamespace("split_rhat", "moire")
+  ess_chains_fn        <- getFromNamespace("ess_chains", "moire")
+  fit_series_fn        <- getFromNamespace("fit_series", "moire")
+  fit_series_fields_fn <- getFromNamespace("fit_series_fields", "moire")
+  fit_view_fn          <- getFromNamespace("fit_view", "moire")
+  sample_ecoi_fn       <- getFromNamespace("sample_effective_coi", "moire")
+  ecoi_fields_fn       <- getFromNamespace("effective_coi_fields", "moire")
 
   eview <- fit_view_fn(store, ecoi_fields_fn(model))
   n_s <- length(sim$sample_ids)
@@ -358,7 +369,9 @@ if (!file.exists(arm_out)) {
   }
   rm(eview)
 
-  pseries <- fit_series_fn(store)
+  pview <- fit_view_fn(store, fit_series_fields_fn(model))
+  pseries <- fit_series_fn(pview)
+  rm(pview)
   param_diag <- do.call(rbind, lapply(pseries, function(ps) {
     vals <- unlist(ps$chains, use.names = FALSE)
     data.frame(
@@ -531,9 +544,16 @@ if (!file.exists(rich_out)) {
   k_sites <- model$num_populations
   sample_xy <- cbind(sampled$reported_x, sampled$reported_y)
   rownames(sample_xy) <- sim$sample_ids
-  series <- soft(lapply(getFromNamespace("fit_series", "moire")(store), function(ps) {
-    list(parameter = ps$parameter, population = ps$population, chains = ps$chains)
-  }), "series")
+  series <- soft({
+    pview <- getFromNamespace("fit_view", "moire")(
+      store, getFromNamespace("fit_series_fields", "moire")(model)
+    )
+    out <- lapply(getFromNamespace("fit_series", "moire")(pview), function(ps) {
+      list(parameter = ps$parameter, population = ps$population, chains = ps$chains)
+    })
+    rm(pview)
+    out
+  }, "series")
 
   rich_res <- list(
     meta = list(

@@ -204,12 +204,13 @@ extract_nuts <- function(store) {
 }
 
 nuts_df <- extract_nuts(store)
-print(nuts_df)
+rownames(nuts_df) <- NULL
+print(nuts_df, row.names = FALSE)
 
 tryCatch(moire::write_summaries(store), error = function(e) {
   stamp("write_summaries warning: %s", conditionMessage(e))
 })
-utils::capture.output(flags <- moire::check_fit(store))
+invisible(utils::capture.output(flags <- moire::check_fit(store)))
 fit_sum <- moire::summarize_fit(store)
 shared  <- moire::summarize_shared_clones(store)
 kin     <- moire::summarize_kin_rates(store, sites = labels, site_pairs = TRUE)
