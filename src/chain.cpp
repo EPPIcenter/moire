@@ -212,6 +212,10 @@ void Chain::initialize_p()
     {
         initialize_site_field();
     }
+    if (params.freq_use_nuts)
+    {
+        initialize_freq_nuts();
+    }
 };
 
 // Initialize labels and mixing weights. With one population nothing is drawn,
@@ -1752,6 +1756,11 @@ void Chain::update_p(int iteration)
         update_site_field(iteration);
         return;
     }
+    if (params.freq_use_nuts)
+    {
+        update_p_nuts(iteration);
+        return;
+    }
     // The founder prior's terms, indexed once for the move: each
     // population's proposals rescore and keep their own.
     index_all_founder_terms();
@@ -2386,6 +2395,11 @@ void Chain::update_drift(int iteration)
 {
     if (!uses_f_model())
     {
+        return;
+    }
+    if (params.freq_use_nuts)
+    {
+        update_drift_nuts(iteration);
         return;
     }
     const std::size_t num_loci = genotyping_data.num_loci;
@@ -4291,6 +4305,11 @@ void Chain::update_p_anc(int iteration)
     {
         return;
     }
+    if (params.freq_use_nuts)
+    {
+        update_p_anc_nuts(iteration);
+        return;
+    }
     const int num_populations = params.num_populations;
 
     for (std::size_t j = 0; j < genotyping_data.num_loci; ++j)
@@ -4449,6 +4468,11 @@ void Chain::update_drift_hyper(int iteration)
 {
     if (!uses_f_model() or !params.hierarchical_drift)
     {
+        return;
+    }
+    if (params.freq_use_nuts)
+    {
+        update_drift_hyper_nuts(iteration);
         return;
     }
 

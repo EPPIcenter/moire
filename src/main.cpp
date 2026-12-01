@@ -318,6 +318,91 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
         res.add("site_field_length", mcmc.site_field_length_store);
         res.add("site_field_nugget", mcmc.site_field_nugget_store);
     }
+    if (params.freq_use_nuts)
+    {
+        auto const &fn = mcmc.chains[0].freq_nuts_state();
+        auto summarize_one = [](block_nuts::BlockNutsState const &st) {
+            const double mean_accept =
+                st.attempts > 0
+                    ? st.accept_stat_sum / static_cast<double>(st.attempts)
+                    : NA_REAL;
+            const double mean_steps =
+                st.attempts > 0
+                    ? static_cast<double>(st.total_leapfrog_steps) /
+                          static_cast<double>(st.attempts)
+                    : NA_REAL;
+            return Rcpp::List::create(
+                Rcpp::Named("dim") = st.dim,
+                Rcpp::Named("step_size") = st.step_size,
+                Rcpp::Named("frozen") = st.frozen,
+                Rcpp::Named("attempts") = st.attempts,
+                Rcpp::Named("accepts") = st.accepts,
+                Rcpp::Named("mean_accept_stat") = mean_accept,
+                Rcpp::Named("divergences") = st.divergences,
+                Rcpp::Named("warmup_divergences") = st.warmup_divergences,
+                Rcpp::Named("mean_leapfrog_steps") = mean_steps,
+                Rcpp::Named("max_depth_hits") = st.max_depth_hits);
+        };
+        auto summarize_vec = [&](std::vector<block_nuts::BlockNutsState> const &vec) {
+            int attempts = 0;
+            int accepts = 0;
+            int divergences = 0;
+            int warmup_divergences = 0;
+            int max_depth_hits = 0;
+            long long total_steps = 0;
+            double accept_stat_sum = 0.0;
+            std::vector<double> step_sizes;
+            for (auto const &st : vec)
+            {
+                if (st.dim <= 0)
+                {
+                    continue;
+                }
+                attempts += st.attempts;
+                accepts += st.accepts;
+                divergences += st.divergences;
+                warmup_divergences += st.warmup_divergences;
+                max_depth_hits += st.max_depth_hits;
+                total_steps += st.total_leapfrog_steps;
+                accept_stat_sum += st.accept_stat_sum;
+                step_sizes.push_back(st.step_size);
+            }
+            return Rcpp::List::create(
+                Rcpp::Named("blocks") = static_cast<int>(step_sizes.size()),
+                Rcpp::Named("step_sizes") = step_sizes,
+                Rcpp::Named("attempts") = attempts,
+                Rcpp::Named("accepts") = accepts,
+                Rcpp::Named("mean_accept_stat") =
+                    attempts > 0 ? accept_stat_sum / static_cast<double>(attempts)
+                                 : NA_REAL,
+                Rcpp::Named("divergences") = divergences,
+                Rcpp::Named("warmup_divergences") = warmup_divergences,
+                Rcpp::Named("mean_leapfrog_steps") =
+                    attempts > 0 ? static_cast<double>(total_steps) /
+                                       static_cast<double>(attempts)
+                                 : NA_REAL,
+                Rcpp::Named("max_depth_hits") = max_depth_hits);
+        };
+        std::vector<block_nuts::BlockNutsState> flat_p;
+        for (auto const &row : fn.nuts_p)
+        {
+            for (auto const &st : row)
+            {
+                flat_p.push_back(st);
+            }
+        }
+        res.add("freq_nuts_diagnostics",
+                Rcpp::List::create(
+                    Rcpp::Named("p") = summarize_vec(flat_p),
+                    Rcpp::Named("p_anc") = summarize_vec(fn.nuts_p_anc),
+                    Rcpp::Named("joint_locus") =
+                        summarize_vec(fn.nuts_joint_locus),
+                    Rcpp::Named("drift_centered") =
+                        summarize_one(fn.nuts_drift_centered),
+                    Rcpp::Named("drift_nc") = summarize_one(fn.nuts_drift_nc),
+                    Rcpp::Named("drift_hyper") =
+                        summarize_one(fn.nuts_drift_hyper)));
+    }
     res.add("population_drift_mean", mcmc.drift_mean_store);
     res.add("population_drift_concentration", mcmc.drift_conc_store);
     res.add("observed_coi", mcmc.genotyping_data.observed_coi);

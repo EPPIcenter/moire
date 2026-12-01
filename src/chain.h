@@ -11,6 +11,7 @@
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
 #include "family_founder_law.h"
+#include "f_model_nuts.h"
 #include "genotyping_data.h"
 #include "lineage_law.h"
 #include "observation_model.h"
@@ -49,6 +50,9 @@ class Chain
     friend class ChainProbe;
     friend class MeanCoiParameter;
     friend class CoTransmissionFractionParameter;
+
+   public:
+    FModelNutsState const &freq_nuts_state() const { return freq_nuts_; }
 
    private:
     GenotypingData genotyping_data;
@@ -485,6 +489,39 @@ class Chain
     // The field's log prior with its hyperparameters'. Zero unless
     // params.site_field.
     double site_field_prior_{0.0};
+
+    // Helmert-ILR & F-model NUTS (src/f_model_nuts.cpp), active when
+    // params.freq_use_nuts is true.
+    void initialize_freq_nuts();
+    bool freq_nuts_uses_joint_locus(int locus) const;
+    void build_pop_locus_summary(int pop, int locus,
+                                 FModelNutsScratch::PopLocusSummary &out,
+                                 bool collect_families) const;
+    void collect_locus_families(std::vector<int> &out) const;
+    double eval_pop_summary_samples(
+        int locus, FModelNutsScratch::PopLocusSummary const &summary,
+        std::vector<double> const &table, std::vector<double> &grad_table,
+        bool count_tx);
+    double eval_family_founder_grad(
+        int fam, int locus, std::vector<std::vector<double>> const &tables,
+        std::vector<std::vector<double>> &grad_tables, int restrict_pop);
+    double freq_nuts_p_potential(int pop, int locus, const double *w,
+                                 double *grad_u, bool count_tx);
+    double freq_nuts_joint_locus_potential(int locus, const double *q,
+                                           double *grad_u, bool count_tx);
+    double freq_nuts_p_anc_potential(int locus, const double *w_anc,
+                                     double *grad_u, bool include_empty);
+    double freq_nuts_drift_centered_potential(const double *q, double *grad_u,
+                                              bool include_hyper);
+    double freq_nuts_drift_nc_potential(const double *q, double *grad_u,
+                                        bool include_hyper, bool count_tx);
+    double freq_nuts_drift_hyper_potential(const double *z, double *grad_u);
+    void update_p_nuts(int iteration);
+    void update_p_anc_nuts(int iteration);
+    void update_drift_nuts(int iteration);
+    void update_drift_hyper_nuts(int iteration);
+    FModelNutsState freq_nuts_{};
+    FModelNutsScratch freq_nuts_scratch_{};
 
     // Shared clones (ADR-0014), in clone_sharing.cpp. Everything here is
     // empty or zero unless params.clone_sharing, and nothing draws from the

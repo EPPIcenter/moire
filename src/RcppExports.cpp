@@ -195,6 +195,42 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// f_model_nuts_grad_probe
+Rcpp::List f_model_nuts_grad_probe(Rcpp::List args, int warmup_sweeps, double eps);
+RcppExport SEXP _moire_f_model_nuts_grad_probe(SEXP argsSEXP, SEXP warmup_sweepsSEXP, SEXP epsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type warmup_sweeps(warmup_sweepsSEXP);
+    Rcpp::traits::input_parameter< double >::type eps(epsSEXP);
+    rcpp_result_gen = Rcpp::wrap(f_model_nuts_grad_probe(args, warmup_sweeps, eps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// f_model_nuts_potential_probe
+Rcpp::List f_model_nuts_potential_probe(Rcpp::List args, int warmup_sweeps);
+RcppExport SEXP _moire_f_model_nuts_potential_probe(SEXP argsSEXP, SEXP warmup_sweepsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type warmup_sweeps(warmup_sweepsSEXP);
+    rcpp_result_gen = Rcpp::wrap(f_model_nuts_potential_probe(args, warmup_sweeps));
+    return rcpp_result_gen;
+END_RCPP
+}
+// math_fast_probe
+Rcpp::List math_fast_probe(Rcpp::NumericVector xs);
+RcppExport SEXP _moire_math_fast_probe(SEXP xsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type xs(xsSEXP);
+    rcpp_result_gen = Rcpp::wrap(math_fast_probe(xs));
+    return rcpp_result_gen;
+END_RCPP
+}
 // checkpoint_trace_probe
 Rcpp::List checkpoint_trace_probe(Rcpp::List args, int sweeps, int checkpoint_every, int resume_at);
 RcppExport SEXP _moire_checkpoint_trace_probe(SEXP argsSEXP, SEXP sweepsSEXP, SEXP checkpoint_everySEXP, SEXP resume_atSEXP) {
@@ -565,6 +601,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_origin_log_mass_probe", (DL_FUNC) &_moire_origin_log_mass_probe, 3},
     {"_moire_log_product_probe", (DL_FUNC) &_moire_log_product_probe, 1},
     {"_moire_mh_reject_probe", (DL_FUNC) &_moire_mh_reject_probe, 3},
+    {"_moire_f_model_nuts_grad_probe", (DL_FUNC) &_moire_f_model_nuts_grad_probe, 3},
+    {"_moire_f_model_nuts_potential_probe", (DL_FUNC) &_moire_f_model_nuts_potential_probe, 2},
+    {"_moire_math_fast_probe", (DL_FUNC) &_moire_math_fast_probe, 1},
     {"_moire_checkpoint_trace_probe", (DL_FUNC) &_moire_checkpoint_trace_probe, 4},
     {"_moire_checkpoint_canonicalize_probe", (DL_FUNC) &_moire_checkpoint_canonicalize_probe, 2},
     {"_moire_checkpoint_load_probe", (DL_FUNC) &_moire_checkpoint_load_probe, 3},

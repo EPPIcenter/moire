@@ -444,6 +444,12 @@
 #'  (in the order of the sites' labels), each holding one frequency vector
 #'  per locus. For validation on simulations, where the true tables are
 #'  known.
+#' @param freq_sampler Character, `"salt"` (default) or `"nuts"`. Selects the
+#'  sampler for allele frequencies and the F-model drift hierarchy: `"salt"`
+#'  uses MOIRE's single-allele logit random walk (SALT) and scalar drift
+#'  Metropolis moves; `"nuts"` uses Helmert-ILR No-U-Turn sampling on allele
+#'  and ancestral frequencies and dense-mass centered/non-centered NUTS on the
+#'  drift hierarchy. Cannot be combined with `site_field = TRUE`.
 #' @param site_field Logical, or `NULL`. With `population_labels`, give the
 #'  sites' tables a prior that lets nearby sites agree, in place of each
 #'  site's independent drift from the ancestral table: each site's log allele
@@ -891,6 +897,7 @@ run_mcmc <-
            partial_side_alpha = 1,
            partial_side_beta = 1,
            site_freqs = NULL,
+           freq_sampler = "salt",
            site_field = NULL,
            site_coordinates = NULL,
            site_field_length_range = NULL,

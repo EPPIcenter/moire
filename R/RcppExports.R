@@ -45,6 +45,18 @@ mh_reject_probe <- function(args, seed, log_ratio) {
     .Call(`_moire_mh_reject_probe`, args, seed, log_ratio)
 }
 
+f_model_nuts_grad_probe <- function(args, warmup_sweeps = 10L, eps = 1e-6) {
+    .Call(`_moire_f_model_nuts_grad_probe`, args, warmup_sweeps, eps)
+}
+
+f_model_nuts_potential_probe <- function(args, warmup_sweeps = 10L) {
+    .Call(`_moire_f_model_nuts_potential_probe`, args, warmup_sweeps)
+}
+
+math_fast_probe <- function(xs) {
+    .Call(`_moire_math_fast_probe`, xs)
+}
+
 checkpoint_trace_probe <- function(args, sweeps, checkpoint_every, resume_at = 0L) {
     .Call(`_moire_checkpoint_trace_probe`, args, sweeps, checkpoint_every, resume_at)
 }

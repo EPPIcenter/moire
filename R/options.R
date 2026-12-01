@@ -80,6 +80,14 @@ chain_args <- function(resolved, i) {
   if (!is.null(interrupt_after)) {
     args$interrupt_after <- interrupt_after
   }
+  freq_nuts_joint <- getOption("moire.freq_nuts_joint")
+  if (!is.null(freq_nuts_joint)) {
+    args$freq_nuts_joint_locus <- isTRUE(freq_nuts_joint)
+  }
+  freq_nuts_nc <- getOption("moire.freq_nuts_noncentered")
+  if (!is.null(freq_nuts_nc)) {
+    args$freq_nuts_noncentered <- isTRUE(freq_nuts_nc)
+  }
   args
 }
 
@@ -108,6 +116,13 @@ validate_shape_options <- function(args, supplied = character(0)) {
     stop("`kin_table_shift` must be a single number, 0 or more", call. = FALSE)
   }
   args$kin_table_shift <- as.numeric(shift)
+  freq_sampler <- args$freq_sampler
+  if (!is.character(freq_sampler) || length(freq_sampler) != 1L ||
+      is.na(freq_sampler) || !freq_sampler %in% c("salt", "nuts")) {
+    stop('`freq_sampler` must be "salt" or "nuts"', call. = FALSE)
+  }
+  args$freq_sampler <- freq_sampler
+  args$freq_use_nuts <- identical(freq_sampler, "nuts")
   args
 }
 
@@ -624,6 +639,13 @@ check_option_rules <- function(args, changed) {
     }
   }
   if (args$site_field) {
+    if (identical(args$freq_sampler, "nuts")) {
+      stop(
+        '`freq_sampler = "nuts"` cannot be combined with `site_field = TRUE` ',
+        "(the site field updates site tables through its own moves)",
+        call. = FALSE
+      )
+    }
     if (!args$fixed_labels || args$num_populations < 2L) {
       stop("`site_field` needs `population_labels` with two or more sites",
            call. = FALSE)

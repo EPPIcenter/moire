@@ -50,7 +50,8 @@
 //       urn_law (UrnFounderLaw: drift; held must be false);
 //       label_schedule_ (LabelSchedule: all 18 fields); tx_evals_ (restored
 //       across canonicalize()); site_field_ (SiteField state when
-//       params.site_field); obs_.evenness() (WithinHostEvenness when
+//       params.site_field); freq_nuts_ (FModelNutsState when
+//       params.freq_use_nuts); obs_.evenness() (WithinHostEvenness when
 //       obs_.has_evenness()); sampler.eng (Sampler engine, restored last).
 //     Note: some saved fields are also refreshed by canonicalize()
 //     (clones_[c].carriers, clones_[c].population without free_origin,
@@ -121,8 +122,8 @@
 //     phase_pairs_, kin_log_tables_, kin_log_filled_, kin_founder_prior_,
 //     kin_founder_change_, kin_founder_proposed_, outcross_targets_,
 //     outcross_weights_, outcross_joined_, outcross_side_weights_,
-//     outcross_saved_clones_, force_accept_ & last_split_merge_log_ratio_
-//     (probe-only).
+//     outcross_saved_clones_, freq_nuts_scratch_, force_accept_ &
+//     last_split_merge_log_ratio_ (probe-only).
 //
 // Chain::CloneMeta (src/chain.h)
 //   State: carriers (also recounted in canonicalize()), population (origin
@@ -324,6 +325,15 @@ Rcpp::List Chain::save_state() const
         MOIRE_EVENNESS_STATE(MOIRE_PUT)
 #undef MOIRE_PUT
     }
+    if (params.freq_use_nuts)
+    {
+        w.put("freq_nuts.nuts_p", freq_nuts_.nuts_p);
+        w.put("freq_nuts.nuts_p_anc", freq_nuts_.nuts_p_anc);
+        w.put("freq_nuts.nuts_joint_locus", freq_nuts_.nuts_joint_locus);
+        w.put("freq_nuts.nuts_drift_centered", freq_nuts_.nuts_drift_centered);
+        w.put("freq_nuts.nuts_drift_nc", freq_nuts_.nuts_drift_nc);
+        w.put("freq_nuts.nuts_drift_hyper", freq_nuts_.nuts_drift_hyper);
+    }
     w.put("engine", sampler.engine_state());
     return w.list();
 }
@@ -369,6 +379,15 @@ void Chain::load_state(Rcpp::List state)
 #define MOIRE_GET(field) in.get("evenness." #field, e.field);
         MOIRE_EVENNESS_STATE(MOIRE_GET)
 #undef MOIRE_GET
+    }
+    if (params.freq_use_nuts)
+    {
+        in.get("freq_nuts.nuts_p", freq_nuts_.nuts_p);
+        in.get("freq_nuts.nuts_p_anc", freq_nuts_.nuts_p_anc);
+        in.get("freq_nuts.nuts_joint_locus", freq_nuts_.nuts_joint_locus);
+        in.get("freq_nuts.nuts_drift_centered", freq_nuts_.nuts_drift_centered);
+        in.get("freq_nuts.nuts_drift_nc", freq_nuts_.nuts_drift_nc);
+        in.get("freq_nuts.nuts_drift_hyper", freq_nuts_.nuts_drift_hyper);
     }
 
     // Read the engine before finishing, then restore it after canonicalize()
