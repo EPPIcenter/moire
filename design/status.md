@@ -141,12 +141,24 @@ this file when a feature changes state.
   Zambezi $K = 3$), zero initialization failures on ill-conditioned starts, and exact reverse-mode
   gradients (`log_likelihood_and_grad`), while remaining slower per sweep
   than explicit latent genotypes on routine binary fits (`0.56×–0.87×`).
+- Post-hoc phasing of within-sample strain proportions from read counts
+  (`phase_samples()`; ADR-0026; `src/phased_subset_dp.h`,
+  `src/phased_folded_is.h`, `src/phased_rcpp.cpp`, `R/posthoc_phasing.R`):
+  exploratory Paper 2 post-processing over a fitted `moire_fit` or
+  `moire_store` (leaving `run_mcmc()` bit-identical). Uses an exact
+  $O(J_l 3^m)$ allele-subset DP (with optional Poisson template-scale allelic
+  dropout and exchangeable Pólya-urn relatedness `urn_r`) and Helmert-ILR
+  Weyl-cone folded Student-t importance sampling with Vehtari PSIS diagnostics
+  and non-oracle cohort read-overdispersion anchoring (`read_dispersion = "auto"`).
+  Supersedes the parked "Phased strain proportions" entry below; in-MCMC
+  phasing (Stage 6B) is dropped due to $O(J_l 3^m)$/$O(J_l 4^m)$ sweep cost
+  and cross-simulator trade-offs.
 
 ## Parked
 
 - COI-law sensitivity sweep on stored e draws (ADR-0002, ADR-0007).
-- Phased strain proportions (build log slice 10, model (c)): one observation
-  per host does not identify the minor lineage.
+- ~~Phased strain proportions (build log slice 10, model (c))~~: superseded by
+  exploratory post-hoc phasing (`phase_samples()`, ADR-0026).
 - Per-allele detection λ = D·c/m (build log slice 10).
 - Per-locus pooled ε⁺; per-population ε (ADR-0007; build log §5).
 - Hierarchy on λ_k (ADR-0008); concentration hyperprior (ADR-0005);
