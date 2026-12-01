@@ -31,9 +31,9 @@ inline void cpu_relax() noexcept
 ///
 /// Key invariants:
 /// 1. Every live worker acknowledges every dispatched epoch, even when
-///    `n_items < num_threads` (idle workers decrement `pending_workers_`
-///    without claiming items), eliminating mixed-size deadlocks and
-///    use-after-scope of stack callables.
+///    `n_items < num_threads` (workers with `tid > active_limit` decrement
+///    `pending_workers_` without claiming items), so no worker can lag behind
+///    an epoch or dereference a finished stack callable.
 /// 2. Any exception thrown on a worker or the calling thread is captured into
 ///    `first_error_`; the calling thread waits for all workers to finish the
 ///    epoch before rethrowing, preventing `std::terminate` and dangling state.

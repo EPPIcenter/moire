@@ -169,7 +169,7 @@ class Chain
     GenotypingData genotyping_data;
     Parameters params;
     Sampler sampler;
-    // Constant per-replica seed (Seed::pt_replica(params.seed, replica_id))
+    // Constant per-tempered-chain seed (Seed::pt_replica(params.seed, replica_id))
     // used to key counter-based DetRng streams under within-chain parallelism.
     std::uint64_t chain_seed_{0};
     PoolRef pool_{};

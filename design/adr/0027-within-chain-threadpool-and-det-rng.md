@@ -9,40 +9,38 @@ date: 2026-12-01
 
 MOIRE's existing parallelism operates at two coarse levels: independent chains
 across R processes (`num_cores` via `parallel::mclapply`) and parallel-tempering
-replicas via OpenMP (`pt_num_threads`). For a single cold chain (`pt_chains = 1`)
-on moderate-to-large datasets—such as Zambezi ($N = 109$ samples, $L = 26$ loci,
-14 sites) with spatial site-field NUTS or a 150-locus read-count panel with 3D
+chains via OpenMP (`pt_num_threads`). For a single cold chain (`pt_chains = 1`)
+on moderate-to-large datasets—such as Zambezi ($N = 457$ samples, $L = 26$ loci,
+6 sites) with spatial site-field NUTS or a 150-locus read-count panel with 3D
 within-host NUTS—every sweep runs serially on one core, even though most of the
 sweep's arithmetic consists of independent per-sample (`0..N-1`) and per-locus
 (`0..L-1`) conditional updates.
 
-An earlier prototype (`explore/pfaser-core-primitives` @ `03a4ac2`) demonstrated
-potential speedups but was rejected during review for five structural defects:
+Supporting within-chain parallelism safely in an R package imposes three
+structural requirements:
 
-1. **Epoch deadlock & use-after-scope (`B1`)**: when `n_items < num_threads`,
-   only a subset of workers was woken, leaving un-woken workers out of sync with
-   the epoch counter and causing reproducible deadlocks and dangling functor
-   references; a permanent `pthread_atfork` handler also risked crashing on DLL
-   unload.
-2. **Code duplication (`B2`–`B4`)**: move bodies were copy-pasted into parallel
-   variants (`chain_parallel.cpp`), creating maintenance drift, hard-coding
-   population-parameter priors, and calling `Rcpp::stop` from worker threads.
-3. **Default-path numeric drift (`B5`)**: incidental changes to float/double
-   prior evaluation broke bit-identity on the default `within_chain_threads = 1L`
-   path.
+1. **Epoch-safe synchronization and fork safety**: when `n_items < num_threads`,
+   every worker must stay synchronized with the dispatch epoch so no worker can
+   lag behind and dereference a finished stack callable; worker exceptions must
+   never abort R; and no permanent `pthread_atfork` handler may be installed
+   (which risks crashing on DLL unload).
+2. **Zero move duplication**: parallel and serial execution must share one
+   per-unit kernel per move so model updates, population-parameter hooks, and
+   Geweke validation cannot drift apart.
+3. **Default-path bit-identity**: `within_chain_threads = 1L` must leave the
+   existing serial RNG stream and floating-point numerics completely unchanged.
 
 ## Decision
 
 Add an opt-in within-chain parallelism option `within_chain_threads = 1L` to
-`run_mcmc()` built on three components that eliminate defects `B1`–`B5` by
-construction, staying strictly on **C++17**:
+`run_mcmc()` built on three strictly **C++17** components:
 
 1. **Epoch-safe C++17 `ThreadPool` (`src/thread_pool.h`)**:
    - Every live worker acknowledges every epoch unconditionally
      (`pending_workers_ = workers_.size()`). When `n_items < num_threads`,
-     workers with `worker_id >= active_limit` immediately decrement
-     `pending_workers_` without claiming work; the last worker notifies
-     `cv_done_` under `mu_`.
+     workers with `tid > active_limit` immediately decrement
+     `pending_workers_` without claiming work; on the final decrement, the
+     last worker publishes `epoch_done_` under `mu_` and notifies `cv_done_`.
    - **Exception barrier**: any exception thrown on a worker or the main thread
      is captured into `std::exception_ptr`, the epoch barrier still completes
      cleanly so no worker holds a dangling reference to the functor, and the
@@ -215,13 +213,19 @@ subset of `namibia_data` has $N = 457$ samples, $L = 26$ loci, 6 sites;
 | | 8 | 1.181 | 4.73 | 7.30× | 7.924 | 0.93× | 35.20 | 5.25 |
 
 Key observations:
+- **Shared draws across `2`, `4`, and `8` threads**: because parallel draws are
+  bit-identical across thread counts, the `2`, `4`, and `8` thread rows in each
+  block represent the same `DetRng` chain trajectories while the `1`-thread row
+  runs the default serial `Sampler` stream (ESS differences between `1` and `2`
+  threads reflect Monte Carlo variance across 3 seeds × 250–400 draws rather
+  than kernel differences; a 12-seed × 1,500-draw check on site-field NUTS
+  confirmed `DetRng`/`Sampler` ESS ratios of `0.96–1.18` with all posterior-mean
+  `|z| <= 1.33`).
 - **Strong scaling on data-heavy per-sample / per-locus workloads**: 3.9×–5.4×
   wall-clock speedup on Zambezi plain, F-model, and `site_field` (`"rw"` and
   `"nuts"`), and **7.30× at 8 threads** on the 150-locus read-count NUTS panel.
 - **High CPU efficiency (bounded spin-wait works)**: total CPU-seconds stay at
-  `0.81×–1.03×` through 4 threads (often below 1.0× because `DetRng` +
-  `LocalDelta` avoids `std::ranlux24` and per-proposal `RunningTotal` /
-  `R::dbeta` cache lookups), and only `1.03×–1.30×` at 8 threads.
+  `0.81×–1.03×` through 4 threads and `0.93×–1.30×` at 8 threads.
 - **Honest Amdahl ceiling on `clone_families`**: in the Zambezi paper config,
   serial `update_clone_slots` / `update_clone_families` account for ~70% of
   sweep time, bounding whole-sweep speedup to **1.43× at 8 threads** while

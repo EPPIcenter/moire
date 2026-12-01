@@ -219,22 +219,6 @@ class DetRng
         return static_cast<float>(gamma_double(shape, scale));
     }
 
-    float rgamma(float alpha, float beta)
-    {
-        float x = static_cast<float>(gamma_double(alpha, beta));
-        constexpr float kUnder = 1e-38f;
-        constexpr float kOver = 1e38f;
-        if (x < kUnder)
-        {
-            x = kUnder;
-        }
-        else if (x > kOver)
-        {
-            x = kOver;
-        }
-        return x;
-    }
-
     /// Beta(alpha, beta) clamped to [min_value, max_value].
     float sample_beta(float alpha, float beta, float min_value, float max_value)
     {
@@ -400,42 +384,20 @@ class DetRng
         }
         const float u = sample_unif();
         float cum = 0.0f;
+        int last_pos = 0;
         for (std::size_t i = 0; i < n; ++i)
         {
+            if (probs_out[i] > 0.0f)
+            {
+                last_pos = static_cast<int>(i);
+            }
             cum += probs_out[i];
             if (u < cum)
             {
                 return static_cast<int>(i);
             }
         }
-        return static_cast<int>(n - 1);
-    }
-
-    /// Partial Fisher-Yates matching Sampler::shuffle_prefix().
-    void shuffle_prefix(std::vector<int> &vec, std::size_t from, std::size_t to,
-                        std::size_t keep) noexcept
-    {
-        if (to <= from + 1 || keep == 0)
-        {
-            return;
-        }
-        const std::size_t stop = std::min(from + keep, to - 1);
-        for (std::size_t i = from; i < stop; ++i)
-        {
-            const std::size_t j =
-                i + static_cast<std::size_t>(
-                        sample_random_int(0, static_cast<int>(to - 1 - i)));
-            std::swap(vec[i], vec[j]);
-        }
-    }
-
-    void shuffle_vec(std::vector<int> &vec) noexcept
-    {
-        if (vec.size() <= 1)
-        {
-            return;
-        }
-        shuffle_prefix(vec, 0, vec.size(), vec.size() - 1);
+        return last_pos;
     }
 
    private:

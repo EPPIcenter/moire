@@ -212,12 +212,13 @@ on your system.}
 \item{within_chain_threads}{Positive integer (default \code{1L}). Number of
 worker threads used within each chain to parallelize independent
 per-sample and per-locus moves (ADR-0027). With \code{within_chain_threads = 1L},
-the chain runs serially with \code{Sampler}. With \code{within_chain_threads > 1L},
-parallelizable moves use a deterministic counter-based PRNG keyed by
-\code{(chain_seed, step, move_tag, unit_id)} so draws are bit-identical across
-thread counts (\code{2, 4, 8, ...}) for a fixed seed. Cannot be combined with
-\code{pt_num_threads > 1L}. Values above hardware concurrency are capped with a
-warning.}
+the chain runs serially on the default PRNG stream; with
+\code{within_chain_threads > 1L}, parallelizable moves use a deterministic
+counter-based PRNG so draws are bit-identical across thread counts
+(\code{2, 4, 8, ...}) for a fixed seed (\code{1L} and \code{> 1L} produce
+different, equally valid draws from the same posterior for the same seed).
+Cannot be combined with \code{pt_num_threads > 1L}. Values above hardware
+concurrency are capped with a warning.}
 
 \item{adapt_temp}{Logical indicating whether or not to adapt the parallel
 tempering temperatures. If TRUE, the temperatures will be adapted during the
