@@ -13,17 +13,6 @@
 #include <string>
 #include <vector>
 
-/// Summary diagnostics recorded when `warmup = "smc"` initializes an MCMC run.
-struct SmcWarmupSummary
-{
-    bool ran = false;
-    double log_z = 0.0;
-    int n_stages = 0;
-    int total_sweeps = 0;
-    int unique_ancestors_final = 0;
-    double runtime_seconds = 0.0;
-};
-
 /// Optional fixed-parameter scenario for exact-enumeration validation: holds
 /// allele frequencies, error rates, population labels, COI rate, and clone
 /// hyperparameters fixed while SMC samples (COI, latent genotypes, shared
@@ -44,7 +33,7 @@ struct SmcFixedScenario
     double likeness_point = 0.4;
 };
 
-/// Configuration for an adaptive-tempering SMC run.
+/// Configuration for an adaptive-tempering SMC validation run.
 struct SmcConfig
 {
     // Target ESS / num_particles for adaptive temperature bisection.
@@ -59,12 +48,6 @@ struct SmcConfig
     double ess_fraction = default_ess_fraction;
     int max_stages = default_max_stages;
     int num_threads = 1;
-    int replicates = 1;
-    std::uint32_t seed = 1u;
-    // Freeze proposal adaptation during rejuvenation (strictly invariant
-    // kernel for unbiased log-evidence estimation). Stage 7B warmup may set
-    // this true so proposal scales adapt along the tempering path.
-    bool adapt_during_rejuv = false;
     // When true, exact prior rejection sampling must succeed without fallback.
     bool strict_exact_prior = true;
     // Diagnostic flag: initialize from the heuristic initializer instead of
@@ -84,6 +67,8 @@ struct SmcSingleResult
     int n_stages = 0;
     int total_sweeps = 0;
     int unique_ancestors_final = 0;
+    bool hit_max_stages = false;
+    bool nonfinite_exit = false;
     double runtime_seconds = 0.0;
     std::vector<double> betas{};
     std::vector<double> ess_trace{};
@@ -91,15 +76,14 @@ struct SmcSingleResult
     std::vector<Chain> particles{};
 };
 
-/// Adaptive-tempering SMC engine for exact evidence estimation (Stage 7A)
-/// and burn-in initialization (Stage 7B).
+/// Adaptive-tempering SMC validation oracle engine.
 class SmcEngine
 {
    public:
     /// Draw a particle's full state from the exact generative prior
     /// p(theta, g) = pi(theta) * P(g | theta) under observation-only
-    /// tempering at temp = 0. Returns false only if strict_exact is false and
-    /// rejection sampling hits its cap.
+    /// tempering at temp = 0. Throws std::runtime_error if strict_exact is
+    /// true and rejection sampling hits its cap.
     static bool draw_from_exact_prior(Chain &chain, bool strict_exact = true,
                                       SmcFixedScenario const *fixed = nullptr);
 
@@ -120,12 +104,12 @@ class SmcEngine
                                       SmcConfig const &cfg,
                                       std::uint32_t replicate_seed);
 
-    /// Run compact SMC warmup (Stage 7B) and return `num_chains` chains at
-    /// beta = 1 drawn systematically from the final particle cloud, switched
-    /// back to standard MOIRE tempering and canonicalized.
-    static std::vector<Chain> run_warmup(GenotypingData const &genotyping_data,
-                                         Parameters const &params,
-                                         SmcWarmupSummary &summary);
+    /// Run a beta = 0 prior-invariance probe: draw `num_particles` states
+    /// from draw_from_exact_prior, run `sweeps` observation-only sweeps at
+    /// temp = 0, and return before/after summary matrices.
+    static Rcpp::List run_prior_invariance(
+        GenotypingData const &genotyping_data, Parameters const &params,
+        int num_particles, int sweeps, int num_threads);
 };
 
 #endif  // SMC_H_

@@ -176,7 +176,7 @@
 //     swap_acceptances, swap_barriers (raw accumulator), temp_gradient,
 //     num_swaps, even_swap.
 //   Constant: genotyping_data, params, initialization_failed,
-//     initialization_diagnostics, smc_warmup.
+//     initialization_diagnostics.
 //   Probe-only: skipped_moves.
 //   Recorded draw series (never saved in checkpoints): all *_store vectors,
 //     llik_burnin, llik_sample, prior_burnin, prior_sample, posterior_burnin,

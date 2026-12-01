@@ -466,7 +466,7 @@ void Chain::update_latent_genotypes(int iteration)
                 sample_latent_proposal(i, l, bound, state, latent_prop_);
             std::swap(latent, latent_prop_);
             calculate_genotype_likelihood(i, l);
-            double llik_delta = 0.0;
+            double log_ratio = 0.0;
             if (temper_obs_only_)
             {
                 const double tx_delta =
@@ -474,17 +474,19 @@ void Chain::update_latent_genotypes(int iteration)
                 const double obs_delta =
                     static_cast<double>(genotyping_obs_part_new[idx]) -
                     curr_obs;
-                llik_delta =
+                log_ratio =
                     tx_delta +
                     (temp == 0.0f ? 0.0
-                                  : obs_delta * static_cast<double>(temp));
+                                  : obs_delta * static_cast<double>(temp)) +
+                    static_cast<double>(log_q_curr) -
+                    static_cast<double>(log_q_prop);
             }
             else
             {
-                llik_delta =
-                    (genotyping_llik_new[idx] - curr_llik) * sample_temp(i);
+                log_ratio =
+                    (genotyping_llik_new[idx] - curr_llik) * sample_temp(i) +
+                    log_q_curr - log_q_prop;
             }
-            const double log_ratio = llik_delta + log_q_curr - log_q_prop;
             if (mh_reject(log_ratio))
             {
                 std::swap(latent, latent_prop_);
@@ -2272,11 +2274,20 @@ double Chain::label_mh_log_ratio(int i, int k_new)
             z_obs_scratch_[j] = 0.0f;
             continue;
         }
-        z_obs_scratch_[j] = obs_log_likelihood(i, j, latent_genotypes_new[j][i]);
-        ++label_schedule_.pass_obs_evals;
-        z_tx_scratch_[0][j] = sample_transmission(i, j, p[k_new][j]);
-        delta += z_tx_scratch_[0][j] -
-                 (genotyping_llik_new[row_idx + j] - z_obs_scratch_[j]);
+        if (temper_obs_only_)
+        {
+            z_obs_scratch_[j] = genotyping_obs_part_new[row_idx + j];
+            z_tx_scratch_[0][j] = sample_transmission(i, j, p[k_new][j]);
+            delta += z_tx_scratch_[0][j] - genotyping_tx_part_new[row_idx + j];
+        }
+        else
+        {
+            z_obs_scratch_[j] = obs_log_likelihood(i, j, latent_genotypes_new[j][i]);
+            ++label_schedule_.pass_obs_evals;
+            z_tx_scratch_[0][j] = sample_transmission(i, j, p[k_new][j]);
+            delta += z_tx_scratch_[0][j] -
+                     (genotyping_llik_new[row_idx + j] - z_obs_scratch_[j]);
+        }
     }
     return sample_temp(i) * delta + label_log_prior(i, k_new) -
            label_log_prior(i, k);

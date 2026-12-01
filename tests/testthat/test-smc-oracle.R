@@ -1,5 +1,6 @@
-# Adaptive-tempering SMC validation oracle (Stage 7A) and SMC burn-in
-# initializer (Stage 7B) tests (src/smc.h, src/smc.cpp).
+# Adaptive-tempering SMC validation oracle (Stage 7A) tests (src/smc.h,
+# src/smc.cpp): observation-only state error, exact-enumeration log Z agreement,
+# planted-error detection, and schedule flags.
 
 # Exact analytical log Z and posterior expectations for K = 1 independent
 # strains with BinaryObservationModel and max_coi <= 2.
@@ -420,12 +421,13 @@ test_that("observation-only tempering keeps Chain state error at zero across mov
   )
   for (nm in names(configs)) {
     res <- moire:::sweep_state_probe(configs[[nm]], sweeps = 15L, obs_temp = 0.37)
+    expect_true("prior_latent_genotypes" %in% res$move, info = paste("config:", nm))
     bad <- res[res$fresh > 1e-3 | res$saved > 0 | res$total > 1e-3, ]
     expect_equal(nrow(bad), 0L, info = paste("config:", nm))
   }
 })
 
-test_that("smc_oracle_probe returns log_z = 0 when all observations are missing", {
+test_that("smc_oracle_probe reports log_z = 0 when missing and flags max_stages", {
   sim <- slot_probe_data()
   sim$is_missing[,] <- TRUE
   args <- probe_args(sim, allow_relatedness = FALSE, max_coi = 2L, seed = 42L)
@@ -433,6 +435,18 @@ test_that("smc_oracle_probe returns log_z = 0 when all observations are missing"
   expect_equal(res$log_z, 0, tolerance = 1e-12)
   expect_identical(res$n_stages, 1L)
   expect_equal(res$betas, 1, tolerance = 1e-12)
+  expect_false(res$hit_max_stages)
+  expect_false(res$nonfinite_exit)
+
+  # Cutting max_stages below the adaptive schedule flags hit_max_stages = TRUE.
+  sim_obs <- slot_probe_data()
+  args_obs <- probe_args(sim_obs, allow_relatedness = FALSE, max_coi = 2L, seed = 42L)
+  res_cap <- moire:::smc_oracle_probe(
+    args_obs, num_particles = 64L, rejuv_sweeps = 1L,
+    ess_fraction = 0.9, max_stages = 1L
+  )
+  expect_true(res_cap$hit_max_stages)
+  expect_false(res_cap$nonfinite_exit)
 })
 
 test_that("Stage 7A SMC matches exact analytical log_z on slot_probe_data (full model)", {
@@ -619,92 +633,4 @@ test_that("Stage 7A SMC detects planted kernel, initialization, and skipped-move
     skip = c("latent_genotypes", "m", "samples")
   )
   expect_gt(abs(broken_skip$log_z - exact$log_z), 0.3)
-})
-
-test_that("Stage 7A SMC scales cleanly to a 20-sample fixture intractable for enumeration", {
-  set.seed(1)
-  sim <- moire::simulate_data(
-    coi_rate = 2.5, num_samples = 20,
-    locus_freq_alphas = replicate(8, rep(1, 5), simplify = FALSE),
-    epsilon_pos = 0.01, epsilon_neg = 0.1,
-    clone_sharing_fraction = 0.6, clone_concentration = 2,
-    clone_families = TRUE, group_drift = 0.6, family_joining_rate = 2 / 3
-  )
-  args <- probe_args(
-    sim,
-    allow_relatedness = TRUE,
-    clone_sharing = TRUE,
-    clone_families = TRUE,
-    group_parents = 2L,
-    max_coi = 8L,
-    burnin = 0L,
-    seed = 505L
-  )
-  smc <- moire:::smc_oracle_probe(
-    args,
-    num_particles = 16L,
-    rejuv_sweeps = 1L,
-    ess_fraction = 0.5,
-    replicates = 1L
-  )
-  expect_true(is.finite(smc$log_z))
-  expect_true(is.finite(smc$log_z_se) && smc$log_z_se > 0)
-  expect_equal(tail(smc$betas, 1), 1, tolerance = 1e-12)
-  expect_gt(smc$n_stages, 1L)
-  expect_true(all(is.finite(smc$mean_coi)))
-  expect_true(all(is.finite(smc$mean_relatedness)))
-})
-
-test_that("Stage 7B warmup = 'smc' integrates with run_mcmc, options, and checkpoints", {
-  set.seed(23)
-  sim <- moire::simulate_data(
-    coi_rate = 2, num_samples = 12,
-    locus_freq_alphas = replicate(4, rep(1, 5), simplify = FALSE),
-    epsilon_pos = 0.01, epsilon_neg = 0.1
-  )
-
-  # Default warmup = "mcmc" is bit-identical to omitting warmup.
-  fit_default <- moire::run_mcmc(
-    sim, burnin = 20, samples_per_chain = 20, verbose = FALSE, seed = 77L
-  )
-  fit_mcmc <- moire::run_mcmc(
-    sim, burnin = 20, samples_per_chain = 20, verbose = FALSE, seed = 77L,
-    warmup = "mcmc"
-  )
-  expect_identical(fit_default$chains[[1]]$coi, fit_mcmc$chains[[1]]$coi)
-  expect_identical(fit_default$chains[[1]]$llik_sample,
-                   fit_mcmc$chains[[1]]$llik_sample)
-  expect_null(fit_mcmc$chains[[1]]$smc_warmup)
-
-  # Setting smc_* options while warmup = "mcmc" emits the standard warning.
-  expect_warning(
-    moire:::resolve_mcmc_args(sim, warmup = "mcmc", smc_particles = 16L),
-    "smc_particles"
-  )
-  expect_error(
-    moire:::resolve_mcmc_args(sim, warmup = "invalid"),
-    "warmup"
-  )
-
-  # warmup = "smc" produces valid fit and exact checkpoint reload parity.
-  fit_smc <- moire::run_mcmc(
-    sim, burnin = 15, samples_per_chain = 20, verbose = FALSE, seed = 77L,
-    warmup = "smc", smc_particles = 16L, smc_rejuv_sweeps = 2L
-  )
-  expect_identical(fit_smc$model$warmup, "smc")
-  expect_true(is.list(fit_smc$chains[[1]]$smc_warmup))
-  expect_true(is.finite(fit_smc$chains[[1]]$smc_warmup$log_z))
-  expect_gt(fit_smc$chains[[1]]$smc_warmup$n_stages, 0L)
-  expect_true(all(is.finite(fit_smc$chains[[1]]$llik_sample)))
-
-  # Checkpoint trace parity with warmup = "smc" (in-place vs save/load).
-  res <- moire:::resolve_mcmc_args(
-    sim, num_populations = 2L, population_concentration = 1,
-    burnin = 10, samples_per_chain = 10, pt_chains = 2,
-    warmup = "smc", smc_particles = 12L, smc_rejuv_sweeps = 1L,
-    verbose = FALSE, seed = 88L
-  )
-  cargs <- moire:::chain_args(res, 1L)
-  trace <- moire:::checkpoint_trace_probe(cargs, sweeps = 20L, checkpoint_every = 5L)
-  expect_identical(trace$in_place, trace$resumed)
 })

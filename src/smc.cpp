@@ -38,30 +38,27 @@ constexpr float smc_drift_mean_margin = 1e-3f;
 constexpr float smc_drift_conc_floor = 1e-3f;
 constexpr float smc_drift_conc_shape = 2.0f;
 constexpr float smc_drift_conc_scale = 10.0f;
-// Bounds on site-field hyperparameters (uniform on (0, 1)).
-constexpr double smc_site_field_margin = 1e-4;
-// Bounds on within-host evenness kappa_i and lognormal scale sigma.
-constexpr float smc_min_kappa = 1e-4f;
-constexpr float smc_max_kappa = 1e4f;
+// Bounds on within-host evenness kappa_i (Chain::update_kappa) and lognormal
+// scale sigma (WithinHostEvenness::update_hyper).
+constexpr float smc_min_kappa = 1e-6f;
+constexpr float smc_max_kappa = 1e6f;
 constexpr float smc_min_kappa_sigma = 1e-3f;
 constexpr float smc_max_kappa_sigma = 10.0f;
+constexpr float smc_min_kappa_precision = 1e-12f;
 // Bisection precision: 48 halvings resolves delta_beta to < 1e-14.
 constexpr int smc_bisection_iters = 48;
 // Floor on delta_beta so adaptive stepping always advances to beta = 1.
 constexpr double smc_min_delta_beta = 1e-7;
 // Stopping tolerance at beta = 1.
 constexpr double smc_beta_tol = 1e-12;
-// Safety cap on exact-prior rejection attempts for constrained clone states.
+// Safety cap on exact-prior rejection attempts for constrained states.
 constexpr int smc_prior_rejection_cap = 50000;
-// Safety cap on fallback rejection attempts during Stage 7B warmup.
-constexpr int smc_warmup_rejection_cap = 500;
 // Safety cap on site-field prior draws staying above the frequency floor.
 constexpr int smc_site_field_draw_cap = 2000;
 // Deterministic seed-mixing salts (32-bit MurmurHash3 finalizer).
 constexpr std::uint32_t smc_salt_particle = 0x9E3779B9u;
 constexpr std::uint32_t smc_salt_resample = 0x85EBCA6Bu;
 constexpr std::uint32_t smc_salt_replicate = 0xC2B2AE35u;
-constexpr std::uint32_t smc_salt_post_warmup = 0x27D4EB2Fu;
 
 std::uint32_t mix32(std::uint32_t x)
 {
@@ -445,22 +442,42 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
                 max_fraction);
         }
 
-        // Within-host evenness under the count observation model.
+        // Within-host evenness under the count observation model: reject the
+        // whole (mu, sigma, kappa) draw if any kappa_i leaves Chain's open
+        // support (1e-6, 1e6), without clamping kappa.
         if (chain.obs_.has_evenness())
         {
             auto &ev = chain.obs_.evenness();
-            ev.mu = sampler.sample_normal(params.kappa_mu_mean,
-                                          params.kappa_mu_sd);
-            const float prec = sampler.sample_gamma(
-                params.kappa_sigma_shape, 1.0f / params.kappa_sigma_scale);
-            ev.sigma = std::clamp(std::sqrt(1.0f / std::max(prec, 1e-12f)),
-                                  smc_min_kappa_sigma, smc_max_kappa_sigma);
             ev.kappa.resize(static_cast<std::size_t>(num_samples));
-            for (int i = 0; i < num_samples; ++i)
+            bool kappa_ok = false;
+            for (int attempt = 0;
+                 attempt < smc_prior_rejection_cap and !kappa_ok; ++attempt)
             {
-                const float lk = sampler.sample_normal(ev.mu, ev.sigma);
-                ev.kappa[static_cast<std::size_t>(i)] = std::clamp(
-                    std::exp(lk), smc_min_kappa, smc_max_kappa);
+                ev.mu = sampler.sample_normal(params.kappa_mu_mean,
+                                              params.kappa_mu_sd);
+                const float prec = sampler.sample_gamma(
+                    params.kappa_sigma_shape, 1.0f / params.kappa_sigma_scale);
+                ev.sigma = std::clamp(
+                    std::sqrt(1.0f / std::max(prec, smc_min_kappa_precision)),
+                    smc_min_kappa_sigma, smc_max_kappa_sigma);
+                kappa_ok = true;
+                for (int i = 0; i < num_samples; ++i)
+                {
+                    const float lk = sampler.sample_normal(ev.mu, ev.sigma);
+                    const float k_val = std::exp(lk);
+                    if (!(k_val > smc_min_kappa and k_val < smc_max_kappa))
+                    {
+                        kappa_ok = false;
+                        break;
+                    }
+                    ev.kappa[static_cast<std::size_t>(i)] = k_val;
+                }
+            }
+            if (!kappa_ok)
+            {
+                throw std::runtime_error(
+                    "exact prior rejection sampling for within-host evenness "
+                    "exceeded limit");
             }
         }
 
@@ -478,35 +495,38 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
         }
         else if (params.site_field)
         {
-            for (int l = 0; l < num_loci; ++l)
-            {
-                std::vector<float> ones(data.num_alleles[l], 1.0f);
-                chain.p_anc[l] = sample_dirichlet_log(sampler, ones);
-            }
-            const double var_u =
-                smc_site_field_margin +
-                static_cast<double>(sampler.sample_unif()) *
-                    (1.0 - 2.0 * smc_site_field_margin);
-            const double nug_u =
-                smc_site_field_margin +
-                static_cast<double>(sampler.sample_unif()) *
-                    (1.0 - 2.0 * smc_site_field_margin);
-            const double log_len =
-                std::log(chain.site_field_.length_min) +
-                static_cast<double>(sampler.sample_unif()) *
-                    (std::log(chain.site_field_.length_max) -
-                     std::log(chain.site_field_.length_min));
-            chain.site_field_.variance = var_u;
-            chain.site_field_.build_kernel(std::exp(log_len), nug_u);
             const int n_sites = chain.site_field_.num_sites;
             std::vector<double> z_std(static_cast<std::size_t>(n_sites));
-            for (int l = 0; l < num_loci; ++l)
+            bool sf_ok = false;
+            for (int attempt = 0;
+                 attempt < smc_site_field_draw_cap and !sf_ok; ++attempt)
             {
-                const int n_alleles = data.num_alleles[l];
-                bool ok = false;
-                for (int attempt = 0;
-                     attempt < smc_site_field_draw_cap and !ok; ++attempt)
+                double var_u = static_cast<double>(sampler.sample_unif());
+                while (!(var_u > 0.0 and var_u < 1.0))
                 {
+                    var_u = static_cast<double>(sampler.sample_unif());
+                }
+                double nug_u = static_cast<double>(sampler.sample_unif());
+                while (!(nug_u > 0.0 and nug_u < 1.0))
+                {
+                    nug_u = static_cast<double>(sampler.sample_unif());
+                }
+                const double log_len =
+                    std::log(chain.site_field_.length_min) +
+                    static_cast<double>(sampler.sample_unif()) *
+                        (std::log(chain.site_field_.length_max) -
+                         std::log(chain.site_field_.length_min));
+                chain.site_field_.variance = var_u;
+                if (!chain.site_field_.build_kernel(std::exp(log_len), nug_u))
+                {
+                    continue;
+                }
+                sf_ok = true;
+                for (int l = 0; l < num_loci and sf_ok; ++l)
+                {
+                    std::vector<float> ones(data.num_alleles[l], 1.0f);
+                    chain.p_anc[l] = sample_dirichlet_log(sampler, ones);
+                    const int n_alleles = data.num_alleles[l];
                     for (int a = 0; a < n_alleles; ++a)
                     {
                         const double sd = std::sqrt(chain.site_field_.scale(
@@ -530,11 +550,23 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
                             g_vec[static_cast<std::size_t>(s)] = sd * acc;
                         }
                     }
-                    ok = chain.site_field_locus_tables(l);
+                    if (!chain.site_field_locus_tables(l))
+                    {
+                        sf_ok = false;
+                    }
                 }
-                if (!ok)
+            }
+            if (!sf_ok)
+            {
+                if (strict_exact)
                 {
-                    for (int a = 0; a < n_alleles; ++a)
+                    throw std::runtime_error(
+                        "exact prior rejection sampling for site field "
+                        "exceeded limit");
+                }
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    for (int a = 0; a < data.num_alleles[l]; ++a)
                     {
                         std::fill(chain.site_field_.g[l][a].begin(),
                                   chain.site_field_.g[l][a].end(), 0.0);
@@ -607,8 +639,7 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
     //    no-repeat-slot and single-population-per-clone/family restrictions).
     const bool need_clone_rejection = params.clone_sharing;
     const bool fix_scenario = (fixed != nullptr and fixed->active);
-    const int rejection_limit =
-        strict_exact ? smc_prior_rejection_cap : smc_warmup_rejection_cap;
+    const int rejection_limit = smc_prior_rejection_cap;
 
     std::vector<std::vector<int>> carried_draw(
         static_cast<std::size_t>(num_samples));
@@ -656,25 +687,26 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
                     params.omega_alpha, params.omega_beta, min_sampled,
                     max_fraction);
             }
+            bool cotx_ok = true;
             for (int i = 0; i < num_samples; ++i)
             {
-                int j_draw = 1;
-                int b_draw = 0;
-                for (;;)
+                const int j_draw = sample_ztpois(sampler, chain.coi_mean(i),
+                                                 params.max_coi);
+                const int b_draw = sample_binomial(
+                    sampler, j_draw,
+                    static_cast<double>(chain.omega[chain.omega_group(i)]));
+                if (j_draw + b_draw > params.max_coi)
                 {
-                    j_draw = sample_ztpois(sampler, chain.coi_mean(i),
-                                           params.max_coi);
-                    b_draw = sample_binomial(
-                        sampler, j_draw,
-                        static_cast<double>(chain.omega[chain.omega_group(i)]));
-                    if (j_draw + b_draw <= params.max_coi)
-                    {
-                        break;
-                    }
+                    cotx_ok = false;
+                    break;
                 }
                 chain.m[i] = j_draw;
                 chain.b[i] = b_draw;
                 chain.r[i] = chain.implied_relatedness(i);
+            }
+            if (!cotx_ok)
+            {
+                continue;
             }
             accepted_draw = true;
             break;
@@ -838,11 +870,10 @@ bool SmcEngine::draw_from_exact_prior(Chain &chain, bool strict_exact,
     {
         if (strict_exact)
         {
-            Rcpp::stop(
-                "exact prior rejection sampling exceeded limit (%d attempts)",
-                rejection_limit);
+            throw std::runtime_error(
+                "exact prior rejection sampling exceeded limit (" +
+                std::to_string(rejection_limit) + " attempts)");
         }
-        // Fallback allowed only for Stage 7B warmup: empty clone slots.
         for (auto &held : carried_draw)
         {
             held.clear();
@@ -1423,6 +1454,7 @@ SmcSingleResult SmcEngine::run_single(GenotypingData const &genotyping_data,
         if (ll_max == smc_neg_inf)
         {
             res.log_z = smc_neg_inf;
+            res.nonfinite_exit = true;
             break;
         }
 
@@ -1445,31 +1477,49 @@ SmcSingleResult SmcEngine::run_single(GenotypingData const &genotyping_data,
 
         const double rem = 1.0 - beta;
         double dbeta = rem;
-        if (stage < max_stages and
-            calc_ess(rem) < alpha_ess * static_cast<double>(n_particles))
+        const double target_ess = alpha_ess * static_cast<double>(n_particles);
+        if (calc_ess(rem) < target_ess)
         {
-            double lo = 0.0;
-            double hi = rem;
-            const double target_ess =
-                alpha_ess * static_cast<double>(n_particles);
-            for (int it = 0; it < smc_bisection_iters; ++it)
+            if (stage < max_stages)
             {
-                const double mid = 0.5 * (lo + hi);
-                if (calc_ess(mid) >= target_ess)
+                double lo = 0.0;
+                double hi = rem;
+                for (int it = 0; it < smc_bisection_iters; ++it)
                 {
-                    lo = mid;
+                    const double mid = 0.5 * (lo + hi);
+                    if (calc_ess(mid) >= target_ess)
+                    {
+                        lo = mid;
+                    }
+                    else
+                    {
+                        hi = mid;
+                    }
                 }
-                else
+                dbeta = std::max(lo, smc_min_delta_beta);
+                if (beta + dbeta > 1.0)
                 {
-                    hi = mid;
+                    dbeta = rem;
                 }
             }
-            dbeta = std::max(lo, smc_min_delta_beta);
-            if (beta + dbeta > 1.0)
+            else
             {
-                dbeta = rem;
+                res.hit_max_stages = true;
             }
         }
+
+        // Round the next temperature to float before forming dbeta so the
+        // incremental log-weight and rejuvenation kernel target agree exactly.
+        float beta_next_f = static_cast<float>(std::min(1.0, beta + dbeta));
+        if (beta_next_f <= static_cast<float>(beta))
+        {
+            beta_next_f = std::nextafter(static_cast<float>(beta), 1.0f);
+        }
+        if (1.0 - static_cast<double>(beta_next_f) <= smc_beta_tol)
+        {
+            beta_next_f = 1.0f;
+        }
+        dbeta = static_cast<double>(beta_next_f) - beta;
 
         // Exact incremental marginal log-likelihood.
         double sum_w = 0.0;
@@ -1486,7 +1536,7 @@ SmcSingleResult SmcEngine::run_single(GenotypingData const &genotyping_data,
         const double stage_ess = sum_w2 > 0.0 ? (sum_w * sum_w) / sum_w2 : 0.0;
         res.log_z += dbeta * ll_max + std::log(sum_w) -
                      std::log(static_cast<double>(n_particles));
-        beta = std::min(1.0, beta + dbeta);
+        beta = static_cast<double>(beta_next_f);
         res.n_stages = stage;
         res.betas.push_back(beta);
         res.ess_trace.push_back(stage_ess);
@@ -1534,16 +1584,12 @@ SmcSingleResult SmcEngine::run_single(GenotypingData const &genotyping_data,
         root_ancestors.swap(next_roots);
 
         // Rejuvenate every particle at temperature beta with independent
-        // deterministic RNG streams.
-        const float rejuv_beta = static_cast<float>(
-            std::max(0.0, beta * cfg.rejuv_temp_scale));
-        const MCMC::SweepPhase phase = cfg.adapt_during_rejuv
-                                           ? MCMC::SweepPhase::Burnin
-                                           : MCMC::SweepPhase::Sampling;
-        const int base_step =
-            cfg.adapt_during_rejuv
-                ? ((stage - 1) * rejuv_sweeps)
-                : (params.burnin + (stage - 1) * rejuv_sweeps);
+        // deterministic RNG streams and frozen proposal scales.
+        const float rejuv_beta =
+            (cfg.rejuv_temp_scale == 1.0)
+                ? beta_next_f
+                : static_cast<float>(std::max(0.0, beta * cfg.rejuv_temp_scale));
+        const int base_step = params.burnin + (stage - 1) * rejuv_sweeps;
         const bool run_prior_latent = !skip_latents and beta < 1.0 - smc_beta_tol;
 
 #ifdef _OPENMP
@@ -1562,13 +1608,17 @@ SmcSingleResult SmcEngine::run_single(GenotypingData const &genotyping_data,
                     update_latent_genotypes_from_prior(ch);
                 }
                 MCMC::sweep_chain(ch, params, cfg.skipped_moves, base_step + r,
-                                  phase, do_split_merge);
+                                  MCMC::SweepPhase::Sampling, do_split_merge);
             }
             obs_llik[static_cast<std::size_t>(p)] = ch.accepted_obs_llik();
         }
         res.total_sweeps += n_particles * rejuv_sweeps;
     }
 
+    if (!res.nonfinite_exit and beta < 1.0 - smc_beta_tol)
+    {
+        res.hit_max_stages = true;
+    }
     res.unique_ancestors_final = res.unique_ancestors_trace.empty()
                                      ? n_particles
                                      : res.unique_ancestors_trace.back();
@@ -1577,56 +1627,6 @@ SmcSingleResult SmcEngine::run_single(GenotypingData const &genotyping_data,
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
             .count();
     return res;
-}
-
-std::vector<Chain> SmcEngine::run_warmup(GenotypingData const &genotyping_data,
-                                         Parameters const &params,
-                                         SmcWarmupSummary &summary)
-{
-    SmcConfig cfg;
-    cfg.num_particles = std::max(2, params.smc_particles);
-    cfg.rejuv_sweeps = std::max(1, params.smc_rejuv_sweeps);
-    cfg.ess_fraction = params.smc_ess_fraction;
-    cfg.num_threads = std::max(1, params.pt_num_threads);
-    cfg.seed = params.seed;
-    cfg.adapt_during_rejuv = true;
-    cfg.strict_exact_prior = false;
-
-    SmcSingleResult smc =
-        run_single(genotyping_data, params, cfg, params.seed);
-
-    summary.ran = true;
-    summary.log_z = smc.log_z;
-    summary.n_stages = smc.n_stages;
-    summary.total_sweeps = smc.total_sweeps;
-    summary.unique_ancestors_final = smc.unique_ancestors_final;
-    summary.runtime_seconds = smc.runtime_seconds;
-
-    const std::size_t n_pt = params.pt_chains.size();
-    const int n_particles = static_cast<int>(smc.particles.size());
-    Sampler picker(mix32(params.seed ^ smc_salt_post_warmup));
-    const double u0 =
-        static_cast<double>(picker.sample_unif()) / static_cast<double>(n_pt);
-
-    std::vector<Chain> selected;
-    selected.reserve(n_pt);
-    for (std::size_t i = 0; i < n_pt; ++i)
-    {
-        const double pos =
-            (u0 + static_cast<double>(i) / static_cast<double>(n_pt)) *
-            static_cast<double>(n_particles);
-        const int idx = std::min(static_cast<int>(pos), n_particles - 1);
-        Chain ch = smc.particles[static_cast<std::size_t>(idx)];
-        ch.set_temp(params.pt_chains[i]);
-        ch.set_temper_obs_only(false);
-        ch.families_held_ = false;
-        ch.label_schedule_ = Chain::LabelSchedule{};
-        ch.reseed(mix32(Seed::pt_replica(params.seed, i) ^
-                        smc_salt_post_warmup));
-        ch.canonicalize();
-        selected.push_back(std::move(ch));
-    }
-    return selected;
 }
 
 /// Adaptive-tempering SMC validation oracle (Stage 7A).
@@ -1670,9 +1670,6 @@ Rcpp::List smc_oracle_probe(
     cfg.ess_fraction = ess_fraction;
     cfg.max_stages = max_stages;
     cfg.num_threads = std::max(1, num_threads);
-    cfg.replicates = replicates;
-    cfg.seed = params.seed;
-    cfg.adapt_during_rejuv = false;
     cfg.strict_exact_prior = true;
     cfg.heuristic_init = (init_mode == "heuristic");
     cfg.rejuv_temp_scale = rejuv_temp_scale;
@@ -1687,6 +1684,8 @@ Rcpp::List smc_oracle_probe(
     SmcSingleResult last_res;
     double total_runtime = 0.0;
     int total_sweeps_all = 0;
+    bool any_hit_max_stages = false;
+    bool any_nonfinite_exit = false;
 
     for (int r = 0; r < replicates; ++r)
     {
@@ -1698,6 +1697,8 @@ Rcpp::List smc_oracle_probe(
         lz_reps[static_cast<std::size_t>(r)] = last_res.log_z;
         total_runtime += last_res.runtime_seconds;
         total_sweeps_all += last_res.total_sweeps;
+        any_hit_max_stages = any_hit_max_stages or last_res.hit_max_stages;
+        any_nonfinite_exit = any_nonfinite_exit or last_res.nonfinite_exit;
     }
 
     // Pool log_z across replicates via log-mean-exp (unbiased for Z).
@@ -1954,7 +1955,7 @@ Rcpp::List smc_oracle_probe(
             Rcpp::Named("co_family") = co_family);
     }
 
-    return Rcpp::List::create(
+    Rcpp::List out = Rcpp::List::create(
         Rcpp::Named("log_z") = log_z, Rcpp::Named("log_z_se") = log_z_se,
         Rcpp::Named("log_z_replicates") = lz_reps,
         Rcpp::Named("n_stages") = last_res.n_stages,
@@ -1973,6 +1974,252 @@ Rcpp::List smc_oracle_probe(
         Rcpp::Named("final_llik") = final_llik,
         Rcpp::Named("final_prior") = final_prior,
         Rcpp::Named("final_obs_llik") = final_obs_llik,
-        Rcpp::Named("population_summary") = pop_summary,
-        Rcpp::Named("clone_summary") = clone_summary);
+        Rcpp::Named("population_summary") = pop_summary);
+    out["clone_summary"] = clone_summary;
+    out["hit_max_stages"] = any_hit_max_stages;
+    out["nonfinite_exit"] = any_nonfinite_exit;
+    return out;
+}
+
+Rcpp::List SmcEngine::run_prior_invariance(
+    GenotypingData const &genotyping_data, Parameters const &params,
+    int num_particles, int sweeps, int num_threads)
+{
+    constexpr int prior_summary_cols = 28;
+    const auto fill_row = [&](Chain const &ch,
+                              std::array<double, prior_summary_cols> &row) {
+        row.fill(0.0);
+        const int n_s = static_cast<int>(genotyping_data.num_samples);
+        const double inv_s = 1.0 / static_cast<double>(std::max(1, n_s));
+
+        double mean_m = 0.0;
+        double mean_r = 0.0;
+        double mean_b = 0.0;
+        double mean_ep = 0.0;
+        double mean_en = 0.0;
+        for (int i = 0; i < n_s; ++i)
+        {
+            mean_m += ch.m[i];
+            mean_r += ch.r[i];
+            mean_b += params.co_transmission ? ch.b[i] : 0.0;
+            mean_ep += ch.eps_pos[i];
+            mean_en += ch.eps_neg[i];
+        }
+        row[0] = mean_m * inv_s;
+        row[1] = ch.mean_coi[0];
+        row[2] = mean_r * inv_s;
+        row[3] = mean_b * inv_s;
+        row[4] = params.co_transmission ? ch.psi : 0.0;
+        row[5] = params.co_transmission ? ch.omega[0] : 0.0;
+        row[6] = mean_ep * inv_s;
+        row[7] = mean_en * inv_s;
+
+        if (ch.obs_.has_evenness())
+        {
+            auto const &ev = ch.obs_.evenness();
+            double log_k = 0.0;
+            for (int i = 0; i < n_s; ++i)
+            {
+                log_k += std::log(static_cast<double>(ev.kappa[i]));
+            }
+            row[8] = log_k * inv_s;
+            row[9] = ev.mu;
+            row[10] = ev.sigma;
+        }
+
+        if (params.num_populations > 1)
+        {
+            std::vector<int> cnt(
+                static_cast<std::size_t>(params.num_populations), 0);
+            for (int i = 0; i < n_s; ++i)
+            {
+                ++cnt[static_cast<std::size_t>(ch.z[i])];
+            }
+            int occ = 0;
+            for (const int c : cnt)
+            {
+                occ += (c > 0);
+            }
+            row[11] = occ;
+            if (!params.site_field)
+            {
+                double dm = 0.0;
+                for (int k = 0; k < params.num_populations; ++k)
+                {
+                    dm += ch.drift[k];
+                }
+                row[12] = dm / static_cast<double>(params.num_populations);
+            }
+        }
+
+        if (params.site_field)
+        {
+            row[13] = ch.site_field_.variance;
+            row[14] = std::log(ch.site_field_.length);
+            row[15] = ch.site_field_.nugget;
+        }
+
+        if (params.clone_sharing)
+        {
+            int n_cl = 0;
+            int n_sh = 0;
+            int n_fi = 0;
+            int n_part = 0;
+            int n_oc = 0;
+            int n_side = 0;
+            for (std::size_t c = 0; c < ch.clones_.size(); ++c)
+            {
+                if (ch.clones_[c].is_live())
+                {
+                    ++n_cl;
+                    n_fi += ch.clones_[c].carriers;
+                    n_sh += ch.clones_[c].is_shared();
+                    n_part += ch.clones_[c].is_partial();
+                    n_oc += ch.clones_[c].in_outcross();
+                    n_side += (ch.clones_[c].side != Chain::ParentSide::Any);
+                }
+            }
+            row[16] = n_cl;
+            row[17] = n_sh;
+            row[18] = n_fi;
+            row[19] = ch.clone_fill_rate;
+            row[20] = ch.clone_concentration;
+            row[21] = ch.founder_mismatch_rate;
+            if (params.clone_families)
+            {
+                int f2 = 0;
+                double like_sum = 0.0;
+                int live_fam = 0;
+                for (auto const &fam : ch.families_)
+                {
+                    if (fam.is_live())
+                    {
+                        ++live_fam;
+                        like_sum += fam.likeness;
+                        f2 += (fam.clones >= 2);
+                    }
+                }
+                row[22] = f2;
+                row[23] = n_part;
+                row[24] = n_oc;
+                row[25] = n_side;
+                row[26] = live_fam > 0
+                              ? like_sum / static_cast<double>(live_fam)
+                              : 0.0;
+            }
+        }
+
+        row[27] = ch.accepted_tx_llik();
+    };
+
+    const int n_threads = std::max(1, num_threads);
+    const bool do_split_merge =
+        params.num_populations > 1 and !params.fixed_labels and
+        params.split_merge_interval > 0;
+    const std::vector<std::string> no_skip;
+
+    std::vector<std::array<double, prior_summary_cols>> before_rows(
+        static_cast<std::size_t>(num_particles));
+    std::vector<std::array<double, prior_summary_cols>> after_rows(
+        static_cast<std::size_t>(num_particles));
+    std::vector<char> finite_ok(static_cast<std::size_t>(num_particles), 1);
+    std::string run_error;
+
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(n_threads) if (n_threads > 1)
+#endif
+    for (int p = 0; p < num_particles; ++p)
+    {
+        try
+        {
+            Chain ch(genotyping_data, params, 0.0f,
+                     smc_particle_seed(params.seed, 0, p));
+            ch.set_temper_obs_only(true);
+            draw_from_exact_prior(ch, true, nullptr);
+            fill_row(ch, before_rows[static_cast<std::size_t>(p)]);
+            if (!std::isfinite(ch.accepted_tx_llik()) or
+                !std::isfinite(ch.prior))
+            {
+                finite_ok[static_cast<std::size_t>(p)] = 0;
+            }
+            for (int s = 0; s < sweeps; ++s)
+            {
+                update_latent_genotypes_from_prior(ch);
+                MCMC::sweep_chain(ch, params, no_skip, params.burnin + s,
+                                  MCMC::SweepPhase::Sampling, do_split_merge);
+            }
+            fill_row(ch, after_rows[static_cast<std::size_t>(p)]);
+            if (!std::isfinite(ch.accepted_tx_llik()) or
+                !std::isfinite(ch.prior))
+            {
+                finite_ok[static_cast<std::size_t>(p)] = 0;
+            }
+        }
+        catch (std::exception const &e)
+        {
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+            if (run_error.empty())
+            {
+                run_error = e.what();
+            }
+        }
+    }
+    if (!run_error.empty())
+    {
+        Rcpp::stop("%s", run_error.c_str());
+    }
+
+    const std::vector<std::string> col_names = {
+        "mean_coi", "lam_coi", "mean_r", "mean_b", "psi", "omega",
+        "mean_eps_pos", "mean_eps_neg", "mean_log_kappa", "kappa_mu",
+        "kappa_sigma", "occupied_pops", "mean_drift", "sf_var", "sf_log_len",
+        "sf_nugget", "n_clones", "n_shared", "n_filled", "clone_fill",
+        "clone_conc", "founder_mismatch", "n_families_2plus", "n_partial",
+        "n_outcross", "n_sided", "mean_likeness", "tx_llik"};
+
+    Rcpp::NumericMatrix mat_before(num_particles, prior_summary_cols);
+    Rcpp::NumericMatrix mat_after(num_particles, prior_summary_cols);
+    bool all_finite = true;
+    for (int p = 0; p < num_particles; ++p)
+    {
+        all_finite =
+            all_finite and (finite_ok[static_cast<std::size_t>(p)] != 0);
+        for (int c = 0; c < prior_summary_cols; ++c)
+        {
+            mat_before(p, c) = before_rows[static_cast<std::size_t>(p)][c];
+            mat_after(p, c) = after_rows[static_cast<std::size_t>(p)][c];
+        }
+    }
+    Rcpp::colnames(mat_before) = Rcpp::wrap(col_names);
+    Rcpp::colnames(mat_after) = Rcpp::wrap(col_names);
+
+    return Rcpp::List::create(Rcpp::Named("before") = mat_before,
+                              Rcpp::Named("after") = mat_after,
+                              Rcpp::Named("all_finite") = all_finite);
+}
+
+/// Prior-invariance probe at beta = 0 under observation-only tempering.
+/// Draws `num_particles` independent states from SmcEngine::draw_from_exact_prior,
+/// records parameter summaries before and after `sweeps` observation-only sweeps
+/// at temp = 0 (frozen proposal scales). If the exact prior matches the kernel's
+/// stationary distribution at beta = 0, `before` and `after` have identical
+/// marginal distributions.
+// [[Rcpp::export]]
+Rcpp::List smc_prior_invariance_probe(Rcpp::List args, int num_particles = 256,
+                                      int sweeps = 5, int num_threads = 1)
+{
+    if (num_particles < 2)
+    {
+        Rcpp::stop("`num_particles` must be at least 2");
+    }
+    if (sweeps < 1)
+    {
+        Rcpp::stop("`sweeps` must be at least 1");
+    }
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    return SmcEngine::run_prior_invariance(genotyping_data, params,
+                                           num_particles, sweeps, num_threads);
 }

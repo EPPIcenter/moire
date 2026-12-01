@@ -94,13 +94,6 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     const size_t n_pt = params.pt_chains.size();
     temp_gradient = params.pt_chains;
 
-    if (params.warmup_smc)
-    {
-        chains = SmcEngine::run_warmup(genotyping_data, params, smc_warmup);
-        std::iota(swap_indices.begin(), swap_indices.end(), 0);
-        return;
-    }
-
     std::vector<std::unique_ptr<Chain>> constructed(n_pt);
     std::vector<bool> any_ill_conditioned(n_pt, false);
     std::vector<InitializationDiagnostics> per_chain_diag(n_pt);

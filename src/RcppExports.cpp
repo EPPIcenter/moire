@@ -562,6 +562,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// smc_prior_invariance_probe
+Rcpp::List smc_prior_invariance_probe(Rcpp::List args, int num_particles, int sweeps, int num_threads);
+RcppExport SEXP _moire_smc_prior_invariance_probe(SEXP argsSEXP, SEXP num_particlesSEXP, SEXP sweepsSEXP, SEXP num_threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type args(argsSEXP);
+    Rcpp::traits::input_parameter< int >::type num_particles(num_particlesSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    Rcpp::traits::input_parameter< int >::type num_threads(num_threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(smc_prior_invariance_probe(args, num_particles, sweeps, num_threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // transmission_probe
 Rcpp::List transmission_probe(Rcpp::IntegerVector latent, Rcpp::NumericVector frequencies, int base, int trials, double rate, int max_coi, bool point_mass_shortcut, Rcpp::IntegerVector founders, double mismatch_rate);
 RcppExport SEXP _moire_transmission_probe(SEXP latentSEXP, SEXP frequenciesSEXP, SEXP baseSEXP, SEXP trialsSEXP, SEXP rateSEXP, SEXP max_coiSEXP, SEXP point_mass_shortcutSEXP, SEXP foundersSEXP, SEXP mismatch_rateSEXP) {
@@ -633,6 +647,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_start_profiler", (DL_FUNC) &_moire_start_profiler, 1},
     {"_moire_stop_profiler", (DL_FUNC) &_moire_stop_profiler, 0},
     {"_moire_smc_oracle_probe", (DL_FUNC) &_moire_smc_oracle_probe, 11},
+    {"_moire_smc_prior_invariance_probe", (DL_FUNC) &_moire_smc_prior_invariance_probe, 4},
     {"_moire_transmission_probe", (DL_FUNC) &_moire_transmission_probe, 9},
     {"_moire_mcmc_samplers", (DL_FUNC) &_moire_mcmc_samplers, 1},
     {NULL, NULL, 0}

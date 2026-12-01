@@ -25,17 +25,6 @@ Parameters::Parameters(const Rcpp::List &args)
     max_initialization_tries = UtilFunctions::r_to_int(args["max_initialization_tries"]);
     record_latent_genotypes = UtilFunctions::r_to_bool(args["record_latent_genotypes"]);
     max_runtime = UtilFunctions::r_to_float(args["max_runtime"]);
-    warmup_smc = args.containsElementNamed("warmup") and
-                 Rcpp::as<std::string>(args["warmup"]) == "smc";
-    smc_particles = args.containsElementNamed("smc_particles")
-                        ? UtilFunctions::r_to_int(args["smc_particles"])
-                        : 32;
-    smc_rejuv_sweeps = args.containsElementNamed("smc_rejuv_sweeps")
-                           ? UtilFunctions::r_to_int(args["smc_rejuv_sweeps"])
-                           : 2;
-    smc_ess_fraction = args.containsElementNamed("smc_ess_fraction")
-                           ? Rcpp::as<double>(args["smc_ess_fraction"])
-                           : 0.5;
 
     // Model
     max_coi = UtilFunctions::r_to_int(args["max_coi"]);

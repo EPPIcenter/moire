@@ -47,7 +47,7 @@ class Chain
     // Test hook (src/chain_probe.cpp): rescores the joint from scratch to
     // check the moves' ratios and running totals against it.
     friend class ChainProbe;
-    // Adaptive-tempering SMC oracle and warmup (src/smc.cpp): draws particles
+    // Adaptive-tempering SMC validation oracle (src/smc.cpp): draws particles
     // from the exact generative prior and updates latent genotypes from it.
     friend class SmcEngine;
     friend class MeanCoiParameter;

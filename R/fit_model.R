@@ -34,7 +34,6 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     free_origin = isTRUE(mcmc_args$clone_families) && isTRUE(mcmc_args$free_origin),
     fixed_site_freqs = !is.null(mcmc_args$site_freqs),
     site_field = isTRUE(mcmc_args$site_field),
-    warmup = if (identical(mcmc_args$warmup, "smc")) "smc" else "mcmc",
     thin = {
       t <- suppressWarnings(as.integer(mcmc_args$thin))
       if (length(t) == 1L && !is.na(t) && t >= 1L) t else 1L

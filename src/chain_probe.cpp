@@ -2,6 +2,7 @@
 #include "genotyping_data.h"
 #include "mcmc.h"
 #include "parameters.h"
+#include "smc.h"
 
 #include <Rcpp.h>
 
@@ -1631,6 +1632,11 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
     };
     for (int s = 0; s < sweeps; ++s)
     {
+        if (obs_temp >= 0.0)
+        {
+            SmcEngine::update_latent_genotypes_from_prior(probe->c);
+            check("prior_latent_genotypes");
+        }
         mcmc->sweep(probe->c, s, mcmc->phase_for_step(s),
                     mcmc->split_merge_due(s), check);
         if (reload_every > 0 and (s + 1) % reload_every == 0)

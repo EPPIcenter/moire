@@ -333,18 +333,6 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
     res.add("acceptance_rates", acceptance_rates);
     res.add("sampling_variances", sampling_variances);
     res.add("label_schedule", label_schedule);
-    if (mcmc.smc_warmup.ran)
-    {
-        res.add("smc_warmup",
-                Rcpp::List::create(
-                    Rcpp::Named("log_z") = mcmc.smc_warmup.log_z,
-                    Rcpp::Named("n_stages") = mcmc.smc_warmup.n_stages,
-                    Rcpp::Named("total_sweeps") = mcmc.smc_warmup.total_sweeps,
-                    Rcpp::Named("unique_ancestors_final") =
-                        mcmc.smc_warmup.unique_ancestors_final,
-                    Rcpp::Named("runtime_seconds") =
-                        mcmc.smc_warmup.runtime_seconds));
-    }
     res.add("max_runtime_reached", max_runtime_reached);
     res.add("total_runtime", runtime);
     return res.list();

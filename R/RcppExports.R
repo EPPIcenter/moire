@@ -157,6 +157,10 @@ smc_oracle_probe <- function(args, num_particles = 256L, rejuv_sweeps = 5L, ess_
     .Call(`_moire_smc_oracle_probe`, args, num_particles, rejuv_sweeps, ess_fraction, replicates, num_threads, skip, rejuv_temp_scale, init_mode, fixed_scenario, max_stages)
 }
 
+smc_prior_invariance_probe <- function(args, num_particles = 256L, sweeps = 5L, num_threads = 1L) {
+    .Call(`_moire_smc_prior_invariance_probe`, args, num_particles, sweeps, num_threads)
+}
+
 transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE, founders = integerVector(), mismatch_rate = 0.0) {
     .Call(`_moire_transmission_probe`, latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut, founders, mismatch_rate)
 }

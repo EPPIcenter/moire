@@ -7,7 +7,6 @@
 #include "genotyping_data.h"
 #include "initialization_diagnostics.h"
 #include "parameters.h"
-#include "smc.h"
 
 #include <Rcpp.h>
 #include <functional>
@@ -27,7 +26,6 @@ class MCMC
     std::vector<Chain> chains{};
     bool initialization_failed = false;
     InitializationDiagnostics initialization_diagnostics{};
-    SmcWarmupSummary smc_warmup{};
 
     std::vector<std::vector<int>> m_store{};
     // [population][locus][step] -> allele frequency vector
