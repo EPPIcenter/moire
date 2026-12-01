@@ -177,6 +177,19 @@ class UrnFounderLaw
                               double likeness = 0.0,
                               std::vector<int> const *sides = nullptr,
                               SidePredictives *side_predictives = nullptr) const;
+    /// Double-precision collapsed_log_mass and reverse-mode gradient with
+    /// respect to `table` (accumulated into `grad_table`, sized to
+    /// `table.size()`) and optionally `fresh` (accumulated into `*grad_fresh`,
+    /// sized to `founders.size()`, when both `fresh` and `grad_fresh` are
+    /// non-null).
+    double collapsed_log_mass_and_grad(
+        std::vector<double> const &table, std::vector<int> const &founders,
+        std::vector<double> &grad_table,
+        std::vector<double> const *shares = nullptr,
+        std::vector<double> const *fresh = nullptr,
+        std::vector<double> *grad_fresh = nullptr,
+        std::vector<int> const *outcross = nullptr, double likeness = 0.0,
+        std::vector<int> const *sides = nullptr) const;
     /// Whether `sides` puts any founder at a side other than *.
     static bool any_side(std::vector<int> const *sides);
     /// Whether `outcross` puts any founder in an outcross.
@@ -302,6 +315,26 @@ class UrnFounderLaw
     /// else shown_p_. Returns the number of outcrosses.
     int outcross_terms(std::vector<int> const &outcross, int k,
                        std::vector<double> const *fresh) const;
+    /// Reverse-mode gradient helpers matching parents_log_mass,
+    /// one_parent_log_mass and outcross_terms in double precision.
+    double parents_log_mass_and_grad(
+        std::vector<double> const &table, std::vector<int> const &founders,
+        std::vector<double> &grad_table, std::vector<double> const *shares,
+        std::vector<double> const *fresh, std::vector<double> *grad_fresh,
+        std::vector<int> const *outcross, std::vector<int> const *sides,
+        double weight = 1.0) const;
+    double one_parent_log_mass_and_grad(
+        std::vector<double> const &table, std::vector<int> const &founders,
+        std::vector<double> &grad_table, std::vector<double> const *shares,
+        std::vector<double> const *fresh, std::vector<double> *grad_fresh,
+        std::vector<int> const *outcross, double weight = 1.0) const;
+    void outcross_terms_backward(std::vector<int> const &outcross, int k,
+                                 int num_crosses,
+                                 std::vector<double> const *fresh,
+                                 std::vector<double> const &d_outcross_given,
+                                 std::vector<double> &d_shown_p,
+                                 std::vector<double> *grad_fresh,
+                                 double weight) const;
     /// The class of parent m (0-based) in parents_log_mass's tuple t over
     /// k shown alleles and "other".
     static int parent_class(int t, int m, int k)

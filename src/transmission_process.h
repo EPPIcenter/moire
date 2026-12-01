@@ -115,6 +115,26 @@ class TransmissionProcess
     /// Empty history-dependent spanning-tree, coverage, and weight memos.
     void clear_memos();
 
+    /// Double-precision transmission log-likelihood and reverse-mode gradient
+    /// with respect to `frequencies`, accumulating `weight * d(log L) / dp_a`
+    /// into `grad_frequencies[a]` (which must already be sized to
+    /// `frequencies.size()`).
+    double log_likelihood_and_grad(std::vector<int> const &latent,
+                                   std::vector<double> const &frequencies,
+                                   LineageLaw const &law,
+                                   std::vector<double> &grad_frequencies,
+                                   double weight = 1.0);
+
+    /// Founder-aware overload of log_likelihood_and_grad(). With empty
+    /// `founders`, delegates to the plain overload.
+    double log_likelihood_and_grad(std::vector<int> const &latent,
+                                   std::vector<double> const &frequencies,
+                                   LineageLaw const &law,
+                                   std::vector<int> const &founders,
+                                   double mismatch_rate,
+                                   std::vector<double> &grad_frequencies,
+                                   double weight = 1.0);
+
   private:
     /// f_F(d) for d = 1..top into founder_f_[d - 1], summed in linear
     /// space. Returns false, and the caller takes founder_log_factors,
@@ -239,4 +259,47 @@ class TransmissionProcess
     std::vector<double> pow_mass_{};
     // log P(d) f_F(d) per d, for the founder-aware likelihood's sum.
     std::vector<double> lineage_terms_{};
+    // Scratch for log_likelihood_and_grad().
+    struct MonoGradTerm
+    {
+        int fresh;
+        double log_val;
+    };
+    struct MaskGradEntry
+    {
+        int cov_idx;
+        int num_present;
+        double log_weight;
+    };
+    struct CovGradGroup
+    {
+        std::vector<char> covered;
+        std::vector<int> uncov;
+        int max_fresh{0};
+        std::vector<double> prefix;
+        std::vector<double> kernels;
+        std::vector<double> u;
+    };
+    struct EvalGradTerm
+    {
+        int cov_idx;
+        int fresh;
+        double log_val;
+    };
+    std::vector<double> q_double_{};
+    std::vector<double> series_double_{};
+    std::vector<double> spanning_double_{};
+    std::vector<double> term_double_{};
+    std::vector<double> u_double_{};
+    std::vector<double> grad_q_double_{};
+    std::vector<double> log_fact_double_{};
+    std::vector<double> recip_double_{};
+    std::vector<MonoGradTerm> mono_grad_terms_{};
+    std::vector<MaskGradEntry> mask_grad_entries_{};
+    std::vector<CovGradGroup> cov_grad_groups_{};
+    std::size_t cov_grad_used_{0};
+    std::vector<char> cov_grad_tmp_{};
+    std::vector<EvalGradTerm> eval_grad_terms_{};
+    std::vector<double> adj_double_{};
+    std::vector<double> adj_next_double_{};
 };

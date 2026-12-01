@@ -8,9 +8,13 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include "block_nuts.h"
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
+#include "count_observation_model.h"
+#include "egf_marginal.h"
 #include "family_founder_law.h"
+#include "f_model_nuts.h"
 #include "genotyping_data.h"
 #include "lineage_law.h"
 #include "observation_model.h"
@@ -39,6 +43,18 @@ inline constexpr float max_fraction =
     1.0f - std::numeric_limits<float>::epsilon();
 // COI means live on (min_mean_coi, max_coi).
 inline constexpr float min_mean_coi = 1e-5f;
+// Floor on the F-model drift F_k. Below this the tables are pinned to the
+// ancestor (their s.d. is below 5e-4) and theta = (1 - F) / F is about 1e6.
+// Letting F reach min_sampled gives theta ~ 1e38, at which libc++'s gamma
+// sampler overflows internally and never returns.
+inline constexpr float min_drift = 1e-6f;
+// Support bounds and Gamma(shape, scale) hyperprior for the hierarchical
+// F-model drift prior, shared by SALT (chain.cpp) and NUTS (f_model_nuts.cpp).
+inline constexpr float drift_mean_min = 1e-3f;
+inline constexpr float drift_mean_max = 1.0f - drift_mean_min;
+inline constexpr float drift_conc_min = 1e-3f;
+inline constexpr float drift_conc_shape = 2.0f;
+inline constexpr float drift_conc_scale = 10.0f;
 
 // Defined in chain.cpp (indexed at its top). The test hook ChainProbe is in
 // chain_probe.cpp.
@@ -47,8 +63,16 @@ class Chain
     // Test hook (src/chain_probe.cpp): rescores the joint from scratch to
     // check the moves' ratios and running totals against it.
     friend class ChainProbe;
+    friend class SiteFieldNutsProbe;
+    friend class WithinHostNutsProbe;
+    // Adaptive-tempering SMC validation oracle (src/smc.cpp): draws particles
+    // from the exact generative prior and updates latent genotypes from it.
+    friend class SmcEngine;
     friend class MeanCoiParameter;
     friend class CoTransmissionFractionParameter;
+
+   public:
+    FModelNutsState const &freq_nuts_state() const { return freq_nuts_; }
 
    private:
     GenotypingData genotyping_data;
@@ -72,6 +96,10 @@ class Chain
     // How likely a latent genotype is given a frequency table and a
     // lineage-count law (src/transmission_process.h).
     TransmissionProcess transmission_;
+    // Exact positive-term EGF marginalizer for latent genotypes under the
+    // binary observation model (src/egf_marginal.h). Active when
+    // params.marginalize_latents is true.
+    mutable EgfMarginal egf_marginal_;
     // Scratch for the allele-frequency proposals.
     std::vector<float> p_logit_{};
     std::vector<float> p_prop_{};
@@ -117,6 +145,11 @@ class Chain
         }
     };
     std::vector<LocusMemberTerms> p_member_terms_{};
+    // Per-member power-sum SALT caches used inside update_p and
+    // site_field_sites when params.marginalize_latents is true. Holds the
+    // member's unobserved-allele power sums and observed-allele product;
+    // valid only within one locus's SALT loop.
+    std::vector<EgfMarginal::PowerSumSalt> p_egf_salt_{};
     void prepare_member_terms(int pop, int locus);
     void refresh_member_terms(int pop, int locus, int allele);
     double score_member_terms(int pop, int locus, int allele);
@@ -292,6 +325,25 @@ class Chain
     std::vector<float> z_obs_scratch_{};
     std::vector<float> z_log_weights_{};
 
+    // Scratch for read-count within-host dense-mass NUTS
+    // (src/within_host_nuts.cpp, non-state, never serialized).
+    // count_eval_cache_ summarizes one sample's non-missing observations and
+    // current latent_genotypes_new[l][sample] via prepare_count_eval_cache();
+    // it is valid only across that sample's single NUTS transition.
+    block_nuts::BlockNutsScratch within_host_nuts_scratch_{};
+    CountSampleEvalCache count_eval_cache_{};
+    std::vector<Observation> count_obs_row_{};
+    std::vector<const std::vector<int> *> count_latent_row_{};
+    std::vector<double> nuts_q_{};
+    // Probe-only flag (never set in production run_mcmc) to verify that the
+    // Geweke check detects a missing logit Jacobian on eps_neg.
+    bool probe_drop_eps_neg_jacobian_{false};
+
+    void initialize_within_host_nuts();
+    void prepare_count_eval_cache(int sample);
+    double count_sample_potential_and_grad(int sample, const double *q,
+                                           double *grad_u);
+
     void initialize_latent_genotypes();
     void initialize_p();
     void initialize_populations();
@@ -317,6 +369,15 @@ class Chain
     /// table.
     float sample_transmission(int sample, int locus,
                               std::vector<float> const &table);
+    /// Per-allele false-positive and false-negative rates for sample at locus.
+    void binary_per_allele_rates(int sample, int locus, double &q_pos,
+                                 double &q_neg) const;
+    /// Marginalized log-likelihood P(y_{sample,locus} | law, founders, table,
+    /// q_pos, q_neg) via EgfMarginal.
+    float marginalized_locus_llik(int sample, int locus,
+                                  std::vector<float> const &table,
+                                  LineageLaw const &law,
+                                  std::vector<int> const &founders);
 
     std::vector<float> calc_obs_genotype_lliks(
         std::vector<int> const &obs_genotype,
@@ -481,10 +542,60 @@ class Chain
     void site_field_pcn(int iteration);
     void site_field_hyper(int iteration, int which, bool transported);
     void site_field_ancestor(int iteration, bool hold_tables);
+    void update_site_field_nuts(int iteration);
+    void site_field_nuts_joint(int iteration);
+    void site_field_nuts_anc_held(int iteration);
+    void site_field_nuts_hyper_centered(int iteration);
+    double site_field_locus_llik_and_grad(
+        int locus, std::vector<std::vector<double>> const &tables,
+        std::vector<std::vector<double>> &grad_tables);
+    double site_field_joint_potential(const double *q, double *grad_u);
+    double site_field_anc_held_potential(int locus,
+                                         std::vector<double> const &ones_pg,
+                                         std::vector<double> const &log_anc0,
+                                         const double *w, double *grad_u);
+    double site_field_hyper_centered_potential(std::vector<double> const &sg,
+                                               int total_alleles,
+                                               const double *z,
+                                               double *grad_u) const;
     SiteField site_field_{};
     // The field's log prior with its hyperparameters'. Zero unless
     // params.site_field.
     double site_field_prior_{0.0};
+
+    // Helmert-ILR & F-model NUTS (src/f_model_nuts.cpp), active when
+    // params.freq_use_nuts is true.
+    void initialize_freq_nuts();
+    bool freq_nuts_uses_joint_locus(int locus) const;
+    bool pop_is_empty_for_f_model(int pop) const;
+    void build_pop_locus_summary(int pop, int locus,
+                                 FModelNutsScratch::PopLocusSummary &out,
+                                 bool collect_families) const;
+    void collect_locus_families(std::vector<int> &out) const;
+    double eval_pop_summary_samples(
+        int locus, FModelNutsScratch::PopLocusSummary const &summary,
+        std::vector<double> const &table, std::vector<double> &grad_table,
+        bool count_tx);
+    double eval_family_founder_grad(
+        int fam, int locus, std::vector<std::vector<double>> const &tables,
+        std::vector<std::vector<double>> &grad_tables, int restrict_pop);
+    double freq_nuts_p_potential(int pop, int locus, const double *w,
+                                 double *grad_u, bool count_tx);
+    double freq_nuts_joint_locus_potential(int locus, const double *q,
+                                           double *grad_u, bool count_tx);
+    double freq_nuts_p_anc_potential(int locus, const double *w_anc,
+                                     double *grad_u, bool include_empty);
+    double freq_nuts_drift_centered_potential(const double *q, double *grad_u,
+                                              bool include_hyper);
+    double freq_nuts_drift_nc_potential(const double *q, double *grad_u,
+                                        bool include_hyper, bool count_tx);
+    double freq_nuts_drift_hyper_potential(const double *z, double *grad_u);
+    void update_p_nuts(int iteration);
+    void update_p_anc_nuts(int iteration);
+    void update_drift_nuts(int iteration);
+    void update_drift_hyper_nuts(int iteration);
+    FModelNutsState freq_nuts_{};
+    FModelNutsScratch freq_nuts_scratch_{};
 
     // Shared clones (ADR-0014), in clone_sharing.cpp. Everything here is
     // empty or zero unless params.clone_sharing, and nothing draws from the
@@ -1089,24 +1200,79 @@ class Chain
     // Accepted log-likelihood and log-prior of the chain's state. Kept in
     // double because MH ratios are small differences of these totals.
     double llik;
+    double tx_llik{0.0};
+    double obs_llik{0.0};
     double prior;
     float temp;
+    // When true (adaptive-tempering SMC), the transmission term stays at
+    // power 1 while only the observation log-likelihood is raised to `temp`,
+    // so temp = 0 is the exact generative prior p(theta, g) with Z_0 = 1.
+    bool temper_obs_only_{false};
 
-    /// The power sample i's likelihood is raised to (uniform across samples).
-    float sample_temp(int /*i*/) const { return temp; }
+    /// Power applied to transmission log-likelihood terms.
+    float tx_temp() const { return temper_obs_only_ ? 1.0f : temp; }
+    /// Power applied to observation log-likelihood terms.
+    float obs_temp() const { return temp; }
+    /// The power sample i's transmission likelihood is raised to (uniform
+    /// across samples).
+    float sample_temp(int /*i*/) const { return tx_temp(); }
+    /// Enable or disable observation-only tempering and resync totals.
+    void set_temper_obs_only(bool obs_only)
+    {
+        temper_obs_only_ = obs_only;
+        resync_totals();
+    }
+    bool temper_obs_only() const { return temper_obs_only_; }
+    double accepted_tx_llik() const { return tx_llik; }
+    double accepted_obs_llik() const { return obs_llik; }
     /// The tempered log likelihood of the live terms, whose total is
     /// `new_llik`.
-    double tempered_llik(double new_llik) const { return new_llik * temp; }
+    double tempered_llik(double new_llik) const
+    {
+        if (!temper_obs_only_)
+        {
+            return new_llik * temp;
+        }
+        const double tx = genotyping_tx_total_.value();
+        if (temp == 0.0f)
+        {
+            return tx;
+        }
+        return tx + genotyping_obs_total_.value() * static_cast<double>(temp);
+    }
     /// The tempered log likelihood of the live terms (total `new_llik`)
     /// less the accepted state's.
     double tempered_llik_change(double new_llik) const
     {
-        return (new_llik - llik) * temp;
+        if (!temper_obs_only_)
+        {
+            return (new_llik - llik) * temp;
+        }
+        return tempered_llik(new_llik) - accepted_tempered_llik();
     }
     /// The accepted state's tempered log likelihood.
-    double accepted_tempered_llik() const { return llik * temp; }
+    double accepted_tempered_llik() const
+    {
+        if (!temper_obs_only_)
+        {
+            return llik * temp;
+        }
+        if (temp == 0.0f)
+        {
+            return tx_llik;
+        }
+        return tx_llik + obs_llik * static_cast<double>(temp);
+    }
     /// Take the live terms, whose total is `new_llik`, as accepted.
-    void accept_llik(double new_llik) { llik = new_llik; }
+    void accept_llik(double new_llik)
+    {
+        llik = new_llik;
+        if (temper_obs_only_)
+        {
+            tx_llik = genotyping_tx_total_.value();
+            obs_llik = genotyping_obs_total_.value();
+        }
+    }
 
     // Running total of an array of log terms, so that an MH step costs O(1)
     // rather than a pass over every sample and locus. Non-finite terms (a
@@ -1165,6 +1331,11 @@ class Chain
     // maintained at every write and re-derived by resync_totals() once per
     // sweep.
     RunningTotal genotyping_llik_total_{};
+    // Running totals of genotyping_tx_part_new and genotyping_obs_part_new,
+    // maintained when temper_obs_only_ is active and refreshed in
+    // resync_totals().
+    RunningTotal genotyping_tx_total_{};
+    RunningTotal genotyping_obs_total_{};
     // Each genotyping term's transmission and observation parts as last
     // set, live and accepted, so that a move changing only one side (the
     // error rates and evenness touch only the observation part) rescores
@@ -1178,8 +1349,16 @@ class Chain
     void set_genotype_term(std::size_t idx, float tx, float obs)
     {
         genotyping_llik_total_.set(genotyping_llik_new, idx, tx + obs);
-        genotyping_tx_part_new[idx] = tx;
-        genotyping_obs_part_new[idx] = obs;
+        if (temper_obs_only_)
+        {
+            genotyping_tx_total_.set(genotyping_tx_part_new, idx, tx);
+            genotyping_obs_total_.set(genotyping_obs_part_new, idx, obs);
+        }
+        else
+        {
+            genotyping_tx_part_new[idx] = tx;
+            genotyping_obs_part_new[idx] = obs;
+        }
     }
     /// Rescore a term's observation part, its transmission part kept: what
     /// calculate_genotype_likelihood gives when only the sample's error
@@ -1290,10 +1469,13 @@ class Chain
     /// the chosen one. K > 1 only.
     void update_clone_groups(int iteration);
     // Left by update_clone_groups for the label-kernel probe: the groups,
-    // and each one's conditional over populations (empty when it had too
-    // many founder classes to sum and stayed put).
+    // each one's conditional over populations (empty when it had too many
+    // founder classes to sum and stayed put), and whether that conditional
+    // held current founders fixed (capped fallback under
+    // marginalize_latents).
     std::vector<CloneGroup> clone_groups_seen_{};
     std::vector<std::vector<double>> clone_group_probs_{};
+    std::vector<unsigned char> clone_group_fixed_founders_{};
     int clone_group_moves{0};
     // Groups the move has visited, and those it left in place because a
     // locus had more than max_group_founder_classes classes.
@@ -1303,6 +1485,12 @@ class Chain
     /// returns the population chosen, or -1 when a locus has too many
     /// classes; its conditional over populations goes into `probs`.
     int move_clone_group(CloneGroup const &group, std::vector<float> &probs);
+    /// Exact Gibbs draw of a clone group's population holding its current
+    /// founders fixed; used as the fallback when collapsed founder
+    /// enumeration exceeds max_group_founder_classes under
+    /// params.marginalize_latents.
+    int move_clone_group_fixed_founders(CloneGroup const &group,
+                                        std::vector<float> &probs);
     /// Exact draw of rho from its Beta conditional.
     void update_clone_fill(int iteration);
     /// Escobar and West's auxiliary-variable draw of gamma.
@@ -2354,6 +2542,15 @@ class Chain
 
     std::vector<int> sample_accept{};
 
+    /// Exact conditional latent-genotype draw via backward DP when
+    /// params.marginalize_latents is true (for record_latent_genotypes = TRUE).
+    /// Stateless RNG seeded from (params.seed, iteration, sample, locus) so
+    /// recording never perturbs the MCMC stream and is bit-identical across
+    /// checkpoint reloads.
+    void sample_conditional_latent_genotype(int sample, int locus,
+                                            long long iteration,
+                                            std::vector<int> &out) const;
+
     Chain(GenotypingData genotyping_data, Parameters params, float temp,
           std::uint32_t seed);
     void update_m(int iteration);
@@ -2423,6 +2620,17 @@ class Chain
     void update_kappa(int iteration);
     // Conjugate draws for the lognormal hierarchy's mean and scale.
     void update_kappa_hyper();
+    /// Dense-mass NUTS for per-sample read-count observation parameters
+    /// (logit false-positive rate, logit false-negative rate, log within-host
+    /// evenness), followed by the exact conjugate Gibbs update for the
+    /// evenness hierarchy.
+    void update_within_host_count_nuts(int iteration);
+
+    // Primary state of per-sample read-count NUTS blocks (serialized in
+    // checkpoint.cpp when params.count_observation and
+    // params.within_host_use_nuts are active).
+    std::vector<block_nuts::BlockNutsState> count_sample_nuts_{};
+
     void update_samples(int iteration);
     void update_mean_coi(int iteration);
     /// Gibbs or Metropolized update of every sample's population label.
@@ -2581,6 +2789,12 @@ class Chain
     void resync_totals();
     void set_temp(float temp);
     float get_temp();
+    /// Reseed the chain's PRNG engine and clear carried distribution state.
+    void reseed(std::uint32_t seed)
+    {
+        sampler.eng.seed(seed);
+        sampler.reset_carried_state();
+    }
 
     /// Save and load primary state, and rebuild every derived cache from it.
     Rcpp::List save_state() const;

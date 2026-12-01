@@ -80,6 +80,16 @@ chain_args <- function(resolved, i) {
   if (!is.null(interrupt_after)) {
     args$interrupt_after <- interrupt_after
   }
+  # Developer-only ablation toggles for `freq_sampler = "nuts"` benchmarking
+  # (not part of the public run_mcmc() API; default TRUE for both).
+  freq_nuts_joint <- getOption("moire.freq_nuts_joint")
+  if (!is.null(freq_nuts_joint)) {
+    args$freq_nuts_joint_locus <- isTRUE(freq_nuts_joint)
+  }
+  freq_nuts_nc <- getOption("moire.freq_nuts_noncentered")
+  if (!is.null(freq_nuts_nc)) {
+    args$freq_nuts_noncentered <- isTRUE(freq_nuts_nc)
+  }
   args
 }
 
@@ -93,6 +103,7 @@ validate_shape_options <- function(args, supplied = character(0)) {
   }
   args$num_populations <- num_populations
   require_flag(args$allow_relatedness, "allow_relatedness")
+  require_flag(args$marginalize_latents, "marginalize_latents")
   require_flag(args$co_transmission, "co_transmission")
   require_flag(args$clone_sharing, "clone_sharing")
   require_flag(args$clone_families, "clone_families")
@@ -364,9 +375,17 @@ option_layers <- list(
     without = "the count observation model",
     options = c(
       "detection_reads", "kappa_mu_mean", "kappa_mu_sd",
-      "kappa_sigma_shape", "kappa_sigma_scale"
+      "kappa_sigma_shape", "kappa_sigma_scale", "within_host_sampler"
     ),
     resolve = function(args, data) {
+      wh_sampler <- args$within_host_sampler
+      if (!is.character(wh_sampler) || length(wh_sampler) != 1L ||
+          is.na(wh_sampler) || !wh_sampler %in% c("rw", "nuts")) {
+        stop('`within_host_sampler` must be "rw" or "nuts"', call. = FALSE)
+      }
+      args$within_host_sampler <- wh_sampler
+      args$within_host_use_nuts <- identical(wh_sampler, "nuts") &&
+        isTRUE(args$count_observation)
       for (nm in c(
         "kappa_mu_mean", "kappa_mu_sd", "kappa_sigma_shape", "kappa_sigma_scale"
       )) {
@@ -529,12 +548,37 @@ option_layers <- list(
   site_field = list(
     used = function(model) model$site_field,
     without = "`site_field = TRUE`",
-    options = c("site_coordinates", "site_field_length_range", "kin_table_shift"),
+    options = c("site_coordinates", "site_field_length_range",
+                "site_field_sampler", "kin_table_shift"),
     resolve = function(args, data) {
+      sf_sampler <- args$site_field_sampler
+      if (!is.character(sf_sampler) || length(sf_sampler) != 1L ||
+          is.na(sf_sampler) || !sf_sampler %in% c("rw", "nuts")) {
+        stop('`site_field_sampler` must be "rw" or "nuts"', call. = FALSE)
+      }
+      args$site_field_sampler <- sf_sampler
+      args$site_field_use_nuts <- args$site_field &&
+        identical(sf_sampler, "nuts")
       if (!args$site_field) {
         return(args)
       }
       resolve_site_field(args)
+    }
+  ),
+  freq_sampler = list(
+    used = function(model) !model$site_field && !model$fixed_site_freqs,
+    without = "sampled allele-frequency tables (disabled when `site_freqs` fixes the tables)",
+    options = c("freq_sampler"),
+    resolve = function(args, data) {
+      freq_sampler <- args$freq_sampler
+      if (!is.character(freq_sampler) || length(freq_sampler) != 1L ||
+          is.na(freq_sampler) || !freq_sampler %in% c("salt", "nuts")) {
+        stop('`freq_sampler` must be "salt" or "nuts"', call. = FALSE)
+      }
+      args$freq_sampler <- freq_sampler
+      args$freq_use_nuts <- identical(freq_sampler, "nuts") &&
+        is.null(args$site_freqs)
+      args
     }
   )
 )
@@ -582,6 +626,31 @@ check_option_rules <- function(args, changed) {
   if (args$fixed_labels) {
     check_fixed_label_rules(args, changed)
   }
+  if (args$marginalize_latents && args$count_observation) {
+    stop(
+      "`marginalize_latents = TRUE` cannot be combined with ",
+      "`count_observation = TRUE`; exact latent-genotype marginalization ",
+      "applies only to the binary observation model",
+      call. = FALSE
+    )
+  }
+  if (args$marginalize_latents && identical(args$freq_sampler, "nuts")) {
+    stop(
+      '`marginalize_latents = TRUE` cannot be combined with ',
+      '`freq_sampler = "nuts"` yet (F-model NUTS differentiates through ',
+      "explicit latent genotypes)",
+      call. = FALSE
+    )
+  }
+  if (args$marginalize_latents && args$site_field &&
+      identical(args$site_field_sampler, "nuts")) {
+    stop(
+      '`marginalize_latents = TRUE` cannot be combined with ',
+      '`site_field_sampler = "nuts"` yet (site-field NUTS differentiates ',
+      "through explicit latent genotypes)",
+      call. = FALSE
+    )
+  }
   if (args$co_transmission && !args$allow_relatedness) {
     stop(
       "`co_transmission = TRUE` models within-host relatedness through ",
@@ -624,6 +693,13 @@ check_option_rules <- function(args, changed) {
     }
   }
   if (args$site_field) {
+    if (identical(args$freq_sampler, "nuts")) {
+      stop(
+        '`freq_sampler = "nuts"` cannot be combined with `site_field = TRUE` ',
+        "(the site field updates site tables through its own moves)",
+        call. = FALSE
+      )
+    }
     if (!args$fixed_labels || args$num_populations < 2L) {
       stop("`site_field` needs `population_labels` with two or more sites",
            call. = FALSE)

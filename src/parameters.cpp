@@ -24,6 +24,7 @@ Parameters::Parameters(const Rcpp::List &args)
     temp_adapt_steps = UtilFunctions::r_to_int(args["temp_adapt_steps"]);
     max_initialization_tries = UtilFunctions::r_to_int(args["max_initialization_tries"]);
     record_latent_genotypes = UtilFunctions::r_to_bool(args["record_latent_genotypes"]);
+    marginalize_latents = UtilFunctions::r_to_bool(args["marginalize_latents"]);
     max_runtime = UtilFunctions::r_to_float(args["max_runtime"]);
 
     // Model
@@ -54,6 +55,10 @@ Parameters::Parameters(const Rcpp::List &args)
     psi_alpha = UtilFunctions::r_to_float(args["psi_alpha"]);
     psi_beta = UtilFunctions::r_to_float(args["psi_beta"]);
     fixed_psi = UtilFunctions::r_to_bool(args["fixed_psi"]);
+    within_host_use_nuts =
+        count_observation and
+        args.containsElementNamed("within_host_use_nuts") and
+        UtilFunctions::r_to_bool(args["within_host_use_nuts"]);
 
     clone_sharing = UtilFunctions::r_to_bool(args["clone_sharing"]);
     max_shared_clones = UtilFunctions::r_to_int(args["max_shared_clones"]);
@@ -142,6 +147,9 @@ Parameters::Parameters(const Rcpp::List &args)
     }
     site_field = args.containsElementNamed("site_field") and
                  UtilFunctions::r_to_bool(args["site_field"]);
+    site_field_use_nuts = site_field and
+                          args.containsElementNamed("site_field_use_nuts") and
+                          UtilFunctions::r_to_bool(args["site_field_use_nuts"]);
     if (site_field)
     {
         site_x = UtilFunctions::r_to_vector_float(args["site_x"]);
@@ -174,6 +182,14 @@ Parameters::Parameters(const Rcpp::List &args)
     split_merge_interval = UtilFunctions::r_to_int(args["split_merge_interval"]);
     label_gibbs_interval = UtilFunctions::r_to_int(args["label_gibbs_interval"]);
     label_gibbs_auto = UtilFunctions::r_to_bool(args["label_gibbs_auto"]);
+    freq_use_nuts = args.containsElementNamed("freq_use_nuts") and
+                    UtilFunctions::r_to_bool(args["freq_use_nuts"]);
+    freq_nuts_joint_locus =
+        !args.containsElementNamed("freq_nuts_joint_locus") or
+        UtilFunctions::r_to_bool(args["freq_nuts_joint_locus"]);
+    freq_nuts_noncentered =
+        !args.containsElementNamed("freq_nuts_noncentered") or
+        UtilFunctions::r_to_bool(args["freq_nuts_noncentered"]);
     ancestral_offset = UtilFunctions::r_to_float(args["ancestral_offset"]);
     sample_ancestral = UtilFunctions::r_to_bool(args["sample_ancestral"]);
     fixed_labels = UtilFunctions::r_to_bool(args["fixed_labels"]);

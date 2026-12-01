@@ -27,6 +27,10 @@ class Parameters
     float max_runtime;
 
     bool record_latent_genotypes;
+    // Exact EGF marginalization of latent genotypes under the binary
+    // observation model (src/egf_marginal.h). Skips update_latent_genotypes
+    // and update_samples; incompatible with count_observation.
+    bool marginalize_latents;
 
     // Model Parameters
     // Complexity of Infection
@@ -86,6 +90,11 @@ class Parameters
     float psi_beta;
     // Hold psi at its prior mean instead of sampling it.
     bool fixed_psi;
+
+    // Opt-in dense-mass NUTS for per-sample read-count observation parameters
+    // (false-positive rate, false-negative rate, within-host evenness;
+    // ADR-0024). Default false keeps the random-walk kernels bit-identical.
+    bool within_host_use_nuts{false};
 
     // Shared clones (ADR-0014). A sample has min(m, max_shared_clones)
     // clone slots; each holds a shared clone with the clone fill rate rho ~
@@ -200,6 +209,7 @@ class Parameters
     // site_x, site_y: each site's coordinates in km; the correlation
     // length is log-uniform on [site_field_length_min, _max].
     bool site_field;
+    bool site_field_use_nuts;
     std::vector<float> site_x;
     std::vector<float> site_y;
     float site_field_length_min;
@@ -259,6 +269,12 @@ class Parameters
     // estimated label movement per unit cost, during burn-in; overrides
     // label_gibbs_interval.
     bool label_gibbs_auto;
+
+    // Opt-in Helmert-ILR & dense-mass NUTS for allele frequencies and the
+    // F-model drift hierarchy (`freq_sampler = "nuts"`).
+    bool freq_use_nuts;
+    bool freq_nuts_joint_locus;
+    bool freq_nuts_noncentered;
 
     // constructors
     Parameters(const Rcpp::List &args);

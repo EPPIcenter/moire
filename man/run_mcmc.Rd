@@ -25,6 +25,7 @@ run_mcmc(
   max_eps_neg = 2,
   max_coi = 20,
   record_latent_genotypes = FALSE,
+  marginalize_latents = FALSE,
   num_chains = 1,
   num_cores = 1,
   pt_chains = 1,
@@ -61,6 +62,7 @@ run_mcmc(
   kappa_mu_sd = 1,
   kappa_sigma_shape = 2,
   kappa_sigma_scale = 0.5,
+  within_host_sampler = "rw",
   clone_sharing = FALSE,
   max_shared_clones = 4L,
   clone_fill_alpha = 1,
@@ -98,9 +100,11 @@ run_mcmc(
   partial_side_alpha = 1,
   partial_side_beta = 1,
   site_freqs = NULL,
+  freq_sampler = "salt",
   site_field = NULL,
   site_coordinates = NULL,
   site_field_length_range = NULL,
+  site_field_sampler = "rw",
   kin_table_moves = TRUE,
   kin_table_shift = 0,
   kin_neighbours = 0L,
@@ -177,6 +181,13 @@ flags a sample whose COI reaches it.}
 \item{record_latent_genotypes}{Logical indicating whether or not to record
 the latent genotypes at each step of the MCMC. WARNING: This will increase
 the size of the output object significantly.}
+
+\item{marginalize_latents}{Logical. Sum out latent genotypes exactly at each
+locus under the binary observation model using positive-term exponential
+generating functions, skipping the latent-genotype and joint sample moves.
+Cannot be combined with \code{count_observation = TRUE}. When
+\code{record_latent_genotypes = TRUE}, conditional latent genotypes are drawn on
+demand via backward dynamic programming at recorded sweeps. Default \code{FALSE}.}
 
 \item{num_chains}{Total number of chains to run, possibly simultaneously}
 
@@ -384,6 +395,15 @@ uneven host whose second strain is a minority, with a unit log sd.}
 
 \item{kappa_sigma_shape, kappa_sigma_scale}{Inverse-gamma prior on the
 variance of log \eqn{\kappa} across samples.}
+
+\item{within_host_sampler}{Character, \code{"rw"} (default) or \code{"nuts"}. Selects
+the transition kernel for each sample's continuous observation parameters
+under the read-count observation model (false-positive rate,
+false-negative rate, and within-host evenness): \code{"rw"} runs the default
+random-walk updates; \code{"nuts"} updates those three coordinates jointly per
+sample with dense-mass dynamic multinomial NUTS, followed by the exact
+conjugate Gibbs update for the within-host evenness hierarchy. Only used
+with \code{count_observation = TRUE}.}
 
 \item{clone_sharing}{Logical. Let samples carry shared clones: strains
 that other samples also carry, spread by recent transmission. Each
@@ -636,6 +656,14 @@ frequencies, fixed rather than sampled: a list with one list per site
 per locus. For validation on simulations, where the true tables are
 known.}
 
+\item{freq_sampler}{Character, \code{"salt"} (default) or \code{"nuts"}. Selects the
+sampler for allele frequencies and the F-model drift hierarchy: \code{"salt"}
+uses MOIRE's single-allele logit random walk (SALT) and scalar drift
+Metropolis moves; \code{"nuts"} uses Helmert-ILR No-U-Turn sampling on allele
+and ancestral frequencies and dense-mass centered/non-centered NUTS on the
+drift hierarchy. Cannot be combined with \code{site_field = TRUE}, and is
+disabled with a warning when \code{site_freqs} fixes the frequency tables.}
+
 \item{site_field}{Logical, or \code{NULL}. With \code{population_labels}, give the
 sites' tables a prior that lets nearby sites agree, in place of each
 site's independent drift from the ancestral table: each site's log allele
@@ -655,6 +683,13 @@ sites' labels, or in the order of the sites' labels.}
 shortest and longest correlation length, in kilometres; the length is
 log-uniform between them. The default runs from half the shortest
 distance between two sites to twice the longest.}
+
+\item{site_field_sampler}{Character, \code{"rw"} (default) or \code{"nuts"}. Selects
+the sampler for the site field and its hyperparameters: \code{"rw"} uses
+random-walk and Crank-Nicolson moves; \code{"nuts"} uses Hamiltonian
+(No-U-Turn) moves targeting the same posterior, which mixes the field's
+hyperparameters and ancestral frequencies faster. Only used with
+\code{site_field = TRUE}.}
 
 \item{kin_table_moves}{Logical, \code{TRUE} by default. With clone sharing,
 moves that form or dissolve kin in one step: a sample joins or leaves a

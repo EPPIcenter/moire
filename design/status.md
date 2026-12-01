@@ -91,6 +91,14 @@ this file when a feature changes state.
 
 ## Exploratory (Paper 2 — off by default, do not publish in Paper 1)
 
+- Site-field NUTS sampler (`site_field_sampler = "nuts"`, default `"rw"`;
+  ADR-0022; `src/block_nuts.h`, `src/helmert_ilr.h`, `src/site_field.cpp`): opt-in
+  Hamiltonian transition kernel targeting the same site-field posterior
+  (exact reverse-mode gradients through `TransmissionProcess` and
+  `UrnFounderLaw`, checkpoint/store bit-identical resumption, Geweke and
+  posterior-equivalence verified). Improves hyperparameter and ancestral
+  frequency mixing per CPU second substantially while leaving `"rw"` as the
+  default pending broader multi-dataset evaluation.
 - Co-transmission model (`co_transmission = TRUE`, $\omega_k$, $\psi$;
   ADR-0009): the `lineage_law` seam is shipped, but $\omega_k$ fails the
   across-locus dispersion check on Namibia and is not combined with clone
@@ -102,6 +110,37 @@ this file when a feature changes state.
 - Legacy Pólya-urn group table (`group_parents = 0L`, `group_drift_*`;
   ADR-0016): retained as a non-default option for backwards/ablation tests;
   superseded for multi-site related groups by `group_parents = 2L`.
+- Helmert-ILR & F-model NUTS frequency/drift sampler (`freq_sampler = "nuts"`,
+  default `"salt"`; ADR-0023): opt-in block-dense NUTS over allele-frequency
+  tables, ancestral tables, and F-model drift/hyperparameters (including
+  strided non-centered drift-and-table moves) in `src/f_model_nuts.cpp`,
+  `src/block_nuts.h`, `src/helmert_ilr.h`, and `src/math_fast.h`. Verified by
+  gradient parity, state probes, checkpoint/resume bit-identity, Geweke, and
+  `same_posterior`, with 3.6×–12.3× higher median allele-frequency ESS/CPU-second
+  than SALT across all alleles (though the single worst rare unobserved allele
+  `p_min` can be slower, down to 0.44× under $K > 1$ with `ancestral_offset = 0`);
+  kept opt-in while default `"salt"` stays bit-identical and while rare-allele
+  boundary divergences under unlabelled mixtures with `ancestral_offset = 0`
+  are evaluated.
+- Dense-mass NUTS for per-sample read-count observation parameters
+  (`within_host_sampler = "nuts"`, default `"rw"`, active only with
+  `count_observation = TRUE`; ADR-0024): updates false-positive rate,
+  false-negative rate, and within-host evenness jointly per sample with
+  zero-allocation 3D NUTS (`src/block_nuts.h`, `src/within_host_nuts.cpp`)
+  and keeps the exact conjugate Gibbs update for the evenness hierarchy.
+- Exact EGF latent-genotype marginalization (`marginalize_latents = TRUE`;
+  ADR-0025): binary observation model only (`count_observation = FALSE`),
+  opt-in (`FALSE` default). Analytically sums out all $2^{A_l} - 1$
+  non-empty latent genotypes via positive-term EGFs with a power-sum
+  formal-`exp` shortcut, inductive cancellation guard, `PowerSumSalt` cache
+  in `update_p` and `site_field_sites`, and fixed-founder Gibbs fallback for
+  capped $K > 1$ clone groups. Validated against 60-digit arithmetic
+  ($\le 4 \times 10^{-15}$), state/label/checkpoint probes, exact-start
+  Geweke (including $K = 2, A_l = 24$), and paired `same_posterior` checks;
+  delivers faster unlabelled population mixing (`z(pi)` 3.26× ESS/s on
+  Zambezi $K = 3$), zero initialization failures on ill-conditioned starts, and exact reverse-mode
+  gradients (`log_likelihood_and_grad`), while remaining slower per sweep
+  than explicit latent genotypes on routine binary fits (`0.56×–0.87×`).
 
 ## Parked
 

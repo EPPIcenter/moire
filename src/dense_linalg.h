@@ -125,6 +125,93 @@ inline std::vector<double> chol_inverse(std::vector<double> const &lower, int n)
     }
     return out;
 }
+
+// Lower-triangular transpose multiply: y = L^T x.
+inline void chol_transpose_multiply(std::vector<double> const &lower,
+                                    const double *x, int n,
+                                    double *y) noexcept
+{
+    for (int j = 0; j < n; ++j)
+    {
+        double sum = 0.0;
+        for (int i = j; i < n; ++i)
+        {
+            sum += lower[static_cast<std::size_t>(i) * n + j] * x[i];
+        }
+        y[j] = sum;
+    }
+}
+
+// Reverse-mode Cholesky VJP: given lower-triangular L (L L^T = R) and
+// lower-triangular adjoint grad_lower (dF / dL_{ij} for i >= j), writes
+// symmetric grad_r (dF / dR) such that tr(grad_r * dR) = tr(grad_lower^T * dL).
+inline void chol_vjp(std::vector<double> const &lower,
+                     std::vector<double> const &grad_lower, int n,
+                     std::vector<double> &grad_r)
+{
+    const std::size_t nn = static_cast<std::size_t>(n) * n;
+    // S = 0.5 * (Phi(L^T * grad_lower) + Phi(L^T * grad_lower)^T), where Phi
+    // takes the lower triangle with the diagonal halved.
+    std::vector<double> s(nn, 0.0);
+    for (int i = 0; i < n; ++i)
+    {
+        for (int j = 0; j <= i; ++j)
+        {
+            double acc = 0.0;
+            for (int k = i; k < n; ++k)
+            {
+                acc += lower[static_cast<std::size_t>(k) * n + i] *
+                       grad_lower[static_cast<std::size_t>(k) * n + j];
+            }
+            const double val = 0.5 * acc;
+            s[static_cast<std::size_t>(i) * n + j] = val;
+            s[static_cast<std::size_t>(j) * n + i] = val;
+        }
+    }
+    // W = L^{-1} (lower triangular), column by column.
+    std::vector<double> w(nn, 0.0);
+    std::vector<double> e(n, 0.0);
+    for (int j = 0; j < n; ++j)
+    {
+        e.assign(n, 0.0);
+        e[j] = 1.0;
+        const auto col = chol_solve_lower(lower, e);
+        for (int i = j; i < n; ++i)
+        {
+            w[static_cast<std::size_t>(i) * n + j] = col[i];
+        }
+    }
+    // T = S * W, then grad_r = W^T * T.
+    std::vector<double> t(nn, 0.0);
+    for (int i = 0; i < n; ++i)
+    {
+        for (int j = 0; j < n; ++j)
+        {
+            double acc = 0.0;
+            for (int k = j; k < n; ++k)
+            {
+                acc += s[static_cast<std::size_t>(i) * n + k] *
+                       w[static_cast<std::size_t>(k) * n + j];
+            }
+            t[static_cast<std::size_t>(i) * n + j] = acc;
+        }
+    }
+    grad_r.assign(nn, 0.0);
+    for (int i = 0; i < n; ++i)
+    {
+        for (int j = 0; j <= i; ++j)
+        {
+            double acc = 0.0;
+            for (int k = i; k < n; ++k)
+            {
+                acc += w[static_cast<std::size_t>(k) * n + i] *
+                       t[static_cast<std::size_t>(k) * n + j];
+            }
+            grad_r[static_cast<std::size_t>(i) * n + j] = acc;
+            grad_r[static_cast<std::size_t>(j) * n + i] = acc;
+        }
+    }
+}
 }  // namespace dense
 
 #endif  // DENSE_LINALG_H_

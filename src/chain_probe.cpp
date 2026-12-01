@@ -1,7 +1,10 @@
 #include "chain.h"
 #include "genotyping_data.h"
+#include "helmert_ilr.h"
+#include "math_fast.h"
 #include "mcmc.h"
 #include "parameters.h"
+#include "smc.h"
 
 #include <Rcpp.h>
 
@@ -24,7 +27,650 @@
 class ChainProbe
 {
    public:
-    explicit ChainProbe(Chain &chain) : c(chain) {}
+    ChainProbe(Chain &chain) : c(chain) {}
+
+    /// Direct access to Chain's internal F-model NUTS potential functions for
+    /// finite-difference gradient and potential-vs-posterior assembly probes.
+    Rcpp::List freq_nuts_grad_check(double eps)
+    {
+        auto fd_check = [&](std::vector<double> const &q0, auto &&eval_fn) {
+            const int d = static_cast<int>(q0.size());
+            std::vector<double> g_ana(d, 0.0);
+            std::vector<double> g_tmp(d, 0.0);
+            const double u0 = eval_fn(q0.data(), g_ana.data());
+            double max_abs = 0.0;
+            double max_rel = 0.0;
+            if (!std::isfinite(u0))
+            {
+                return Rcpp::List::create(
+                    Rcpp::Named("dim") = d,
+                    Rcpp::Named("max_abs") = NA_REAL,
+                    Rcpp::Named("max_rel") = NA_REAL,
+                    Rcpp::Named("finite") = false);
+            }
+            std::vector<double> qp = q0;
+            for (int i = 0; i < d; ++i)
+            {
+                qp[i] = q0[i] + eps;
+                const double up = eval_fn(qp.data(), g_tmp.data());
+                qp[i] = q0[i] - eps;
+                const double um = eval_fn(qp.data(), g_tmp.data());
+                qp[i] = q0[i];
+                const double fd = (up - um) / (2.0 * eps);
+                const double abs_err = std::abs(g_ana[i] - fd);
+                const double scale =
+                    std::max(1.0, std::max(std::abs(g_ana[i]), std::abs(fd)));
+                max_abs = std::max(max_abs, abs_err);
+                max_rel = std::max(max_rel, abs_err / scale);
+            }
+            return Rcpp::List::create(Rcpp::Named("dim") = d,
+                                      Rcpp::Named("max_abs") = max_abs,
+                                      Rcpp::Named("max_rel") = max_rel,
+                                      Rcpp::Named("finite") = true);
+        };
+
+        c.index_samples_by_population();
+        if (c.params.clone_sharing && c.params.clone_families)
+        {
+            c.collect_family_members();
+        }
+        auto &sc = c.freq_nuts_scratch_;
+        const int num_pops = c.params.num_populations;
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        sc.tables_d.resize(num_pops);
+        sc.grad_tables_d.resize(num_pops);
+
+        // 1. Per-(pop, locus) p potential
+        double p_max_abs = 0.0;
+        double p_max_rel = 0.0;
+        int p_checked = 0;
+        for (int pop = 0; pop < num_pops; ++pop)
+        {
+            if (c.samples_by_population_[pop].empty())
+            {
+                continue;
+            }
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const int k = c.genotyping_data.num_alleles[l];
+                c.build_pop_locus_summary(pop, l, sc.single_summary, true);
+                for (int other = 0; other < num_pops; ++other)
+                {
+                    sc.tables_d[other].resize(k);
+                    for (int a = 0; a < k; ++a)
+                    {
+                        sc.tables_d[other][a] =
+                            static_cast<double>(c.p[other][l][a]);
+                    }
+                }
+                std::vector<double> w0(k - 1);
+                helmert_ilr::simplex_to_ilr(sc.tables_d[pop].data(), k,
+                                            w0.data());
+                Rcpp::List r = fd_check(w0, [&](const double *w, double *g) {
+                    return c.freq_nuts_p_potential(pop, l, w, g, false);
+                });
+                p_max_abs = std::max(p_max_abs, Rcpp::as<double>(r["max_abs"]));
+                p_max_rel = std::max(p_max_rel, Rcpp::as<double>(r["max_rel"]));
+                ++p_checked;
+            }
+        }
+        Rcpp::List out = Rcpp::List::create(
+            Rcpp::Named("p") = Rcpp::List::create(
+                Rcpp::Named("blocks") = p_checked,
+                Rcpp::Named("max_abs") = p_max_abs,
+                Rcpp::Named("max_rel") = p_max_rel));
+
+        if (!c.uses_f_model())
+        {
+            return out;
+        }
+
+        // Cache double tables & ancestral tables for F-model probes.
+        sc.all_p_anc_d.resize(num_loci);
+        for (int l = 0; l < num_loci; ++l)
+        {
+            const int k = c.genotyping_data.num_alleles[l];
+            sc.all_p_anc_d[l].resize(k);
+            for (int a = 0; a < k; ++a)
+            {
+                sc.all_p_anc_d[l][a] = static_cast<double>(c.p_anc[l][a]);
+            }
+        }
+        sc.all_tables_d.resize(num_pops);
+        sc.pop_occupied.assign(num_pops, 0);
+        bool all_occupied = true;
+        for (int pop = 0; pop < num_pops; ++pop)
+        {
+            sc.pop_occupied[pop] =
+                c.samples_by_population_[pop].empty() ? 0 : 1;
+            if (!sc.pop_occupied[pop])
+            {
+                all_occupied = false;
+            }
+            sc.all_tables_d[pop].resize(num_loci);
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const int k = c.genotyping_data.num_alleles[l];
+                sc.all_tables_d[pop][l].resize(k);
+                for (int a = 0; a < k; ++a)
+                {
+                    sc.all_tables_d[pop][l][a] =
+                        static_cast<double>(c.p[pop][l][a]);
+                }
+            }
+        }
+
+        // 2. p_anc potential
+        if (c.params.sample_ancestral)
+        {
+            double anc_abs = 0.0;
+            double anc_rel = 0.0;
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const int k = c.genotyping_data.num_alleles[l];
+                std::vector<double> w0(k - 1);
+                helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k,
+                                            w0.data());
+                Rcpp::List r = fd_check(w0, [&](const double *w, double *g) {
+                    return c.freq_nuts_p_anc_potential(l, w, g, false);
+                });
+                anc_abs = std::max(anc_abs, Rcpp::as<double>(r["max_abs"]));
+                anc_rel = std::max(anc_rel, Rcpp::as<double>(r["max_rel"]));
+            }
+            out["p_anc"] = Rcpp::List::create(Rcpp::Named("max_abs") = anc_abs,
+                                              Rcpp::Named("max_rel") = anc_rel);
+
+            // 3. joint_locus potential (when all populations occupied)
+            if (all_occupied)
+            {
+                c.collect_locus_families(sc.locus_families);
+                sc.all_summaries.resize(1);
+                sc.all_summaries[0].resize(num_pops);
+                double jl_abs = 0.0;
+                double jl_rel = 0.0;
+                for (int l = 0; l < num_loci; ++l)
+                {
+                    const int k = c.genotyping_data.num_alleles[l];
+                    const int d = k - 1;
+                    for (int pop = 0; pop < num_pops; ++pop)
+                    {
+                        c.build_pop_locus_summary(
+                            pop, l, sc.all_summaries[0][pop], false);
+                    }
+                    std::vector<double> q0(
+                        static_cast<std::size_t>(1 + num_pops) * d);
+                    helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k,
+                                                q0.data());
+                    for (int pop = 0; pop < num_pops; ++pop)
+                    {
+                        helmert_ilr::simplex_to_ilr(
+                            sc.all_tables_d[pop][l].data(), k,
+                            q0.data() + static_cast<std::size_t>(pop + 1) * d);
+                    }
+                    Rcpp::List r = fd_check(q0, [&](const double *q, double *g) {
+                        return c.freq_nuts_joint_locus_potential(l, q, g, false);
+                    });
+                    jl_abs = std::max(jl_abs, Rcpp::as<double>(r["max_abs"]));
+                    jl_rel = std::max(jl_rel, Rcpp::as<double>(r["max_rel"]));
+                }
+                out["joint_locus"] =
+                    Rcpp::List::create(Rcpp::Named("max_abs") = jl_abs,
+                                       Rcpp::Named("max_rel") = jl_rel);
+            }
+        }
+
+        // 4. drift_centered and drift_nc potentials
+        const bool inc_h = c.params.hierarchical_drift;
+        const int ddim = num_pops + (inc_h ? 2 : 0);
+        const double lo_f = 1e-6;
+        const double hi_f = static_cast<double>(c.params.max_population_drift);
+        auto blogit = [](double x, double lo, double hi) {
+            const double fr = std::clamp((x - lo) / (hi - lo), 1e-12, 1.0 - 1e-12);
+            return std::log(fr) - std::log1p(-fr);
+        };
+        std::vector<double> q_drift(ddim, 0.0);
+        for (int pop = 0; pop < num_pops; ++pop)
+        {
+            q_drift[pop] = sc.pop_occupied[pop]
+                               ? blogit(static_cast<double>(c.drift[pop]), lo_f,
+                                        hi_f)
+                               : 0.25;
+        }
+        if (inc_h)
+        {
+            const double kap =
+                static_cast<double>(c.drift_a) + static_cast<double>(c.drift_b);
+            const double mu = static_cast<double>(c.drift_a) / kap;
+            q_drift[num_pops] = blogit(mu, 1e-3, 1.0 - 1e-3);
+            q_drift[num_pops + 1] = std::log(std::max(kap - 1e-3, 1e-12));
+        }
+        out["drift_centered"] =
+            fd_check(q_drift, [&](const double *q, double *g) {
+                return c.freq_nuts_drift_centered_potential(q, g, inc_h);
+            });
+
+        // Prepare non-centered summaries and residuals.
+        c.collect_locus_families(sc.locus_families);
+        sc.all_summaries.resize(num_loci);
+        sc.nc_w_anc.resize(num_loci);
+        sc.nc_u.resize(num_pops);
+        for (int pop = 0; pop < num_pops; ++pop)
+        {
+            sc.nc_u[pop].resize(num_loci);
+        }
+        for (int l = 0; l < num_loci; ++l)
+        {
+            const int k = c.genotyping_data.num_alleles[l];
+            const int d = k - 1;
+            sc.all_summaries[l].resize(num_pops);
+            sc.nc_w_anc[l].resize(d);
+            helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k,
+                                        sc.nc_w_anc[l].data());
+            for (int pop = 0; pop < num_pops; ++pop)
+            {
+                if (!sc.pop_occupied[pop])
+                {
+                    continue;
+                }
+                c.build_pop_locus_summary(pop, l, sc.all_summaries[l][pop],
+                                          false);
+                sc.nc_u[pop][l].resize(d);
+                helmert_ilr::simplex_to_ilr(sc.all_tables_d[pop][l].data(), k,
+                                            sc.nc_u[pop][l].data());
+                const double inv_sf =
+                    1.0 / std::sqrt(static_cast<double>(c.drift[pop]));
+                for (int j = 0; j < d; ++j)
+                {
+                    sc.nc_u[pop][l][j] =
+                        (sc.nc_u[pop][l][j] - sc.nc_w_anc[l][j]) * inv_sf;
+                }
+            }
+        }
+        out["drift_nc"] = fd_check(q_drift, [&](const double *q, double *g) {
+            return c.freq_nuts_drift_nc_potential(q, g, inc_h, false);
+        });
+
+        if (inc_h)
+        {
+            std::vector<double> zh = {q_drift[num_pops], q_drift[num_pops + 1]};
+            out["drift_hyper"] = fd_check(zh, [&](const double *z, double *g) {
+                return c.freq_nuts_drift_hyper_potential(z, g);
+            });
+        }
+        return out;
+    }
+
+    /// Potential-vs-posterior assembly probe: verifies
+    ///   U(q1) - U(q2) == -[(temp * llik + prior + log_jac)(q1)
+    ///                      - (temp * llik + prior + log_jac)(q2)]
+    /// against ChainProbe::fresh across p, p_anc, joint_locus, drift_centered,
+    /// drift_nc, and drift_hyper.
+    Rcpp::List freq_nuts_potential_check()
+    {
+        c.index_samples_by_population();
+        if (c.params.clone_sharing && c.params.clone_families)
+        {
+            c.collect_family_members();
+        }
+        auto &sc = c.freq_nuts_scratch_;
+        const int num_pops = c.params.num_populations;
+        const int num_loci = static_cast<int>(c.genotyping_data.num_loci);
+        sc.tables_d.resize(num_pops);
+        sc.grad_tables_d.resize(num_pops);
+
+        auto sig = [](double z) {
+            return z >= 0.0 ? 1.0 / (1.0 + std::exp(-z))
+                            : std::exp(z) / (1.0 + std::exp(z));
+        };
+        auto lsig = [](double z) {
+            return z >= 0.0 ? -std::log1p(std::exp(-z))
+                            : z - std::log1p(std::exp(z));
+        };
+        auto blogit = [](double x, double lo, double hi) {
+            const double fr = std::clamp((x - lo) / (hi - lo), 1e-12, 1.0 - 1e-12);
+            return std::log(fr) - std::log1p(-fr);
+        };
+
+        // 1. p potential vs fresh posterior
+        double p_max_err = 0.0;
+        for (int pop = 0; pop < num_pops; ++pop)
+        {
+            if (c.samples_by_population_[pop].empty())
+            {
+                continue;
+            }
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const int k = c.genotyping_data.num_alleles[l];
+                const int d = k - 1;
+                c.build_pop_locus_summary(pop, l, sc.single_summary, true);
+                for (int other = 0; other < num_pops; ++other)
+                {
+                    sc.tables_d[other].resize(k);
+                    for (int a = 0; a < k; ++a)
+                    {
+                        sc.tables_d[other][a] =
+                            static_cast<double>(c.p[other][l][a]);
+                    }
+                }
+                std::vector<double> w1(d), w2(d), g(d), v(k), p1(k), p2(k);
+                helmert_ilr::simplex_to_ilr(sc.tables_d[pop].data(), k, w1.data());
+                for (int j = 0; j < d; ++j)
+                {
+                    w2[j] = w1[j] + 0.08 * ((j % 2 == 0) ? 1.0 : -1.0);
+                }
+                const double slp1 =
+                    helmert_ilr::ilr_to_simplex(w1.data(), k, v.data(), p1.data());
+                const double slp2 =
+                    helmert_ilr::ilr_to_simplex(w2.data(), k, v.data(), p2.data());
+                const double u1 = c.freq_nuts_p_potential(pop, l, w1.data(), g.data(), false);
+                const double u2 = c.freq_nuts_p_potential(pop, l, w2.data(), g.data(), false);
+
+                Chain c1 = c;
+                Chain c2 = c;
+                for (int a = 0; a < k; ++a)
+                {
+                    c1.p[pop][l][a] = static_cast<float>(p1[a]);
+                    c2.p[pop][l][a] = static_cast<float>(p2[a]);
+                }
+                const double f1 = fresh(c1) + helmert_ilr::ilr_log_det_jacobian(slp1, k);
+                const double f2 = fresh(c2) + helmert_ilr::ilr_log_det_jacobian(slp2, k);
+                p_max_err = std::max(p_max_err, std::abs((u1 - u2) + (f1 - f2)));
+            }
+        }
+        Rcpp::List out = Rcpp::List::create(Rcpp::Named("p_err") = p_max_err);
+        if (!c.uses_f_model())
+        {
+            return out;
+        }
+
+        sc.all_p_anc_d.resize(num_loci);
+        for (int l = 0; l < num_loci; ++l)
+        {
+            const int k = c.genotyping_data.num_alleles[l];
+            sc.all_p_anc_d[l].resize(k);
+            for (int a = 0; a < k; ++a)
+            {
+                sc.all_p_anc_d[l][a] = static_cast<double>(c.p_anc[l][a]);
+            }
+        }
+        sc.all_tables_d.resize(num_pops);
+        sc.pop_occupied.assign(num_pops, 0);
+        bool all_occupied = true;
+        for (int pop = 0; pop < num_pops; ++pop)
+        {
+            sc.pop_occupied[pop] = c.samples_by_population_[pop].empty() ? 0 : 1;
+            if (!sc.pop_occupied[pop])
+            {
+                all_occupied = false;
+            }
+            sc.all_tables_d[pop].resize(num_loci);
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const int k = c.genotyping_data.num_alleles[l];
+                sc.all_tables_d[pop][l].resize(k);
+                for (int a = 0; a < k; ++a)
+                {
+                    sc.all_tables_d[pop][l][a] = static_cast<double>(c.p[pop][l][a]);
+                }
+            }
+        }
+
+        // 2. p_anc potential vs fresh posterior (checked when all pops occupied
+        //    so ChainProbe::fresh includes the exact same populations).
+        if (c.params.sample_ancestral && all_occupied)
+        {
+            double anc_err = 0.0;
+            double jl_err = 0.0;
+            c.collect_locus_families(sc.locus_families);
+            sc.all_summaries.resize(1);
+            sc.all_summaries[0].resize(num_pops);
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const int k = c.genotyping_data.num_alleles[l];
+                const int d = k - 1;
+                std::vector<double> w1(d), w2(d), g(d), v(k), p1(k), p2(k);
+                helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k, w1.data());
+                for (int j = 0; j < d; ++j)
+                {
+                    w2[j] = w1[j] + 0.06 * ((j % 2 == 0) ? 1.0 : -1.0);
+                }
+                const double sl1 =
+                    helmert_ilr::ilr_to_simplex(w1.data(), k, v.data(), p1.data());
+                const double sl2 =
+                    helmert_ilr::ilr_to_simplex(w2.data(), k, v.data(), p2.data());
+                const double u1 = c.freq_nuts_p_anc_potential(l, w1.data(), g.data(), true);
+                const double u2 = c.freq_nuts_p_anc_potential(l, w2.data(), g.data(), true);
+                Chain c1 = c;
+                Chain c2 = c;
+                for (int a = 0; a < k; ++a)
+                {
+                    c1.p_anc[l][a] = static_cast<float>(p1[a]);
+                    c2.p_anc[l][a] = static_cast<float>(p2[a]);
+                }
+                const double f1 = fresh(c1) + helmert_ilr::ilr_log_det_jacobian(sl1, k);
+                const double f2 = fresh(c2) + helmert_ilr::ilr_log_det_jacobian(sl2, k);
+                anc_err = std::max(anc_err, std::abs((u1 - u2) + (f1 - f2)));
+
+                // Joint locus (w_anc, w_0..w_{K-1})
+                for (int pop = 0; pop < num_pops; ++pop)
+                {
+                    c.build_pop_locus_summary(pop, l, sc.all_summaries[0][pop], false);
+                }
+                const int jdim = (1 + num_pops) * d;
+                std::vector<double> q1(jdim), q2(jdim), gj(jdim);
+                helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k, q1.data());
+                for (int pop = 0; pop < num_pops; ++pop)
+                {
+                    helmert_ilr::simplex_to_ilr(
+                        sc.all_tables_d[pop][l].data(), k,
+                        q1.data() + static_cast<std::size_t>(pop + 1) * d);
+                }
+                for (int i = 0; i < jdim; ++i)
+                {
+                    q2[i] = q1[i] + 0.05 * ((i % 2 == 0) ? 1.0 : -1.0);
+                }
+                const double uj1 = c.freq_nuts_joint_locus_potential(l, q1.data(), gj.data(), false);
+                const double uj2 = c.freq_nuts_joint_locus_potential(l, q2.data(), gj.data(), false);
+                Chain jc1 = c;
+                Chain jc2 = c;
+                double jac1 = 0.0;
+                double jac2 = 0.0;
+                jac1 += helmert_ilr::ilr_log_det_jacobian(
+                    helmert_ilr::ilr_to_simplex(q1.data(), k, v.data(), p1.data()), k);
+                jac2 += helmert_ilr::ilr_log_det_jacobian(
+                    helmert_ilr::ilr_to_simplex(q2.data(), k, v.data(), p2.data()), k);
+                for (int a = 0; a < k; ++a)
+                {
+                    jc1.p_anc[l][a] = static_cast<float>(p1[a]);
+                    jc2.p_anc[l][a] = static_cast<float>(p2[a]);
+                }
+                for (int pop = 0; pop < num_pops; ++pop)
+                {
+                    jac1 += helmert_ilr::ilr_log_det_jacobian(
+                        helmert_ilr::ilr_to_simplex(
+                            q1.data() + static_cast<std::size_t>(pop + 1) * d, k,
+                            v.data(), p1.data()),
+                        k);
+                    jac2 += helmert_ilr::ilr_log_det_jacobian(
+                        helmert_ilr::ilr_to_simplex(
+                            q2.data() + static_cast<std::size_t>(pop + 1) * d, k,
+                            v.data(), p2.data()),
+                        k);
+                    for (int a = 0; a < k; ++a)
+                    {
+                        jc1.p[pop][l][a] = static_cast<float>(p1[a]);
+                        jc2.p[pop][l][a] = static_cast<float>(p2[a]);
+                    }
+                }
+                const double jf1 = fresh(jc1) + jac1;
+                const double jf2 = fresh(jc2) + jac2;
+                jl_err = std::max(jl_err, std::abs((uj1 - uj2) + (jf1 - jf2)));
+            }
+            out["p_anc_err"] = anc_err;
+            out["joint_locus_err"] = jl_err;
+        }
+
+        // 3. drift_centered, drift_nc, and drift_hyper vs fresh posterior
+        if (all_occupied)
+        {
+            const bool inc_h = c.params.hierarchical_drift;
+            const int ddim = num_pops + (inc_h ? 2 : 0);
+            const double lo_f = 1e-6;
+            const double hi_f = static_cast<double>(c.params.max_population_drift);
+            const double span_f = hi_f - lo_f;
+            const double span_mu = (1.0 - 1e-3) - 1e-3;
+            std::vector<double> q1(ddim), q2(ddim), gd(ddim);
+            for (int pop = 0; pop < num_pops; ++pop)
+            {
+                q1[pop] = blogit(static_cast<double>(c.drift[pop]), lo_f, hi_f);
+                q2[pop] = q1[pop] + 0.12 * ((pop % 2 == 0) ? 1.0 : -1.0);
+            }
+            if (inc_h)
+            {
+                const double kap =
+                    static_cast<double>(c.drift_a) + static_cast<double>(c.drift_b);
+                const double mu = static_cast<double>(c.drift_a) / kap;
+                q1[num_pops] = blogit(mu, 1e-3, 1.0 - 1e-3);
+                q1[num_pops + 1] = std::log(std::max(kap - 1e-3, 1e-12));
+                q2[num_pops] = q1[num_pops] + 0.10;
+                q2[num_pops + 1] = q1[num_pops + 1] - 0.10;
+            }
+            const double uc1 =
+                c.freq_nuts_drift_centered_potential(q1.data(), gd.data(), inc_h);
+            const double uc2 =
+                c.freq_nuts_drift_centered_potential(q2.data(), gd.data(), inc_h);
+            auto apply_drift_centered = [&](std::vector<double> const &qv, double &log_jac) {
+                Chain cp = c;
+                log_jac = 0.0;
+                for (int pop = 0; pop < num_pops; ++pop)
+                {
+                    cp.drift[pop] = static_cast<float>(lo_f + span_f * sig(qv[pop]));
+                    log_jac += std::log(span_f) + lsig(qv[pop]) + lsig(-qv[pop]);
+                }
+                if (inc_h)
+                {
+                    const double mu = 1e-3 + span_mu * sig(qv[num_pops]);
+                    const double kap = 1e-3 + std::exp(qv[num_pops + 1]);
+                    cp.drift_a = static_cast<float>(mu * kap);
+                    cp.drift_b = static_cast<float>((1.0 - mu) * kap);
+                    log_jac += std::log(span_mu) + lsig(qv[num_pops]) +
+                               lsig(-qv[num_pops]) + qv[num_pops + 1];
+                }
+                return fresh(cp);
+            };
+            double lj1 = 0.0, lj2 = 0.0;
+            const double fc1 = apply_drift_centered(q1, lj1) + lj1;
+            const double fc2 = apply_drift_centered(q2, lj2) + lj2;
+            out["drift_centered_err"] = std::abs((uc1 - uc2) + (fc1 - fc2));
+
+            // Non-centered drift-and-table
+            c.collect_locus_families(sc.locus_families);
+            sc.all_summaries.resize(num_loci);
+            sc.nc_w_anc.resize(num_loci);
+            sc.nc_u.resize(num_pops);
+            int total_ilr_dim = 0;
+            for (int pop = 0; pop < num_pops; ++pop)
+            {
+                sc.nc_u[pop].resize(num_loci);
+            }
+            for (int l = 0; l < num_loci; ++l)
+            {
+                const int k = c.genotyping_data.num_alleles[l];
+                const int d = k - 1;
+                total_ilr_dim += d;
+                sc.all_summaries[l].resize(num_pops);
+                sc.nc_w_anc[l].resize(d);
+                helmert_ilr::simplex_to_ilr(sc.all_p_anc_d[l].data(), k,
+                                            sc.nc_w_anc[l].data());
+                for (int pop = 0; pop < num_pops; ++pop)
+                {
+                    c.build_pop_locus_summary(pop, l, sc.all_summaries[l][pop],
+                                              false);
+                    sc.nc_u[pop][l].resize(d);
+                    helmert_ilr::simplex_to_ilr(sc.all_tables_d[pop][l].data(),
+                                                k, sc.nc_u[pop][l].data());
+                    const double inv_sf =
+                        1.0 / std::sqrt(static_cast<double>(c.drift[pop]));
+                    for (int j = 0; j < d; ++j)
+                    {
+                        sc.nc_u[pop][l][j] =
+                            (sc.nc_u[pop][l][j] - sc.nc_w_anc[l][j]) * inv_sf;
+                    }
+                }
+            }
+            const double unc1 =
+                c.freq_nuts_drift_nc_potential(q1.data(), gd.data(), inc_h, false);
+            const double unc2 =
+                c.freq_nuts_drift_nc_potential(q2.data(), gd.data(), inc_h, false);
+            auto apply_drift_nc = [&](std::vector<double> const &qv, double &log_jac) {
+                Chain cp = c;
+                log_jac = 0.0;
+                for (int pop = 0; pop < num_pops; ++pop)
+                {
+                    const double fk = lo_f + span_f * sig(qv[pop]);
+                    const double sf = std::sqrt(fk);
+                    cp.drift[pop] = static_cast<float>(fk);
+                    log_jac += std::log(span_f) + lsig(qv[pop]) + lsig(-qv[pop]) +
+                               0.5 * total_ilr_dim * std::log(fk);
+                    for (int l = 0; l < num_loci; ++l)
+                    {
+                        const int k = c.genotyping_data.num_alleles[l];
+                        const int d = k - 1;
+                        std::vector<double> wl(d), vl(k), pl(k);
+                        for (int j = 0; j < d; ++j)
+                        {
+                            wl[j] = sc.nc_w_anc[l][j] + sf * sc.nc_u[pop][l][j];
+                        }
+                        const double slp =
+                            helmert_ilr::ilr_to_simplex(wl.data(), k, vl.data(), pl.data());
+                        log_jac += helmert_ilr::ilr_log_det_jacobian(slp, k);
+                        for (int a = 0; a < k; ++a)
+                        {
+                            cp.p[pop][l][a] = static_cast<float>(pl[a]);
+                        }
+                    }
+                }
+                if (inc_h)
+                {
+                    const double mu = 1e-3 + span_mu * sig(qv[num_pops]);
+                    const double kap = 1e-3 + std::exp(qv[num_pops + 1]);
+                    cp.drift_a = static_cast<float>(mu * kap);
+                    cp.drift_b = static_cast<float>((1.0 - mu) * kap);
+                    log_jac += std::log(span_mu) + lsig(qv[num_pops]) +
+                               lsig(-qv[num_pops]) + qv[num_pops + 1];
+                }
+                return fresh(cp);
+            };
+            double nj1 = 0.0, nj2 = 0.0;
+            const double fn1 = apply_drift_nc(q1, nj1) + nj1;
+            const double fn2 = apply_drift_nc(q2, nj2) + nj2;
+            out["drift_nc_err"] = std::abs((unc1 - unc2) + (fn1 - fn2));
+
+            if (inc_h)
+            {
+                std::vector<double> zh1 = {q1[num_pops], q1[num_pops + 1]};
+                std::vector<double> zh2 = {q2[num_pops], q2[num_pops + 1]};
+                std::vector<double> gh(2);
+                const double uh1 = c.freq_nuts_drift_hyper_potential(zh1.data(), gh.data());
+                const double uh2 = c.freq_nuts_drift_hyper_potential(zh2.data(), gh.data());
+                auto apply_h = [&](std::vector<double> const &zv, double &lj) {
+                    Chain cp = c;
+                    const double mu = 1e-3 + span_mu * sig(zv[0]);
+                    const double kap = 1e-3 + std::exp(zv[1]);
+                    cp.drift_a = static_cast<float>(mu * kap);
+                    cp.drift_b = static_cast<float>((1.0 - mu) * kap);
+                    lj = std::log(span_mu) + lsig(zv[0]) + lsig(-zv[0]) + zv[1];
+                    return fresh(cp);
+                };
+                double hj1 = 0.0, hj2 = 0.0;
+                const double fh1 = apply_h(zh1, hj1) + hj1;
+                const double fh2 = apply_h(zh2, hj2) + hj2;
+                out["drift_hyper_err"] = std::abs((uh1 - uh2) + (fh1 - fh2));
+            }
+        }
+        return out;
+    }
 
     /// Chain::mh_reject, which is private, with the sampler reseeded first.
     bool mh_reject(std::uint32_t seed, double log_ratio)
@@ -55,7 +701,8 @@ class ChainProbe
         double llik = 0.0;
         for (int i = 0; i < static_cast<int>(r.genotyping_data.num_samples); ++i)
         {
-            const double w = r.sample_temp(i);
+            const double w_tx = r.tx_temp();
+            const double w_obs = r.obs_temp();
             for (int l = 0; l < static_cast<int>(r.genotyping_data.num_loci); ++l)
             {
                 if (r.genotyping_data.is_missing(l, i))
@@ -66,7 +713,9 @@ class ChainProbe
                     r.sample_transmission(i, l, r.frequency_table(i, l));
                 const double obs =
                     r.obs_log_likelihood(i, l, r.latent_genotypes_new[l][i]);
-                llik += w * (tx + obs);
+                llik += r.temper_obs_only()
+                            ? (tx + (w_obs == 0.0 ? 0.0 : w_obs * obs))
+                            : w_tx * (tx + obs);
             }
         }
         return llik + r.prior;
@@ -323,21 +972,25 @@ class ChainProbe
         {
             auto const &group = c.clone_groups_seen_[g];
             const auto &probs = c.clone_group_probs_[g];
+            const bool fixed_founders =
+                families or
+                (g < c.clone_group_fixed_founders_.size() and
+                 c.clone_group_fixed_founders_[g] != 0);
             int size = 1;
             for (std::size_t q = 0; q < group.clones.size() and size <= max_enumerated; ++q)
             {
                 size *= *std::max_element(c.genotyping_data.num_alleles.begin(),
                                           c.genotyping_data.num_alleles.end());
             }
-            if (probs.empty() or (!families and size > max_enumerated))
+            if (probs.empty() or (!fixed_founders and size > max_enumerated))
             {
                 continue;
             }
             ++checked;
             for (int k = 0; k < num_populations; ++k)
             {
-                lw[k] = families ? fresh_group_given_founders(group, k)
-                                 : fresh_group_marginal(group, k);
+                lw[k] = fixed_founders ? fresh_group_given_founders(group, k)
+                                       : fresh_group_marginal(group, k);
             }
             const double mx = *std::max_element(lw.begin(), lw.end());
             double total = 0.0;
@@ -428,6 +1081,15 @@ class ChainProbe
         {
             both("drift_prior", c.drift_prior_new, c.drift_prior_old, r.drift_prior_new);
             both("p_prior", c.p_prior_new, c.p_prior_old, r.p_prior_new);
+        }
+        if (c.params.site_field)
+        {
+            e.add_fresh("site_field_prior",
+                        diff(c.site_field_prior_, r.site_field_prior_));
+            e.add_fresh("site_field_term",
+                        diff(c.site_field_.term, r.site_field_.term));
+            e.add_fresh("site_field_quad",
+                        diff(c.site_field_.quad, r.site_field_.quad));
         }
         e.add_fresh("drift_hyper_prior",
                     diff(c.drift_hyper_prior_new, r.drift_hyper_prior_new));
@@ -551,9 +1213,17 @@ class ChainProbe
             Rcpp::List by_locus = latent[i];
             for (int l = 0; l < num_loci; ++l)
             {
-                Rcpp::IntegerVector alleles = by_locus[l];
-                c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
-                c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+                if (c.params.marginalize_latents)
+                {
+                    c.latent_genotypes_new[l][i].clear();
+                    c.latent_genotypes_old[l][i].clear();
+                }
+                else
+                {
+                    Rcpp::IntegerVector alleles = by_locus[l];
+                    c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
+                    c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+                }
             }
         }
         c.index_samples_by_population();
@@ -861,9 +1531,64 @@ class ChainProbe
                 const double fn = c.eps_neg[i] * c.params.max_eps_neg / num_alleles;
                 const double fp = c.eps_pos[i] * c.params.max_eps_pos / num_alleles;
                 present.assign(num_alleles, 0);
-                for (const int a : c.latent_genotypes_new[l][i])
+                if (c.params.marginalize_latents)
                 {
-                    present[a] = 1;
+                    // Draw a fresh latent genotype from the generative model
+                    // P(g | law, founders, eta, table), conditioned on
+                    // |S| <= d so the draw matches the Z-normalized founder
+                    // transmission law.
+                    const LineageLaw law = c.sample_law(i);
+                    const auto &founders = c.founders_at(i, l);
+                    const int f = static_cast<int>(founders.size());
+                    const double eta = c.founder_mismatch_rate;
+                    int d = law.base;
+                    int t = 0;
+                    unsigned pres_mask = 0u;
+                    while (true)
+                    {
+                        d = law.base;
+                        for (int tr = 0; tr < law.trials; ++tr)
+                        {
+                            if (c.sampler.sample_unif() < law.rate)
+                            {
+                                ++d;
+                            }
+                        }
+                        t = 0;
+                        pres_mask = 0u;
+                        for (int j = 0; j < f; ++j)
+                        {
+                            if (c.sampler.sample_unif() >= eta)
+                            {
+                                pres_mask |= (1u << j);
+                                ++t;
+                            }
+                        }
+                        if (t <= d)
+                        {
+                            break;
+                        }
+                    }
+                    for (int j = 0; j < f; ++j)
+                    {
+                        if (pres_mask & (1u << j))
+                        {
+                            present[founders[j]] = 1;
+                        }
+                    }
+                    const auto &table = c.frequency_table(i, l);
+                    for (int draw = 0; draw < d - t; ++draw)
+                    {
+                        const int a = c.sampler.sample_categorical(table);
+                        present[a] = 1;
+                    }
+                }
+                else
+                {
+                    for (const int a : c.latent_genotypes_new[l][i])
+                    {
+                        present[a] = 1;
+                    }
                 }
                 auto &called = GenotypingData::observed_alleles[l][i];
                 int count = 0;
@@ -1095,9 +1820,17 @@ class ChainProbe
             Rcpp::List by_locus = latent[i];
             for (int l = 0; l < num_loci; ++l)
             {
-                Rcpp::IntegerVector alleles = by_locus[l];
-                c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
-                c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+                if (c.params.marginalize_latents)
+                {
+                    c.latent_genotypes_new[l][i].clear();
+                    c.latent_genotypes_old[l][i].clear();
+                }
+                else
+                {
+                    Rcpp::IntegerVector alleles = by_locus[l];
+                    c.latent_genotypes_new[l][i].assign(alleles.begin(), alleles.end());
+                    c.latent_genotypes_old[l][i] = c.latent_genotypes_new[l][i];
+                }
             }
         }
         if (c.params.num_populations == 1)
@@ -1565,7 +2298,8 @@ Rcpp::List label_kernel_probe(Rcpp::List args, int sweeps, int split_merge_attem
 /// after each load is checked as the row "reload".
 // [[Rcpp::export]]
 Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
-                                  int reload_every = 0)
+                                  int reload_every = 0,
+                                  double obs_temp = -1.0)
 {
     Parameters params(args);
     GenotypingData genotyping_data(args);
@@ -1573,6 +2307,11 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
     if (mcmc->initialization_failed)
     {
         Rcpp::stop("initialization failed");
+    }
+    if (obs_temp >= 0.0)
+    {
+        mcmc->chains[0].set_temp(static_cast<float>(obs_temp));
+        mcmc->chains[0].set_temper_obs_only(true);
     }
     auto probe = std::make_unique<ChainProbe>(mcmc->chains[0]);
     std::vector<std::string> moves;
@@ -1622,6 +2361,11 @@ Rcpp::DataFrame sweep_state_probe(Rcpp::List args, int sweeps,
     };
     for (int s = 0; s < sweeps; ++s)
     {
+        if (obs_temp >= 0.0)
+        {
+            SmcEngine::update_latent_genotypes_from_prior(probe->c);
+            check("prior_latent_genotypes");
+        }
         mcmc->sweep(probe->c, s, mcmc->phase_for_step(s),
                     mcmc->split_merge_due(s), check);
         if (reload_every > 0 and (s + 1) % reload_every == 0)
@@ -3670,6 +4414,7 @@ class ChainProbe::CoiStateEnumeration
         {
             set_samples(pick);
             double base = 0.0;
+            double obs_sum = 0.0;
             for (int i = 0; i < num_samples; ++i)
             {
                 base += c.sampler.get_coi_log_prior(c.m[i], c.coi_mean(i));
@@ -3677,8 +4422,10 @@ class ChainProbe::CoiStateEnumeration
                 {
                     if (!c.genotyping_data.is_missing(l, i))
                     {
-                        base += c.sample_temp(i) *
-                                c.obs_log_likelihood(i, l, c.latent_genotypes_new[l][i]);
+                        const double obs = c.obs_log_likelihood(
+                            i, l, c.latent_genotypes_new[l][i]);
+                        obs_sum += obs;
+                        base += c.obs_temp() * obs;
                     }
                 }
             }
@@ -3688,6 +4435,7 @@ class ChainProbe::CoiStateEnumeration
             {
                 keys.push_back(prefix + exact->keys[q]);
                 log_weight.push_back(base + exact->log_marginal[q]);
+                obs_llik.push_back(obs_sum);
                 picks.push_back(pick);
                 clone_states.push_back(exact->states[q]);
             }
@@ -3752,8 +4500,15 @@ class ChainProbe::CoiStateEnumeration
 
     std::vector<std::string> keys;
     std::vector<double> log_weight;
+    std::vector<double> obs_llik;
     std::vector<double> prob;
     std::vector<Enumeration::State> clone_states;
+    std::vector<std::vector<int>> picks;
+
+    int sample_coi_at(int q, int sample) const
+    {
+        return options[sample][picks[q][sample]].coi;
+    }
 
    private:
     // What each sample can take: a COI and, at each observed locus, a
@@ -3802,7 +4557,6 @@ class ChainProbe::CoiStateEnumeration
     int num_samples;
     int num_loci;
     std::vector<std::vector<SampleState>> options;
-    std::vector<std::vector<int>> picks;
     std::unique_ptr<Enumeration> setter;
     std::vector<double> cumulative;
     std::map<std::string, int> index;
@@ -3955,6 +4709,122 @@ Rcpp::List coi_slot_probe(Rcpp::List args, Rcpp::IntegerVector z, double rho,
     ChainProbe::set_likeness_points(c, Rcpp::NumericVector::create(0.4),
                                     Rcpp::NumericVector::create(1.0));
     return ChainProbe(c).coi_state_draws(draws, moves);
+}
+
+/// Exact marginal log-likelihood and posterior expectations over (COI,
+/// latent genotypes, clone state) for coi_slot_probe's scenario, holding
+/// allele frequencies, error rates and clone hyperparameters fixed.
+// [[Rcpp::export]]
+Rcpp::List exact_coi_slot_log_z(Rcpp::List args, Rcpp::IntegerVector z,
+                                double rho, double gamma, double eta,
+                                double xi = 0.5, double group_drift = 0.5,
+                                double coi_rate = 0.0)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    if (!params.clone_sharing)
+    {
+        Rcpp::stop("the probe needs clone_sharing = TRUE");
+    }
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    Chain &c = mcmc.chains[0];
+    set_coi_scenario(c, z, rho, gamma, eta, xi, group_drift, coi_rate);
+    ChainProbe::set_likeness_points(c, Rcpp::NumericVector::create(0.4),
+                                    Rcpp::NumericVector::create(1.0));
+    ChainProbe::CoiStateEnumeration exact(c);
+    const int num_keys = static_cast<int>(exact.keys.size());
+    const double post_peak =
+        *std::max_element(exact.log_weight.begin(), exact.log_weight.end());
+    double post_sum = 0.0;
+    double prior_peak = -std::numeric_limits<double>::infinity();
+    for (int q = 0; q < num_keys; ++q)
+    {
+        post_sum += std::exp(exact.log_weight[q] - post_peak);
+        prior_peak = std::max(prior_peak, exact.log_weight[q] - exact.obs_llik[q]);
+    }
+    double prior_sum = 0.0;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        prior_sum +=
+            std::exp((exact.log_weight[q] - exact.obs_llik[q]) - prior_peak);
+    }
+    const double log_z =
+        (post_peak + std::log(post_sum)) - (prior_peak + std::log(prior_sum));
+
+    const int num_samples = static_cast<int>(c.z.size());
+    std::vector<double> mean_coi(num_samples, 0.0);
+    double mean_clones = 0.0;
+    double mean_shared = 0.0;
+    double mean_families_2plus = 0.0;
+    for (int q = 0; q < num_keys; ++q)
+    {
+        const double w = exact.prob[q];
+        for (int i = 0; i < num_samples; ++i)
+        {
+            mean_coi[i] += w * exact.sample_coi_at(q, i);
+        }
+        auto const &st = exact.clone_states[q];
+        const int n_clones = static_cast<int>(st.carriers.size());
+        mean_clones += w * n_clones;
+        int n_shared = 0;
+        for (auto const &carriers : st.carriers)
+        {
+            n_shared += static_cast<int>(carriers.size()) >= 2;
+        }
+        mean_shared += w * n_shared;
+        if (params.clone_families)
+        {
+            std::map<int, int> fam_sizes;
+            for (const int f : st.family)
+            {
+                if (f >= 0)
+                {
+                    ++fam_sizes[f];
+                }
+            }
+            int f2 = 0;
+            for (auto const &kv : fam_sizes)
+            {
+                f2 += kv.second >= 2;
+            }
+            mean_families_2plus += w * f2;
+        }
+    }
+
+    // Export the fixed scenario parameters so smc_oracle_probe can evaluate
+    // the identical conditional target.
+    Rcpp::List p_list(params.num_populations);
+    for (int k = 0; k < params.num_populations; ++k)
+    {
+        Rcpp::List by_locus(genotyping_data.num_loci);
+        for (std::size_t l = 0; l < genotyping_data.num_loci; ++l)
+        {
+            by_locus[l] = Rcpp::wrap(c.p[k][l]);
+        }
+        p_list[k] = by_locus;
+    }
+    return Rcpp::List::create(
+        Rcpp::Named("log_z") = log_z,
+        Rcpp::Named("num_states") = num_keys,
+        Rcpp::Named("mean_coi") = mean_coi,
+        Rcpp::Named("mean_clones") = mean_clones,
+        Rcpp::Named("mean_shared_clones") = mean_shared,
+        Rcpp::Named("mean_families_2plus") = mean_families_2plus,
+        Rcpp::Named("scenario") = Rcpp::List::create(
+            Rcpp::Named("p") = p_list,
+            Rcpp::Named("eps_pos") = c.eps_pos,
+            Rcpp::Named("eps_neg") = c.eps_neg,
+            Rcpp::Named("z") = c.z,
+            Rcpp::Named("mean_coi") = c.mean_coi,
+            Rcpp::Named("rho") = c.clone_fill_rate,
+            Rcpp::Named("gamma") = c.clone_concentration,
+            Rcpp::Named("eta") = c.founder_mismatch_rate,
+            Rcpp::Named("xi") = c.family_joining_rate,
+            Rcpp::Named("group_drift") = c.urn_law.drift));
 }
 
 /// The founder law of related groups on its own (FamilyFounderLaw's
@@ -4148,4 +5018,72 @@ Rcpp::List mh_reject_probe(Rcpp::List args, int seed, double log_ratio)
         probe.mh_reject(static_cast<std::uint32_t>(seed), log_ratio);
     return Rcpp::List::create(Rcpp::Named("u") = u,
                               Rcpp::Named("reject") = reject);
+}
+
+/// Finite-difference gradient parity probe for F-model and allele-frequency
+/// NUTS potentials (`p`, `p_anc`, `joint_locus`, `drift_centered`, `drift_nc`,
+/// `drift_hyper`).
+// [[Rcpp::export]]
+Rcpp::List f_model_nuts_grad_probe(Rcpp::List args, int warmup_sweeps = 10,
+                                   double eps = 1e-6)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    for (int s = 0; s < warmup_sweeps; ++s)
+    {
+        const bool sm = params.split_merge_interval > 0 &&
+                        (s % params.split_merge_interval == 0);
+        mcmc.sweep(mcmc.chains[0], s, MCMC::SweepPhase::Burnin, sm);
+    }
+    ChainProbe probe(mcmc.chains[0]);
+    return probe.freq_nuts_grad_check(eps);
+}
+
+/// Potential-vs-posterior assembly probe comparing U(q1) - U(q2) directly
+/// against ChainProbe::fresh(q1) - ChainProbe::fresh(q2) + log-Jacobian change.
+// [[Rcpp::export]]
+Rcpp::List f_model_nuts_potential_probe(Rcpp::List args, int warmup_sweeps = 10)
+{
+    Parameters params(args);
+    GenotypingData genotyping_data(args);
+    MCMC mcmc(genotyping_data, params);
+    if (mcmc.initialization_failed)
+    {
+        Rcpp::stop("initialization failed");
+    }
+    for (int s = 0; s < warmup_sweeps; ++s)
+    {
+        const bool sm = params.split_merge_interval > 0 &&
+                        (s % params.split_merge_interval == 0);
+        mcmc.sweep(mcmc.chains[0], s, MCMC::SweepPhase::Burnin, sm);
+    }
+    ChainProbe probe(mcmc.chains[0]);
+    return probe.freq_nuts_potential_check();
+}
+
+/// Verify math_fast::lgamma_digamma_pos against R::lgammafn and R::digamma.
+// [[Rcpp::export]]
+Rcpp::List math_fast_probe(Rcpp::NumericVector xs)
+{
+    const R_xlen_t n = xs.size();
+    Rcpp::NumericVector lg_err(n);
+    Rcpp::NumericVector dg_err(n);
+    for (R_xlen_t i = 0; i < n; ++i)
+    {
+        const double x = xs[i];
+        double lg = 0.0;
+        double dg = 0.0;
+        math_fast::lgamma_digamma_pos(x, lg, dg);
+        const double ref_lg = R::lgammafn(x);
+        const double ref_dg = R::digamma(x);
+        lg_err[i] = std::abs(lg - ref_lg) / std::max(1.0, std::abs(ref_lg));
+        dg_err[i] = std::abs(dg - ref_dg) / std::max(1.0, std::abs(ref_dg));
+    }
+    return Rcpp::List::create(Rcpp::Named("lg_rel_err") = lg_err,
+                              Rcpp::Named("dg_rel_err") = dg_err);
 }

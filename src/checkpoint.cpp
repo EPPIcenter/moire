@@ -50,15 +50,22 @@
 //       urn_law (UrnFounderLaw: drift; held must be false);
 //       label_schedule_ (LabelSchedule: all 18 fields); tx_evals_ (restored
 //       across canonicalize()); site_field_ (SiteField state when
-//       params.site_field); obs_.evenness() (WithinHostEvenness when
-//       obs_.has_evenness()); sampler.eng (Sampler engine, restored last).
+//       params.site_field); freq_nuts_ (FModelNutsState when
+//       params.freq_use_nuts); obs_.evenness() (WithinHostEvenness when
+//       obs_.has_evenness()); read-count within-host NUTS state
+//       (count_sample_nuts_, when obs_.has_evenness() and
+//       params.within_host_use_nuts); sampler.eng (Sampler engine, restored
+//       last).
 //     Note: some saved fields are also refreshed by canonicalize()
 //     (clones_[c].carriers, clones_[c].population without free_origin,
 //     families_[g].clones, families_[g].population, and p under site_field).
 //   Caches (rebuilt by Chain::canonicalize() from primary state):
 //     latent_genotypes_old; obs_'s live_ and saved_ observation terms;
 //     genotyping_llik_new/old, genotyping_tx_part_new/old,
-//     genotyping_obs_part_new/old, genotyping_llik_total_;
+//     genotyping_obs_part_new/old, genotyping_llik_total_,
+//     genotyping_tx_total_, genotyping_obs_total_;
+//     tx_llik, obs_llik, temper_obs_only_ (SMC-only mode, always false on
+//     checkpointed runs);
 //     eps_neg_prior_new/old, eps_pos_prior_new/old, kappa_prior_new/old,
 //     coi_prior_new/old, relatedness_prior_new/old, clone_slot_prior_new/old,
 //     sample_prior_total_; mean_coi_hyper_prior_new/old;
@@ -68,7 +75,9 @@
 //     site_field_prior_ and SiteField's kernel/precision_g/quad/term;
 //     samples_by_population_, family_members_; llik, prior;
 //     transmission_'s spanning, coverage and weight memos (cleared by
-//     TransmissionProcess::clear_memos()); sampler's distribution carried
+//     TransmissionProcess::clear_memos()); egf_marginal_'s weight and
+//     Bernoulli-cumulant memos (cleared by EgfMarginal::clear_memos());
+//     sampler's distribution carried
 //     state and ztpois/log-Beta memos (reset by Sampler::reset_carried_state());
 //     deterministic single-rate log memos (descent_prior_logs_,
 //     outsider_prior_logs_, member_side_logs_, partial_side_logs_,
@@ -83,6 +92,7 @@
 //     length_max}, sampler.{lgamma_lut, coi_cap_}.
 //   Scratch (written before read within a move or intra-sweep sequence):
 //     p_logit_, p_prop_, p_prev_, logit_sum_scratch_, p_member_terms_,
+//     p_egf_salt_, egf_marginal_'s scratch vectors,
 //     lineage_weights_.{pow_rate_, pow_comp_}, ecoi_f_, ecoi_generic_,
 //     ecoi_f_by_draws_, ecoi_min_draw_, ecoi_geo_u_, ecoi_geo_loci_,
 //     ecoi_f_offset_, ecoi_min_draws_, ecoi_max_latent_, ecoi_loglik_mono_,
@@ -109,7 +119,8 @@
 //     founder_terms_, slot_families_limited_, slot_family_allowed_,
 //     slot_family_score_, slot_family_locus_, slot_family_candidates_,
 //     slot_family_ranked_, slot_latent_, clone_groups_seen_,
-//     clone_group_probs_, likeness_alike_, likeness_apart_, family_outcross_,
+//     clone_group_probs_, clone_group_fixed_founders_, likeness_alike_,
+//     likeness_apart_, family_outcross_,
 //     level_fresh_base_, level_products_, level_scale_, level_log_total_,
 //     level_base_, level_base_log_, level_fresh_, level_fresh_site_,
 //     level_parts_, outsider_weights_, lone_masses_, lone_member_log_,
@@ -121,8 +132,10 @@
 //     phase_pairs_, kin_log_tables_, kin_log_filled_, kin_founder_prior_,
 //     kin_founder_change_, kin_founder_proposed_, outcross_targets_,
 //     outcross_weights_, outcross_joined_, outcross_side_weights_,
-//     outcross_saved_clones_, force_accept_ & last_split_merge_log_ratio_
-//     (probe-only).
+//     outcross_saved_clones_, freq_nuts_scratch_, within_host_nuts_scratch_,
+//     count_eval_cache_, count_obs_row_, count_latent_row_, nuts_q_,
+//     probe_drop_eps_neg_jacobian_, force_accept_ &
+//     last_split_merge_log_ratio_ (probe-only).
 //
 // Chain::CloneMeta (src/chain.h)
 //   State: carriers (also recounted in canonicalize()), population (origin
@@ -153,9 +166,15 @@
 // SiteField (src/site_field.h, active when params.site_field)
 //   State: variance, length, nugget, g, pcn_beta, pcn_accept, pcn_attempt,
 //     hyper_sd[2][3], hyper_accept[2][3], hyper_attempt[2][3], anc_sd[2],
-//     anc_accept[2], anc_attempt[2].
+//     anc_accept[2], anc_attempt[2]; plus (when params.site_field_use_nuts)
+//     nuts_joint, nuts_anc_held, nuts_hyper_centered.
 //   Caches (rebuilt by Chain::refresh_site_field()): precision_g, quad, term,
 //     lower, precision, precision_ones, ones_quad, log_det.
+//   Scratch (non-state): nuts_scratch, nuts_q, nuts_v_anc, nuts_p_anc,
+//     nuts_grad_v_anc, nuts_grad_w_anc, nuts_tables, nuts_grad_tables,
+//     nuts_grad_x, nuts_u_buf, nuts_g_buf, nuts_gx_buf, nuts_gu_buf,
+//     nuts_grad_fresh, nuts_h_vals, nuts_d_log_p, nuts_lower, nuts_exp_d,
+//     nuts_grad_lower, nuts_grad_r.
 //   Constant: num_sites, dist, length_min, length_max.
 //
 // WithinHostEvenness (src/observation_state.h, active when obs_.has_evenness())
@@ -265,6 +284,7 @@ void Chain::canonicalize()
     const long long saved_tx_evals = tx_evals_;
     latent_genotypes_old = latent_genotypes_new;
     transmission_.clear_memos();
+    egf_marginal_.clear_memos();
     index_samples_by_population();
     count_clone_carriers();
     count_family_clones();
@@ -316,6 +336,12 @@ Rcpp::List Chain::save_state() const
             w.put(("site_field.anc_accept" + at).c_str(), f.anc_accept[held]);
             w.put(("site_field.anc_attempt" + at).c_str(), f.anc_attempt[held]);
         }
+        if (params.site_field_use_nuts)
+        {
+            w.put("site_field.nuts_joint", f.nuts_joint);
+            w.put("site_field.nuts_anc_held", f.nuts_anc_held);
+            w.put("site_field.nuts_hyper_centered", f.nuts_hyper_centered);
+        }
     }
     if (obs_.has_evenness())
     {
@@ -323,6 +349,19 @@ Rcpp::List Chain::save_state() const
 #define MOIRE_PUT(field) w.put("evenness." #field, e.field);
         MOIRE_EVENNESS_STATE(MOIRE_PUT)
 #undef MOIRE_PUT
+        if (params.within_host_use_nuts)
+        {
+            w.put("within_host_nuts.count_sample", count_sample_nuts_);
+        }
+    }
+    if (params.freq_use_nuts)
+    {
+        w.put("freq_nuts.nuts_p", freq_nuts_.nuts_p);
+        w.put("freq_nuts.nuts_p_anc", freq_nuts_.nuts_p_anc);
+        w.put("freq_nuts.nuts_joint_locus", freq_nuts_.nuts_joint_locus);
+        w.put("freq_nuts.nuts_drift_centered", freq_nuts_.nuts_drift_centered);
+        w.put("freq_nuts.nuts_drift_nc", freq_nuts_.nuts_drift_nc);
+        w.put("freq_nuts.nuts_drift_hyper", freq_nuts_.nuts_drift_hyper);
     }
     w.put("engine", sampler.engine_state());
     return w.list();
@@ -362,6 +401,12 @@ void Chain::load_state(Rcpp::List state)
             in.get(("site_field.anc_accept" + at).c_str(), f.anc_accept[held]);
             in.get(("site_field.anc_attempt" + at).c_str(), f.anc_attempt[held]);
         }
+        if (params.site_field_use_nuts)
+        {
+            in.get("site_field.nuts_joint", f.nuts_joint);
+            in.get("site_field.nuts_anc_held", f.nuts_anc_held);
+            in.get("site_field.nuts_hyper_centered", f.nuts_hyper_centered);
+        }
     }
     if (obs_.has_evenness())
     {
@@ -369,6 +414,19 @@ void Chain::load_state(Rcpp::List state)
 #define MOIRE_GET(field) in.get("evenness." #field, e.field);
         MOIRE_EVENNESS_STATE(MOIRE_GET)
 #undef MOIRE_GET
+        if (params.within_host_use_nuts)
+        {
+            in.get("within_host_nuts.count_sample", count_sample_nuts_);
+        }
+    }
+    if (params.freq_use_nuts)
+    {
+        in.get("freq_nuts.nuts_p", freq_nuts_.nuts_p);
+        in.get("freq_nuts.nuts_p_anc", freq_nuts_.nuts_p_anc);
+        in.get("freq_nuts.nuts_joint_locus", freq_nuts_.nuts_joint_locus);
+        in.get("freq_nuts.nuts_drift_centered", freq_nuts_.nuts_drift_centered);
+        in.get("freq_nuts.nuts_drift_nc", freq_nuts_.nuts_drift_nc);
+        in.get("freq_nuts.nuts_drift_hyper", freq_nuts_.nuts_drift_hyper);
     }
 
     // Read the engine before finishing, then restore it after canonicalize()

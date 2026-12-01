@@ -92,11 +92,12 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     omp_set_num_threads(params.pt_num_threads);
 
     const size_t n_pt = params.pt_chains.size();
+    temp_gradient = params.pt_chains;
+
     std::vector<std::unique_ptr<Chain>> constructed(n_pt);
     std::vector<bool> any_ill_conditioned(n_pt, false);
     std::vector<InitializationDiagnostics> per_chain_diag(n_pt);
     std::vector<int> chains_attempted_flags(n_pt, 0);
-    temp_gradient = params.pt_chains;
 
     #pragma omp parallel for
     for (size_t i = 0; i < n_pt; i++)
@@ -194,8 +195,15 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     std::iota(swap_indices.begin(), swap_indices.end(), 0);
 };
 
-void MCMC::within_host_moves(Chain &chain, int step, const MoveHook &after_move)
+void MCMC::within_host_moves_for(Chain &chain, Parameters const &params,
+                                 std::vector<std::string> const &skipped_moves,
+                                 int step, const MoveHook &after_move)
 {
+    const auto move_skipped = [&](const char *move) {
+        return !skipped_moves.empty() and
+               std::find(skipped_moves.begin(), skipped_moves.end(), move) !=
+                   skipped_moves.end();
+    };
     // The collapsed lambda move reads the per-sample grid the within-host
     // move leaves behind, and that grid is only the current conditional
     // while nothing it depends on has moved. Under co-transmission the
@@ -205,7 +213,7 @@ void MCMC::within_host_moves(Chain &chain, int step, const MoveHook &after_move)
     // (J, B) from a stale conditional whenever lambda was accepted, which
     // tilted the joint toward high B and biased omega upward.
     const auto run = [&](const char *move, auto &&update) {
-        if (is_skipped(move))
+        if (move_skipped(move))
         {
             return;
         }
@@ -230,11 +238,24 @@ void MCMC::within_host_moves(Chain &chain, int step, const MoveHook &after_move)
     run("mean_coi", [&] { chain.update_mean_coi(step); });
 }
 
-void MCMC::sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
-                 const MoveHook &after_move)
+void MCMC::within_host_moves(Chain &chain, int step,
+                             const MoveHook &after_move) const
 {
+    within_host_moves_for(chain, params, skipped_moves, step, after_move);
+}
+
+void MCMC::sweep_chain(Chain &chain, Parameters const &params,
+                       std::vector<std::string> const &skipped_moves, int step,
+                       SweepPhase phase, bool split_merge,
+                       const MoveHook &after_move)
+{
+    const auto move_skipped = [&](const char *move) {
+        return !skipped_moves.empty() and
+               std::find(skipped_moves.begin(), skipped_moves.end(), move) !=
+                   skipped_moves.end();
+    };
     const auto run = [&](const char *move, auto &&update) {
-        if (is_skipped(move))
+        if (move_skipped(move))
         {
             return;
         }
@@ -260,9 +281,17 @@ void MCMC::sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
             run("start_families", [&] { chain.start_families(step); });
         }
     }
-    run("eps_neg", [&] { chain.update_eps_neg(step); });
-    run("eps_pos", [&] { chain.update_eps_pos(step); });
-    run("kappa", [&] { chain.update_kappa(step); });
+    if (params.count_observation and params.within_host_use_nuts)
+    {
+        run("within_host_count_nuts",
+            [&] { chain.update_within_host_count_nuts(step); });
+    }
+    else
+    {
+        run("eps_neg", [&] { chain.update_eps_neg(step); });
+        run("eps_pos", [&] { chain.update_eps_pos(step); });
+        run("kappa", [&] { chain.update_kappa(step); });
+    }
     // Known tables (site_freqs) stay put, and so does what only they inform.
     if (!params.fixed_site_freqs)
     {
@@ -285,10 +314,16 @@ void MCMC::sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
     {
         run("split_merge", [&] { chain.update_split_merge(step); });
     }
-    run("latent_genotypes", [&] { chain.update_latent_genotypes(step); });
+    if (!params.marginalize_latents)
+    {
+        run("latent_genotypes", [&] { chain.update_latent_genotypes(step); });
+    }
     run("m", [&] { chain.update_m(step); });
-    within_host_moves(chain, step, after_move);
-    run("samples", [&] { chain.update_samples(step); });
+    within_host_moves_for(chain, params, skipped_moves, step, after_move);
+    if (!params.marginalize_latents)
+    {
+        run("samples", [&] { chain.update_samples(step); });
+    }
     // Outside the eff-COI and mean-COI pair, whose cached terms read the
     // founders.
     if (params.clone_sharing)
@@ -361,11 +396,11 @@ void MCMC::sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
     }
 }
 
-bool MCMC::is_skipped(const char *move) const
+void MCMC::sweep(Chain &chain, int step, SweepPhase phase, bool split_merge,
+                 const MoveHook &after_move) const
 {
-    return !skipped_moves.empty() and
-           std::find(skipped_moves.begin(), skipped_moves.end(), move) !=
-               skipped_moves.end();
+    sweep_chain(chain, params, skipped_moves, step, phase, split_merge,
+                after_move);
 }
 
 bool MCMC::split_merge_due(int step) const
@@ -698,9 +733,26 @@ void MCMC::sample(int step)
 
             if (params.record_latent_genotypes)
             {
-                for (size_t kk = 0; kk < genotyping_data.num_loci; ++kk)
+                if (params.marginalize_latents)
                 {
-                    latent_genotypes_store[jj][kk].push_back(chain.latent_genotypes_new[kk][jj]);
+                    const long long iter =
+                        static_cast<long long>(params.burnin) + step + 1;
+                    std::vector<int> drawn;
+                    for (size_t kk = 0; kk < genotyping_data.num_loci; ++kk)
+                    {
+                        chain.sample_conditional_latent_genotype(
+                            static_cast<int>(jj), static_cast<int>(kk), iter,
+                            drawn);
+                        latent_genotypes_store[jj][kk].push_back(drawn);
+                    }
+                }
+                else
+                {
+                    for (size_t kk = 0; kk < genotyping_data.num_loci; ++kk)
+                    {
+                        latent_genotypes_store[jj][kk].push_back(
+                            chain.latent_genotypes_new[kk][jj]);
+                    }
                 }
             }
         }

@@ -5,8 +5,8 @@ label_kernel_probe <- function(args, sweeps, split_merge_attempts) {
     .Call(`_moire_label_kernel_probe`, args, sweeps, split_merge_attempts)
 }
 
-sweep_state_probe <- function(args, sweeps, reload_every = 0L) {
-    .Call(`_moire_sweep_state_probe`, args, sweeps, reload_every)
+sweep_state_probe <- function(args, sweeps, reload_every = 0L, obs_temp = -1.0) {
+    .Call(`_moire_sweep_state_probe`, args, sweeps, reload_every, obs_temp)
 }
 
 geweke_probe <- function(args, burn, sweeps, thin, keep_data = FALSE, continue_sweeps = 0L, continue_thin = 1L, skip = as.character( c()), start = NULL, reload_every = 0L) {
@@ -29,6 +29,10 @@ coi_slot_probe <- function(args, z, rho, gamma, eta, draws, moves, xi = 0.5, gro
     .Call(`_moire_coi_slot_probe`, args, z, rho, gamma, eta, draws, moves, xi, group_drift, coi_rate)
 }
 
+exact_coi_slot_log_z <- function(args, z, rho, gamma, eta, xi = 0.5, group_drift = 0.5, coi_rate = 0.0) {
+    .Call(`_moire_exact_coi_slot_log_z`, args, z, rho, gamma, eta, xi, group_drift, coi_rate)
+}
+
 founder_law_probe <- function(table, founders, parents, mismatch, drift = 0.5, shares = NULL, share = 1.0, fresh = NULL, share_fresh = NULL, outcross = NULL, likeness = 0.0, sides = NULL) {
     .Call(`_moire_founder_law_probe`, table, founders, parents, mismatch, drift, shares, share, fresh, share_fresh, outcross, likeness, sides)
 }
@@ -43,6 +47,18 @@ log_product_probe <- function(factors) {
 
 mh_reject_probe <- function(args, seed, log_ratio) {
     .Call(`_moire_mh_reject_probe`, args, seed, log_ratio)
+}
+
+f_model_nuts_grad_probe <- function(args, warmup_sweeps = 10L, eps = 1e-6) {
+    .Call(`_moire_f_model_nuts_grad_probe`, args, warmup_sweeps, eps)
+}
+
+f_model_nuts_potential_probe <- function(args, warmup_sweeps = 10L) {
+    .Call(`_moire_f_model_nuts_potential_probe`, args, warmup_sweeps)
+}
+
+math_fast_probe <- function(xs) {
+    .Call(`_moire_math_fast_probe`, xs)
 }
 
 checkpoint_trace_probe <- function(args, sweeps, checkpoint_every, resume_at = 0L) {
@@ -105,6 +121,18 @@ mcmc_driver_result <- function(driver) {
     .Call(`_moire_mcmc_driver_result`, driver)
 }
 
+egf_marginal_probe <- function(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, founders = integerVector(), mismatch_rate = 0.0, force_direct = FALSE) {
+    .Call(`_moire_egf_marginal_probe`, obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, founders, mismatch_rate, force_direct)
+}
+
+egf_sample_probe <- function(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, num_draws, seed = 1L, founders = integerVector(), mismatch_rate = 0.0) {
+    .Call(`_moire_egf_sample_probe`, obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, num_draws, seed, founders, mismatch_rate)
+}
+
+egf_power_sum_salt_probe <- function(obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, alleles, new_p_vals, accept_flags) {
+    .Call(`_moire_egf_power_sum_salt_probe`, obs_calls, frequencies, q_pos, q_neg, base, trials, rate, max_coi, alleles, new_p_vals, accept_flags)
+}
+
 fsync_path <- function(path) {
     invisible(.Call(`_moire_fsync_path`, path))
 }
@@ -165,11 +193,51 @@ stop_profiler <- function() {
     .Call(`_moire_stop_profiler`)
 }
 
+helmert_ilr_probe <- function(p_in, eps = 1e-6) {
+    .Call(`_moire_helmert_ilr_probe`, p_in, eps)
+}
+
+transmission_grad_probe <- function(latent_in, freq_in, base, trials, rate, founders_in, mismatch_rate, eps = 1e-6) {
+    .Call(`_moire_transmission_grad_probe`, latent_in, freq_in, base, trials, rate, founders_in, mismatch_rate, eps)
+}
+
+founder_law_grad_probe <- function(table_in, founders_in, parents, drift, mismatch, shares_in, fresh_in, outcross_in, likeness, sides_in, eps = 1e-6) {
+    .Call(`_moire_founder_law_grad_probe`, table_in, founders_in, parents, drift, mismatch, shares_in, fresh_in, outcross_in, likeness, sides_in, eps)
+}
+
+site_field_grad_probe <- function(args, sweeps_before = 5L, eps = 1e-6, temperature = 1.0) {
+    .Call(`_moire_site_field_grad_probe`, args, sweeps_before, eps, temperature)
+}
+
+smc_oracle_probe <- function(args, num_particles = 256L, rejuv_sweeps = 5L, ess_fraction = 0.5, replicates = 1L, num_threads = 1L, skip = as.character( c()), rejuv_temp_scale = 1.0, init_mode = "exact_prior", fixed_scenario = NULL, max_stages = 250L) {
+    .Call(`_moire_smc_oracle_probe`, args, num_particles, rejuv_sweeps, ess_fraction, replicates, num_threads, skip, rejuv_temp_scale, init_mode, fixed_scenario, max_stages)
+}
+
+smc_prior_invariance_probe <- function(args, num_particles = 256L, sweeps = 5L, num_threads = 1L) {
+    .Call(`_moire_smc_prior_invariance_probe`, args, num_particles, sweeps, num_threads)
+}
+
 transmission_probe <- function(latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut = FALSE, founders = integerVector(), mismatch_rate = 0.0) {
     .Call(`_moire_transmission_probe`, latent, frequencies, base, trials, rate, max_coi, point_mass_shortcut, founders, mismatch_rate)
 }
 
 mcmc_samplers <- function(args) {
     .Call(`_moire_mcmc_samplers`, args)
+}
+
+within_host_nuts_gradient_probe <- function(args, sample_1based = 1L, eps_fd = 3e-5, warmup_sweeps = 5L) {
+    .Call(`_moire_within_host_nuts_gradient_probe`, args, sample_1based, eps_fd, warmup_sweeps)
+}
+
+within_host_nuts_potential_probe <- function(args, sample_1based = 1L, warmup_sweeps = 5L) {
+    .Call(`_moire_within_host_nuts_potential_probe`, args, sample_1based, warmup_sweeps)
+}
+
+block_nuts_gaussian_probe <- function(mu, prec, burnin = 600L, draws = 2000L, seed = 42L) {
+    .Call(`_moire_block_nuts_gaussian_probe`, mu, prec, burnin, draws, seed)
+}
+
+within_host_geweke_probe <- function(args, burn, sweeps, thin, start, redraw_obs = TRUE, drop_logit_jacobian = FALSE) {
+    .Call(`_moire_within_host_geweke_probe`, args, burn, sweeps, thin, start, redraw_obs, drop_logit_jacobian)
 }
 

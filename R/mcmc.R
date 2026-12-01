@@ -54,6 +54,12 @@
 #' @param record_latent_genotypes Logical indicating whether or not to record
 #' the latent genotypes at each step of the MCMC. WARNING: This will increase
 #' the size of the output object significantly.
+#' @param marginalize_latents Logical. Sum out latent genotypes exactly at each
+#'  locus under the binary observation model using positive-term exponential
+#'  generating functions, skipping the latent-genotype and joint sample moves.
+#'  Cannot be combined with `count_observation = TRUE`. When
+#'  `record_latent_genotypes = TRUE`, conditional latent genotypes are drawn on
+#'  demand via backward dynamic programming at recorded sweeps. Default `FALSE`.
 #' @param num_chains Total number of chains to run, possibly simultaneously
 #' @param num_cores How many independent chains to run at once, passed to
 #'  [parallel::mclapply()] as `mc.cores`. `num_cores * pt_num_threads` should
@@ -198,6 +204,14 @@
 #' @param kappa_mu_mean,kappa_mu_sd Normal prior on the log of the mean
 #'  within-host evenness. The default centres \eqn{\kappa} near 0.5, an
 #'  uneven host whose second strain is a minority, with a unit log sd.
+#' @param within_host_sampler Character, `"rw"` (default) or `"nuts"`. Selects
+#'  the transition kernel for each sample's continuous observation parameters
+#'  under the read-count observation model (false-positive rate,
+#'  false-negative rate, and within-host evenness): `"rw"` runs the default
+#'  random-walk updates; `"nuts"` updates those three coordinates jointly per
+#'  sample with dense-mass dynamic multinomial NUTS, followed by the exact
+#'  conjugate Gibbs update for the within-host evenness hierarchy. Only used
+#'  with `count_observation = TRUE`.
 #' @param kappa_sigma_shape,kappa_sigma_scale Inverse-gamma prior on the
 #'  variance of log \eqn{\kappa} across samples.
 #' @param co_transmission Logical. Model within-host relatedness through the
@@ -444,6 +458,13 @@
 #'  (in the order of the sites' labels), each holding one frequency vector
 #'  per locus. For validation on simulations, where the true tables are
 #'  known.
+#' @param freq_sampler Character, `"salt"` (default) or `"nuts"`. Selects the
+#'  sampler for allele frequencies and the F-model drift hierarchy: `"salt"`
+#'  uses MOIRE's single-allele logit random walk (SALT) and scalar drift
+#'  Metropolis moves; `"nuts"` uses Helmert-ILR No-U-Turn sampling on allele
+#'  and ancestral frequencies and dense-mass centered/non-centered NUTS on the
+#'  drift hierarchy. Cannot be combined with `site_field = TRUE`, and is
+#'  disabled with a warning when `site_freqs` fixes the frequency tables.
 #' @param site_field Logical, or `NULL`. With `population_labels`, give the
 #'  sites' tables a prior that lets nearby sites agree, in place of each
 #'  site's independent drift from the ancestral table: each site's log allele
@@ -461,6 +482,12 @@
 #'  shortest and longest correlation length, in kilometres; the length is
 #'  log-uniform between them. The default runs from half the shortest
 #'  distance between two sites to twice the longest.
+#' @param site_field_sampler Character, `"rw"` (default) or `"nuts"`. Selects
+#'  the sampler for the site field and its hyperparameters: `"rw"` uses
+#'  random-walk and Crank-Nicolson moves; `"nuts"` uses Hamiltonian
+#'  (No-U-Turn) moves targeting the same posterior, which mixes the field's
+#'  hyperparameters and ancestral frequencies faster. Only used with
+#'  `site_field = TRUE`.
 #' @param kin_table_moves Logical, `TRUE` by default. With clone sharing,
 #'  moves that form or dissolve kin in one step: a sample joins or leaves a
 #'  shared clone, gains or drops a clone of a related group, two samples
@@ -818,6 +845,7 @@ run_mcmc <-
            max_eps_neg = 2,
            max_coi = 20,
            record_latent_genotypes = FALSE,
+           marginalize_latents = FALSE,
            num_chains = 1,
            num_cores = 1,
            pt_chains = 1,
@@ -854,6 +882,7 @@ run_mcmc <-
            kappa_mu_sd = 1,
            kappa_sigma_shape = 2,
            kappa_sigma_scale = 0.5,
+           within_host_sampler = "rw",
            clone_sharing = FALSE,
            max_shared_clones = 4L,
            clone_fill_alpha = 1,
@@ -891,9 +920,11 @@ run_mcmc <-
            partial_side_alpha = 1,
            partial_side_beta = 1,
            site_freqs = NULL,
+           freq_sampler = "salt",
            site_field = NULL,
            site_coordinates = NULL,
            site_field_length_range = NULL,
+           site_field_sampler = "rw",
            kin_table_moves = TRUE,
            kin_table_shift = 0,
            kin_neighbours = 0L,

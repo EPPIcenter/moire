@@ -212,7 +212,7 @@ if (num_populations > 1) {
       }
     }
     list(lambda = lambda, coi = coi, rho = rho, gamma = gamma, eta = eta,
-         drift = drift, xi = xi, family = family,
+         drift = drift, xi = xi, family = family, r = NULL,
          carried = lapply(carried, as.integer), z = z, pi = pi,
          population_drift = population_drift, p_anc = p_anc, tables = tables,
          freqs = tables[[1]], founders = founders,
@@ -379,6 +379,7 @@ chain_args <- function(data, burnin) {
     list(data, is_missing = data$is_missing, clone_sharing = TRUE,
          clone_families = families, allow_relatedness = related, max_coi = max_coi,
          burnin = burnin, samples_per_chain = sweeps, thin = thin,
+         freq_sampler = Sys.getenv("FREQ_SAMPLER", "salt"),
          kin_table_moves = Sys.getenv("KIN", "true") == "true"),
     if (nzchar(Sys.getenv("KIN_NEIGHBOURS"))) {
       list(kin_neighbours = as.integer(Sys.getenv("KIN_NEIGHBOURS")))
@@ -388,7 +389,7 @@ chain_args <- function(data, burnin) {
     },
     sampler_prior,
     if (num_populations > 1) {
-      c(list(num_populations = num_populations, group_exchange = families),
+      c(list(num_populations = num_populations),
         population_prior)
     }
   ))

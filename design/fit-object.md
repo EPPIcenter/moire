@@ -94,6 +94,7 @@ Where the two differ:
 | `pt_chains` | as passed, count or ladder | the starting ladder; the final one is `chain$temp_gradient` |
 | `population_labels` | as passed, may be `NULL`, named, character or factor | integer 1..K in sample order, or `NULL`; also `sites` (the site names, population order: factor levels or sorted values), `fixed_labels`, and `initial_population_labels`, `split_merge_interval` (0) and `label_gibbs_auto` (`FALSE`) set to match |
 | `detection_reads`, `kappa_*` | as passed | numeric; plus `floor_fraction`, `floor_reads` from `args$data$detection_floor` |
+| `freq_sampler` | `"salt"` (default) or `"nuts"` | same; plus `freq_use_nuts` (`TRUE` when `"nuts"` and `site_freqs` is `NULL`) |
 
 ## Chain fields
 
@@ -111,7 +112,7 @@ Where the two differ:
 | `eps_neg` | list over samples of numeric over steps | **False-negative rate** | Under the count model, the assay's half of dropout only. |
 | `eps_pos` | list over samples of numeric over steps | **False-positive rate** | |
 | `relatedness` | list over samples of numeric over steps | **Relatedness** (r) | All 0 with `allow_relatedness = FALSE`. Under co-transmission derived from (J, B, ψ), not sampled. Meaningless at `coi == 1`; `summarize_relatedness()` masks those draws. |
-| `latent_genotypes` | list over samples of list over loci of list over steps of integer | **Latent genotype** | 0-based allele indices, unordered. Empty step lists unless `record_latent_genotypes = TRUE`. Never read in R. |
+| `latent_genotypes` | list over samples of list over loci of list over steps of integer | **Latent genotype** | 0-based allele indices, unordered (sorted ascending under `marginalize_latents = TRUE`). Empty step lists unless `record_latent_genotypes = TRUE`. Under `marginalize_latents = TRUE`, drawn on demand at recorded steps from the exact backward-DP conditional $P(g \mid y, \text{state})$ using a separate recording PRNG without perturbing the chain (empty integer vector at missing loci). Never read in R. |
 | `population_labels` | list over samples of integer over steps | **Label** (z) | 1-based. All 1 when K = 1. |
 | `population_membership` | list over samples of list over steps of numeric over populations | **Membership** / **label conditional** | The label conditional (normalised, with log π) on Gibbs sweeps, a 0/1 indicator of the sampled label on Metropolized sweeps. `c(1)` when K = 1. Averaged by `summarize_population_membership()`. |
 | `population_weights` | list over steps of numeric over populations | **Mixing weights** (π) | Step-major, unlike the per-sample fields. `c(1)` when K = 1. |
@@ -136,6 +137,7 @@ These fields are always present; with K = 1 they are empty (`list()` or
 | `site_field_variance` | numeric over steps | The site field's variance: F at distance 0 | `site_field` |
 | `site_field_length` | numeric over steps | The site field's correlation length, km | `site_field` |
 | `site_field_nugget` | numeric over steps | The share of the variance that is each site's own | `site_field` |
+| `site_field_nuts_diagnostics` | list over blocks (`joint`, `anc_held`, `hyper_centered`) | Post-burn-in NUTS attempts, accepts, divergences, leapfrog steps, max-depth hits (saturated trajectories only, excluding trees that U-turn on their final doubling) and step sizes | `site_field` and `site_field_sampler = "nuts"` |
 
 ### Known sites (`population_labels`)
 
@@ -231,8 +233,10 @@ the carriage indicator of the pairs with co-carriage nearest one half. `acceptan
 `sampling_variances[[r]]` `founder_mismatch_var`, for η's Metropolis step.
 With `num_populations > 1`, `acceptance_rates[[r]]` also gains
 `clone_group_attempt` and `clone_group_capped`: the clone groups (linked
-groups, with clone families) the group-label move visited, and those it
-left in place because a locus had more than 512 joint founder classes.
+groups, with clone families) the group-label move visited, and those exceeding
+512 joint founder classes at a locus (left in place with explicit latent
+genotypes, or moved via the exact fixed-founder Gibbs fallback under
+`marginalize_latents = TRUE`, ADR-0025).
 
 ### `clone_families = TRUE`
 
@@ -360,6 +364,26 @@ pass** cadence in force after burn-in: 1, 10, or the fixed
 `label_gibbs_interval`; 1 when K = 1), `velocity_gibbs`, `velocity_mixed`,
 `switches_gibbs`, `switches_mh`, `cost_gibbs`, `cost_mh`, `cost_other` (NaN
 unless `"auto"` with K > 1).
+
+`freq_nuts_diagnostics` (present only when `sampler_args$freq_use_nuts` is `TRUE`;
+ADR-0023): named list over the six NUTS updates of tempered chain 0 (`p`, `p_anc`,
+`joint_locus`, `drift_centered`, `drift_nc`, `drift_hyper`). Scalar updates hold
+`dim`, `step_size`, `frozen`, `attempts`, `accepts`, `mean_accept_stat`,
+`divergences`, `burnin_divergences`, `infeasible_starts`, `mean_leapfrog_steps`,
+and `max_depth_hits`; vector updates (`p`, `p_anc`, `joint_locus`) aggregate the
+counts across active elements and report `blocks` and `step_sizes`. `attempts`,
+`accepts`, `divergences`, `mean_accept_stat`, `mean_leapfrog_steps`, and
+`max_depth_hits` accumulate during sampling only; `infeasible_starts` counts
+any call whose initial point or gradient was non-finite (burn-in or sampling).
+
+`within_host_nuts_diagnostics` (present on the chain only when
+`count_observation = TRUE` and `within_host_sampler = "nuts"`, ADR-0024):
+a list with one entry `count_sample` summarizing the cold chain's per-sample
+3D NUTS transitions across samples: post-burn-in `attempts`, `accepts`,
+`mean_accept_stat`, `divergences`, `divergence_rate`, `mean_leapfrog_steps`,
+and `max_depth_hits`, plus `burnin_divergences`, `infeasible_starts` (counted
+across both burn-in and post-burn-in transitions, unlike `attempts`), and
+`step_sizes` (numeric vector over samples).
 
 ## How summaries tell which model was fit
 

@@ -576,6 +576,181 @@ struct Codec<std::vector<Chain::FamilyMeta>>
         }
     }
 };
+
+template <>
+struct Codec<block_nuts::BlockNutsState>
+{
+    static SEXP to_r(block_nuts::BlockNutsState const &st)
+    {
+        Writer w;
+        w.put("dim", st.dim);
+        w.put("burnin_steps", st.burnin_steps);
+        w.put("initialized", st.initialized);
+        w.put("frozen", st.frozen);
+        w.put("step_size", st.step_size);
+        w.put("mu_da", st.mu_da);
+        w.put("log_step_bar", st.log_step_bar);
+        w.put("h_bar", st.h_bar);
+        w.put("da_iter", st.da_iter);
+        w.put("init_buffer", st.init_buffer);
+        w.put("window_ends", st.window_ends);
+        w.put("win_ptr", st.win_ptr);
+        w.put("welford_n", st.welford_n);
+        w.put("welford_mean", st.welford_mean);
+        w.put("welford_m2", st.welford_m2);
+        w.put("metric.dim", st.metric.dim);
+        w.put("metric.diag_idx", st.metric.diag_idx);
+        w.put("metric.inv_mass_diag", st.metric.inv_mass_diag);
+        w.put("metric.sqrt_mass_diag", st.metric.sqrt_mass_diag);
+        Rcpp::List blks(st.metric.blocks.size());
+        for (std::size_t b = 0; b < st.metric.blocks.size(); ++b)
+        {
+            auto const &blk = st.metric.blocks[b];
+            Writer bw;
+            bw.put("idx", blk.idx);
+            bw.put("inv_m", blk.inv_m);
+            bw.put("chol", blk.chol);
+            bw.put("w_mean", blk.w_mean);
+            bw.put("w_cmat", blk.w_cmat);
+            bw.put("is_dense", blk.is_dense);
+            blks[b] = bw.list();
+        }
+        w.put_list("metric.blocks", blks);
+        w.put("attempts", st.attempts);
+        w.put("accepts", st.accepts);
+        w.put("accept_stat_sum", st.accept_stat_sum);
+        w.put("divergences", st.divergences);
+        w.put("burnin_divergences", st.burnin_divergences);
+        w.put("total_leapfrog_steps", st.total_leapfrog_steps);
+        w.put("max_depth_hits", st.max_depth_hits);
+        w.put("infeasible_starts", st.infeasible_starts);
+        return w.list();
+    }
+
+    static void from_r(SEXP x, block_nuts::BlockNutsState &st,
+                       std::string const &name)
+    {
+        if (TYPEOF(x) != VECSXP)
+        {
+            throw std::runtime_error("checkpoint field `" + name + "` is not a list");
+        }
+        Reader r(Rcpp::List(x), name);
+        r.get("dim", st.dim);
+        r.get("burnin_steps", st.burnin_steps);
+        r.get("initialized", st.initialized);
+        r.get("frozen", st.frozen);
+        r.get("step_size", st.step_size);
+        r.get("mu_da", st.mu_da);
+        r.get("log_step_bar", st.log_step_bar);
+        r.get("h_bar", st.h_bar);
+        r.get("da_iter", st.da_iter);
+        r.get("init_buffer", st.init_buffer);
+        r.get("window_ends", st.window_ends);
+        r.get("win_ptr", st.win_ptr);
+        r.get("welford_n", st.welford_n);
+        r.get("welford_mean", st.welford_mean);
+        r.get("welford_m2", st.welford_m2);
+        r.get("metric.dim", st.metric.dim);
+        r.get("metric.diag_idx", st.metric.diag_idx);
+        r.get("metric.inv_mass_diag", st.metric.inv_mass_diag);
+        r.get("metric.sqrt_mass_diag", st.metric.sqrt_mass_diag);
+        SEXP raw_blks = r.at("metric.blocks");
+        if (TYPEOF(raw_blks) != VECSXP)
+        {
+            throw std::runtime_error("checkpoint field `" + name +
+                                     ".metric.blocks` is not a list");
+        }
+        Rcpp::List blks(raw_blks);
+        st.metric.blocks.resize(blks.size());
+        for (R_xlen_t b = 0; b < blks.size(); ++b)
+        {
+            if (TYPEOF(blks[b]) != VECSXP)
+            {
+                throw std::runtime_error("checkpoint field `" + name +
+                                         ".metric.blocks` entry is not a list");
+            }
+            Reader br(Rcpp::List(blks[b]), name + ".metric.blocks");
+            auto &blk = st.metric.blocks[b];
+            br.get("idx", blk.idx);
+            br.get("inv_m", blk.inv_m);
+            br.get("chol", blk.chol);
+            br.get("w_mean", blk.w_mean);
+            br.get("w_cmat", blk.w_cmat);
+            br.get("is_dense", blk.is_dense);
+            br.finish();
+        }
+        r.get("attempts", st.attempts);
+        r.get("accepts", st.accepts);
+        r.get("accept_stat_sum", st.accept_stat_sum);
+        r.get("divergences", st.divergences);
+        r.get("burnin_divergences", st.burnin_divergences);
+        r.get("total_leapfrog_steps", st.total_leapfrog_steps);
+        r.get("max_depth_hits", st.max_depth_hits);
+        r.get("infeasible_starts", st.infeasible_starts);
+        r.finish();
+    }
+};
+
+template <>
+struct Codec<std::vector<block_nuts::BlockNutsState>>
+{
+    static SEXP to_r(std::vector<block_nuts::BlockNutsState> const &vec)
+    {
+        Rcpp::List out(vec.size());
+        for (std::size_t i = 0; i < vec.size(); ++i)
+        {
+            out[i] = Codec<block_nuts::BlockNutsState>::to_r(vec[i]);
+        }
+        return out;
+    }
+
+    static void from_r(SEXP x, std::vector<block_nuts::BlockNutsState> &out,
+                       std::string const &name)
+    {
+        if (TYPEOF(x) != VECSXP)
+        {
+            throw std::runtime_error("checkpoint field `" + name + "` is not a list");
+        }
+        Rcpp::List in(x);
+        out.resize(in.size());
+        for (R_xlen_t i = 0; i < in.size(); ++i)
+        {
+            Codec<block_nuts::BlockNutsState>::from_r(
+                in[i], out[i], name + "[" + std::to_string(i) + "]");
+        }
+    }
+};
+template <>
+struct Codec<std::vector<std::vector<block_nuts::BlockNutsState>>>
+{
+    static SEXP to_r(
+        std::vector<std::vector<block_nuts::BlockNutsState>> const &mat)
+    {
+        Rcpp::List out(mat.size());
+        for (std::size_t i = 0; i < mat.size(); ++i)
+        {
+            out[i] = Codec<std::vector<block_nuts::BlockNutsState>>::to_r(mat[i]);
+        }
+        return out;
+    }
+
+    static void from_r(
+        SEXP x, std::vector<std::vector<block_nuts::BlockNutsState>> &out,
+        std::string const &name)
+    {
+        if (TYPEOF(x) != VECSXP)
+        {
+            throw std::runtime_error("checkpoint field `" + name + "` is not a list");
+        }
+        Rcpp::List in(x);
+        out.resize(in.size());
+        for (R_xlen_t i = 0; i < in.size(); ++i)
+        {
+            Codec<std::vector<block_nuts::BlockNutsState>>::from_r(
+                in[i], out[i], name + "[" + std::to_string(i) + "]");
+        }
+    }
+};
 }  // namespace state_io
 
 #endif  // STATE_IO_H_
