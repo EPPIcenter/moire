@@ -7,7 +7,6 @@
 #include "parameters.h"
 
 #include <Rcpp.h>
-#include <boost/math/special_functions/beta.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +23,6 @@ constexpr double potential_probe_delta_en = -0.25;
 constexpr double potential_probe_delta_k = 0.4;
 constexpr double count_dm_rho_floor = 1e-6;
 constexpr int trunc_dirichlet_max_tries = 4000;
-constexpr double trunc_beta_eps = 1e-12;
 
 struct ScratchSnapshot
 {
@@ -314,7 +312,6 @@ class WithinHostNutsProbe
                 const float bdepth = GenotypingData::bucket_depths[bucket];
                 const float depth_f = GenotypingData::depth[l][i];
                 const int depth_i = std::max(1, static_cast<int>(std::lround(depth_f)));
-                const double tau = static_cast<double>(model.reporting_floor(bdepth));
 
                 present.assign(n, 0);
                 const auto &lat = c.latent_genotypes_new[l][i];
@@ -359,9 +356,9 @@ class WithinHostNutsProbe
                     continue;
                 }
 
-                // Draw proportions from Dirichlet(alpha_S) conditioned on each
-                // reported allele clearing the reporting floor tau, then draw
-                // Multinomial(depth_i, props).
+                // Draw discrete read counts from Dirichlet-Multinomial(depth_i,
+                // alpha_S) conditioned on each reported allele clearing the
+                // hard pipeline read floor y_min.
                 const double rho = std::max(count_dm_rho_floor, q_pos);
                 const double alpha_err = static_cast<double>(kappa) * rho;
                 alphas.resize(reported);
@@ -371,98 +368,157 @@ class WithinHostNutsProbe
                                     ? static_cast<double>(kappa)
                                     : alpha_err;
                 }
-                props.assign(reported, 0.0);
+                const int y_min =
+                    model.count_floor_reads(depth_i, depth_i / reported);
 
                 if (reported == 2)
                 {
-                    // Exact O(1) draw of Beta(a0, a1) truncated to [tau, 1-tau].
+                    // Exact discrete draw of BetaBinomial(depth_i, a0, a1)
+                    // truncated to [y_min, depth_i - y_min].
                     const double a0 = alphas[0];
                     const double a1 = alphas[1];
-                    const double lo = boost::math::ibeta(a0, a1, tau);
-                    const double hi = boost::math::ibeta(a0, a1, 1.0 - tau);
-                    double p0 = 0.5;
-                    if (hi > lo + trunc_beta_eps)
+                    const int lo_k = y_min;
+                    const int hi_k = depth_i - y_min;
+                    int draw0 = depth_i / 2;
+                    if (hi_k > lo_k)
                     {
-                        const double u =
-                            lo + static_cast<double>(c.sampler.sample_unif()) *
-                                     (hi - lo);
-                        const double uc = std::clamp(u, trunc_beta_eps,
-                                                     1.0 - trunc_beta_eps);
-                        p0 = boost::math::ibeta_inv(a0, a1, uc);
-                    }
-                    props[0] = p0;
-                    props[1] = 1.0 - p0;
-                }
-                else
-                {
-                    bool accepted = false;
-                    for (int attempt = 0; attempt < trunc_dirichlet_max_tries;
-                         ++attempt)
-                    {
-                        double sum_g = 0.0;
-                        for (int j = 0; j < reported; ++j)
+                        const int span = hi_k - lo_k + 1;
+                        std::vector<double> log_w(static_cast<std::size_t>(span));
+                        double max_lw = -std::numeric_limits<double>::infinity();
+                        double cur = 0.0;
+                        log_w[0] = 0.0;
+                        max_lw = 0.0;
+                        for (int k = lo_k; k < hi_k; ++k)
                         {
-                            std::gamma_distribution<double> gd(alphas[j], 1.0);
-                            const double gval = gd(c.sampler.eng);
-                            props[j] = gval;
-                            sum_g += gval;
-                        }
-                        if (!(sum_g > 0.0))
-                        {
-                            continue;
-                        }
-                        bool ok = true;
-                        for (int j = 0; j < reported; ++j)
-                        {
-                            props[j] /= sum_g;
-                            if (props[j] < tau)
+                            const double r =
+                                (static_cast<double>(depth_i - k) * (k + a0)) /
+                                ((k + 1.0) * (depth_i - k - 1.0 + a1));
+                            cur += std::log(r);
+                            log_w[static_cast<std::size_t>(k - lo_k + 1)] = cur;
+                            if (cur > max_lw)
                             {
-                                ok = false;
+                                max_lw = cur;
+                            }
+                        }
+                        double total_w = 0.0;
+                        for (double &lw : log_w)
+                        {
+                            lw = std::exp(lw - max_lw);
+                            total_w += lw;
+                        }
+                        const double target =
+                            static_cast<double>(c.sampler.sample_unif()) *
+                            total_w;
+                        double acc = 0.0;
+                        draw0 = hi_k;
+                        for (int idx = 0; idx < span; ++idx)
+                        {
+                            acc += log_w[static_cast<std::size_t>(idx)];
+                            if (acc >= target)
+                            {
+                                draw0 = lo_k + idx;
                                 break;
                             }
                         }
-                        if (ok)
-                        {
-                            accepted = true;
-                            break;
-                        }
                     }
-                    if (!accepted)
+                    else
                     {
-                        // Normalize fallback if tau * reported approaches 1.
-                        const double rem = std::max(0.0, 1.0 - reported * tau);
-                        double sum_a = 0.0;
-                        for (int j = 0; j < reported; ++j)
-                        {
-                            sum_a += alphas[j];
-                        }
-                        for (int j = 0; j < reported; ++j)
-                        {
-                            props[j] = tau + rem * (alphas[j] / sum_a);
-                        }
+                        draw0 = lo_k;
                     }
+                    reads[called_idx[0]] = static_cast<float>(draw0);
+                    reads[called_idx[1]] = static_cast<float>(depth_i - draw0);
+                    continue;
                 }
 
-                // Draw Multinomial(depth_i, props) sequentially with binomials.
-                int rem_reads = depth_i;
-                double rem_prob = 1.0;
-                for (int j = 0; j < reported - 1; ++j)
+                props.assign(reported, 0.0);
+                std::vector<int> drawn(static_cast<std::size_t>(reported), 0);
+                bool accepted = false;
+                for (int attempt = 0; attempt < trunc_dirichlet_max_tries;
+                     ++attempt)
                 {
-                    if (rem_reads <= 0 or rem_prob <= 0.0)
+                    double sum_g = 0.0;
+                    for (int j = 0; j < reported; ++j)
                     {
-                        reads[called_idx[j]] = 0.0f;
+                        std::gamma_distribution<double> gd(alphas[j], 1.0);
+                        const double gval = gd(c.sampler.eng);
+                        props[j] = gval;
+                        sum_g += gval;
+                    }
+                    if (!(sum_g > 0.0))
+                    {
                         continue;
                     }
-                    const double pj =
-                        std::clamp(props[j] / rem_prob, 0.0, 1.0);
-                    std::binomial_distribution<int> bd(rem_reads, pj);
-                    const int draw = bd(c.sampler.eng);
-                    reads[called_idx[j]] = static_cast<float>(draw);
-                    rem_reads -= draw;
-                    rem_prob -= props[j];
+                    for (int j = 0; j < reported; ++j)
+                    {
+                        props[j] /= sum_g;
+                    }
+                    int rem_reads = depth_i;
+                    double rem_prob = 1.0;
+                    bool ok = true;
+                    for (int j = 0; j < reported - 1; ++j)
+                    {
+                        int d = 0;
+                        if (rem_reads > 0 and rem_prob > 0.0)
+                        {
+                            const double pj =
+                                std::clamp(props[j] / rem_prob, 0.0, 1.0);
+                            std::binomial_distribution<int> bd(rem_reads, pj);
+                            d = bd(c.sampler.eng);
+                        }
+                        if (d < y_min)
+                        {
+                            ok = false;
+                            break;
+                        }
+                        drawn[static_cast<std::size_t>(j)] = d;
+                        rem_reads -= d;
+                        rem_prob -= props[j];
+                    }
+                    if (ok and rem_reads >= y_min)
+                    {
+                        drawn[static_cast<std::size_t>(reported - 1)] =
+                            rem_reads;
+                        accepted = true;
+                        break;
+                    }
                 }
-                reads[called_idx[reported - 1]] =
-                    static_cast<float>(std::max(0, rem_reads));
+                if (!accepted)
+                {
+                    // Fallback: allocate y_min to each reported allele and
+                    // distribute the remaining reads multinomially.
+                    const int rem_total =
+                        std::max(0, depth_i - reported * y_min);
+                    double sum_a = 0.0;
+                    for (int j = 0; j < reported; ++j)
+                    {
+                        sum_a += alphas[j];
+                    }
+                    int rem_reads = rem_total;
+                    double rem_prob = 1.0;
+                    for (int j = 0; j < reported - 1; ++j)
+                    {
+                        const double pj =
+                            sum_a > 0.0 ? alphas[j] / sum_a
+                                        : 1.0 / static_cast<double>(reported);
+                        int d = 0;
+                        if (rem_reads > 0 and rem_prob > 0.0)
+                        {
+                            std::binomial_distribution<int> bd(
+                                rem_reads, std::clamp(pj / rem_prob, 0.0, 1.0));
+                            d = bd(c.sampler.eng);
+                        }
+                        drawn[static_cast<std::size_t>(j)] = y_min + d;
+                        rem_reads -= d;
+                        rem_prob -= pj;
+                    }
+                    drawn[static_cast<std::size_t>(reported - 1)] =
+                        y_min + std::max(0, rem_reads);
+                }
+                for (int j = 0; j < reported; ++j)
+                {
+                    reads[called_idx[j]] =
+                        static_cast<float>(drawn[static_cast<std::size_t>(j)]);
+                }
             }
         }
         c.initialize_likelihood();

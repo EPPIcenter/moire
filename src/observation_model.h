@@ -51,6 +51,11 @@ struct SampleErrorState
     float kappa = 0.0f;
     // Largest latent genotype the per-allele-count tables are filled for.
     int max_latent = 1;
+    // Latent genotype size used by CountObservationModel's latent proposal
+    // (0 falls back to max_latent). Kept close to max_reported + 3 so
+    // unclamping the likelihood's dropout table to max_coi does not inflate
+    // unreported-allele proposal rates on monomorphic samples.
+    int proposal_latent = 0;
 };
 
 // Per-sample quantities shared by every locus, which a model recomputes
@@ -69,8 +74,8 @@ struct ObservationSampleCache
     // at [n], or -1 where no observed locus has n.
     std::vector<int> dropout_offsets;
     // Per-depth-bucket floor tail P(Beta(kappa, kappa * (s_prop - 1)) < tau)
-    // at s_prop = max(2, state.max_latent) for CountObservationModel's latent
-    // proposal. Reads: state.kappa, state.max_latent, bucket_depths.
+    // at s_prop = max(2, proposal_latent > 0 ? proposal_latent : max_latent)
+    // for CountObservationModel's latent proposal.
     std::vector<double> proposal_floor;
     float proposal_floor_kappa = -1.0f;
     int proposal_floor_max_latent = 0;

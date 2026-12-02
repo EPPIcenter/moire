@@ -10,13 +10,13 @@ struct CountLocusSummary
     int num_alleles{0};
     int s_eff{1};
     int floor_slot{-1};
-    int clear_tp_slot{-1};
     int tp{0};
     int fn{0};
     int fp{0};
     int tn{0};
     int reported{0};
-    double tau{0.0};
+    int depth_i{0};
+    int y_min{0};
     double depth{0.0};
     double lgamma_depth_p1{0.0};
     bool has_dm{false};
@@ -44,8 +44,6 @@ struct CountSampleEvalCache
     // Per-evaluation scratch (non-state, sized to unique_floors.size()).
     std::vector<double> floor_val{};
     std::vector<double> floor_dk{};
-    std::vector<double> clear_val{};
-    std::vector<double> log_clear_dk{};
 };
 
 // Read counts from a host whose strains are present in unequal proportions.
@@ -148,8 +146,24 @@ class CountObservationModel : public ObservationModel
     // the summary and the sampler use one definition.
     float reporting_floor(float depth) const;
 
-    // 1 - I_tau(a, b): the chance that a share Beta(a, b) clears tau.
-    static double clear_probability(double a, double b, double tau);
+    // Hard pipeline read-count truncation threshold y_min for the discrete
+    // Dirichlet-multinomial count term at `depth`, derived from floor_reads
+    // and floor_fraction (not detection_reads) and bounded above by the
+    // locus's smallest observed read count so the conditioned event always
+    // contains the observed count vector.
+    int count_floor_reads(int depth, int min_reported_read) const;
+
+    // Exact log P(Y >= y_min | Y ~ BetaBinomial(depth, a, b)) and optional
+    // exact analytical derivatives with respect to (a, b). Matching the
+    // discrete Dirichlet-multinomial numerator with a discrete Beta-Binomial
+    // normalizer prevents the kappa -> +inf likelihood singularity caused by
+    // dividing discrete counts by a continuous Beta tail.
+    static double log_clear_count_probability(int depth, int y_min, double a,
+                                              double b);
+    static double log_clear_count_probability_and_grad(int depth, int y_min,
+                                                       double a, double b,
+                                                       double &d_a,
+                                                       double &d_b);
 
     // Summarize one sample's observed loci and fixed latent genotypes into
     // `cache` so repeated leapfrog evaluations avoid rescanning observations

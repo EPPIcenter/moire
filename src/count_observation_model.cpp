@@ -7,6 +7,9 @@
 #include "sampler.h"
 
 #include <boost/math/special_functions/beta.hpp>
+#include <boost/math/special_functions/digamma.hpp>
+#include <boost/math/special_functions/polygamma.hpp>
+#include <boost/math/special_functions/trigamma.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +42,253 @@ constexpr double dropout_prob_min = 1e-7;
 constexpr double dropout_prob_max = 1.0 - 1e-7;
 constexpr double assay_rate_max = 0.5;
 constexpr double dm_error_rho_min = 1e-6;
+
+double lgamma_diff(double x, double a)
+{
+    if (a < 1e-3 * x)
+    {
+        const double p0 = boost::math::digamma(x, IbetaPolicy{});
+        const double p1 = boost::math::trigamma(x, IbetaPolicy{});
+        const double p2 = boost::math::polygamma(2, x, IbetaPolicy{});
+        const double p3 = boost::math::polygamma(3, x, IbetaPolicy{});
+        return a *
+               (p0 + a * (0.5 * p1 +
+                          a * ((1.0 / 6.0) * p2 + a * (1.0 / 24.0) * p3)));
+    }
+    return std::lgamma(x + a) - std::lgamma(x);
+}
+
+double digamma_diff(double x, double a)
+{
+    if (a < 1e-3 * x)
+    {
+        const double p1 = boost::math::trigamma(x, IbetaPolicy{});
+        const double p2 = boost::math::polygamma(2, x, IbetaPolicy{});
+        const double p3 = boost::math::polygamma(3, x, IbetaPolicy{});
+        return a * (p1 + a * (0.5 * p2 + a * (1.0 / 6.0) * p3));
+    }
+    return boost::math::digamma(x + a, IbetaPolicy{}) -
+           boost::math::digamma(x, IbetaPolicy{});
+}
+
+// Cancellation-free log P(Y = k | Y ~ BetaBinomial(D, a, b)) for 1 <= k <= D.
+double log_bb_pmf(int D, int k, double a, double b)
+{
+    const double log_p0 = lgamma_diff(b, a) - lgamma_diff(D + b, a);
+    const double log_binom =
+        std::lgamma(D + 1.0) - std::lgamma(k + 1.0) - std::lgamma(D - k + 1.0);
+    const double log_num =
+        std::log(a) + (std::lgamma(k + a) - std::lgamma(1.0 + a));
+    const double log_den = lgamma_diff(D - k + b, static_cast<double>(k));
+    return log_p0 + log_binom + log_num - log_den;
+}
+
+// Exact log P(Y >= y_min | Y ~ BetaBinomial(D, a, b)) and optional analytical
+// partial derivatives with respect to (a, b). Uses four cancellation- and
+// underflow-free regimes (y_min == 1, lower-backward from y_min - 1,
+// lower-forward from 0, and log-space upper-forward from y_min).
+double log_bb_upper_tail_impl(int D, int y_min, double a, double b,
+                              bool want_grad, double &d_a, double &d_b)
+{
+    d_a = 0.0;
+    d_b = 0.0;
+    if (y_min <= 0)
+    {
+        return 0.0;
+    }
+    if (y_min > D or !(a > 0.0) or !(b > 0.0))
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+
+    const double C =
+        want_grad ? -digamma_diff(a + b, static_cast<double>(D)) : 0.0;
+
+    // Path 1: y_min == 1 -> Q = 1 - p(0).
+    if (y_min == 1)
+    {
+        const double log_p0 = lgamma_diff(b, a) - lgamma_diff(D + b, a);
+        if (log_p0 < -700.0)
+        {
+            return 0.0;
+        }
+        const double Q = -std::expm1(log_p0);
+        if (!(Q > 0.0))
+        {
+            return -std::numeric_limits<double>::infinity();
+        }
+        if (want_grad)
+        {
+            const double p0 = std::exp(log_p0);
+            const double scale = -p0 / Q;
+            d_a = scale * C;
+            d_b = scale * (digamma_diff(b, a) - digamma_diff(D + b, a));
+        }
+        return std::log(Q);
+    }
+
+    // diff_fn(k) = (k+1)(D-k-1+b) - (D-k)(k+a) is linear in k:
+    // r_k = p(k+1)/p(k) < 1 iff diff_fn(k) > 0.
+    auto diff_fn = [&](double k) {
+        return k * (a + b - 2.0) + (D + b - 1.0 - D * a);
+    };
+
+    // Path 2: lower-backward from y_min - 1 when p(k) is strictly increasing
+    // across [0, y_min - 1] (right-shifted unimodal distribution).
+    if (a >= 1.0 and diff_fn(0.0) < 0.0 and diff_fn(y_min - 2.0) < 0.0)
+    {
+        const int k0 = y_min - 1;
+        const double log_p = log_bb_pmf(D, k0, a, b);
+        double w = 1.0;
+        double sum_w = 1.0;
+        double Ak = 0.0;
+        double Gbk = 0.0;
+        double sum_wA = 0.0;
+        double sum_wGb = 0.0;
+        if (want_grad)
+        {
+            Ak = 1.0 / a + (boost::math::digamma(k0 + a, IbetaPolicy{}) -
+                            boost::math::digamma(1.0 + a, IbetaPolicy{}));
+            Gbk = digamma_diff(b, a) - digamma_diff(D - k0 + b, k0 + a);
+            sum_wA = Ak;
+            sum_wGb = Gbk;
+        }
+        for (int k = k0; k >= 1; --k)
+        {
+            const double r_down = (static_cast<double>(k) * (D - k + b)) /
+                                  ((D - k + 1.0) * (k - 1.0 + a));
+            w *= r_down;
+            sum_w += w;
+            if (want_grad)
+            {
+                Ak -= 1.0 / (k - 1.0 + a);
+                Gbk += 1.0 / (D - k + b);
+                sum_wA += w * Ak;
+                sum_wGb += w * Gbk;
+            }
+            if (r_down < 1.0 and w <= 1e-16 * sum_w * (1.0 - r_down))
+            {
+                break;
+            }
+        }
+        const double log_F = log_p + std::log(sum_w);
+        if (log_F < -0.05)
+        {
+            const double F = (log_F < -745.0) ? 0.0 : std::exp(log_F);
+            if (want_grad and F > 0.0)
+            {
+                const double scale = -F / (1.0 - F);
+                d_a = scale * (C + sum_wA / sum_w);
+                d_b = scale * (sum_wGb / sum_w);
+            }
+            return std::log1p(-F);
+        }
+    }
+
+    const bool upper_monotone =
+        (diff_fn(y_min) > 0.0 and diff_fn(D - 1.0) > 0.0);
+    const double r_ymin =
+        (y_min < D)
+            ? (static_cast<double>(D - y_min) * (y_min + a)) /
+                  ((y_min + 1.0) * (D - y_min - 1.0 + b))
+            : 0.0;
+    const bool skip_lower =
+        (y_min > 128 and upper_monotone and r_ymin < 0.95 and b > 5.0);
+
+    // Path 3: lower-forward complement Q = (1 - p(0)) - sum_{k=1}^{y_min-1} p(k).
+    if (!skip_lower)
+    {
+        const double log_p0 = lgamma_diff(b, a) - lgamma_diff(D + b, a);
+        if (log_p0 >= -500.0)
+        {
+            const double p0 = std::exp(log_p0);
+            const double one_minus_p0 = -std::expm1(log_p0);
+            double pk = p0;
+            double F1 = 0.0;
+            double Ak = 0.0;
+            double Gbk = want_grad
+                             ? (digamma_diff(b, a) - digamma_diff(D + b, a))
+                             : 0.0;
+            double sum_pA = 0.0;
+            double sum_pGb = want_grad ? (p0 * Gbk) : 0.0;
+            for (int k = 0; k < y_min - 1; ++k)
+            {
+                const double r = (static_cast<double>(D - k) * (k + a)) /
+                                 ((k + 1.0) * (D - k - 1.0 + b));
+                pk *= r;
+                F1 += pk;
+                if (want_grad)
+                {
+                    Ak += 1.0 / (k + a);
+                    Gbk -= 1.0 / (D - k - 1.0 + b);
+                    sum_pA += pk * Ak;
+                    sum_pGb += pk * Gbk;
+                }
+            }
+            const double Q = one_minus_p0 - F1;
+            if (Q > 0.02 * one_minus_p0)
+            {
+                if (want_grad)
+                {
+                    const double F = p0 + F1;
+                    d_a = (-F * C - sum_pA) / Q;
+                    d_b = (-sum_pGb) / Q;
+                }
+                return std::log(Q);
+            }
+        }
+    }
+
+    // Path 4: direct upper-tail sum from y_min up to D in log space.
+    double log_p = log_bb_pmf(D, y_min, a, b);
+    double w = 1.0;
+    double sum_w = 1.0;
+    double Ak = 0.0;
+    double Gbk = 0.0;
+    double sum_wA = 0.0;
+    double sum_wGb = 0.0;
+    if (want_grad)
+    {
+        Ak = 1.0 / a + (boost::math::digamma(y_min + a, IbetaPolicy{}) -
+                        boost::math::digamma(1.0 + a, IbetaPolicy{}));
+        Gbk = digamma_diff(b, a) - digamma_diff(D - y_min + b, y_min + a);
+        sum_wA = Ak;
+        sum_wGb = Gbk;
+    }
+    for (int k = y_min; k < D; ++k)
+    {
+        const double r = (static_cast<double>(D - k) * (k + a)) /
+                         ((k + 1.0) * (D - k - 1.0 + b));
+        w *= r;
+        if (w > 1e100)
+        {
+            const double inv = 1.0 / w;
+            log_p += std::log(w);
+            sum_w *= inv;
+            sum_wA *= inv;
+            sum_wGb *= inv;
+            w = 1.0;
+        }
+        sum_w += w;
+        if (want_grad)
+        {
+            Ak += 1.0 / (k + a);
+            Gbk -= 1.0 / (D - k - 1.0 + b);
+            sum_wA += w * Ak;
+            sum_wGb += w * Gbk;
+        }
+        if (upper_monotone and r < 1.0 and w <= 1e-16 * sum_w * (1.0 - r))
+        {
+            break;
+        }
+    }
+    if (want_grad)
+    {
+        d_a = C + sum_wA / sum_w;
+        d_b = sum_wGb / sum_w;
+    }
+    return log_p + std::log(sum_w);
+}
 
 float clamp_p(float p) { return std::min(max_p, std::max(min_p, p)); }
 
@@ -92,13 +342,42 @@ float CountObservationModel::reporting_floor(float depth) const
     return std::min(std::max(tau, 1e-6f), 0.5f);
 }
 
-double CountObservationModel::clear_probability(double a, double b,
-                                               double tau)
+int CountObservationModel::count_floor_reads(int depth,
+                                             int min_reported_read) const
 {
-    // 1 - I_tau(a, b), the upper tail, which keeps its precision for the
-    // tiny a of a spurious allele, where it is of order a.
-    const double p = boost::math::ibetac(a, b, tau, IbetaPolicy{});
-    return std::max(p, std::numeric_limits<double>::min());
+    if (min_reported_read <= 0 or depth <= 0)
+    {
+        return 0;
+    }
+    int y_min = 1;
+    if (floor_reads > 0.0f)
+    {
+        y_min = std::max(
+            y_min, static_cast<int>(
+                       std::ceil(static_cast<double>(floor_reads) - 1e-9)));
+    }
+    if (floor_fraction > 0.0f)
+    {
+        y_min = std::max(
+            y_min, static_cast<int>(std::ceil(
+                       static_cast<double>(floor_fraction) * depth - 1e-9)));
+    }
+    y_min = std::min(y_min, min_reported_read);
+    return std::max(1, std::min(y_min, depth));
+}
+
+double CountObservationModel::log_clear_count_probability(int depth, int y_min,
+                                                          double a, double b)
+{
+    double da = 0.0;
+    double db = 0.0;
+    return log_bb_upper_tail_impl(depth, y_min, a, b, false, da, db);
+}
+
+double CountObservationModel::log_clear_count_probability_and_grad(
+    int depth, int y_min, double a, double b, double &d_a, double &d_b)
+{
+    return log_bb_upper_tail_impl(depth, y_min, a, b, true, d_a, d_b);
 }
 
 double CountObservationModel::floor_probability(float kappa, int size,
@@ -214,8 +493,10 @@ void CountObservationModel::compute_sample_cache(
                 floor_probability(state.kappa, s, bucket_depths[b]);
         }
     }
-    // Proposal floor tail per depth bucket at s_prop = max(2, state.max_latent).
-    const int prop_size = std::max(2, state.max_latent);
+    // Proposal floor tail per depth bucket at s_prop = max(2, proposal_latent).
+    const int prop_size =
+        std::max(2, state.proposal_latent > 0 ? state.proposal_latent
+                                              : state.max_latent);
     cache.proposal_floor.resize(static_cast<std::size_t>(num_buckets));
     for (int b = 0; b < num_buckets; ++b)
     {
@@ -225,7 +506,7 @@ void CountObservationModel::compute_sample_cache(
                 : floor_probability(state.kappa, prop_size, bucket_depths[b]);
     }
     cache.proposal_floor_kappa = state.kappa;
-    cache.proposal_floor_max_latent = state.max_latent;
+    cache.proposal_floor_max_latent = prop_size;
     for (int n = 0; n < static_cast<int>(cache.dropout_offsets.size()); ++n)
     {
         const int start = cache.dropout_offsets[n];
@@ -238,11 +519,15 @@ void CountObservationModel::compute_sample_cache(
         {
             for (int s = 1; s <= max_size; ++s)
             {
-                const float delta =
-                    combine_dropout(floor_tail[b * max_size + (s - 1)], s, q_neg);
+                const double floor = floor_tail[b * max_size + (s - 1)];
+                const double raw =
+                    (s <= 1) ? static_cast<double>(q_neg)
+                             : (floor + (1.0 - floor) * static_cast<double>(q_neg));
+                const double delta =
+                    std::clamp(raw, dropout_prob_min, dropout_prob_max);
                 const int at = start + (b * max_size + (s - 1)) * 2;
-                cache.values[at] = std::log1p(-delta);
-                cache.values[at + 1] = std::log(delta);
+                cache.values[at] = static_cast<float>(std::log1p(-delta));
+                cache.values[at + 1] = static_cast<float>(std::log(delta));
             }
         }
     }
@@ -272,6 +557,7 @@ void CountObservationModel::compute_sample_cache(
         float sum_err = static_cast<float>(
             std::lgamma(static_cast<double>(obs.depth) + 1.0));
         int reported = 0;
+        double min_read = std::numeric_limits<double>::infinity();
         for (int j = 0; j < n; ++j)
         {
             if ((*obs.calls)[j] != 1)
@@ -280,6 +566,10 @@ void CountObservationModel::compute_sample_cache(
             }
             ++reported;
             const double y = (*obs.reads)[j];
+            if (y < min_read)
+            {
+                min_read = y;
+            }
             sum_err -= static_cast<float>(std::lgamma(y + 1.0));
             const double as_latent =
                 std::lgamma(y + static_cast<double>(kappa)) - lg_kappa;
@@ -292,22 +582,21 @@ void CountObservationModel::compute_sample_cache(
 
         float *norm = &cache.values[off + n + 1];
         const double depth = static_cast<double>(obs.depth);
-        // The reads are those of alleles that cleared the floor, so the
-        // Dirichlet-multinomial over the reported alleles is conditioned on
-        // each clearing it: divided by each one's chance, under its
-        // Beta(alpha_a, alpha_0 - alpha_a) share among the reported alleles,
-        // of a share of at least tau (independence across alleles, as for
-        // the dropout). For a true allele this is the subset's normaliser;
-        // the reporting probability (1 - delta at the latent genotype's
-        // size) is charged in log_likelihood, and the two cancel only when
-        // the floor hid nothing. For a spurious allele, at concentration
-        // kappa rho, it cancels the order-rho mass the untruncated term puts
-        // on its reads, so it pays e+ once, in the reporting factor, and its
-        // reads above the floor are about log-uniform (model review, A1
-        // and A2). Only tp + fp = reported is ever read.
-        const int depth_b = std::min(obs.depth_bucket, num_buckets - 1);
-        const double tau =
-            static_cast<double>(reporting_floor(bucket_depths[depth_b]));
+        const int depth_i =
+            std::max(reported, static_cast<int>(std::lround(depth)));
+        const int min_y =
+            std::isfinite(min_read) ? static_cast<int>(std::floor(min_read))
+                                    : 0;
+        const int y_min = count_floor_reads(depth_i, min_y);
+        // The reads are those of alleles that cleared the pipeline's hard
+        // filter, so the discrete Dirichlet-multinomial over the reported
+        // alleles is conditioned on each marginal Beta-Binomial count
+        // clearing y_min (independence across alleles, matching the discrete
+        // numerator). Using the discrete Beta-Binomial tail at the hard
+        // pipeline floor keeps the ratio bounded <= 1 as kappa -> +inf (even
+        // for spurious alleles or low-depth loci) while preserving the
+        // order-rho cancellation for spurious calls (model review A2).
+        // Only tp + fp = reported is ever read.
         const double k = static_cast<double>(kappa);
         const double e = static_cast<double>(alpha_err);
         for (int tp = 0; tp <= reported; ++tp)
@@ -320,24 +609,18 @@ void CountObservationModel::compute_sample_cache(
                 continue;
             }
             double value = std::lgamma(a0) - std::lgamma(depth + a0);
-            if (tp > 0)
+            if (y_min > 0)
             {
-                double clear_tp = 0.0;
-                if (fp == 0 and reported <= max_size and
-                    floor_tail[depth_b * max_size + (reported - 1)] <= 0.5)
+                if (tp > 0)
                 {
-                    clear_tp =
-                        1.0 - floor_tail[depth_b * max_size + (reported - 1)];
+                    value -= tp * log_clear_count_probability(depth_i, y_min,
+                                                              k, a0 - k);
                 }
-                else
+                if (fp > 0)
                 {
-                    clear_tp = clear_probability(k, a0 - k, tau);
+                    value -= fp * log_clear_count_probability(depth_i, y_min,
+                                                              e, a0 - e);
                 }
-                value -= tp * std::log(clear_tp);
-            }
-            if (fp > 0)
-            {
-                value -= fp * std::log(clear_probability(e, a0 - e, tau));
             }
             norm[tp] = static_cast<float>(value);
         }
@@ -484,10 +767,12 @@ float CountObservationModel::hidden_probability(
     const ObservationSampleCache *cache) const
 {
     const float q_neg = assay_rate(state, obs.num_alleles());
-    const int prop_size = std::max(2, state.max_latent);
+    const int prop_size =
+        std::max(2, state.proposal_latent > 0 ? state.proposal_latent
+                                              : state.max_latent);
     if (cache != nullptr and !cache->proposal_floor.empty() and
         cache->proposal_floor_kappa == state.kappa and
-        cache->proposal_floor_max_latent == state.max_latent)
+        cache->proposal_floor_max_latent == prop_size)
     {
         const int b = std::max(
             0, std::min(obs.depth_bucket,
@@ -939,36 +1224,6 @@ float CountObservationModel::latent_genotype_log_density(
     return static_cast<float>(log_unnorm - (log_shift + std::log(f[0])));
 }
 
-namespace
-{
-double log_clear_and_grad(double a, double b, double tau, double &d_a,
-                          double &d_b)
-{
-    const double c = CountObservationModel::clear_probability(a, b, tau);
-    const double lc = std::log(c);
-    const double floor_min = std::numeric_limits<double>::min();
-    const double da = ibeta_fd_rel_step * a;
-    const double db = ibeta_fd_rel_step * b;
-
-    const double ca_hi =
-        CountObservationModel::clear_probability(a + da, b, tau);
-    const double ca_lo =
-        CountObservationModel::clear_probability(a - da, b, tau);
-    d_a = (ca_hi <= floor_min and ca_lo <= floor_min)
-              ? 0.0
-              : (std::log(ca_hi) - std::log(ca_lo)) / (2.0 * da);
-
-    const double cb_hi =
-        CountObservationModel::clear_probability(a, b + db, tau);
-    const double cb_lo =
-        CountObservationModel::clear_probability(a, b - db, tau);
-    d_b = (cb_hi <= floor_min and cb_lo <= floor_min)
-              ? 0.0
-              : (std::log(cb_hi) - std::log(cb_lo)) / (2.0 * db);
-    return lc;
-}
-}  // namespace
-
 void CountObservationModel::prepare_eval_cache(
     const std::vector<Observation> &observations,
     const std::vector<const std::vector<int> *> &latents,
@@ -1052,14 +1307,16 @@ void CountObservationModel::prepare_eval_cache(
         sum.fp = fp;
         sum.tn = tn;
         sum.reported = reported;
-        sum.tau = tau;
         sum.depth = static_cast<double>(obs.depth);
         sum.has_dm = (obs.reads != nullptr and reported >= 2);
         if (sum.has_dm)
         {
+            sum.depth_i =
+                std::max(reported, static_cast<int>(std::lround(sum.depth)));
             sum.lgamma_depth_p1 = math_fast::fast_lgamma_pos(sum.depth + 1.0);
             sum.tp_reads_begin = static_cast<int>(cache.tp_reads.size());
             sum.fp_reads_begin = static_cast<int>(cache.fp_reads.size());
+            double min_read = std::numeric_limits<double>::infinity();
             for (int j = 0; j < n; ++j)
             {
                 if (observed[j] != 1)
@@ -1067,6 +1324,10 @@ void CountObservationModel::prepare_eval_cache(
                     continue;
                 }
                 const double y = static_cast<double>((*obs.reads)[j]);
+                if (y < min_read)
+                {
+                    min_read = y;
+                }
                 const double lg_yp1 = math_fast::fast_lgamma_pos(y + 1.0);
                 const bool in_latent =
                     std::find(latent.begin(), latent.end(), j) != latent.end();
@@ -1083,10 +1344,10 @@ void CountObservationModel::prepare_eval_cache(
             }
             sum.tp_reads_end = static_cast<int>(cache.tp_reads.size());
             sum.fp_reads_end = static_cast<int>(cache.fp_reads.size());
-            if (fp == 0 and tp >= 2)
-            {
-                sum.clear_tp_slot = add_floor(tau, tp);
-            }
+            const int min_y =
+                std::isfinite(min_read) ? static_cast<int>(std::floor(min_read))
+                                        : 0;
+            sum.y_min = count_floor_reads(sum.depth_i, min_y);
         }
         cache.loci.push_back(sum);
     }
@@ -1109,8 +1370,6 @@ double CountObservationModel::log_likelihood_and_grad(
     const std::size_t n_floors = cache.unique_floors.size();
     cache.floor_val.resize(n_floors);
     cache.floor_dk.resize(n_floors);
-    cache.clear_val.resize(n_floors);
-    cache.log_clear_dk.resize(n_floors);
 
     const double floor_min = std::numeric_limits<double>::min();
     const double dk = ibeta_fd_rel_step * kappa;
@@ -1122,9 +1381,7 @@ double CountObservationModel::log_likelihood_and_grad(
         const double tau = cache.unique_floors[idx].tau;
         const double sm1 = static_cast<double>(cache.unique_floors[idx].size - 1);
         const double f = boost::math::ibeta(kappa, kappa * sm1, tau, IbetaPolicy{});
-        const double c = clear_probability(kappa, kappa * sm1, tau);
         double df = 0.0;
-        double d_log_c = 0.0;
         if (f <= 0.5)
         {
             if (f > floor_min)
@@ -1134,23 +1391,28 @@ double CountObservationModel::log_likelihood_and_grad(
                 const double f_lo =
                     boost::math::ibeta(km, km * sm1, tau, IbetaPolicy{});
                 df = (f_hi - f_lo) * inv_2dk;
-                d_log_c = -df / c;
             }
         }
         else
         {
-            const double c_hi = clear_probability(kp, kp * sm1, tau);
-            const double c_lo = clear_probability(km, km * sm1, tau);
+            const double c = std::max(
+                boost::math::ibetac(kappa, kappa * sm1, tau, IbetaPolicy{}),
+                floor_min);
+            const double c_hi = std::max(
+                boost::math::ibetac(kp, kp * sm1, tau, IbetaPolicy{}),
+                floor_min);
+            const double c_lo = std::max(
+                boost::math::ibetac(km, km * sm1, tau, IbetaPolicy{}),
+                floor_min);
             if (c_hi > floor_min or c_lo > floor_min)
             {
-                d_log_c = (std::log(c_hi) - std::log(c_lo)) * inv_2dk;
+                const double d_log_c =
+                    (std::log(c_hi) - std::log(c_lo)) * inv_2dk;
                 df = -c * d_log_c;
             }
         }
         cache.floor_val[idx] = f;
         cache.floor_dk[idx] = df;
-        cache.clear_val[idx] = c;
-        cache.log_clear_dk[idx] = d_log_c;
     }
 
     double lg_kappa = 0.0;
@@ -1281,28 +1543,28 @@ double CountObservationModel::log_likelihood_and_grad(
         bar_k += bar_a0 * loc.tp;
         bar_e += bar_a0 * loc.fp;
 
-        if (loc.fp == 0)
-        {
-            ll -= loc.tp * std::log(cache.clear_val[loc.clear_tp_slot]);
-            bar_k -= loc.tp * cache.log_clear_dk[loc.clear_tp_slot];
-        }
-        else
+        if (loc.y_min > 0)
         {
             if (loc.tp > 0)
             {
                 double da = 0.0;
                 double db = 0.0;
-                ll -= loc.tp *
-                      log_clear_and_grad(kappa, a0 - kappa, loc.tau, da, db);
+                ll -= loc.tp * log_clear_count_probability_and_grad(
+                                   loc.depth_i, loc.y_min, kappa, a0 - kappa,
+                                   da, db);
                 bar_k -= loc.tp * (da + db * (loc.tp - 1));
                 bar_e -= loc.tp * (db * loc.fp);
             }
-            double da = 0.0;
-            double db = 0.0;
-            ll -= loc.fp *
-                  log_clear_and_grad(alpha_err, a0 - alpha_err, loc.tau, da, db);
-            bar_e -= loc.fp * (da + db * (loc.fp - 1));
-            bar_k -= loc.fp * (db * loc.tp);
+            if (loc.fp > 0)
+            {
+                double da = 0.0;
+                double db = 0.0;
+                ll -= loc.fp * log_clear_count_probability_and_grad(
+                                   loc.depth_i, loc.y_min, alpha_err,
+                                   a0 - alpha_err, da, db);
+                bar_e -= loc.fp * (da + db * (loc.fp - 1));
+                bar_k -= loc.fp * (db * loc.tp);
+            }
         }
 
         d_kappa += bar_k + rho * bar_e;

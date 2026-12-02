@@ -5654,11 +5654,14 @@ SampleErrorState Chain::error_state(int sample) const
     state.eps_neg = eps_neg[sample];
     state.eps_pos = eps_pos[sample];
     state.kappa = obs_.kappa(sample);
-    // How far the per-size dropout tables are filled. The latent genotype
-    // can in principle run to the lineage bound, but it stays close to what
-    // the sample reports, and the tables cost a Beta tail per entry.
-    state.max_latent = std::min(params.max_coi,
-                                GenotypingData::max_reported[sample] + 3);
+    // Fill the dropout table all the way to the lineage bound so low-depth
+    // monomorphic samples do not hit a frozen dropout plateau (which creates
+    // an artificial local likelihood mode at high COI). Keep the latent
+    // proposal's reference size near max_reported + 3 so proposal acceptance
+    // on monomorphic samples stays sharp.
+    state.max_latent = params.max_coi;
+    state.proposal_latent = std::min(params.max_coi,
+                                     GenotypingData::max_reported[sample] + 3);
     return state;
 }
 

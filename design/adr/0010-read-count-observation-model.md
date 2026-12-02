@@ -161,3 +161,39 @@ in the dropout table is scaled by each locus's own allele count, as the
 presence/absence model scales it. The sample's table holds one block per
 allele count among its observed loci; it had used the count of the first
 locus the sample observed at every locus.
+
+## Amendment, 2026-12-01: discrete Beta-Binomial normalizer and unclamped dropout table
+
+Dividing the discrete Dirichlet-multinomial numerator by the continuous
+`Beta(alpha_a, alpha_0 - alpha_a)` tail `P(pi_a >= tau)` introduced a
+singularity as `kappa -> +inf` whenever any reported allele had mean share
+below `tau` (every spurious call, and even true alleles at low depth when
+`tau > 1 / tp`): the discrete numerator converges to a positive multinomial
+probability while the continuous Beta tail vanishes exponentially, driving the
+count log-likelihood linearly to `+inf` in `kappa`. Using `detection_reads`
+rather than the pipeline's hard filter (`floor_reads`, `floor_fraction`) as
+the count truncation point also conditioned on an event (`y >= 20`) that
+excluded valid observed calls (`10 <= y <= 19` in real amplicon data).
+
+Two fixes resolve this:
+
+1. **Discrete Beta-Binomial normalizer at the hard pipeline floor.** Each
+   reported allele's truncation factor in the Dirichlet-multinomial count term
+   is now the exact discrete marginal upper tail
+   `P(Y >= y_min | Y ~ BetaBinomial(D, alpha_a, alpha_0 - alpha_a))`
+   (`CountObservationModel::log_clear_count_probability` and
+   `log_clear_count_probability_and_grad`, with exact analytical derivatives
+   for within-host NUTS), where `y_min` is derived from the hard pipeline
+   filter (`floor_reads` and `floor_fraction`, not `detection_reads`) and
+   bounded above by `min(y_S)` so the conditioned event always contains the
+   observed count vector. By negative association of the Multinomial, the
+   truncated count log-likelihood stays bounded `<= 0` as `kappa -> +inf`
+   while preserving the `O(rho)` spurious-call cancellation (A2).
+   `reporting_floor(depth)` (including `detection_reads`) continues to govern
+   the dropout curve `delta(s)`.
+2. **Unclamped dropout table size.** `Chain::error_state()` now fills the
+   per-size dropout table up to `params.max_coi` rather than clamping at
+   `max_reported + 3` (keeping `proposal_latent = min(max_coi, max_reported + 3)`
+   for the latent-genotype proposal). Clamping `delta(s)` at `s = 4` on
+   low-depth monomorphic samples created a frozen dropout plateau and an
+   artificial local likelihood maximum at high COI (`m ~ 10`).

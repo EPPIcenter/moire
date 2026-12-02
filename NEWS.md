@@ -22,6 +22,19 @@
   `site_field = TRUE` or `marginalize_latents = TRUE`, and
   `site_field_sampler` falls back silently under `marginalize_latents = TRUE`.
 
+* Fixed a likelihood singularity and a low-depth monomorphic trapping mode in
+  the read-count observation model (ADR-0010, amended 2026-12-01). The
+  Dirichlet-multinomial count normalizer now uses the exact discrete
+  Beta-Binomial upper tail `P(Y >= y_min | D, alpha_a, alpha_0 - alpha_a)`
+  with analytical derivatives for NUTS, conditioned on the hard pipeline read
+  floor (`floor_reads`, `floor_fraction`, bounded by the locus minimum read
+  count) rather than the continuous Beta tail at `detection_reads`. This
+  eliminates the `kappa -> +inf` divergence on spurious calls and low-depth
+  loci while preserving single-counting of false-positive rates. The per-size
+  dropout table now extends to `max_coi` rather than clamping at
+  `max_reported + 3`, removing an artificial high-COI local mode on low-depth
+  monomorphic samples.
+
 * The sampler's random number engine is now `Xoshiro256PlusPlus` (256-bit
   state, seeded via SplitMix64, with exact 24-bit `[0, 1)` float uniforms).
   It replaces `std::ranlux24_base` (which left a small bias in one Gibbs step)
