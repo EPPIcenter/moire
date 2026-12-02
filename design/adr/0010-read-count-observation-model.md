@@ -197,3 +197,15 @@ Two fixes resolve this:
    for the latent-genotype proposal). Clamping `delta(s)` at `s = 4` on
    low-depth monomorphic samples created a frozen dropout plateau and an
    artificial local likelihood maximum at high COI (`m ~ 10`).
+3. **Reversible `(m, log(kappa), latents)` birth/death ridge step.**
+   Under the read-count model (`obs_.has_evenness()`), `Chain::update_m()` now
+   pairs `update_m_sample()` with `update_m_step_sample()`, which proposes a
+   symmetric `±1` step on the lineage bound (`m` or `b`) together with
+   per-locus 1-allele drop/add moves (preferring unreported alleles on drop and
+   frequency-weighted / reported-boosted alleles on add so allele frequencies
+   cancel against the transmission likelihood), followed by a joint
+   `(m, log(kappa), interior latents)` ridge step with antisymmetric
+   `log(kappa)` drift. Previously `redraw_locus()` skipped every locus with
+   `observed_count < lo_bound`, trapping samples with hidden alleles in a
+   3-way `(eCOI, latent, kappa)` Gibbs corridor hundreds of nats below the true
+   posterior mode. Presence/absence mode is untouched and remains bit-identical.

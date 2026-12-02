@@ -713,6 +713,18 @@ class Chain
                          EgfMarginal &egf, std::vector<int> &founder_buf,
                          long long &tx_counter);
 
+    /// Reversible step-1 birth/death move on (m, latents) -- and jointly
+    /// log(kappa) half the time under the count observation model -- using
+    /// per-locus drop/add probabilities p_drop(s) / p_add(s') across all loci.
+    /// Breaks the 3-way (eCOI, latent, kappa) Gibbs corridor where high-COI,
+    /// low-kappa chains otherwise drift slowly or stall.
+    template <typename Rng, bool Parallel>
+    void update_m_step_sample(int ii, bool move_kappa, Rng &rng,
+                              std::vector<Observation> &obs_row,
+                              TransmissionProcess &tp, EgfMarginal &egf,
+                              std::vector<int> &founder_buf,
+                              long long &tx_counter);
+
     int eff_coi_locus_factors_with(int sample, bool full_rows, EcoiScratch &es,
                                    TransmissionProcess &tp, EgfMarginal &egf,
                                    std::vector<int> &founder_buf) const;

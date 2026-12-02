@@ -33,7 +33,11 @@
   loci while preserving single-counting of false-positive rates. The per-size
   dropout table now extends to `max_coi` rather than clamping at
   `max_reported + 3`, removing an artificial high-COI local mode on low-depth
-  monomorphic samples.
+  monomorphic samples. Under the read-count model, `Chain::update_m()` also
+  pairs its move with a reversible step-1 birth/death move on `(m, latents)`
+  and a joint `(m, log(kappa), latents)` ridge step, preventing high-COI /
+  low-`kappa` trapping when `observed_count < m` while leaving presence/absence
+  output bit-identical.
 
 * The sampler's random number engine is now `Xoshiro256PlusPlus` (256-bit
   state, seeded via SplitMix64, with exact 24-bit `[0, 1)` float uniforms).
