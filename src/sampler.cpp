@@ -275,7 +275,9 @@ float Sampler::sample_gamma_truncated(float shape, float scale, float lower,
     const double p_upper = R::pgamma(upper, shape, scale, 1, 0);
     const double p = p_lower + sample_unif() * (p_upper - p_lower);
     const double q = R::qgamma(p, shape, scale, 1, 0);
-    return std::min(std::max(float(q), lower), upper);
+    const float lo = (lower < upper) ? std::nextafter(lower, upper) : lower;
+    const float hi = (lower < upper) ? std::nextafter(upper, lower) : upper;
+    return std::min(std::max(float(q), lo), hi);
 }
 
 float Sampler::dgamma_truncated(float x, float shape, float scale, float lower,

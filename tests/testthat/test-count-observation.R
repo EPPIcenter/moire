@@ -160,3 +160,40 @@ test_that("summarize_recovered_mass needs the count model", {
   split <- moire::summarize_recovered_mass(fit, merge_chains = FALSE)
   expect_equal(split$chain, rep(1L, nrow(split)))
 })
+
+test_that("count model escapes high-COI/low-kappa trapping on monomorphic multi-allele panels", {
+  set.seed(2026)
+  n_loci <- 25L
+  n_alleles <- 18L
+  freqs <- replicate(n_loci, {
+    w <- c(0.35, 0.30, 0.15, rep(0.20 / (n_alleles - 3L), n_alleles - 3L))
+    w / sum(w)
+  }, simplify = FALSE)
+  n_samp <- 10L
+  coi_true <- c(rep(1L, 7L), 2L, 2L, 3L)
+  sim <- moire::simulate_data(
+    num_samples = n_samp,
+    sample_cois = coi_true,
+    epsilon_pos = 0.002,
+    epsilon_neg = 0.05,
+    allele_freqs = freqs,
+    within_host_evenness = 2.0,
+    read_depth = c(20, 1500),
+    detection_floor = 0.01,
+    detection_reads = 10
+  )
+  fit <- moire::run_mcmc(
+    sim, sim$is_missing,
+    burnin = 120, samples_per_chain = 120, thin = 2,
+    num_chains = 2, num_cores = 1,
+    within_chain_threads = 2L,
+    verbose = FALSE, seed = 77L
+  )
+  # Every monomorphic sample (including shallow depth 20-80x) should agree
+  # near COI = 1 across chains rather than trapping at high COI / tiny kappa.
+  for (i in which(coi_true == 1L)) {
+    chain_means <- vapply(fit$chains, function(ch) mean(ch$coi[[i]]), numeric(1))
+    expect_lt(max(chain_means), 2.5)
+    expect_lt(diff(range(chain_means)), 1.0)
+  }
+})

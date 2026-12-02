@@ -66,8 +66,17 @@ void Chain::initialize_latent_genotypes()
             if (!params.marginalize_latents and !genotyping_data.is_missing(jj, ii))
             {
                 SampleErrorState init_state = error_state(ii);
-                init_state.eps_neg = .2f;
-                init_state.eps_pos = .2f;
+                if (obs_.has_evenness())
+                {
+                    init_state.eps_neg = .05f;
+                    init_state.eps_pos = .01f;
+                    init_state.kappa = std::max(init_state.kappa, 1.0f);
+                }
+                else
+                {
+                    init_state.eps_neg = .2f;
+                    init_state.eps_pos = .2f;
+                }
                 obs_.model().sample_latent_genotype(
                     sampler, observation_at(jj, ii),
                     sample_law(ii).max_lineages(), init_state, latent);
@@ -330,9 +339,10 @@ void Chain::initialize_eps_neg()
     eps_neg_var.clear();
 
     eps_neg.reserve(genotyping_data.num_samples);
+    const float eps_lo = std::nextafter(min_sampled, 1.0f);
     for (size_t i = 0; i < genotyping_data.num_samples; ++i)
     {
-        eps_neg.push_back(sampler.sample_unif() * .1);
+        eps_neg.push_back(std::max(sampler.sample_unif() * .1f, eps_lo));
     }
     eps_neg_accept.resize(genotyping_data.num_samples, 0);
     eps_neg_var.resize(genotyping_data.num_samples, 1);
@@ -354,9 +364,10 @@ void Chain::initialize_eps_pos()
     eps_pos_var.clear();
 
     eps_pos.reserve(genotyping_data.num_samples);
+    const float eps_lo = std::nextafter(min_sampled, 1.0f);
     for (size_t i = 0; i < genotyping_data.num_samples; ++i)
     {
-        eps_pos.push_back(sampler.sample_unif() * .1);
+        eps_pos.push_back(std::max(sampler.sample_unif() * .1f, eps_lo));
     }
     eps_pos_accept.resize(genotyping_data.num_samples, 0);
     eps_pos_var.resize(genotyping_data.num_samples, 1);
@@ -372,9 +383,11 @@ void Chain::initialize_r()
     r.reserve(genotyping_data.num_samples);
     if (params.allow_relatedness)
     {
+        const float r_lo = std::nextafter(min_sampled, 1.0f);
+        const float r_hi = std::nextafter(.99f, 0.0f);
         for (size_t i = 0; i < genotyping_data.num_samples; ++i)
         {
-            r.push_back(sampler.sample_unif() * .99);
+            r.push_back(std::clamp(sampler.sample_unif() * .99f, r_lo, r_hi));
         }
     }
     else
@@ -1363,9 +1376,643 @@ void Chain::update_m_step_sample(int ii, bool move_kappa, Rng &rng,
     }
 }
 
+namespace
+{
+// Build per-allele inclusion probabilities for the frequency-aware independence
+// latent proposal at one locus: reported alleles follow the observation model's
+// read-aware weight, while unreported alleles combine the allele's draw
+// probability 1 - (1 - p_a)^e_eff with the dropout rate delta at the locus.
+void build_freq_latent_probs(std::vector<int> const &obs_calls,
+                             Observation const &obs,
+                             SampleErrorState const &state,
+                             std::vector<float> const &freqs,
+                             double e_eff, double delta, double eps_pos_rate,
+                             double floor_fraction, std::vector<double> &p_inc)
+{
+    const std::size_t n = obs_calls.size();
+    p_inc.resize(n);
+    const double one_minus_ep = std::clamp(1.0 - eps_pos_rate, 1e-6, 1.0);
+    const double rho = std::max(floor_fraction, 0.5 * eps_pos_rate);
+    for (std::size_t a = 0; a < n; ++a)
+    {
+        if (obs_calls[a] == 1)
+        {
+            const double f = (obs.depth > 0.0f and obs.reads != nullptr)
+                                 ? static_cast<double>((*obs.reads)[a]) /
+                                       static_cast<double>(obs.depth)
+                                 : 0.5;
+            const double p_rep = (f + rho > 0.0) ? (f / (f + rho)) : 0.99;
+            p_inc[a] = std::clamp(p_rep, 1e-5, 1.0 - 1e-5);
+        }
+        else
+        {
+            const double pa =
+                std::clamp(static_cast<double>(freqs[a]), 1e-9, 1.0 - 1e-9);
+            const double p_draw = -std::expm1(e_eff * std::log1p(-pa));
+            const double num = p_draw * delta;
+            const double den = num + (1.0 - p_draw) * one_minus_ep;
+            const double p_u = (den > 0.0) ? (num / den) : 1e-5;
+            p_inc[a] = std::clamp(p_u, 1e-5, 1.0 - 1e-5);
+        }
+    }
+}
+
+bool build_freq_latent_dp(std::vector<double> const &p_inc,
+                          std::vector<int> const &founders, int bound,
+                          std::vector<int> &free_alleles,
+                          std::vector<double> &dp, int &lo_free, int &hi_free,
+                          double &log_z)
+{
+    const int n = static_cast<int>(p_inc.size());
+    const int n_found = static_cast<int>(founders.size());
+    free_alleles.clear();
+    free_alleles.reserve(n);
+    int fi = 0;
+    for (int a = 0; a < n; ++a)
+    {
+        if (fi < n_found and founders[fi] == a)
+        {
+            ++fi;
+            continue;
+        }
+        free_alleles.push_back(a);
+    }
+    const int f_cnt = static_cast<int>(free_alleles.size());
+    lo_free = std::max(0, 1 - n_found);
+    hi_free = std::min(f_cnt, bound - n_found);
+    if (hi_free < lo_free)
+    {
+        log_z = -std::numeric_limits<double>::infinity();
+        return false;
+    }
+
+    const int width = hi_free + 1;
+    dp.assign(static_cast<std::size_t>(f_cnt + 1) * width, 0.0);
+    for (int c = lo_free; c <= hi_free; ++c)
+    {
+        dp[static_cast<std::size_t>(f_cnt) * width + c] = 1.0;
+    }
+
+    double log_scale = 0.0;
+    for (int j = f_cnt - 1; j >= 0; --j)
+    {
+        const double pj = p_inc[free_alleles[j]];
+        const double qj = 1.0 - pj;
+        const double *next_row = &dp[static_cast<std::size_t>(j + 1) * width];
+        double *row = &dp[static_cast<std::size_t>(j) * width];
+        double row_max = 0.0;
+        for (int c = 0; c < hi_free; ++c)
+        {
+            const double v = qj * next_row[c] + pj * next_row[c + 1];
+            row[c] = v;
+            if (v > row_max) row_max = v;
+        }
+        row[hi_free] = qj * next_row[hi_free];
+        if (row[hi_free] > row_max) row_max = row[hi_free];
+        if (row_max > 0.0 and row_max < 1e-100)
+        {
+            const double inv = 1.0 / row_max;
+            for (int c = 0; c <= hi_free; ++c)
+            {
+                row[c] *= inv;
+            }
+            log_scale += std::log(row_max);
+        }
+    }
+    if (!(dp[0] > 0.0))
+    {
+        log_z = -std::numeric_limits<double>::infinity();
+        return false;
+    }
+    log_z = std::log(dp[0]) + log_scale;
+    return std::isfinite(log_z);
+}
+
+double freq_latent_log_density(std::vector<double> const &p_inc,
+                               std::vector<int> const &founders, int bound,
+                               std::vector<int> const &latent,
+                               std::vector<int> &free_alleles,
+                               std::vector<double> &dp)
+{
+    const int n_lat = static_cast<int>(latent.size());
+    if (n_lat < 1 or n_lat > bound)
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+    int lo_free = 0;
+    int hi_free = 0;
+    double log_z = 0.0;
+    if (!build_freq_latent_dp(p_inc, founders, bound, free_alleles, dp, lo_free,
+                              hi_free, log_z))
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+    double log_num = 0.0;
+    int chosen = 0;
+    int li = 0;
+    const int f_cnt = static_cast<int>(free_alleles.size());
+    for (int j = 0; j < f_cnt; ++j)
+    {
+        const int a = free_alleles[j];
+        while (li < n_lat and latent[li] < a)
+        {
+            ++li;
+        }
+        if (li < n_lat and latent[li] == a)
+        {
+            log_num += std::log(p_inc[a]);
+            ++chosen;
+            ++li;
+        }
+        else
+        {
+            log_num += std::log1p(-p_inc[a]);
+        }
+    }
+    if (chosen < lo_free or chosen > hi_free or
+        chosen + static_cast<int>(founders.size()) != n_lat)
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+    return log_num - log_z;
+}
+
+template <typename Rng>
+double freq_latent_sample(Rng &rng, std::vector<double> const &p_inc,
+                          std::vector<int> const &founders, int bound,
+                          std::vector<int> &out_latent,
+                          std::vector<int> &free_alleles,
+                          std::vector<double> &dp)
+{
+    int lo_free = 0;
+    int hi_free = 0;
+    double log_z = 0.0;
+    if (!build_freq_latent_dp(p_inc, founders, bound, free_alleles, dp, lo_free,
+                              hi_free, log_z))
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+    out_latent.clear();
+    out_latent.reserve(static_cast<std::size_t>(bound));
+    const int width = hi_free + 1;
+    const int f_cnt = static_cast<int>(free_alleles.size());
+    int c = 0;
+    double log_num = 0.0;
+    for (int j = 0; j < f_cnt; ++j)
+    {
+        const int a = free_alleles[j];
+        const double pj = p_inc[a];
+        const double *next_row = &dp[static_cast<std::size_t>(j + 1) * width];
+        const double w1 = (c < hi_free) ? pj * next_row[c + 1] : 0.0;
+        const double w0 = (1.0 - pj) * next_row[c];
+        const double denom = w1 + w0;
+        const double prob = (denom > 0.0) ? (w1 / denom) : 0.0;
+        if (static_cast<double>(rng.sample_unif()) < prob)
+        {
+            out_latent.push_back(a);
+            log_num += std::log(pj);
+            ++c;
+        }
+        else
+        {
+            log_num += std::log1p(-pj);
+        }
+    }
+    for (const int fa : founders)
+    {
+        out_latent.push_back(fa);
+    }
+    std::sort(out_latent.begin(), out_latent.end());
+    return log_num - log_z;
+}
+}  // namespace
+
+template <typename Rng, bool Parallel>
+void Chain::update_m_reset_sample(int ii, Rng &rng,
+                                  std::vector<Observation> &obs_row,
+                                  TransmissionProcess &tp, EgfMarginal &egf,
+                                  std::vector<int> &founder_buf,
+                                  long long &tx_counter,
+                                  Sampler::BetaLogTerms const &r_terms)
+{
+    if (params.marginalize_latents or !obs_.has_evenness())
+    {
+        return;
+    }
+    if (rng.sample_unif() >= 0.25f)
+    {
+        return;
+    }
+
+    const int min_m = std::max(1, carried_count(ii));
+    const int max_m = params.max_coi;
+    if (min_m > max_m)
+    {
+        return;
+    }
+
+    WithinHostEvenness &ev = obs_.evenness();
+    const float prev_kappa = ev.kappa[ii];
+    if (!(prev_kappa > 1e-6f and prev_kappa < 1e6f))
+    {
+        return;
+    }
+
+    const int prev_m = m[ii];
+    const int prev_b = params.co_transmission ? b[ii] : 0;
+    const float prev_r = r[ii];
+
+    const int m_obs =
+        std::clamp(genotyping_data.observed_coi[ii], min_m, max_m);
+    const int k_span = max_m - min_m + 1;
+    const int prop_m = (rng.sample_unif() < 0.5f)
+                           ? m_obs
+                           : rng.sample_random_int(min_m, max_m);
+    const int prop_b =
+        params.co_transmission ? rng.sample_random_int(0, max_b(prop_m)) : 0;
+    const bool move_r = params.allow_relatedness and !params.co_transmission;
+    const float prop_r =
+        move_r
+            ? rng.sample_beta(params.r_alpha, params.r_beta, min_sampled,
+                              1.0f - std::numeric_limits<float>::epsilon())
+            : prev_r;
+    const float prop_kappa = std::exp(rng.sample_normal(ev.mu, ev.sigma));
+    if (!(prop_kappa > 1e-6f and prop_kappa < 1e6f))
+    {
+        return;
+    }
+
+    auto log_q_m = [&](int mv) -> double {
+        return std::log((mv == m_obs ? 0.5 : 0.0) +
+                        0.5 / static_cast<double>(k_span));
+    };
+    double adj_ratio = log_q_m(prev_m) - log_q_m(prop_m);
+    if (params.co_transmission)
+    {
+        adj_ratio += std::log(static_cast<double>(max_b(prop_m) + 1)) -
+                     std::log(static_cast<double>(max_b(prev_m) + 1));
+    }
+
+    auto eff_draws_now = [&]() -> double {
+        const LineageLaw law = sample_law(ii);
+        const int base = std::max(1, law.base);
+        const int hi = std::max(base, law.max_lineages());
+        const double rel = params.co_transmission
+                               ? static_cast<double>(implied_relatedness(ii))
+                               : (params.allow_relatedness
+                                      ? static_cast<double>(r[ii])
+                                      : 0.0);
+        return std::max(1.0, static_cast<double>(base) +
+                                 static_cast<double>(hi - base) * (1.0 - rel));
+    };
+
+    auto locus_delta = [&](SampleObservation const &sobs, int locus,
+                           double e_eff) -> double {
+        const ObservationErrorTerms &terms = sobs.terms[locus];
+        double log_fn = static_cast<double>(terms.log_false_negative);
+        if (terms.by_size >= 0 and terms.max_size > 0)
+        {
+            const int s_ref = std::clamp(
+                static_cast<int>(std::lround(e_eff)), 1, terms.max_size);
+            log_fn = static_cast<double>(
+                sobs.cache.values[terms.by_size + (s_ref - 1) * 2 + 1]);
+        }
+        return std::clamp(std::exp(log_fn), 1e-4, 0.999);
+    };
+
+    const std::size_t num_loci = genotyping_data.num_loci;
+    const std::size_t row_base = static_cast<std::size_t>(ii) * num_loci;
+    const int prev_bound = sample_law(ii).max_lineages();
+    const SampleErrorState prev_state = error_state(ii);
+    const double prev_e_eff = eff_draws_now();
+    std::vector<double> p_inc;
+    std::vector<int> free_alleles;
+    std::vector<double> dp_buf;
+
+    double log_q_lat_rev = 0.0;
+    {
+        const SampleObservation &prev_sobs = obs_.live(ii);
+        for (std::size_t jj = 0; jj < num_loci; ++jj)
+        {
+            if (genotyping_data.is_missing(jj, ii))
+            {
+                continue;
+            }
+            const int locus = static_cast<int>(jj);
+            founders_at_into(ii, locus, founder_buf);
+            const Observation obs = observation_at(jj, ii);
+            const double ep_rate = std::clamp(
+                static_cast<double>(prev_state.eps_pos) *
+                    static_cast<double>(params.max_eps_pos) /
+                    std::max(1, genotyping_data.num_alleles[jj]),
+                0.0, 0.99);
+            const double delta = locus_delta(prev_sobs, locus, prev_e_eff);
+            build_freq_latent_probs(genotyping_data.observed_alleles[jj][ii],
+                                    obs, prev_state,
+                                    frequency_table(ii, locus), prev_e_eff,
+                                    delta, ep_rate,
+                                    static_cast<double>(params.floor_fraction),
+                                    p_inc);
+            if (!founder_buf.empty())
+            {
+                const double p_found =
+                    1.0 - std::clamp(static_cast<double>(founder_mismatch_rate),
+                                     1e-4, 0.5);
+                for (const int fa : founder_buf)
+                {
+                    if (fa >= 0 and fa < static_cast<int>(p_inc.size()))
+                    {
+                        p_inc[fa] = std::max(p_inc[fa], p_found);
+                    }
+                }
+            }
+            static const std::vector<int> no_mandatory{};
+            log_q_lat_rev += freq_latent_log_density(
+                p_inc, no_mandatory, prev_bound, latent_genotypes_old[jj][ii],
+                free_alleles, dp_buf);
+        }
+    }
+    if (!std::isfinite(log_q_lat_rev))
+    {
+        return;
+    }
+
+    const float prev_kappa_prior = kappa_prior_old[ii];
+    const float prev_r_prior = relatedness_prior_old[ii];
+
+    m[ii] = prop_m;
+    if (params.co_transmission)
+    {
+        b[ii] = prop_b;
+    }
+    if (move_r)
+    {
+        r[ii] = prop_r;
+    }
+    ev.kappa[ii] = prop_kappa;
+
+    LocalDelta prior_d;
+    LocalDelta llik_d;
+    LocalDelta tx_d;
+    LocalDelta obs_d;
+
+    float new_kappa_prior = prev_kappa_prior;
+    float new_r_prior = prev_r_prior;
+
+    if constexpr (!Parallel)
+    {
+        if (params.co_transmission or move_r)
+        {
+            calculate_relatedness_likelihood(ii);
+            new_r_prior = relatedness_prior_new[ii];
+        }
+        calculate_coi_likelihood(ii);
+        calculate_clone_slot_prior(ii);
+        calculate_kappa_likelihood(ii);
+        new_kappa_prior = kappa_prior_new[ii];
+        compute_obs_terms(ii);
+    }
+    else
+    {
+        if (params.co_transmission)
+        {
+            new_r_prior = static_cast<float>(
+                log_b_prior(m[ii], b[ii], omega[omega_group(ii)]));
+            prior_d.add_term(relatedness_prior_old[ii], new_r_prior);
+            relatedness_prior_new[ii] = new_r_prior;
+        }
+        else if (move_r)
+        {
+            new_r_prior = Sampler::log_dbeta_safe(r[ii], r_terms);
+            prior_d.add_term(relatedness_prior_old[ii], new_r_prior);
+            relatedness_prior_new[ii] = new_r_prior;
+        }
+        const float new_coi =
+            sampler.dztpois(m[ii], coi_prior_logs_[coi_group(ii)]);
+        prior_d.add_term(coi_prior_old[ii], new_coi);
+        coi_prior_new[ii] = new_coi;
+        if (params.clone_sharing)
+        {
+            const float new_slot = static_cast<float>(
+                clone_slot_log_prior(m[ii], carried_count(ii)));
+            prior_d.add_term(clone_slot_prior_old[ii], new_slot);
+            clone_slot_prior_new[ii] = new_slot;
+        }
+        new_kappa_prior = ev.log_prior(ii);
+        prior_d.add_term(kappa_prior_old[ii], new_kappa_prior);
+        kappa_prior_new[ii] = new_kappa_prior;
+        obs_.compute(ii, error_state(ii), genotyping_data, obs_row);
+    }
+
+    // Both kappa' and (when active) r' are drawn from their exact priors, so
+    // the prior ratio and proposal ratio cancel identically.
+    adj_ratio += static_cast<double>(prev_kappa_prior) -
+                 static_cast<double>(new_kappa_prior);
+    if (move_r)
+    {
+        adj_ratio += static_cast<double>(prev_r_prior) -
+                     static_cast<double>(new_r_prior);
+    }
+
+    const int prop_bound = sample_law(ii).max_lineages();
+    const SampleErrorState prop_state = error_state(ii);
+    const double prop_e_eff = eff_draws_now();
+    const SampleObservation &prop_sobs = obs_.live(ii);
+    double log_q_lat_fwd = 0.0;
+    for (std::size_t jj = 0; jj < num_loci; ++jj)
+    {
+        if (genotyping_data.is_missing(jj, ii))
+        {
+            continue;
+        }
+        const int locus = static_cast<int>(jj);
+        const std::size_t idx = row_base + jj;
+        auto &lat = latent_genotypes_new[jj][ii];
+        founders_at_into(ii, locus, founder_buf);
+        const Observation obs = observation_at(jj, ii);
+        const double ep_rate = std::clamp(
+            static_cast<double>(prop_state.eps_pos) *
+                static_cast<double>(params.max_eps_pos) /
+                std::max(1, genotyping_data.num_alleles[jj]),
+            0.0, 0.99);
+        const double delta = locus_delta(prop_sobs, locus, prop_e_eff);
+        build_freq_latent_probs(genotyping_data.observed_alleles[jj][ii], obs,
+                                prop_state, frequency_table(ii, locus),
+                                prop_e_eff, delta, ep_rate,
+                                static_cast<double>(params.floor_fraction),
+                                p_inc);
+        if (!founder_buf.empty())
+        {
+            const double p_found =
+                1.0 - std::clamp(static_cast<double>(founder_mismatch_rate),
+                                 1e-4, 0.5);
+            for (const int fa : founder_buf)
+            {
+                if (fa >= 0 and fa < static_cast<int>(p_inc.size()))
+                {
+                    p_inc[fa] = std::max(p_inc[fa], p_found);
+                }
+            }
+        }
+        static const std::vector<int> no_mandatory{};
+        log_q_lat_fwd += freq_latent_sample(rng, p_inc, no_mandatory,
+                                            prop_bound, lat, free_alleles,
+                                            dp_buf);
+        const float new_tx = sample_transmission_with(
+            ii, locus, frequency_table(ii, locus), tp, egf, founder_buf,
+            tx_counter, &log_frequency_table(ii, locus));
+        const float new_obs = obs_log_likelihood(ii, locus, lat);
+        if constexpr (!Parallel)
+        {
+            set_genotype_term(idx, new_tx, new_obs);
+        }
+        else
+        {
+            write_genotype_term_local(idx, new_tx, new_obs);
+            if (temper_obs_only_)
+            {
+                tx_d.add_term(genotyping_tx_part_old[idx], new_tx);
+                obs_d.add_term(genotyping_obs_part_old[idx], new_obs);
+            }
+            else
+            {
+                llik_d.add_term(genotyping_llik_old[idx], new_tx + new_obs);
+            }
+        }
+    }
+
+    adj_ratio += log_q_lat_rev - log_q_lat_fwd;
+
+    double log_ratio = -std::numeric_limits<double>::infinity();
+    double new_llik = 0.0;
+    double new_prior = 0.0;
+    if (std::isfinite(adj_ratio))
+    {
+        if constexpr (!Parallel)
+        {
+            new_llik = calc_new_likelihood();
+            new_prior = calc_new_prior();
+            const double new_post = tempered_llik(new_llik) + new_prior;
+            log_ratio = new_post - get_posterior() + adj_ratio;
+        }
+        else
+        {
+            const double d_llik =
+                temper_obs_only_
+                    ? combine_local_deltas(
+                          tx_d.delta(1.0),
+                          obs_d.delta(temp == 0.0f
+                                          ? 0.0
+                                          : static_cast<double>(temp)))
+                    : llik_d.delta(static_cast<double>(sample_temp(ii)));
+            log_ratio =
+                combine_local_deltas(d_llik, prior_d.delta(1.0)) + adj_ratio;
+        }
+    }
+
+    if (!mh_reject_rng(rng, log_ratio))
+    {
+        obs_.save(ii);
+        if constexpr (!Parallel)
+        {
+            accept_llik(new_llik);
+            prior = new_prior;
+            save_coi_likelihood(ii);
+            save_clone_slot_prior(ii);
+            save_kappa_likelihood(ii);
+            if (params.co_transmission)
+            {
+                save_relatedness_likelihood(ii);
+                r[ii] = implied_relatedness(ii);
+            }
+            else if (move_r)
+            {
+                save_relatedness_likelihood(ii);
+            }
+            for (std::size_t jj = 0; jj < num_loci; ++jj)
+            {
+                save_genotype_likelihood(ii, static_cast<int>(jj));
+                latent_genotypes_old[jj][ii] = latent_genotypes_new[jj][ii];
+            }
+        }
+        else
+        {
+            coi_prior_old[ii] = coi_prior_new[ii];
+            if (params.clone_sharing)
+            {
+                clone_slot_prior_old[ii] = clone_slot_prior_new[ii];
+            }
+            kappa_prior_old[ii] = kappa_prior_new[ii];
+            if (params.co_transmission)
+            {
+                relatedness_prior_old[ii] = relatedness_prior_new[ii];
+                r[ii] = implied_relatedness(ii);
+            }
+            else if (move_r)
+            {
+                relatedness_prior_old[ii] = relatedness_prior_new[ii];
+            }
+            for (std::size_t jj = 0; jj < num_loci; ++jj)
+            {
+                save_genotype_term_local(row_base + jj);
+                latent_genotypes_old[jj][ii] = latent_genotypes_new[jj][ii];
+            }
+        }
+    }
+    else
+    {
+        m[ii] = prev_m;
+        if (params.co_transmission)
+        {
+            b[ii] = prev_b;
+        }
+        if (move_r)
+        {
+            r[ii] = prev_r;
+        }
+        ev.kappa[ii] = prev_kappa;
+        obs_.restore(ii);
+        if constexpr (!Parallel)
+        {
+            restore_coi_likelihood(ii);
+            restore_clone_slot_prior(ii);
+            restore_kappa_likelihood(ii);
+            if (params.co_transmission or move_r)
+            {
+                restore_relatedness_likelihood(ii);
+            }
+            for (std::size_t jj = 0; jj < num_loci; ++jj)
+            {
+                restore_genotype_likelihood(ii, static_cast<int>(jj));
+                latent_genotypes_new[jj][ii] = latent_genotypes_old[jj][ii];
+            }
+        }
+        else
+        {
+            coi_prior_new[ii] = coi_prior_old[ii];
+            if (params.clone_sharing)
+            {
+                clone_slot_prior_new[ii] = clone_slot_prior_old[ii];
+            }
+            kappa_prior_new[ii] = kappa_prior_old[ii];
+            if (params.co_transmission or move_r)
+            {
+                relatedness_prior_new[ii] = relatedness_prior_old[ii];
+            }
+            for (std::size_t jj = 0; jj < num_loci; ++jj)
+            {
+                restore_genotype_term_local(row_base + jj);
+                latent_genotypes_new[jj][ii] = latent_genotypes_old[jj][ii];
+            }
+        }
+    }
+}
+
 void Chain::update_m(int iteration)
 {
     const auto &indices = samples_in_order();
+    const Sampler::BetaLogTerms r_terms =
+        sampler.beta_log_terms(params.r_alpha, params.r_beta);
 
     if (!use_parallel_kernels())
     {
@@ -1383,6 +2030,9 @@ void Chain::update_m(int iteration)
                 update_m_step_sample<Sampler, false>(
                     ii, true, sampler, unused_obs_row, transmission_,
                     egf_marginal_, founder_scratch_, tx_evals_);
+                update_m_reset_sample<Sampler, false>(
+                    ii, sampler, unused_obs_row, transmission_, egf_marginal_,
+                    founder_scratch_, tx_evals_, r_terms);
             }
         }
     }
@@ -1409,6 +2059,9 @@ void Chain::update_m(int iteration)
                     update_m_step_sample<moire_parallel::DetRng, true>(
                         ii, true, rng, ws.obs_row, ws.transmission,
                         ws.egf_marginal, ws.founder_scratch, ws.tx_evals);
+                    update_m_reset_sample<moire_parallel::DetRng, true>(
+                        ii, rng, ws.obs_row, ws.transmission, ws.egf_marginal,
+                        ws.founder_scratch, ws.tx_evals, r_terms);
                 }
             });
         flush_worker_tx_evals();
@@ -7250,9 +7903,9 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
     mean_coi.resize(num_coi_groups());
     for (float &lambda : mean_coi)
     {
-        lambda = sampler.sample_mean_coi(params.mean_coi_shape,
-                                         params.mean_coi_scale) +
-                 1;
+        lambda = sampler.sample_gamma_truncated(
+            params.mean_coi_shape, params.mean_coi_scale, min_mean_coi,
+            static_cast<float>(params.max_coi));
     }
     all_samples_.resize(genotyping_data.num_samples);
     std::iota(all_samples_.begin(), all_samples_.end(), 0);

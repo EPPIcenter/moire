@@ -725,6 +725,18 @@ class Chain
                               std::vector<int> &founder_buf,
                               long long &tx_counter);
 
+    /// Reversible data-anchored independence jump on (m, [b], [r], kappa,
+    /// latents) under the count observation model. Jumps directly across the
+    /// global (high m, tiny kappa, many unreported latents) basin that step-1
+    /// moves cannot exit quickly on multi-locus amplicon panels.
+    template <typename Rng, bool Parallel>
+    void update_m_reset_sample(int ii, Rng &rng,
+                               std::vector<Observation> &obs_row,
+                               TransmissionProcess &tp, EgfMarginal &egf,
+                               std::vector<int> &founder_buf,
+                               long long &tx_counter,
+                               Sampler::BetaLogTerms const &r_terms);
+
     int eff_coi_locus_factors_with(int sample, bool full_rows, EcoiScratch &es,
                                    TransmissionProcess &tp, EgfMarginal &egf,
                                    std::vector<int> &founder_buf) const;

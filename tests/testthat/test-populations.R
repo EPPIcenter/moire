@@ -664,3 +664,39 @@ test_that("population arguments are validated", {
   expect_error(run_pops(sim$data, num_populations = 2, label_gibbs_interval = "fast"),
     "label_gibbs_interval")
 })
+
+test_that("population mean_coi initialization stays strictly inside (min_mean_coi, max_coi)", {
+  # With heavy-tailed Gamma(0.5, scale = 20) and max_coi = 4, an untruncated
+  # initial draw exceeds max_coi on most populations, causing sample_constrained
+  # to take log(upper - curr) = NaN and freeze lam_coi permanently.
+  set.seed(11)
+  n_pop <- 12L
+  sim <- moire::simulate_data(
+    num_samples = n_pop * 2L,
+    sample_cois = rep(1L, n_pop * 2L),
+    epsilon_pos = 0.005,
+    epsilon_neg = 0.05,
+    allele_freqs = replicate(6L, rep(0.25, 4L), simplify = FALSE)
+  )
+  labels <- rep(seq_len(n_pop), each = 2L)
+  names(labels) <- sim$sample_ids
+  res <- moire::run_mcmc(
+    sim, sim$is_missing,
+    population_labels = labels,
+    population_coi = TRUE,
+    max_coi = 4L,
+    mean_coi_shape = 0.5,
+    mean_coi_scale = 20,
+    burnin = 20, samples_per_chain = 40,
+    num_chains = 2, num_cores = 1,
+    verbose = FALSE, seed = 101L
+  )
+  for (ch in res$chains) {
+    for (k in seq_len(n_pop)) {
+      lam <- ch$lam_coi[[k]]
+      expect_true(all(is.finite(lam)))
+      expect_true(all(lam > 0 & lam < 4))
+      expect_gt(length(unique(lam)), 1L)
+    }
+  }
+})
