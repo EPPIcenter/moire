@@ -68,6 +68,12 @@ struct ObservationSampleCache
     // sample's observed loci: the start of the block for loci of n alleles
     // at [n], or -1 where no observed locus has n.
     std::vector<int> dropout_offsets;
+    // Per-depth-bucket floor tail P(Beta(kappa, kappa * (s_prop - 1)) < tau)
+    // at s_prop = max(2, state.max_latent) for CountObservationModel's latent
+    // proposal. Reads: state.kappa, state.max_latent, bucket_depths.
+    std::vector<double> proposal_floor;
+    float proposal_floor_kappa = -1.0f;
+    int proposal_floor_max_latent = 0;
 };
 
 // The per-outcome log terms of an observation model at one sample's error
@@ -139,6 +145,9 @@ class ObservationModel
         (void)observations;
         cache.values.clear();
         cache.offsets.clear();
+        cache.proposal_floor.clear();
+        cache.proposal_floor_kappa = -1.0f;
+        cache.proposal_floor_max_latent = 0;
     }
 
     // The log terms for one locus at these error parameters.
@@ -176,17 +185,15 @@ class ObservationModel
     // The bound is the top of the lineage law's support (LineageLaw::
     // max_lineages), which is the COI under both models that have one but
     // is J + B under the co-transmission model, not J.
-    virtual float sample_latent_genotype(Sampler &sampler,
-                                         const Observation &obs,
-                                         int max_lineages,
-                                         const SampleErrorState &state,
-                                         std::vector<int> &latent) const = 0;
+    virtual float sample_latent_genotype(
+        Sampler &sampler, const Observation &obs, int max_lineages,
+        const SampleErrorState &state, std::vector<int> &latent,
+        const ObservationSampleCache *cache = nullptr) const = 0;
 
-    virtual float sample_latent_genotype(moire_parallel::DetRng &rng,
-                                         const Observation &obs,
-                                         int max_lineages,
-                                         const SampleErrorState &state,
-                                         std::vector<int> &latent) const = 0;
+    virtual float sample_latent_genotype(
+        moire_parallel::DetRng &rng, const Observation &obs, int max_lineages,
+        const SampleErrorState &state, std::vector<int> &latent,
+        const ObservationSampleCache *cache = nullptr) const = 0;
 
     // The log probability that sample_latent_genotype, called with these
     // arguments, would draw exactly `latent`; -inf if it could not. The
@@ -195,8 +202,8 @@ class ObservationModel
     // `latent` was drawn, which other moves may since have changed.
     virtual float latent_genotype_log_density(
         const Observation &obs, int max_lineages,
-        const SampleErrorState &state,
-        const std::vector<int> &latent) const = 0;
+        const SampleErrorState &state, const std::vector<int> &latent,
+        const ObservationSampleCache *cache = nullptr) const = 0;
 };
 
 std::shared_ptr<const ObservationModel> make_observation_model(

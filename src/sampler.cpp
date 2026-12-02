@@ -32,7 +32,7 @@ void Sampler::set_engine_state(std::string const &state)
 {
     std::istringstream in(state);
     in.imbue(std::locale::classic());
-    std::ranlux24 parsed;
+    Xoshiro256PlusPlus parsed;
     in >> parsed;
     if (in.fail())
     {
@@ -51,7 +51,6 @@ void Sampler::reset_carried_state()
     unif_int_distr.reset();
     norm_distr.reset();
     gamma_distr.reset();
-    unif_distr.reset();
     ber_distr.reset();
     geom_distr.reset();
     norm_lambda_ = -1.0f;
@@ -62,7 +61,6 @@ void Sampler::reset_carried_state()
 
 void Sampler::init_distributions()
 {
-    unif_distr = std::uniform_real_distribution<float>(0, 1);
     ber_distr = std::bernoulli_distribution(.5);
 
     for (int i = 0; i < 128; i++)
@@ -380,7 +378,7 @@ int Sampler::sample_categorical(std::vector<float> const &weights)
     {
         total += w;
     }
-    const float u = unif_distr(eng) * total;
+    const float u = sample_unif() * total;
     float acc = 0.0f;
     for (std::size_t i = 0; i < weights.size(); ++i)
     {
@@ -418,7 +416,7 @@ int Sampler::sample_categorical_log(std::vector<float> const &log_weights,
     {
         p /= total;
     }
-    const float u = unif_distr(eng);
+    const float u = sample_unif();
     float cum = 0.0f;
     for (std::size_t i = 0; i < n; ++i)
     {
@@ -547,8 +545,6 @@ void Sampler::shuffle_prefix(std::vector<int> &vec, std::size_t from,
     }
 }
 
-float Sampler::sample_unif() { return unif_distr(eng); };
-
 float Sampler::sample_normal(float mean, float sd)
 {
     norm_distr.param(std::normal_distribution<float>::param_type(mean, sd));
@@ -583,13 +579,11 @@ double Sampler::sample_log_gamma(double shape)
     {
         return log_g;
     }
-    std::uniform_real_distribution<double> unif(0.0, 1.0);
-    double u = unif(eng);
+    constexpr double kInv2Pow53 = 1.0 / 9007199254740992.0;
+    double u = static_cast<double>(eng() >> 11) * kInv2Pow53;
     while (!(u > 0.0))
     {
-        u = unif(eng);
+        u = static_cast<double>(eng() >> 11) * kInv2Pow53;
     }
     return log_g + std::log(u) / shape;
 }
-
-float Sampler::sample_log_mh_acceptance() { return std::log(unif_distr(eng)); };

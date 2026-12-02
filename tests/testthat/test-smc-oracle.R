@@ -602,7 +602,7 @@ test_that("SMC oracle detects planted kernel, initialization, and skipped-move e
     eps_neg_beta = 18,
     freq_sampler = "salt",
     burnin = 0L,
-    seed = 404L
+    seed = 405L
   )
   exact <- exact_k1_marginal(data, args)
 

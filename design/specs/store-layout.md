@@ -621,8 +621,8 @@ Every field is checked against current `HEAD` (`src/mcmc.h`, `src/chain.h`,
 2. **`MCMC` ensemble state (`src/mcmc.h`):**
    - `swap_indices`, `swap_acceptances`, `swap_barriers`, `temp_gradient`,
      `num_swaps`, `even_swap`.
-   - `swap_sampler`: `std::ranlux24` state string serialized under
-     `std::locale::classic()`.
+   - `swap_sampler`: `Xoshiro256PlusPlus` state string (four `uint64_t` words)
+     serialized under `std::locale::classic()`.
 3. **Per-tempered-chain `Chain` state (`src/chain.h`):**
    - **Core & temperature:** `temp`, `latent_genotypes_new`, `m`, `m_accept`,
      `latent_accept`, `mean_coi`, `mean_coi_var`, `mean_coi_accept`, `r`,
@@ -686,7 +686,7 @@ Every field is checked against current `HEAD` (`src/mcmc.h`, `src/chain.h`,
      `burnin_divergences`, `total_leapfrog_steps`, `max_depth_hits`,
      `infeasible_starts`.
    - **RNG (`Sampler`, `src/sampler.h`; `DetRng`, `src/det_rng.h`):**
-     `sampler.eng` (`std::ranlux24` state string serialized under
+     `sampler.eng` (`Xoshiro256PlusPlus` state string serialized under
      `std::locale::classic()`, restored last so nothing in rebuild draws from
      it; distribution members and memos reset by `reset_carried_state()`).
      Under `within_chain_threads > 1L` (ADR-0027), `Chain::chain_seed_` is

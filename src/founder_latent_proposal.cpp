@@ -14,12 +14,13 @@ float sample_founder_latent_impl(ObservationModel const &model, Rng &sampler,
                                  Observation const &obs, int max_lineages,
                                  SampleErrorState const &state,
                                  std::vector<int> const &founders,
-                                 double mismatch_rate, std::vector<int> &latent)
+                                 double mismatch_rate, std::vector<int> &latent,
+                                 ObservationSampleCache const *cache)
 {
     if (founders.empty())
     {
         return model.sample_latent_genotype(sampler, obs, max_lineages, state,
-                                            latent);
+                                            latent, cache);
     }
     std::vector<int> kept;
     for (const int f : founders)
@@ -29,12 +30,14 @@ float sample_founder_latent_impl(ObservationModel const &model, Rng &sampler,
             kept.push_back(f);
         }
     }
-    model.sample_latent_genotype(sampler, obs, max_lineages, state, latent);
+    model.sample_latent_genotype(sampler, obs, max_lineages, state, latent,
+                                 cache);
     latent.insert(latent.end(), kept.begin(), kept.end());
     std::sort(latent.begin(), latent.end());
     latent.erase(std::unique(latent.begin(), latent.end()), latent.end());
     return founder_latent_genotype_log_density(model, obs, max_lineages, state,
-                                               founders, mismatch_rate, latent);
+                                               founders, mismatch_rate, latent,
+                                               cache);
 }
 }  // namespace
 
@@ -44,10 +47,11 @@ float sample_founder_latent_genotype(ObservationModel const &model,
                                      SampleErrorState const &state,
                                      std::vector<int> const &founders,
                                      double mismatch_rate,
-                                     std::vector<int> &latent)
+                                     std::vector<int> &latent,
+                                     ObservationSampleCache const *cache)
 {
     return sample_founder_latent_impl(model, sampler, obs, max_lineages, state,
-                                      founders, mismatch_rate, latent);
+                                      founders, mismatch_rate, latent, cache);
 }
 
 float sample_founder_latent_genotype(ObservationModel const &model,
@@ -56,10 +60,11 @@ float sample_founder_latent_genotype(ObservationModel const &model,
                                      SampleErrorState const &state,
                                      std::vector<int> const &founders,
                                      double mismatch_rate,
-                                     std::vector<int> &latent)
+                                     std::vector<int> &latent,
+                                     ObservationSampleCache const *cache)
 {
     return sample_founder_latent_impl(model, rng, obs, max_lineages, state,
-                                      founders, mismatch_rate, latent);
+                                      founders, mismatch_rate, latent, cache);
 }
 
 float founder_latent_genotype_log_density(ObservationModel const &model,
@@ -68,12 +73,13 @@ float founder_latent_genotype_log_density(ObservationModel const &model,
                                           SampleErrorState const &state,
                                           std::vector<int> const &founders,
                                           double mismatch_rate,
-                                          std::vector<int> const &latent)
+                                          std::vector<int> const &latent,
+                                          ObservationSampleCache const *cache)
 {
     if (founders.empty())
     {
         return model.latent_genotype_log_density(obs, max_lineages, state,
-                                                 latent);
+                                                 latent, cache);
     }
     // Distinct founders and the chance each is kept: all its copies must be
     // dropped for it to be left out.
@@ -146,7 +152,7 @@ float founder_latent_genotype_log_density(ObservationModel const &model,
                 std::sort(draw.begin(), draw.end());
                 terms.push_back(std::log(weight) +
                                 model.latent_genotype_log_density(
-                                    obs, max_lineages, state, draw));
+                                    obs, max_lineages, state, draw, cache));
             }
             if (also == 0)
             {

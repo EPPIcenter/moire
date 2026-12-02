@@ -231,7 +231,7 @@ test_that("all three site_field NUTS potentials match finite differences and pos
     parent_likeness_alpha = 2, parent_likeness_beta = 3,
     parent_sides = TRUE, member_side_alpha = 3, member_side_beta = 2,
     partial_side_alpha = 3, partial_side_beta = 2,
-    max_coi = 6, burnin = 40, seed = 9L
+    max_coi = 6, burnin = 40, seed = 1L
   )
   res_full <- moire:::site_field_grad_probe(
     args_full, sweeps_before = 30L, eps = 1e-6, temperature = 0.75

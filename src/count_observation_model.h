@@ -116,19 +116,19 @@ class CountObservationModel : public ObservationModel
     // be either, and an unreported allele is a candidate only in as much as
     // the floor could have hidden it. The chain corrects for the mismatch
     // with log_likelihood through the returned log probability.
-    float sample_latent_genotype(Sampler &sampler, const Observation &obs,
-                                 int max_lineages,
-                                 const SampleErrorState &state,
-                                 std::vector<int> &latent) const override;
-    float sample_latent_genotype(moire_parallel::DetRng &rng,
-                                 const Observation &obs, int max_lineages,
-                                 const SampleErrorState &state,
-                                 std::vector<int> &latent) const override;
+    float sample_latent_genotype(
+        Sampler &sampler, const Observation &obs, int max_lineages,
+        const SampleErrorState &state, std::vector<int> &latent,
+        const ObservationSampleCache *cache = nullptr) const override;
+    float sample_latent_genotype(
+        moire_parallel::DetRng &rng, const Observation &obs, int max_lineages,
+        const SampleErrorState &state, std::vector<int> &latent,
+        const ObservationSampleCache *cache = nullptr) const override;
 
     float latent_genotype_log_density(
         const Observation &obs, int max_lineages,
-        const SampleErrorState &state,
-        const std::vector<int> &latent) const override;
+        const SampleErrorState &state, const std::vector<int> &latent,
+        const ObservationSampleCache *cache = nullptr) const override;
 
     // The dropout probability of one of `size` equally concentrated
     // alleles at this depth, from the pipeline floor, the assay's
@@ -169,10 +169,10 @@ class CountObservationModel : public ObservationModel
 
    private:
     template <typename Rng>
-    float sample_latent_genotype_impl(Rng &rng, const Observation &obs,
-                                      int max_lineages,
-                                      const SampleErrorState &state,
-                                      std::vector<int> &latent) const;
+    float sample_latent_genotype_impl(
+        Rng &rng, const Observation &obs, int max_lineages,
+        const SampleErrorState &state, std::vector<int> &latent,
+        const ObservationSampleCache *cache) const;
     // Per-allele inclusion probability of the proposal, which both the draw
     // and its density are built from. Written once so the two cannot drift.
     // The overload taking `hidden` is the one the loops call: the Beta tail
@@ -183,8 +183,9 @@ class CountObservationModel : public ObservationModel
     float proposal_probability(const Observation &obs, int allele,
                                const SampleErrorState &state,
                                float hidden) const;
-    float hidden_probability(const Observation &obs,
-                             const SampleErrorState &state) const;
+    float hidden_probability(
+        const Observation &obs, const SampleErrorState &state,
+        const ObservationSampleCache *cache = nullptr) const;
 
     float max_eps_neg;
     float max_eps_pos;

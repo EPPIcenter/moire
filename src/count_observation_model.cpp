@@ -25,6 +25,11 @@ constexpr float min_p = 1e-3f;
 constexpr int max_alleles_supported = 256;
 constexpr float max_p = 1.0f - 1e-3f;
 
+// Keep Boost's incomplete beta in IEEE double rather than promoting to
+// long double (80-bit x87 on x86_64 Linux).
+using IbetaPolicy = boost::math::policies::policy<
+    boost::math::policies::promote_double<false>>;
+
 // Relative step for central finite-difference derivatives of the incomplete
 // beta tail I_tau(a, b): balances O(h^2) truncation (~1e-10) against double
 // rounding (~1e-15 / h ~ 1e-10).
@@ -41,11 +46,11 @@ float clamp_p(float p) { return std::min(max_p, std::max(min_p, p)); }
 // allele, how much the Dirichlet-multinomial likelihood of its count
 // improves when the latent genotype carries it rather than not; `sum_err`
 // the value with the latent carrying none of them; `norm` the normaliser
-// indexed by the number of reported alleles the latent does and does not
-// carry.
+// indexed by the number of reported alleles the latent carries (`tp`,
+// with `fp = reported - tp`).
 int block_size(int num_alleles, int num_reported)
 {
-    return num_alleles + 1 + (num_reported + 1) * (num_reported + 1);
+    return num_alleles + 1 + (num_reported + 1);
 }
 }  // namespace
 
@@ -92,7 +97,7 @@ double CountObservationModel::clear_probability(double a, double b,
 {
     // 1 - I_tau(a, b), the upper tail, which keeps its precision for the
     // tiny a of a spurious allele, where it is of order a.
-    const double p = boost::math::ibetac(a, b, tau);
+    const double p = boost::math::ibetac(a, b, tau, IbetaPolicy{});
     return std::max(p, std::numeric_limits<double>::min());
 }
 
@@ -108,7 +113,7 @@ double CountObservationModel::floor_probability(float kappa, int size,
     const float tau = reporting_floor(depth);
     return boost::math::ibeta(static_cast<double>(kappa),
                               static_cast<double>(kappa) * (size - 1),
-                              static_cast<double>(tau));
+                              static_cast<double>(tau), IbetaPolicy{});
 }
 
 float CountObservationModel::combine_dropout(double floor, int size,
@@ -209,6 +214,18 @@ void CountObservationModel::compute_sample_cache(
                 floor_probability(state.kappa, s, bucket_depths[b]);
         }
     }
+    // Proposal floor tail per depth bucket at s_prop = max(2, state.max_latent).
+    const int prop_size = std::max(2, state.max_latent);
+    cache.proposal_floor.resize(static_cast<std::size_t>(num_buckets));
+    for (int b = 0; b < num_buckets; ++b)
+    {
+        cache.proposal_floor[b] =
+            prop_size <= max_size
+                ? floor_tail[b * max_size + (prop_size - 1)]
+                : floor_probability(state.kappa, prop_size, bucket_depths[b]);
+    }
+    cache.proposal_floor_kappa = state.kappa;
+    cache.proposal_floor_max_latent = state.max_latent;
     for (int n = 0; n < static_cast<int>(cache.dropout_offsets.size()); ++n)
     {
         const int start = cache.dropout_offsets[n];
@@ -288,34 +305,41 @@ void CountObservationModel::compute_sample_cache(
         // on its reads, so it pays e+ once, in the reporting factor, and its
         // reads above the floor are about log-uniform (model review, A1
         // and A2). Only tp + fp = reported is ever read.
-        const double tau = static_cast<double>(
-            reporting_floor(bucket_depths[std::min(obs.depth_bucket, num_buckets - 1)]));
+        const int depth_b = std::min(obs.depth_bucket, num_buckets - 1);
+        const double tau =
+            static_cast<double>(reporting_floor(bucket_depths[depth_b]));
         const double k = static_cast<double>(kappa);
         const double e = static_cast<double>(alpha_err);
         for (int tp = 0; tp <= reported; ++tp)
         {
-            for (int fp = 0; fp <= reported; ++fp)
+            const int fp = reported - tp;
+            const double a0 = k * tp + e * fp;
+            if (!(a0 > 0.0))
             {
-                const double a0 = k * tp + e * fp;
-                if (!(a0 > 0.0))
-                {
-                    norm[tp * (reported + 1) + fp] = neg_inf;
-                    continue;
-                }
-                double value = std::lgamma(a0) - std::lgamma(depth + a0);
-                if (tp + fp == reported)
-                {
-                    if (tp > 0)
-                    {
-                        value -= tp * std::log(clear_probability(k, a0 - k, tau));
-                    }
-                    if (fp > 0)
-                    {
-                        value -= fp * std::log(clear_probability(e, a0 - e, tau));
-                    }
-                }
-                norm[tp * (reported + 1) + fp] = static_cast<float>(value);
+                norm[tp] = neg_inf;
+                continue;
             }
+            double value = std::lgamma(a0) - std::lgamma(depth + a0);
+            if (tp > 0)
+            {
+                double clear_tp = 0.0;
+                if (fp == 0 and reported <= max_size and
+                    floor_tail[depth_b * max_size + (reported - 1)] <= 0.5)
+                {
+                    clear_tp =
+                        1.0 - floor_tail[depth_b * max_size + (reported - 1)];
+                }
+                else
+                {
+                    clear_tp = clear_probability(k, a0 - k, tau);
+                }
+                value -= tp * std::log(clear_tp);
+            }
+            if (fp > 0)
+            {
+                value -= fp * std::log(clear_probability(e, a0 - e, tau));
+            }
+            norm[tp] = static_cast<float>(value);
         }
     }
 }
@@ -437,9 +461,7 @@ float CountObservationModel::log_likelihood(
     if (dm_alleles != nullptr)
     {
         const int n = static_cast<int>(observed.size());
-        const int reported = terms.num_reported;
-        res += dm + dm_alleles[n] +
-               cache.values[terms.dm_norm + tp * (reported + 1) + (reported - tp)];
+        res += dm + dm_alleles[n] + cache.values[terms.dm_norm + tp];
     }
     return res;
 }
@@ -458,11 +480,24 @@ float CountObservationModel::proposal_probability(
 }
 
 float CountObservationModel::hidden_probability(
-    const Observation &obs, const SampleErrorState &state) const
+    const Observation &obs, const SampleErrorState &state,
+    const ObservationSampleCache *cache) const
 {
     const float q_neg = assay_rate(state, obs.num_alleles());
-    return clamp_p(0.5f * dropout_probability(
-        state.kappa, std::max(2, state.max_latent), obs.depth, q_neg));
+    const int prop_size = std::max(2, state.max_latent);
+    if (cache != nullptr and !cache->proposal_floor.empty() and
+        cache->proposal_floor_kappa == state.kappa and
+        cache->proposal_floor_max_latent == state.max_latent)
+    {
+        const int b = std::max(
+            0, std::min(obs.depth_bucket,
+                        static_cast<int>(cache->proposal_floor.size()) - 1));
+        return clamp_p(0.5f *
+                       combine_dropout(cache->proposal_floor[b], prop_size,
+                                       q_neg));
+    }
+    return clamp_p(0.5f * dropout_probability(state.kappa, prop_size,
+                                              obs.depth, q_neg));
 }
 
 float CountObservationModel::proposal_probability(
@@ -484,62 +519,187 @@ float CountObservationModel::proposal_probability(
 
 // The proposal is the independent inclusions above, conditioned on the
 // genotype being non-empty and no larger than the lineage bound -- the two
-// things the target admits. Both the draw and its density come from one
-// backward pass: `feasible[j][c]` is the probability that a genotype with
-// `c` alleles chosen among the first `j` ends up inside the bounds, which
-// gives the forward inclusion probabilities and, at its root, the
-// normaliser. Rejection sampling would do the same job, but the bound bites
-// exactly when the sample's lineage count is low and the reads are rich,
-// which is where the chain spends its time.
+// things the target admits. All unreported alleles share the same inclusion
+// probability `hidden`, so their count is Binomial(num_unrep, hidden) and
+// their subset given that count is uniform. Collapsing them leaves a backward
+// DP over only the reported alleles (typically 1-4) plus a prefix sum over the
+// Binomial tail, giving the exact same proposal distribution with an order of
+// magnitude fewer DP transitions, logs, and RNG draws.
 namespace
 {
 constexpr int max_table = 4096;
+constexpr double binom_log_underflow_guard = -500.0;
 
-// Fills `feasible` and returns the number of columns, or 0 if the bounds
-// admit nothing.
-int build_feasible(const float *p, int n, int bound, double *feasible)
+// Fill pmf[0..k_max] and cumulative sum cum[0..k_max] for Binomial(num_unrep,
+// hidden), scaled by exp(-log_shift) when (1 - hidden)^num_unrep would
+// underflow IEEE double.
+void build_unrep_binom(int num_unrep, double hidden, int k_max, double *pmf,
+                       double *cum, double &log_shift)
 {
-    const int cols = std::min(bound, n) + 2;
-    if (cols < 2 or (n + 1) * cols > max_table)
+    log_shift = 0.0;
+    if (num_unrep == 0)
     {
-        return 0;
+        pmf[0] = 1.0;
+        cum[0] = 1.0;
+        return;
     }
-    const int cap = cols - 1;  // the absorbing "too many" column
-    for (int c = 0; c <= cap; ++c)
+    const double log1m_h = std::log1p(-hidden);
+    const double log_b0 = static_cast<double>(num_unrep) * log1m_h;
+    if (log_b0 > binom_log_underflow_guard)
     {
-        feasible[n * cols + c] = (c >= 1 and c <= bound) ? 1.0 : 0.0;
-    }
-    for (int j = n - 1; j >= 0; --j)
-    {
-        for (int c = 0; c <= cap; ++c)
+        const double odds = hidden / (1.0 - hidden);
+        pmf[0] = std::exp(log_b0);
+        cum[0] = pmf[0];
+        for (int k = 1; k <= k_max; ++k)
         {
-            const int up = std::min(c + 1, cap);
-            feasible[j * cols + c] =
-                p[j] * feasible[(j + 1) * cols + up] +
-                (1.0 - p[j]) * feasible[(j + 1) * cols + c];
+            pmf[k] = pmf[k - 1] *
+                     (static_cast<double>(num_unrep - k + 1) /
+                      static_cast<double>(k)) *
+                     odds;
+            cum[k] = cum[k - 1] + pmf[k];
+        }
+        return;
+    }
+    const double log_h = std::log(hidden);
+    const double lg_u1 = std::lgamma(static_cast<double>(num_unrep) + 1.0);
+    double peak = -std::numeric_limits<double>::infinity();
+    for (int k = 0; k <= k_max; ++k)
+    {
+        const double lp =
+            lg_u1 - std::lgamma(static_cast<double>(k) + 1.0) -
+            std::lgamma(static_cast<double>(num_unrep - k) + 1.0) +
+            static_cast<double>(k) * log_h +
+            static_cast<double>(num_unrep - k) * log1m_h;
+        pmf[k] = lp;
+        if (lp > peak)
+        {
+            peak = lp;
         }
     }
-    return cols;
+    log_shift = peak;
+    double acc = 0.0;
+    for (int k = 0; k <= k_max; ++k)
+    {
+        pmf[k] = std::exp(pmf[k] - peak);
+        acc += pmf[k];
+        cum[k] = acc;
+    }
+}
+
+// Fill the backward feasibility table over the `num_rep` reported alleles,
+// where `feasible[j * cols + c]` is the probability (times exp(-log_shift))
+// that choosing `c` of the first `j` reported alleles finishes with total
+// genotype size in [1, bound].
+void fill_reported_feasible(const float *p_rep, int num_rep, int num_unrep,
+                            int bound, int c_max, const double *bin_cum,
+                            double *feasible)
+{
+    const int cols = c_max + 1;
+    for (int c = 0; c <= c_max; ++c)
+    {
+        const int lo = (c == 0) ? 1 : 0;
+        const int hi = std::min(num_unrep, bound - c);
+        feasible[num_rep * cols + c] =
+            (lo <= hi) ? (bin_cum[hi] - (lo > 0 ? bin_cum[lo - 1] : 0.0)) : 0.0;
+    }
+    for (int j = num_rep - 1; j >= 0; --j)
+    {
+        const double pj = static_cast<double>(p_rep[j]);
+        const double qj = 1.0 - pj;
+        const double *next_row = &feasible[(j + 1) * cols];
+        double *row = &feasible[j * cols];
+        for (int c = 0; c < c_max; ++c)
+        {
+            row[c] = pj * next_row[c + 1] + qj * next_row[c];
+        }
+        row[c_max] = qj * next_row[c_max];
+    }
 }
 }  // namespace
 
 template <typename Rng>
 float CountObservationModel::sample_latent_genotype_impl(
     Rng &sampler, const Observation &obs, int max_lineages,
-    const SampleErrorState &state, std::vector<int> &latent) const
+    const SampleErrorState &state, std::vector<int> &latent,
+    const ObservationSampleCache *cache) const
 {
-    const int n = obs.num_alleles();
-    const float hidden = hidden_probability(obs, state);
-    float p[max_alleles_supported];
-    for (int j = 0; j < n and j < max_alleles_supported; ++j)
+    const std::vector<int> &calls = *obs.calls;
+    const int n = static_cast<int>(calls.size());
+    const int bound = std::min(max_lineages, n);
+    latent.clear();
+    if (bound <= 0 or n <= 0)
     {
-        p[j] = proposal_probability(obs, j, state, hidden);
+        return neg_inf;
     }
 
-    double feasible[max_table];
-    const int cols = build_feasible(p, n, max_lineages, feasible);
-    latent.clear();
-    if (cols == 0 or feasible[0] <= 0.0)
+    const float hidden = hidden_probability(obs, state, cache);
+    const float rho = std::max(floor_fraction,
+                               state.eps_pos * max_eps_pos / (2.0f * n));
+    const bool have_reads = (obs.depth > 0.0f and obs.reads != nullptr);
+    const float inv_depth = have_reads ? (1.0f / obs.depth) : 0.0f;
+
+    int rep_idx_stack[max_alleles_supported];
+    float p_rep_stack[max_alleles_supported];
+    std::vector<int> rep_idx_heap;
+    std::vector<float> p_rep_heap;
+    int *rep_idx = rep_idx_stack;
+    float *p_rep = p_rep_stack;
+    if (n > max_alleles_supported)
+    {
+        rep_idx_heap.resize(static_cast<std::size_t>(n));
+        p_rep_heap.resize(static_cast<std::size_t>(n));
+        rep_idx = rep_idx_heap.data();
+        p_rep = p_rep_heap.data();
+    }
+
+    int num_rep = 0;
+    for (int j = 0; j < n; ++j)
+    {
+        if (calls[j] == 1)
+        {
+            const float f = have_reads ? ((*obs.reads)[j] * inv_depth) : 0.5f;
+            rep_idx[num_rep] = j;
+            p_rep[num_rep] = clamp_p(f / (f + rho));
+            ++num_rep;
+        }
+    }
+    const int num_unrep = n - num_rep;
+    const int k_max = std::min(num_unrep, bound);
+    const int c_max = std::min(num_rep, bound);
+    const int cols = c_max + 1;
+
+    double bin_pmf_stack[max_alleles_supported + 1];
+    double bin_cum_stack[max_alleles_supported + 1];
+    std::vector<double> bin_pmf_heap;
+    std::vector<double> bin_cum_heap;
+    double *bin_pmf = bin_pmf_stack;
+    double *bin_cum = bin_cum_stack;
+    if (k_max > max_alleles_supported)
+    {
+        bin_pmf_heap.resize(static_cast<std::size_t>(k_max + 1));
+        bin_cum_heap.resize(static_cast<std::size_t>(k_max + 1));
+        bin_pmf = bin_pmf_heap.data();
+        bin_cum = bin_cum_heap.data();
+    }
+
+    double log_shift = 0.0;
+    build_unrep_binom(num_unrep, static_cast<double>(hidden), k_max, bin_pmf,
+                      bin_cum, log_shift);
+
+    double feasible_stack[max_table];
+    std::vector<double> feasible_heap;
+    double *feasible = feasible_stack;
+    const int table_len = (num_rep + 1) * cols;
+    if (table_len > max_table)
+    {
+        feasible_heap.resize(static_cast<std::size_t>(table_len));
+        feasible = feasible_heap.data();
+    }
+
+    fill_reported_feasible(p_rep, num_rep, num_unrep, bound, c_max, bin_cum,
+                           feasible);
+
+    if (!(feasible[0] > 0.0))
     {
         // Nothing the bounds admit is reachable; hand back the allele with
         // the most reads and let the ratio reject it.
@@ -555,77 +715,228 @@ float CountObservationModel::sample_latent_genotype_impl(
         return neg_inf;
     }
 
-    const int cap = cols - 1;
+    double log_unnorm = 0.0;
     int c = 0;
-    for (int j = 0; j < n; ++j)
+    for (int j = 0; j < num_rep; ++j)
     {
-        const int up = std::min(c + 1, cap);
-        const double include =
-            p[j] * feasible[(j + 1) * cols + up] / feasible[j * cols + c];
+        const double pj = static_cast<double>(p_rep[j]);
+        const double f_up =
+            (c + 1 <= c_max) ? feasible[(j + 1) * cols + (c + 1)] : 0.0;
+        const double include = pj * f_up / feasible[j * cols + c];
         if (sampler.sample_unif() < include)
         {
-            latent.push_back(j);
-            c = up;
+            latent.push_back(rep_idx[j]);
+            log_unnorm += std::log(pj);
+            ++c;
+        }
+        else
+        {
+            log_unnorm += std::log1p(-pj);
         }
     }
 
-    return latent_genotype_log_density(obs, max_lineages, state, latent);
+    const int lo = (c == 0) ? 1 : 0;
+    const int hi = std::min(num_unrep, bound - c);
+    int k_unrep = lo;
+    if (lo < hi)
+    {
+        const double w_total = feasible[num_rep * cols + c];
+        const double u = static_cast<double>(sampler.sample_unif()) * w_total;
+        double acc = 0.0;
+        for (int k = lo; k <= hi; ++k)
+        {
+            acc += bin_pmf[k];
+            if (u < acc or k == hi)
+            {
+                k_unrep = k;
+                break;
+            }
+        }
+    }
+
+    if (num_unrep > 0)
+    {
+        const double h = static_cast<double>(hidden);
+        if (k_unrep > 0)
+        {
+            log_unnorm += static_cast<double>(k_unrep) * std::log(h);
+        }
+        if (num_unrep - k_unrep > 0)
+        {
+            log_unnorm +=
+                static_cast<double>(num_unrep - k_unrep) * std::log1p(-h);
+        }
+    }
+
+    if (k_unrep > 0)
+    {
+        int unrep_stack[max_alleles_supported];
+        std::vector<int> unrep_heap;
+        int *unrep_idx = unrep_stack;
+        if (num_unrep > max_alleles_supported)
+        {
+            unrep_heap.resize(static_cast<std::size_t>(num_unrep));
+            unrep_idx = unrep_heap.data();
+        }
+        int u_pos = 0;
+        for (int j = 0; j < n; ++j)
+        {
+            if (calls[j] != 1)
+            {
+                unrep_idx[u_pos++] = j;
+            }
+        }
+        for (int t = 0; t < k_unrep; ++t)
+        {
+            const int pick =
+                t + sampler.sample_random_int(0, num_unrep - 1 - t);
+            std::swap(unrep_idx[t], unrep_idx[pick]);
+            latent.push_back(unrep_idx[t]);
+        }
+        std::sort(latent.begin(), latent.end());
+    }
+
+    return static_cast<float>(log_unnorm - (log_shift + std::log(feasible[0])));
 }
 
 float CountObservationModel::sample_latent_genotype(
     Sampler &sampler, const Observation &obs, int max_lineages,
-    const SampleErrorState &state, std::vector<int> &latent) const
+    const SampleErrorState &state, std::vector<int> &latent,
+    const ObservationSampleCache *cache) const
 {
     return sample_latent_genotype_impl(sampler, obs, max_lineages, state,
-                                       latent);
+                                       latent, cache);
 }
 
 float CountObservationModel::sample_latent_genotype(
     moire_parallel::DetRng &rng, const Observation &obs, int max_lineages,
-    const SampleErrorState &state, std::vector<int> &latent) const
+    const SampleErrorState &state, std::vector<int> &latent,
+    const ObservationSampleCache *cache) const
 {
-    return sample_latent_genotype_impl(rng, obs, max_lineages, state, latent);
+    return sample_latent_genotype_impl(rng, obs, max_lineages, state, latent,
+                                       cache);
 }
 
 float CountObservationModel::latent_genotype_log_density(
     const Observation &obs, int max_lineages, const SampleErrorState &state,
-    const std::vector<int> &latent) const
+    const std::vector<int> &latent, const ObservationSampleCache *cache) const
 {
-    const int n = obs.num_alleles();
-    if (latent.empty() or static_cast<int>(latent.size()) > max_lineages)
+    const std::vector<int> &calls = *obs.calls;
+    const int n = static_cast<int>(calls.size());
+    const int bound = std::min(max_lineages, n);
+    if (latent.empty() or static_cast<int>(latent.size()) > max_lineages or
+        bound <= 0)
     {
         return neg_inf;
     }
-    const float hidden = hidden_probability(obs, state);
-    float p[max_alleles_supported];
-    for (int j = 0; j < n and j < max_alleles_supported; ++j)
+
+    const float hidden = hidden_probability(obs, state, cache);
+    const float rho = std::max(floor_fraction,
+                               state.eps_pos * max_eps_pos / (2.0f * n));
+    const bool have_reads = (obs.depth > 0.0f and obs.reads != nullptr);
+    const float inv_depth = have_reads ? (1.0f / obs.depth) : 0.0f;
+
+    float p_rep_stack[max_alleles_supported];
+    std::vector<float> p_rep_heap;
+    float *p_rep = p_rep_stack;
+    if (n > max_alleles_supported)
     {
-        p[j] = proposal_probability(obs, j, state, hidden);
+        p_rep_heap.resize(static_cast<std::size_t>(n));
+        p_rep = p_rep_heap.data();
     }
 
-    double res = 0.0;
-    std::size_t k = 0;
+    double log_unnorm = 0.0;
+    int num_rep = 0;
+    int k_unrep = 0;
+    std::size_t lat_pos = 0;
+    const std::size_t lat_size = latent.size();
     for (int j = 0; j < n; ++j)
     {
-        if (k < latent.size() and latent[k] == j)
+        const bool in_latent = (lat_pos < lat_size and latent[lat_pos] == j);
+        if (in_latent)
         {
-            ++k;
-            res += std::log(p[j]);
+            ++lat_pos;
         }
-        else
+        if (calls[j] == 1)
         {
-            res += std::log1p(-p[j]);
+            const float f = have_reads ? ((*obs.reads)[j] * inv_depth) : 0.5f;
+            const float pj = clamp_p(f / (f + rho));
+            p_rep[num_rep++] = pj;
+            log_unnorm += in_latent ? std::log(static_cast<double>(pj))
+                                    : std::log1p(-static_cast<double>(pj));
+        }
+        else if (in_latent)
+        {
+            ++k_unrep;
+        }
+    }
+    const int num_unrep = n - num_rep;
+    if (num_unrep > 0)
+    {
+        const double h = static_cast<double>(hidden);
+        if (k_unrep > 0)
+        {
+            log_unnorm += static_cast<double>(k_unrep) * std::log(h);
+        }
+        if (num_unrep - k_unrep > 0)
+        {
+            log_unnorm +=
+                static_cast<double>(num_unrep - k_unrep) * std::log1p(-h);
         }
     }
 
-    double feasible[max_table];
-    const int cols = build_feasible(p, n, max_lineages, feasible);
-    if (cols == 0 or feasible[0] <= 0.0)
+    const int k_max = std::min(num_unrep, bound);
+    const int c_max = std::min(num_rep, bound);
+
+    double bin_pmf_stack[max_alleles_supported + 1];
+    double bin_cum_stack[max_alleles_supported + 1];
+    double f_stack[max_alleles_supported + 1];
+    std::vector<double> bin_pmf_heap;
+    std::vector<double> bin_cum_heap;
+    std::vector<double> f_heap;
+    double *bin_pmf = bin_pmf_stack;
+    double *bin_cum = bin_cum_stack;
+    double *f = f_stack;
+    if (k_max > max_alleles_supported)
+    {
+        bin_pmf_heap.resize(static_cast<std::size_t>(k_max + 1));
+        bin_cum_heap.resize(static_cast<std::size_t>(k_max + 1));
+        bin_pmf = bin_pmf_heap.data();
+        bin_cum = bin_cum_heap.data();
+    }
+    if (c_max > max_alleles_supported)
+    {
+        f_heap.resize(static_cast<std::size_t>(c_max + 1));
+        f = f_heap.data();
+    }
+
+    double log_shift = 0.0;
+    build_unrep_binom(num_unrep, static_cast<double>(hidden), k_max, bin_pmf,
+                      bin_cum, log_shift);
+
+    for (int c = 0; c <= c_max; ++c)
+    {
+        const int lo = (c == 0) ? 1 : 0;
+        const int hi = std::min(num_unrep, bound - c);
+        f[c] = (lo <= hi) ? (bin_cum[hi] - (lo > 0 ? bin_cum[lo - 1] : 0.0))
+                          : 0.0;
+    }
+    for (int j = num_rep - 1; j >= 0; --j)
+    {
+        const double pj = static_cast<double>(p_rep[j]);
+        const double qj = 1.0 - pj;
+        for (int c = 0; c < c_max; ++c)
+        {
+            f[c] = pj * f[c + 1] + qj * f[c];
+        }
+        f[c_max] = qj * f[c_max];
+    }
+
+    if (!(f[0] > 0.0))
     {
         return neg_inf;
     }
-    res -= std::log(feasible[0]);
-    return static_cast<float>(res);
+    return static_cast<float>(log_unnorm - (log_shift + std::log(f[0])));
 }
 
 namespace
@@ -810,7 +1121,7 @@ double CountObservationModel::log_likelihood_and_grad(
     {
         const double tau = cache.unique_floors[idx].tau;
         const double sm1 = static_cast<double>(cache.unique_floors[idx].size - 1);
-        const double f = boost::math::ibeta(kappa, kappa * sm1, tau);
+        const double f = boost::math::ibeta(kappa, kappa * sm1, tau, IbetaPolicy{});
         const double c = clear_probability(kappa, kappa * sm1, tau);
         double df = 0.0;
         double d_log_c = 0.0;
@@ -818,8 +1129,10 @@ double CountObservationModel::log_likelihood_and_grad(
         {
             if (f > floor_min)
             {
-                const double f_hi = boost::math::ibeta(kp, kp * sm1, tau);
-                const double f_lo = boost::math::ibeta(km, km * sm1, tau);
+                const double f_hi =
+                    boost::math::ibeta(kp, kp * sm1, tau, IbetaPolicy{});
+                const double f_lo =
+                    boost::math::ibeta(km, km * sm1, tau, IbetaPolicy{});
                 df = (f_hi - f_lo) * inv_2dk;
                 d_log_c = -df / c;
             }

@@ -1558,7 +1558,7 @@ float Chain::sample_latent_proposal_with(Rng &rng, int sample, int locus,
     founders_at_into(sample, locus, founder_buf);
     return sample_founder_latent_genotype(
         obs_.model(), rng, observation_at(locus, sample), bound, state,
-        founder_buf, founder_mismatch_rate, latent);
+        founder_buf, founder_mismatch_rate, latent, &obs_.live(sample).cache);
 }
 
 template float Chain::sample_latent_proposal_with<Sampler>(
@@ -1575,7 +1575,7 @@ float Chain::latent_proposal_log_density_with(
     founders_at_into(sample, locus, founder_buf);
     return founder_latent_genotype_log_density(
         obs_.model(), observation_at(locus, sample), bound, state, founder_buf,
-        founder_mismatch_rate, latent);
+        founder_mismatch_rate, latent, &obs_.live(sample).cache);
 }
 
 float Chain::sample_latent_proposal(int sample, int locus, int bound,

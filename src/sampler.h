@@ -1,15 +1,106 @@
 #ifndef SAMPLER_H_
 #define SAMPLER_H_
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
-#include <algorithm>
+#include <istream>
 #include <limits>
-
+#include <ostream>
 #include <random>
-#include <array>
 #include <string>
 #include <vector>
+
+// xoshiro256++ 1.0 (Blackman & Vigna): 256-bit state, 64-bit output, seeded
+// via SplitMix64. Satisfies C++ UniformRandomBitGenerator and serializes as
+// four space-separated uint64_t words under std::locale::classic().
+class Xoshiro256PlusPlus
+{
+   public:
+    using result_type = std::uint64_t;
+    static constexpr result_type default_seed = 1ULL;
+
+    explicit Xoshiro256PlusPlus(std::uint64_t s = default_seed) noexcept
+    {
+        seed(s);
+    }
+
+    static constexpr result_type min() noexcept { return 0ULL; }
+    static constexpr result_type max() noexcept
+    {
+        return std::numeric_limits<result_type>::max();
+    }
+
+    void seed(std::uint64_t s) noexcept
+    {
+        std::uint64_t z = s;
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            z += 0x9e3779b97f4a7c15ULL;
+            std::uint64_t x = z;
+            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+            x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+            s_[i] = x ^ (x >> 31);
+        }
+        if ((s_[0] | s_[1] | s_[2] | s_[3]) == 0ULL)
+        {
+            s_[0] = 0x9e3779b97f4a7c15ULL;
+        }
+    }
+
+    result_type operator()() noexcept
+    {
+        const std::uint64_t result = rotl(s_[0] + s_[3], 23) + s_[0];
+        const std::uint64_t t = s_[1] << 17;
+        s_[2] ^= s_[0];
+        s_[3] ^= s_[1];
+        s_[1] ^= s_[2];
+        s_[0] ^= s_[3];
+        s_[2] ^= t;
+        s_[3] = rotl(s_[3], 45);
+        return result;
+    }
+
+    bool operator==(Xoshiro256PlusPlus const &o) const noexcept
+    {
+        return s_ == o.s_;
+    }
+    bool operator!=(Xoshiro256PlusPlus const &o) const noexcept
+    {
+        return !(*this == o);
+    }
+
+    friend std::ostream &operator<<(std::ostream &os,
+                                    Xoshiro256PlusPlus const &e)
+    {
+        return os << e.s_[0] << ' ' << e.s_[1] << ' ' << e.s_[2] << ' '
+                  << e.s_[3];
+    }
+
+    friend std::istream &operator>>(std::istream &is, Xoshiro256PlusPlus &e)
+    {
+        std::array<std::uint64_t, 4> tmp{};
+        if (is >> tmp[0] >> tmp[1] >> tmp[2] >> tmp[3])
+        {
+            if ((tmp[0] | tmp[1] | tmp[2] | tmp[3]) == 0ULL)
+            {
+                is.setstate(std::ios::failbit);
+                return is;
+            }
+            e.s_ = tmp;
+        }
+        return is;
+    }
+
+   private:
+    static constexpr std::uint64_t rotl(std::uint64_t x, int k) noexcept
+    {
+        return (x << k) | (x >> (64 - k));
+    }
+
+    std::array<std::uint64_t, 4> s_{};
+};
 
 class Sampler
 {
@@ -17,7 +108,6 @@ class Sampler
     std::uniform_int_distribution<int> unif_int_distr;
     std::normal_distribution<float> norm_distr;
     std::gamma_distribution<float> gamma_distr;
-    std::uniform_real_distribution<float> unif_distr;
     std::bernoulli_distribution ber_distr;
     std::geometric_distribution<int> geom_distr;
     std::array<float, 128> lgamma_lut{};
@@ -32,7 +122,7 @@ class Sampler
     void init_distributions();
 
    public:
-    std::ranlux24 eng;
+    Xoshiro256PlusPlus eng;
 
     /// The engine's state serialized under std::locale::classic(), and back.
     std::string engine_state() const;
@@ -105,8 +195,16 @@ class Sampler
     /// that the draw itself underflows.
     double sample_log_gamma(double shape);
 
-    float sample_log_mh_acceptance();
-    float sample_unif();
+    float sample_log_mh_acceptance() noexcept
+    {
+        return std::log(sample_unif());
+    }
+    /// Uniform float in [0, 1) with exact 24-bit mantissa (never rounds to 1.0f).
+    float sample_unif() noexcept
+    {
+        constexpr float kInv2Pow24 = 1.0f / 16777216.0f;
+        return static_cast<float>(eng() >> 40) * kInv2Pow24;
+    }
     void shuffle_vec(std::vector<int> &vec);
     /// Shuffle vec[from, to) in place.
     void shuffle_range(std::vector<int> &vec, std::size_t from,

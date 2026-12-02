@@ -28,19 +28,19 @@ class BinaryObservationModel : public ObservationModel
     // allele, then which alleles they are uniformly. The proposal uses the
     // unscaled rates epsilon / (number of alleles); the chain corrects for
     // the mismatch with log_likelihood through the returned log probability.
-    float sample_latent_genotype(Sampler &sampler, const Observation &obs,
-                                 int max_lineages,
-                                 const SampleErrorState &state,
-                                 std::vector<int> &latent) const override;
-    float sample_latent_genotype(moire_parallel::DetRng &rng,
-                                 const Observation &obs, int max_lineages,
-                                 const SampleErrorState &state,
-                                 std::vector<int> &latent) const override;
+    float sample_latent_genotype(
+        Sampler &sampler, const Observation &obs, int max_lineages,
+        const SampleErrorState &state, std::vector<int> &latent,
+        const ObservationSampleCache *cache = nullptr) const override;
+    float sample_latent_genotype(
+        moire_parallel::DetRng &rng, const Observation &obs, int max_lineages,
+        const SampleErrorState &state, std::vector<int> &latent,
+        const ObservationSampleCache *cache = nullptr) const override;
 
     float latent_genotype_log_density(
         const Observation &obs, int max_lineages,
-        const SampleErrorState &state,
-        const std::vector<int> &latent) const override;
+        const SampleErrorState &state, const std::vector<int> &latent,
+        const ObservationSampleCache *cache = nullptr) const override;
 
    private:
     // The feasible range of false-negative and false-positive counts for a

@@ -281,8 +281,10 @@ float sample_binary_latent_impl(Rng &sampler, const Observation &obs,
 
 float BinaryObservationModel::sample_latent_genotype(
     Sampler &sampler, const Observation &obs, int max_lineages,
-    const SampleErrorState &state, std::vector<int> &latent) const
+    const SampleErrorState &state, std::vector<int> &latent,
+    const ObservationSampleCache *cache) const
 {
+    (void)cache;
     auto fn_b = [](int p, int n, int m) {
         auto b = BinaryObservationModel::false_negative_bounds(p, n, m);
         return std::make_pair(b.lo, b.hi);
@@ -298,8 +300,10 @@ float BinaryObservationModel::sample_latent_genotype(
 
 float BinaryObservationModel::sample_latent_genotype(
     moire_parallel::DetRng &rng, const Observation &obs, int max_lineages,
-    const SampleErrorState &state, std::vector<int> &latent) const
+    const SampleErrorState &state, std::vector<int> &latent,
+    const ObservationSampleCache *cache) const
 {
+    (void)cache;
     auto fn_b = [](int p, int n, int m) {
         auto b = BinaryObservationModel::false_negative_bounds(p, n, m);
         return std::make_pair(b.lo, b.hi);
@@ -315,8 +319,9 @@ float BinaryObservationModel::sample_latent_genotype(
 
 float BinaryObservationModel::latent_genotype_log_density(
     const Observation &obs, int max_lineages, const SampleErrorState &state,
-    const std::vector<int> &latent) const
+    const std::vector<int> &latent, const ObservationSampleCache *cache) const
 {
+    (void)cache;
     const std::vector<int> &obs_genotype = *obs.calls;
     const float epsilon_pos = state.eps_pos;
     const float epsilon_neg = state.eps_neg;

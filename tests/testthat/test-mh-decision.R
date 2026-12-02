@@ -5,8 +5,8 @@
 # genotype's size) must still be rejected. A fit of the full Namibia data
 # accepted one and recorded a log-likelihood of -inf for two steps.
 
-# ranlux24_base seeded with this draws 0 first (found by search).
-zero_u_seed <- 16647152L
+# Xoshiro256PlusPlus seeded with this draws 0 first (found by search).
+zero_u_seed <- 5884661L
 
 decision_args <- function() {
   set.seed(1)

@@ -1208,6 +1208,9 @@ class ChainProbe
             const SampleObservation &saved = c.obs_.saved(i);
             both("obs_cache", live.cache.values, saved.cache.values,
                  r.obs_.live(i).cache.values);
+            both("obs_proposal_floor", live.cache.proposal_floor,
+                 saved.cache.proposal_floor,
+                 r.obs_.live(i).cache.proposal_floor);
             for (std::size_t l = 0; l < live.terms.size(); ++l)
             {
                 e.add_saved("obs_terms", terms_diff(saved.terms[l], live.terms[l]));

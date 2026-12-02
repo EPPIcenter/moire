@@ -22,9 +22,13 @@
   `site_field = TRUE` or `marginalize_latents = TRUE`, and
   `site_field_sampler` falls back silently under `marginalize_latents = TRUE`.
 
-* The sampler's random number engine is now `std::ranlux24`. The engine used
-  before (`std::ranlux24_base`) left a small bias in one Gibbs step. Fits for
-  a given `seed` differ from those of earlier versions.
+* The sampler's random number engine is now `Xoshiro256PlusPlus` (256-bit
+  state, seeded via SplitMix64, with exact 24-bit `[0, 1)` float uniforms).
+  It replaces `std::ranlux24_base` (which left a small bias in one Gibbs step)
+  and `std::ranlux24` (whose 200-of-223 discarding added ~25% overhead in
+  serial count-model sweeps). Fits for a given `seed` differ from earlier
+  versions, and checkpoints serialized under `std::ranlux24` cannot be
+  resumed.
 
 * The default within-host relatedness prior is now `Beta(1, 3)` (`r_alpha = 1`,
   `r_beta = 3`, mean `0.25`) rather than the flat `Beta(1, 1)` prior of

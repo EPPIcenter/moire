@@ -1074,7 +1074,10 @@ double TransmissionProcess::log_likelihood_and_grad(
     {
         pow_total_[i] = pow_total_[i - 1] * total;
     }
-    term_double_.assign(top + 1, 0.0);
+    if (static_cast<int>(term_double_.size()) <= top)
+    {
+        term_double_.resize(top + 1);
+    }
     double sum = 0.0;
     for (int d = top; d >= floor_d; --d)
     {
@@ -1084,17 +1087,24 @@ double TransmissionProcess::log_likelihood_and_grad(
     }
 
     double log_lik = neg_inf;
-    u_double_.assign(top + 1, 0.0);
+    if (static_cast<int>(u_double_.size()) <= top)
+    {
+        u_double_.resize(top + 1);
+    }
+    for (int d = k; d < floor_d; ++d)
+    {
+        u_double_[d] = 0.0;
+    }
     if (sum >= min_linear)
     {
         log_lik = std::log(sum);
         const double inv_sum = 1.0 / sum;
         for (int d = floor_d; d <= top; ++d)
         {
-            if (term_double_[d] > 0.0 && series_double_[d] > 0.0)
-            {
-                u_double_[d] = (term_double_[d] * inv_sum) / series_double_[d];
-            }
+            u_double_[d] =
+                (term_double_[d] > 0.0 && series_double_[d] > 0.0)
+                    ? (term_double_[d] * inv_sum) / series_double_[d]
+                    : 0.0;
         }
     }
     else
@@ -1136,10 +1146,10 @@ double TransmissionProcess::log_likelihood_and_grad(
         const double inv_sum = 1.0 / sum_exp;
         for (int d = floor_d; d <= top; ++d)
         {
-            if (term_double_[d] > 0.0 && series_double_[d] > 0.0)
-            {
-                u_double_[d] = (term_double_[d] * inv_sum) / series_double_[d];
-            }
+            u_double_[d] =
+                (term_double_[d] > 0.0 && series_double_[d] > 0.0)
+                    ? (term_double_[d] * inv_sum) / series_double_[d]
+                    : 0.0;
         }
     }
 

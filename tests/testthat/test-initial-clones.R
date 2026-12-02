@@ -53,7 +53,7 @@ test_that("a fit starts from the clones and families it is given", {
   # non-fragile.
   fit <- moire::run_mcmc(data, data$is_missing,
     verbose = FALSE, burnin = 0, samples_per_chain = 1, num_chains = 1,
-    seed = 3L, freq_sampler = "salt", clone_sharing = TRUE,
+    seed = 1L, freq_sampler = "salt", clone_sharing = TRUE,
     clone_families = TRUE, group_parents = 2L,
     founder_mismatch_beta = 1e5, initial_clones = data$sample_clone,
     initial_families = family

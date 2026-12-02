@@ -11,7 +11,12 @@ log_sum_exp <- function(x) {
 observations <- list(
   mixed = list(calls = c(1L, 1L, 0L, 1L, 0L), reads = c(400, 30, 0, 8, 0)),
   monoallelic = list(calls = c(0L, 1L, 0L, 0L), reads = c(0, 250, 0, 0)),
-  even = list(calls = c(1L, 1L, 1L), reads = c(90, 110, 100))
+  even = list(calls = c(1L, 1L, 1L), reads = c(90, 110, 100)),
+  unreported = list(calls = c(0L, 0L, 0L, 0L), reads = c(0, 0, 0, 0)),
+  sparse = list(
+    calls = c(1L, 0L, 0L, 0L, 1L, 0L, 0L, 0L, 0L, 0L),
+    reads = c(320, 0, 0, 0, 45, 0, 0, 0, 0, 0)
+  )
 )
 
 for (counts in c(FALSE, TRUE)) {

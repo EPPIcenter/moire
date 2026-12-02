@@ -212,15 +212,18 @@ learns something the next one would otherwise relearn.
   1e-7 whatever computes pam. Test against a positive-term reference (the
   dynamic program over the alleles carried so far in
   `test-transmission-process.R`), not against inclusion-exclusion in R.
-- The sampler's engine is `std::ranlux24`. `std::ranlux24_base`, the
-  same subtract-with-carry engine without the discarding, biased the
-  parent-likeness step, a Gibbs step that makes a short fixed run of
-  draws a group: its Geweke summary read 0.4% high at z 12.8 over
-  400,000 sweeps and 96 chains, where runs of 20,000 sweeps had passed
-  or read z 2 to 3 (model review, H6 and H8). `std::mt19937` read clean
-  too, but under libc++ its 32 bits round a float uniform to exactly 1.0
-  about once in 30 million draws (101 of 3e9), which code written for
-  [0, 1) does not expect; a 24-bit engine converts to a float exactly.
+- The sampler's engine is `Xoshiro256PlusPlus` (`src/sampler.h`), with
+  uniform floats drawn from the top 24 bits (`(eng() >> 40) * 2^-24`,
+  strictly in `[0, 1)`). `std::ranlux24_base`, the subtract-with-carry engine
+  without discarding, biased the parent-likeness step, a Gibbs step that makes
+  a short fixed run of draws a group: its Geweke summary read 0.4% high at
+  z 12.8 over 400,000 sweeps and 96 chains, where runs of 20,000 sweeps had
+  passed or read z 2 to 3 (model review, H6 and H8). `std::ranlux24` fixed
+  that bias but discarded 200 of every 223 draws, costing ~25% of serial
+  count-model runtime; `std::mt19937` with libc++'s
+  `std::uniform_real_distribution<float>` rounded to exactly 1.0 about once in
+  30 million draws (101 of 3e9). `Xoshiro256PlusPlus` with explicit 24-bit
+  mantissa scaling avoids all three issues.
 - Run a Geweke check long enough to see what matters: 96 chains of
   20,000 sweeps could not tell a 0.4% excess from none. And leave out of
   it only moves on variables above the summary in the model, or whose
