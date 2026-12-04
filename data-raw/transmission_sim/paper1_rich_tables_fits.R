@@ -86,6 +86,9 @@ for (f in files) {
     max_abs_descent = if (is.null(r$repro$max_abs_descent)) NA else r$repro$max_abs_descent,
     max_abs_coi_mean = if (is.null(r$repro$max_abs_coi_mean)) NA else r$repro$max_abs_coi_mean
   ), key)
+  # The figures read the headline arm; the other arms' refits only check
+  # that they reproduce production.
+  if (key$arm != "paper_cnt") { rm(r, b); next }
 
   # ---- The posterior of a pair, split by route ----
   mass <- data.frame(

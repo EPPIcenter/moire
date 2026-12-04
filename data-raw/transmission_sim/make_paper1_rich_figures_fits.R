@@ -111,7 +111,7 @@ build_rich4 <- function() {
   pC <- ggplot(rs, aes(pure, procedure, color = procedure)) +
     geom_linerange(aes(xmin = pmax(0, pure - pure_se), xmax = pmin(1, pure + pure_se)), linewidth = 0.45) +
     geom_point(size = 2.4) +
-    geom_text(aes(x = 1.04, label = sprintf("%.0f sets a field, largest %.0f", sets, largest)), hjust = 0, size = 2.5, color = "#333333") +
+    geom_text(aes(x = 1.04, label = sprintf("%.0f set%s a field, largest %.0f", sets, ifelse(round(sets) == 1, "", "s"), largest)), hjust = 0, size = 2.5, color = "#333333") +
     facet_wrap(~level_lab, ncol = 1, scales = "free_y") +
     scale_color_manual(values = proc_col, guide = "none") +
     scale_y_discrete(labels = sub(", ", ",\n", proc_lab)) +

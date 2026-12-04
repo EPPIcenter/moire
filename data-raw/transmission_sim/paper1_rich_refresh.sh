@@ -18,9 +18,14 @@ Rscript data-raw/transmission_sim/paper1_rich_tables.R "$bundles" "$rich"
 Rscript data-raw/transmission_sim/make_paper1_rich_figures.R "$rich" "$figs"
 Rscript data-raw/transmission_sim/paper1_rich_tables_fits.R "$rich" "$bundles"
 # One set of stage 2 figures for each cell refitted.
-for cell in "facility 26" "facility 100" "facility 150" "reactive 100"; do
+for cell in "facility 26" "facility 50" "facility 100" "facility 150" "reactive 100"; do
   set -- $cell
   if ls "$rich/rich/" | grep -q "$(printf 'rich_paper1_%s_s[0-9]*_l%03d_' "$1" "$2")"; then
     Rscript data-raw/transmission_sim/make_paper1_rich_figures_fits.R "$rich" "$figs" "$1" "$2"
   fi
+done
+# The worked example for each cell.
+for cell in "facility 26" "facility 50" "facility 100" "facility 150" "reactive 100"; do
+  set -- $cell
+  Rscript data-raw/transmission_sim/make_paper1_rich_example.R "$rich" "$bundles" "$figs" "$1" "$2" || true
 done

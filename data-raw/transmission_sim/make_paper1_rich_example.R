@@ -104,7 +104,7 @@ outside <- setdiff(unique(long$sample), inside)
 # Samples outside the set that only Dcifer's clusters take in share one row.
 dcifer_only <- setdiff(outside, long$sample[long$panel != "Dcifer\nclusters"])
 outside <- setdiff(outside, dcifer_only)
-others <- sprintf("%d other samples, not in the set", length(dcifer_only))
+others <- sprintf("%d other sample%s, not in the set", length(dcifer_only), if (length(dcifer_only) == 1L) "" else "s")
 row_lab <- function(i) ifelse(i %in% dcifer_only, others,
                               sprintf("%s  (COI %d)%s", ids[i], r$true_coi[i], ifelse(i %in% outside, "  not in the set", "")))
 long$row <- factor(row_lab(long$sample), rev(unique(c(row_lab(c(inside, outside)), if (length(dcifer_only)) others))))
@@ -115,7 +115,8 @@ p <- ggplot(long, aes(set, row, fill = value)) +
   geom_tile(color = "white", linewidth = 1.2) +
   facet_grid(. ~ panel, scales = "free_x", space = "free_x") +
   scale_fill_gradient(low = "#C6DBEF", high = "#08306B", limits = c(0, 1), breaks = c(0, 0.5, 1),
-                      name = "Truth: the strain's share of the sample\nMOIRE: posterior probability of carriage") +
+                      name = "Truth: the strain's share of the sample\nMOIRE: posterior probability of carriage",
+                      guide = guide_colourbar(title.position = "top", barwidth = grid::unit(5, "cm"))) +
   scale_y_discrete(drop = FALSE) +
   labs(title = "One set of samples joined by shared clone lines",
        subtitle = sprintf(paste0("%s sampling, %d loci, field %d. Rows: samples; columns: clone lines or reported sets.\n",
