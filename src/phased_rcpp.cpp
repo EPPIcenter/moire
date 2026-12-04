@@ -580,7 +580,9 @@ Rcpp::List phased_folded_is_cohort_cpp(
     double psis_k_threshold = 0.70,
     int num_draws = 500,
     int num_threads = 1,
-    int seed = 1
+    int seed = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> log_template_loc_vec = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> log_template_scale_vec = R_NilValue
 ) {
     const int n_samples = static_cast<int>(counts_list.size());
     const int num_loci = static_cast<int>(locus_lengths.size());
@@ -645,6 +647,23 @@ Rcpp::List phased_folded_is_cohort_cpp(
         urn_r_fixed, urn_r_prior_alpha, urn_r_prior_beta
     );
 
+    std::vector<double> per_sample_tloc;
+    std::vector<double> per_sample_tscale;
+    if (log_template_loc_vec.isNotNull()) {
+        Rcpp::NumericVector v(log_template_loc_vec);
+        if (v.size() != n_samples) {
+            Rcpp::stop("`log_template_loc_vec` must match `counts_list` length");
+        }
+        per_sample_tloc.assign(v.begin(), v.end());
+    }
+    if (log_template_scale_vec.isNotNull()) {
+        Rcpp::NumericVector v(log_template_scale_vec);
+        if (v.size() != n_samples) {
+            Rcpp::stop("`log_template_scale_vec` must match `counts_list` length");
+        }
+        per_sample_tscale.assign(v.begin(), v.end());
+    }
+
     const uint64_t base_seed = static_cast<uint64_t>(seed);
     const int n_jobs = n_samples * max_coi;
     std::vector<SingleSampleFoldedResult> job_results(n_jobs);
@@ -655,6 +674,14 @@ Rcpp::List phased_folded_is_cohort_cpp(
         const int coi = (job_idx % max_coi) + 1;
         const auto& inp = inputs[i];
         const int n_af = static_cast<int>(inp.af_draws.size());
+        SingleSamplePriorSpec prior_i = prior;
+        if (!per_sample_tloc.empty() && std::isfinite(per_sample_tloc[i])) {
+            prior_i.log_template_loc = per_sample_tloc[i];
+        }
+        if (!per_sample_tscale.empty() && std::isfinite(per_sample_tscale[i]) &&
+            per_sample_tscale[i] > 0.0) {
+            prior_i.log_template_scale = per_sample_tscale[i];
+        }
 
         const auto t0 = std::chrono::steady_clock::now();
         std::vector<SingleSampleFoldedResult> sub_res(n_af);
@@ -683,7 +710,7 @@ Rcpp::List phased_folded_is_cohort_cpp(
                 ^ (static_cast<uint64_t>(s + 1) * 0x94d049bb133111ebULL)
             );
             cfg.seed = job_seed;
-            sub_res[s] = single_sample_folded_is(obs, coi, prior, cfg, inner_pool);
+            sub_res[s] = single_sample_folded_is(obs, coi, prior_i, cfg, inner_pool);
         }
         const uint64_t combine_seed = DetRng::mix(
             base_seed ^ (static_cast<uint64_t>(i + 1) * 0x517cc1b727220a95ULL) ^ static_cast<uint64_t>(coi)

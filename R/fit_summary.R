@@ -199,6 +199,7 @@ sample_table_fields <- function(model, x = NULL) {
     effective_coi_fields(model, x),
     relatedness_fields(model),
     if (identical(model$observation, "counts")) "within_host_evenness",
+    if (isTRUE(model$biomass_dropout)) "template_biomass",
     if (model$num_populations > 1L) "population_membership"
   )
 }
@@ -225,6 +226,10 @@ fit_series_fields <- function(model) {
     },
     if (k_pop > 1L && !fixed_labels) "population_weights",
     if (co_tx) c("co_transmission_fraction", "co_transmission_duplication"),
+    if (isTRUE(model$biomass_dropout) && isTRUE(model$has_parasite_density)) {
+      "biomass_calibration"
+    },
+    if (isTRUE(model$eps_pos_density)) "eps_pos_density_slope",
     if (isTRUE(model$clone_sharing)) {
       c("clone_fill_rate", "clone_concentration", "founder_mismatch_rate")
     },
@@ -594,6 +599,30 @@ fit_series <- function(mcmc_results) {
         lapply(chains, `[[`, "co_transmission_duplication"),
         prior = beta_prior(args$psi_alpha, args$psi_beta))
   }
+  if (isTRUE(model$biomass_dropout) && isTRUE(model$has_parasite_density)) {
+    n_b <- length(chains[[1]]$biomass_calibration)
+    cal_prior <- function(p) {
+      stats::qnorm(p, mean = args$biomass_calibration_mean,
+                   sd = args$biomass_calibration_sd)
+    }
+    for (b in seq_len(n_b)) {
+      pname <- if (n_b == 1L) {
+        "biomass_calibration"
+      } else {
+        paste0("biomass_calibration[", b, "]")
+      }
+      out <- add(pname, NA_integer_, NA_real_,
+                 lapply(chains, function(ch) ch$biomass_calibration[[b]]),
+                 prior = cal_prior)
+    }
+  }
+  if (isTRUE(model$eps_pos_density)) {
+    out <- add("eps_pos_density_slope", NA_integer_, NA_real_,
+               lapply(chains, `[[`, "eps_pos_density_slope"),
+               prior = function(p) {
+                 stats::qnorm(p, mean = 0, sd = args$eps_pos_density_slope_sd)
+               })
+  }
   if (model$clone_sharing) {
     out <- add("clone_fill_rate", NA_integer_, NA_real_,
         lapply(chains, `[[`, "clone_fill_rate"),
@@ -722,6 +751,12 @@ sample_table <- function(mcmc_results, lower_quantile, upper_quantile, merge_cha
       summarize_sample_draws(mcmc_results, "evenness",
                              function(chain, s) chain$within_host_evenness[[s]],
                              lower_quantile, upper_quantile, merge_chains)
+    ))
+  }
+  if (isTRUE(model$biomass_dropout)) {
+    columns <- c(columns, list(
+      summarize_template_biomass(mcmc_results, lower_quantile, upper_quantile,
+                                 merge_chains)
     ))
   }
   if (model$num_populations > 1L) {

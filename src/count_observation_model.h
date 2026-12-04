@@ -29,6 +29,7 @@ struct CountLocusSummary
 struct CountFloorKey
 {
     double tau{0.0};
+    double eta{1.0};
     int size{2};
 };
 
@@ -44,6 +45,7 @@ struct CountSampleEvalCache
     // Per-evaluation scratch (non-state, sized to unique_floors.size()).
     std::vector<double> floor_val{};
     std::vector<double> floor_dk{};
+    std::vector<double> floor_dB{};
 };
 
 // Read counts from a host whose strains are present in unequal proportions.
@@ -83,16 +85,18 @@ class CountObservationModel : public ObservationModel
    public:
     CountObservationModel(float max_eps_neg, float max_eps_pos,
                           float floor_fraction, float floor_reads,
-                          float detection_reads)
+                          float detection_reads, bool use_biomass = false)
         : max_eps_neg(max_eps_neg),
           max_eps_pos(max_eps_pos),
           floor_fraction(floor_fraction),
           floor_reads(floor_reads),
-          detection_reads(detection_reads)
+          detection_reads(detection_reads),
+          use_biomass_(use_biomass)
     {
     }
 
     bool uses_reads() const override { return true; }
+    bool uses_biomass() const override { return use_biomass_; }
 
     void compute_sample_cache(const SampleErrorState &state,
                               const std::vector<float> &bucket_depths,
@@ -181,6 +185,12 @@ class CountObservationModel : public ObservationModel
                                    double &d_eps_pos, double &d_eps_neg,
                                    double &d_kappa) const;
 
+    // Extended 4D overload including pre-PCR template biomass B_i (ADR-0030).
+    double log_likelihood_and_grad(CountSampleEvalCache &cache, double eps_pos,
+                                   double eps_neg, double kappa, double biomass,
+                                   double &d_eps_pos, double &d_eps_neg,
+                                   double &d_kappa, double &d_biomass) const;
+
    private:
     template <typename Rng>
     float sample_latent_genotype_impl(
@@ -210,6 +220,7 @@ class CountObservationModel : public ObservationModel
     float floor_fraction;
     float floor_reads;
     float detection_reads;
+    bool use_biomass_{false};
 };
 
 #endif  // COUNT_OBSERVATION_MODEL_H_

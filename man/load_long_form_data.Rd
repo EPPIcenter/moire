@@ -8,7 +8,9 @@ load_long_form_data(
   df,
   warn_uninformative = TRUE,
   reads_col = NULL,
-  min_depth = 0
+  min_depth = 0,
+  density_col = NULL,
+  batch_col = NULL
 )
 }
 \arguments{
@@ -27,6 +29,15 @@ Use \code{NA} to ignore read counts entirely.}
 \item{min_depth}{minimum total reads for a sample and locus to count as
 observed. Below it the observation is marked missing and its alleles
 cleared. Ignored without read counts.}
+
+\item{density_col}{optional column name holding per-sample positive parasite
+density (e.g. qPCR parasites/uL; \code{NA} allowed for unmeasured samples). Must
+be constant within each \code{sample_id}. Returned as \code{parasite_density}, named
+by \code{sample_ids}.}
+
+\item{batch_col}{optional column name holding per-sample sequencing run or
+batch labels (character, factor, or integer; no \code{NA} values). Must be
+constant within each \code{sample_id}. Returned as \code{batch}, named by \code{sample_ids}.}
 }
 \value{
 List structured for \code{\link[=run_mcmc]{run_mcmc()}} with elements \code{sample_ids},
@@ -34,7 +45,8 @@ List structured for \code{\link[=run_mcmc]{run_mcmc()}} with elements \code{samp
 \code{is_missing} (loci by samples logical matrix), and \code{uninformative_loci}
 (loci removed for having a single allele). With read counts it also
 carries \code{read_counts} (shaped like \code{data}), \code{depth} (loci by samples),
-and \code{detection_floor}.
+and \code{detection_floor}. When \code{density_col} or \code{batch_col} is supplied, also
+carries \code{parasite_density} and/or \code{batch}.
 }
 \description{
 Load long form data

@@ -83,6 +83,13 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params)
     eps_neg_store.resize(genotyping_data.num_samples);
     kappa_store.resize(
         params.count_observation ? genotyping_data.num_samples : 0);
+    template_biomass_store.resize(
+        params.biomass_dropout ? genotyping_data.num_samples : 0);
+    biomass_calibration_store.resize(
+        (params.biomass_dropout and params.has_parasite_density)
+            ? params.num_batches
+            : 0);
+    eps_pos_hier_mu_store.resize(params.eps_pos_density ? params.num_batches : 0);
     eps_pos_store.resize(genotyping_data.num_samples);
     data_llik_store.resize(genotyping_data.num_samples);
     swap_acceptances.resize(params.pt_chains.size() - 1, 0);
@@ -291,7 +298,8 @@ void MCMC::sweep_chain(Chain &chain, Parameters const &params,
             run("start_families", [&] { chain.start_families(step); });
         }
     }
-    if (params.count_observation and params.within_host_use_nuts)
+    if ((params.count_observation or params.biomass_dropout) and
+        params.within_host_use_nuts)
     {
         run("within_host_count_nuts",
             [&] { chain.update_within_host_count_nuts(step); });
@@ -301,6 +309,7 @@ void MCMC::sweep_chain(Chain &chain, Parameters const &params,
         run("eps_neg", [&] { chain.update_eps_neg(step); });
         run("eps_pos", [&] { chain.update_eps_pos(step); });
         run("kappa", [&] { chain.update_kappa(step); });
+        run("biomass", [&] { chain.update_biomass(step); });
     }
     // Known tables (site_freqs) stay put, and so does what only they inform.
     if (!params.fixed_site_freqs)
@@ -726,6 +735,11 @@ void MCMC::sample(int step)
             {
                 kappa_store[jj].push_back(chain.evenness()->kappa[jj]);
             }
+            if (!template_biomass_store.empty())
+            {
+                template_biomass_store[jj].push_back(
+                    chain.biomass_state()->biomass[jj]);
+            }
             eps_pos_store[jj].push_back(chain.eps_pos[jj]);
             r_store[jj].push_back(chain.r[jj]);
             if (params.co_transmission)
@@ -795,6 +809,24 @@ void MCMC::sample(int step)
         {
             kappa_mu_store.push_back(chain.evenness()->mu);
             kappa_sigma_store.push_back(chain.evenness()->sigma);
+        }
+        if (params.biomass_dropout and params.has_parasite_density)
+        {
+            auto const &la = chain.biomass_state()->log_alpha;
+            for (std::size_t b = 0; b < biomass_calibration_store.size(); ++b)
+            {
+                biomass_calibration_store[b].push_back(la[b]);
+            }
+        }
+        if (params.eps_pos_density)
+        {
+            auto const *eh = chain.eps_pos_hier();
+            eps_pos_density_slope_store.push_back(eh->beta);
+            eps_pos_hier_sigma_store.push_back(eh->sigma);
+            for (std::size_t b = 0; b < eps_pos_hier_mu_store.size(); ++b)
+            {
+                eps_pos_hier_mu_store[b].push_back(eh->mu[b]);
+            }
         }
     }
     llik_sample.push_back(static_cast<float>(get_llik()));
@@ -1026,6 +1058,13 @@ MCMC::MCMC(GenotypingData genotyping_data, Parameters params, LoadMode)
     eps_neg_store.resize(genotyping_data.num_samples);
     kappa_store.resize(
         params.count_observation ? genotyping_data.num_samples : 0);
+    template_biomass_store.resize(
+        params.biomass_dropout ? genotyping_data.num_samples : 0);
+    biomass_calibration_store.resize(
+        (params.biomass_dropout and params.has_parasite_density)
+            ? params.num_batches
+            : 0);
+    eps_pos_hier_mu_store.resize(params.eps_pos_density ? params.num_batches : 0);
     eps_pos_store.resize(genotyping_data.num_samples);
     data_llik_store.resize(genotyping_data.num_samples);
     swap_acceptances.resize(params.pt_chains.size() - 1, 0);

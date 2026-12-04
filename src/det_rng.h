@@ -44,6 +44,7 @@ enum class DetMoveTag : std::uint32_t
     SiteFieldAncMove = 18,
     SiteFieldAncHeldNuts = 19,
     SiteFieldPcn = 20,
+    UpdateBiomass = 21,
 };
 
 /// Strictly C++17 counter-based SplitMix64 PRNG keyed by

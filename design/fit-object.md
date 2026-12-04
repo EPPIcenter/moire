@@ -96,7 +96,8 @@ Where the two differ:
 | `detection_reads`, `kappa_*` | as passed | numeric; plus `floor_fraction`, `floor_reads` from `args$data$detection_floor` |
 | `freq_sampler` | `"nuts"` (default) or `"salt"` | resolved (`"salt"` when omitted alongside `site_field = TRUE` or `marginalize_latents = TRUE`); plus `freq_use_nuts` (`TRUE` when `"nuts"` and `site_freqs` is `NULL`, `site_field = FALSE`, and `marginalize_latents = FALSE`) |
 | `site_field_sampler` | `"nuts"` (default) or `"rw"` | resolved (`"rw"` when omitted alongside `site_field = TRUE` and `marginalize_latents = TRUE`); plus `site_field_use_nuts` (`TRUE` when `site_field = TRUE`, `"nuts"`, and `marginalize_latents = FALSE`) |
-| `within_host_sampler` | `"nuts"` (default) or `"rw"` | same; plus `within_host_use_nuts` (`TRUE` when `count_observation = TRUE` and `"nuts"`) |
+| `within_host_sampler` | `"nuts"` (default) or `"rw"` | same; plus `within_host_use_nuts` (`TRUE` when `(count_observation || biomass_dropout)` and `"nuts"`) |
+| `biomass_dropout`, `include_zero_read_loci`, `eps_pos_density` | `"auto"` / `FALSE` / `FALSE` | resolved logicals plus `has_parasite_density`, `num_batches`, `batch_index`, `batch_names`, `parasite_density`, `locus_efficiency`, `zero_read_loci` (ADR-0030) |
 | `within_chain_threads` | positive integer (default `1L`) | integer, capped at hardware concurrency with a warning if exceeded (ADR-0027) |
 
 ## Chain fields
@@ -316,6 +317,20 @@ exists.
 strain count, `args$data$depth`, and `sampler_args`' `floor_fraction`,
 `floor_reads`, `detection_reads` and `is_missing`.
 
+### Template biomass dropout and density-aware contamination (ADR-0030)
+
+Present when `model$biomass_dropout` or `model$eps_pos_density` is `TRUE`.
+
+| Field | Shape | Term | Present (non-empty) when |
+|---|---|---|---|
+| `template_biomass` | list over samples of numeric over steps | **Template biomass** ($B_i$) | `biomass_dropout` |
+| `biomass_calibration` | list over batches of numeric over steps | Per-batch log calibration ($\alpha_b$) | `biomass_dropout && has_parasite_density` |
+| `eps_pos_density_slope` | numeric over steps | Shared centered log-density slope ($\beta_{\varepsilon^+}$) | `eps_pos_density` |
+| `eps_pos_hier_mu` | list over batches of numeric over steps | Per-batch logit false-positive intercept ($\mu_{\varepsilon^+,b}$) | `eps_pos_density` |
+| `eps_pos_hier_sigma` | numeric over steps | Host SD on logit false-positive rate ($\sigma_{\varepsilon^+}$) | `eps_pos_density` |
+
+Summarized by `summarize_template_biomass()` and included in `summarize_fit()` (`samples` and `parameters` tables).
+
 ### Parallel tempering (`pt_chains` > 1)
 
 Present with one tempered chain too, then trivial.
@@ -457,6 +472,10 @@ column(s) as follows:
 | `eps_pos`, `eps_neg` | `samples` | `eps_pos`, `eps_neg` | |
 | `relatedness` | `samples` | `relatedness` | Omitted on disk when `within_host == "independent_strains"`; `fit_view()` synthesizes all-zero vectors. |
 | `within_host_evenness` | `samples` | `within_host_evenness` | Present when `observation == "counts"`. |
+| `template_biomass` | `samples` | `template_biomass` | Present when `biomass_dropout`. |
+| `biomass_calibration` | `batches` | `batch_idx`, `biomass_calibration` | Present when `biomass_dropout && has_parasite_density`. |
+| `eps_pos_hier_mu` | `batches` | `batch_idx`, `eps_pos_hier_mu` | Present when `eps_pos_density`. |
+| `eps_pos_density_slope`, `eps_pos_hier_sigma` | `run_scalars` | `eps_pos_density_slope`, `eps_pos_hier_sigma` | Present when `eps_pos_density`. |
 | `co_transmitting` | `samples` | `co_transmitting` | Present when `within_host == "co_transmission"`. |
 | `lam_coi`, `mean_coi` | `run_scalars` or `populations` | `lam_coi`, `mean_coi` | From `run_scalars` when `!population_coi`, from `populations` when `population_coi`. `mean_coi` is derived in R by `coi_prior_mean()`. |
 | `allele_freqs` | `allele_frequencies` | `population`, `locus_idx`, `allele_idx`, `frequency` | Sampling phase only. |

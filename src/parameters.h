@@ -98,9 +98,33 @@ class Parameters
     bool fixed_psi;
 
     // Opt-in dense-mass NUTS for per-sample read-count observation parameters
-    // (false-positive rate, false-negative rate, within-host evenness;
-    // ADR-0024). Default false keeps the random-walk kernels bit-identical.
+    // (false-positive rate, false-negative rate, within-host evenness, and
+    // optional template biomass; ADR-0024, ADR-0030). Default false keeps the
+    // random-walk kernels bit-identical.
     bool within_host_use_nuts{false};
+
+    // Pre-PCR template biomass dropout and parasite-density anchoring (ADR-0030).
+    bool biomass_dropout{false};
+    bool include_zero_read_loci{false};
+    bool has_parasite_density{false};
+    std::vector<float> log_parasite_density{};  // NaN where unmeasured
+    int num_batches{1};
+    std::vector<int> sample_batch{};  // 0-based batch index per sample
+    float biomass_calibration_mean{0.0f};
+    float biomass_calibration_sd{1.5f};
+    float biomass_residual_sd{0.75f};
+    float biomass_prior_mean{4.5f};
+    float biomass_prior_sd{2.0f};
+
+    // Density-aware hierarchical logit-normal prior on per-sample eps_pos
+    // (ADR-0030): logit(eps_pos_i) ~ N(mu_{b(i)} + beta * centered_log_D_i, sigma^2).
+    bool eps_pos_density{false};
+    std::vector<float> centered_log_density{};
+    float eps_pos_hier_mu0{-5.98896f};
+    float eps_pos_hier_sd0{1.0f};
+    float eps_pos_density_slope_sd{0.5f};
+    float eps_pos_hier_sigma_shape{2.0f};
+    float eps_pos_hier_sigma_scale{0.5f};
 
     // Shared clones (ADR-0014). A sample has min(m, max_shared_clones)
     // clone slots; each holds a shared clone with the clone fill rate rho ~

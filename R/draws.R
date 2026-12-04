@@ -32,6 +32,13 @@ model_chain_fields <- function(model) {
     if (identical(model$observation, "counts")) {
       c("within_host_evenness", "evenness_log_mean", "evenness_log_sd")
     },
+    if (isTRUE(model$biomass_dropout)) {
+      c("template_biomass",
+        if (isTRUE(model$has_parasite_density)) "biomass_calibration")
+    },
+    if (isTRUE(model$eps_pos_density)) {
+      c("eps_pos_density_slope", "eps_pos_hier_mu", "eps_pos_hier_sigma")
+    },
     if (identical(model$within_host, "co_transmission")) {
       c("co_transmitting", "co_transmission_fraction", "co_transmission_duplication")
     },
@@ -196,9 +203,10 @@ chain_block_n_steps <- function(blk, fields, model) {
   per_sample <- c(
     "carried_clones", "coi", "eps_pos", "eps_neg", "relatedness",
     "population_labels", "population_membership", "within_host_evenness",
-    "co_transmitting"
+    "template_biomass", "co_transmitting"
   )
-  per_pop <- c("population_drift", "co_transmission_fraction")
+  per_pop <- c("population_drift", "co_transmission_fraction",
+               "biomass_calibration", "eps_pos_hier_mu")
   if (isTRUE(model$population_coi)) {
     per_pop <- c(per_pop, "lam_coi", "mean_coi")
   }

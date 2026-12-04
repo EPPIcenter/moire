@@ -25,6 +25,7 @@ struct SamplerFlags
     bool kin_table_moves = false;
     bool clone_families = false;
     bool count_observation = false;
+    bool biomass_dropout = false;
     bool site_field = false;
     bool outcross = false;
     bool co_transmission = false;
@@ -159,6 +160,7 @@ class WindowBuffer
 
     void record_run_scalars(const Chain &cold, double iter);
     void record_samples(const Chain &cold, double iter);
+    void record_batches(const Chain &cold, double iter);
     void record_populations(const Chain &cold, double iter);
     void record_population_membership(const Chain &cold, double iter);
     void record_allele_frequencies(const Chain &cold, double iter);
@@ -187,6 +189,11 @@ class WindowBuffer
     bool has_co_transmission_ = false;
     bool has_populations_table_ = false;
     bool has_count_observation_ = false;
+    bool has_biomass_dropout_ = false;
+    bool has_biomass_calibration_ = false;
+    bool has_eps_pos_density_ = false;
+    bool has_batches_table_ = false;
+    int num_batches_ = 1;
     bool has_clone_sharing_ = false;
     bool has_clone_families_ = false;
     bool has_group_drift_ = false;
@@ -235,6 +242,8 @@ class WindowBuffer
     std::vector<double> rs_outsider_local_rate_{};
     std::vector<float> rs_evenness_mu_{};
     std::vector<float> rs_evenness_sigma_{};
+    std::vector<float> rs_eps_pos_slope_{};
+    std::vector<float> rs_eps_pos_sigma_{};
     std::vector<float> rs_ct_duplication_{};
 
     // ---- Table 2: samples ----
@@ -246,7 +255,14 @@ class WindowBuffer
     std::vector<float> smp_eps_neg_{};
     std::vector<int> smp_population_{};
     std::vector<float> smp_evenness_{};
+    std::vector<float> smp_biomass_{};
     std::vector<int> smp_co_transmitting_{};
+
+    // ---- Optional table: batches (ADR-0030) ----
+    std::vector<double> batch_iter_{};
+    std::vector<int> batch_idx_{};
+    std::vector<float> batch_biomass_cal_{};
+    std::vector<float> batch_eps_pos_mu_{};
 
     // ---- Table 3: populations ----
     std::vector<double> pop_iter_{};

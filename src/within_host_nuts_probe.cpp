@@ -96,35 +96,50 @@ class WithinHostNutsProbe
                     i, l, copy.latent_genotypes_new[l][i]);
                 llik += w * (tx + obs);
             }
+            if (!copy.biomass_capture_llik_new.empty())
+            {
+                llik += w * static_cast<double>(copy.biomass_capture_llik_new[i]);
+            }
         }
         return llik + copy.prior;
     }
 
-    // Check analytic vs central finite-difference gradient for the 3D
-    // per-sample read-count potential.
+    // Check analytic vs central finite-difference gradient for the per-sample
+    // observation NUTS potential (3D count, 4D count+biomass, or 3D
+    // binary+biomass).
     Rcpp::List check_gradients(int sample, double h)
     {
         Rcpp::List out;
 
-        if (c.params.count_observation and c.obs_.has_evenness())
+        if (c.obs_.has_evenness() or c.obs_.has_biomass())
         {
             c.prepare_count_eval_cache(sample);
-            const auto &ev = c.obs_.evenness();
-            std::vector<double> q3 = {
-                math_fast::logit(static_cast<double>(c.eps_pos[sample])),
-                math_fast::logit(static_cast<double>(c.eps_neg[sample])),
-                std::log(static_cast<double>(ev.kappa[sample]))};
-            std::vector<double> g_ana(3, 0.0);
-            std::vector<double> g_fd(3, 0.0);
-            std::vector<double> g_tmp(3, 0.0);
+            const bool has_k = c.obs_.has_evenness();
+            const bool has_b = c.obs_.has_biomass();
+            const int dim = c.within_host_nuts_dim();
+            std::vector<double> q0(dim, 0.0);
+            q0[0] = math_fast::logit(static_cast<double>(c.eps_pos[sample]));
+            q0[1] = math_fast::logit(static_cast<double>(c.eps_neg[sample]));
+            int cur = 2;
+            if (has_k)
+            {
+                q0[cur++] = std::log(static_cast<double>(c.obs_.evenness().kappa[sample]));
+            }
+            if (has_b)
+            {
+                q0[cur++] = std::log(static_cast<double>(c.obs_.biomass_state().biomass[sample]));
+            }
+            std::vector<double> g_ana(dim, 0.0);
+            std::vector<double> g_fd(dim, 0.0);
+            std::vector<double> g_tmp(dim, 0.0);
             const double u0 =
-                c.count_sample_potential_and_grad(sample, q3.data(), g_ana.data());
+                c.count_sample_potential_and_grad(sample, q0.data(), g_ana.data());
             double max_abs = 0.0;
             double max_rel = 0.0;
-            for (int d = 0; d < 3; ++d)
+            for (int d = 0; d < dim; ++d)
             {
-                std::vector<double> qp = q3;
-                std::vector<double> qm = q3;
+                std::vector<double> qp = q0;
+                std::vector<double> qm = q0;
                 qp[d] += h;
                 qm[d] -= h;
                 const double up = c.count_sample_potential_and_grad(
@@ -140,8 +155,9 @@ class WithinHostNutsProbe
                 max_rel = std::max(max_rel, re);
             }
             out["count_sample"] = Rcpp::List::create(
-                Rcpp::Named("u") = u0, Rcpp::Named("analytic") = g_ana,
-                Rcpp::Named("fd") = g_fd, Rcpp::Named("max_abs_err") = max_abs,
+                Rcpp::Named("dim") = dim, Rcpp::Named("u") = u0,
+                Rcpp::Named("analytic") = g_ana, Rcpp::Named("fd") = g_fd,
+                Rcpp::Named("max_abs_err") = max_abs,
                 Rcpp::Named("max_rel_err") = max_rel);
         }
 
@@ -154,47 +170,75 @@ class WithinHostNutsProbe
     {
         Rcpp::List out;
 
-        if (c.params.count_observation and c.obs_.has_evenness())
+        if (c.obs_.has_evenness() or c.obs_.has_biomass())
         {
             c.prepare_count_eval_cache(sample);
-            const auto &ev = c.obs_.evenness();
-            const double q0[3] = {
-                math_fast::logit(static_cast<double>(c.eps_pos[sample])),
-                math_fast::logit(static_cast<double>(c.eps_neg[sample])),
-                std::log(static_cast<double>(ev.kappa[sample]))};
-            const double q1[3] = {q0[0] + potential_probe_delta_ep,
-                                  q0[1] + potential_probe_delta_en,
-                                  q0[2] + potential_probe_delta_k};
-            double g[3];
+            const bool has_k = c.obs_.has_evenness();
+            const bool has_b = c.obs_.has_biomass();
+            const int dim = c.within_host_nuts_dim();
+            std::vector<double> q0(dim, 0.0);
+            std::vector<double> q1(dim, 0.0);
+            q0[0] = math_fast::logit(static_cast<double>(c.eps_pos[sample]));
+            q0[1] = math_fast::logit(static_cast<double>(c.eps_neg[sample]));
+            q1[0] = q0[0] + potential_probe_delta_ep;
+            q1[1] = q0[1] + potential_probe_delta_en;
+            int k_idx = -1;
+            int b_idx = -1;
+            int cur = 2;
+            if (has_k)
+            {
+                k_idx = cur++;
+                q0[k_idx] = std::log(static_cast<double>(c.obs_.evenness().kappa[sample]));
+                q1[k_idx] = q0[k_idx] + potential_probe_delta_k;
+            }
+            if (has_b)
+            {
+                b_idx = cur++;
+                q0[b_idx] = std::log(static_cast<double>(c.obs_.biomass_state().biomass[sample]));
+                q1[b_idx] = q0[b_idx] - 0.3;
+            }
+            std::vector<double> g(dim, 0.0);
             const double u0 =
-                c.count_sample_potential_and_grad(sample, q0, g);
+                c.count_sample_potential_and_grad(sample, q0.data(), g.data());
             const double u1 =
-                c.count_sample_potential_and_grad(sample, q1, g);
+                c.count_sample_potential_and_grad(sample, q1.data(), g.data());
 
+            auto apply_q = [&](Chain &copy, const std::vector<double> &q) {
+                copy.eps_pos[sample] = static_cast<float>(math_fast::sigmoid(q[0]));
+                copy.eps_neg[sample] = static_cast<float>(math_fast::sigmoid(q[1]));
+                if (has_k)
+                {
+                    copy.obs_.evenness().kappa[sample] =
+                        static_cast<float>(std::exp(q[k_idx]));
+                }
+                if (has_b)
+                {
+                    copy.obs_.biomass_state().biomass[sample] =
+                        static_cast<float>(std::exp(q[b_idx]));
+                }
+            };
             Chain copy0 = c;
-            copy0.eps_pos[sample] = static_cast<float>(math_fast::sigmoid(q0[0]));
-            copy0.eps_neg[sample] = static_cast<float>(math_fast::sigmoid(q0[1]));
-            copy0.obs_.evenness().kappa[sample] =
-                static_cast<float>(std::exp(q0[2]));
+            apply_q(copy0, q0);
             const double post0 = fresh_joint_log_posterior(copy0);
 
             Chain copy1 = c;
-            copy1.eps_pos[sample] = static_cast<float>(math_fast::sigmoid(q1[0]));
-            copy1.eps_neg[sample] = static_cast<float>(math_fast::sigmoid(q1[1]));
-            copy1.obs_.evenness().kappa[sample] =
-                static_cast<float>(std::exp(q1[2]));
+            apply_q(copy1, q1);
             const double post1 = fresh_joint_log_posterior(copy1);
 
-            auto log_jac = [](const double *q) {
-                return math_fast::log_sigmoid(q[0]) +
-                       math_fast::log1m_sigmoid(q[0]) +
-                       math_fast::log_sigmoid(q[1]) +
-                       math_fast::log1m_sigmoid(q[1]) + q[2];
+            auto log_jac = [&](const std::vector<double> &q) {
+                double lj = math_fast::log_sigmoid(q[0]) +
+                            math_fast::log1m_sigmoid(q[0]) +
+                            math_fast::log_sigmoid(q[1]) +
+                            math_fast::log1m_sigmoid(q[1]);
+                if (has_k) lj += q[k_idx];
+                if (has_b) lj += q[b_idx];
+                return lj;
             };
             const double du_nuts = u1 - u0;
             const double du_fresh =
                 -((post1 + log_jac(q1)) - (post0 + log_jac(q0)));
             out["count_sample"] = Rcpp::List::create(
+                Rcpp::Named("dim") = dim,
                 Rcpp::Named("du_nuts") = du_nuts,
                 Rcpp::Named("du_fresh") = du_fresh,
                 Rcpp::Named("abs_err") = std::abs(du_nuts - du_fresh));

@@ -13,6 +13,16 @@ resolved_fit_model <- function(mcmc_args, chains = NULL) {
     within_host = within_host_model(mcmc_args$co_transmission,
                                     mcmc_args$allow_relatedness),
     observation = if (isTRUE(mcmc_args$count_observation)) "counts" else "binary",
+    biomass_dropout = isTRUE(mcmc_args$biomass_dropout),
+    include_zero_read_loci = isTRUE(mcmc_args$biomass_dropout) &&
+      isTRUE(mcmc_args$include_zero_read_loci),
+    has_parasite_density = isTRUE(mcmc_args$has_parasite_density),
+    eps_pos_density = isTRUE(mcmc_args$eps_pos_density),
+    num_batches = if (is.null(mcmc_args$num_batches)) {
+      1L
+    } else {
+      as.integer(mcmc_args$num_batches)
+    },
     num_populations = k,
     fixed_labels = isTRUE(mcmc_args$fixed_labels),
     population_coi = isTRUE(mcmc_args$population_coi),

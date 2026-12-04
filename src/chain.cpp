@@ -25,6 +25,7 @@
 
 #include "chain.h"
 
+#include "biomass_dropout.h"
 #include "math_fast.h"
 #include "mcmc_utils.h"
 #include "sampler.h"
@@ -354,6 +355,15 @@ void Chain::initialize_kappa()
     if (obs_.has_evenness())
     {
         obs_.evenness().initialize(genotyping_data.num_samples, params, sampler);
+    }
+    if (obs_.has_biomass())
+    {
+        obs_.biomass_state().initialize(genotyping_data.num_samples, params,
+                                        sampler);
+    }
+    if (obs_.has_eps_pos_hier())
+    {
+        obs_.eps_pos_hier().initialize(params, sampler);
     }
 }
 
@@ -5595,8 +5605,7 @@ void Chain::update_eps_pos_sample(int i, int iteration, Rng &rng,
         }
         else
         {
-            const float new_ep =
-                Sampler::log_dbeta_safe(eps_pos[i], ep_terms);
+            const float new_ep = eps_pos_log_prior_val(i, eps_pos[i], &ep_terms);
             prior_d.add_term(eps_pos_prior_old[i], new_ep);
             eps_pos_prior_new[i] = new_ep;
             obs_.compute(i, error_state(i), genotyping_data, obs_row);
@@ -5748,6 +5757,10 @@ void Chain::update_eps_pos(int iteration)
             });
         flush_worker_tx_evals();
         resync_totals();
+    }
+    if (obs_.has_eps_pos_hier())
+    {
+        update_eps_pos_hyper();
     }
 }
 
@@ -6156,6 +6169,266 @@ void Chain::update_kappa_hyper()
 }
 
 template <typename Rng, bool Parallel>
+void Chain::update_biomass_sample(int i, int iteration, Rng &rng,
+                                  std::vector<Observation> &obs_row,
+                                  TransmissionProcess &tp, EgfMarginal &egf,
+                                  std::vector<int> &founder_buf,
+                                  long long &tx_counter)
+{
+    TemplateBiomass &bm = obs_.biomass_state();
+    const float prev = bm.biomass[i];
+    const float prop_log =
+        std::log(prev) + rng.sample_normal(0.0f, bm.proposal_var[i]);
+    const float prop = std::exp(prop_log);
+    // Log-normal random walk Jacobian on B: prop / prev -> log(prop / prev).
+    const float adj = prop_log - std::log(prev);
+
+    if (std::isfinite(prop) and prop > 1e-6f and prop < 1e7f)
+    {
+        bm.biomass[i] = prop;
+        const std::size_t num_loci = genotyping_data.num_loci;
+        const std::size_t row_base = static_cast<std::size_t>(i) * num_loci;
+
+        LocalDelta prior_d;
+        LocalDelta llik_d;
+        LocalDelta tx_d;
+        LocalDelta obs_d;
+
+        if constexpr (!Parallel)
+        {
+            calculate_biomass_likelihood(i);
+            calculate_biomass_capture_likelihood(i);
+            compute_obs_terms(i);
+            for (std::size_t jj = 0; jj < num_loci; ++jj)
+            {
+                rescore_observation(i, static_cast<int>(jj));
+            }
+        }
+        else
+        {
+            const float new_bp = bm.log_prior(i, params);
+            prior_d.add_term(biomass_prior_old[i], new_bp);
+            biomass_prior_new[i] = new_bp;
+
+            if (!biomass_capture_llik_new.empty())
+            {
+                double d_unused = 0.0;
+                const float new_cap = static_cast<float>(
+                    compute_biomass_capture_llik(i, static_cast<double>(prop),
+                                                 false, d_unused));
+                if (temper_obs_only_)
+                {
+                    obs_d.add_term(biomass_capture_llik_old[i], new_cap);
+                }
+                else
+                {
+                    llik_d.add_term(biomass_capture_llik_old[i], new_cap);
+                }
+                biomass_capture_llik_new[i] = new_cap;
+            }
+
+            obs_.compute(i, error_state(i), genotyping_data, obs_row);
+            for (std::size_t jj = 0; jj < num_loci; ++jj)
+            {
+                if (genotyping_data.is_missing(jj, i))
+                {
+                    continue;
+                }
+                const std::size_t idx = row_base + jj;
+                float new_tx = genotyping_tx_part_new[idx];
+                float new_obs = 0.0f;
+                if (params.marginalize_latents)
+                {
+                    new_tx = sample_transmission_with(
+                        i, static_cast<int>(jj),
+                        frequency_table(i, static_cast<int>(jj)), tp, egf,
+                        founder_buf, tx_counter);
+                }
+                else
+                {
+                    new_obs = obs_log_likelihood(i, static_cast<int>(jj),
+                                                 latent_genotypes_new[jj][i]);
+                }
+                write_genotype_term_local(idx, new_tx, new_obs);
+                if (temper_obs_only_)
+                {
+                    tx_d.add_term(genotyping_tx_part_old[idx], new_tx);
+                    obs_d.add_term(genotyping_obs_part_old[idx], new_obs);
+                }
+                else
+                {
+                    llik_d.add_term(genotyping_llik_old[idx], new_tx + new_obs);
+                }
+            }
+        }
+
+        double log_ratio = 0.0;
+        double new_llik = 0.0;
+        double new_prior = 0.0;
+        if constexpr (!Parallel)
+        {
+            new_llik = calc_new_likelihood();
+            new_prior = calc_new_prior();
+            const double new_post = tempered_llik(new_llik) + new_prior;
+            log_ratio = new_post - get_posterior() + adj;
+        }
+        else
+        {
+            const double d_llik =
+                temper_obs_only_
+                    ? combine_local_deltas(
+                          tx_d.delta(1.0),
+                          obs_d.delta(temp == 0.0f ? 0.0
+                                                   : static_cast<double>(temp)))
+                    : llik_d.delta(static_cast<double>(sample_temp(i)));
+            log_ratio = combine_local_deltas(d_llik, prior_d.delta(1.0)) +
+                        static_cast<double>(adj);
+        }
+
+        if (mh_reject_rng(rng, log_ratio))
+        {
+            bm.biomass[i] = prev;
+            obs_.restore(i);
+            if constexpr (!Parallel)
+            {
+                restore_biomass_likelihood(i);
+                restore_biomass_capture_likelihood(i);
+                for (std::size_t jj = 0; jj < num_loci; ++jj)
+                {
+                    restore_genotype_likelihood(i, static_cast<int>(jj));
+                }
+            }
+            else
+            {
+                biomass_prior_new[i] = biomass_prior_old[i];
+                if (!biomass_capture_llik_new.empty())
+                {
+                    biomass_capture_llik_new[i] = biomass_capture_llik_old[i];
+                }
+                for (std::size_t jj = 0; jj < num_loci; ++jj)
+                {
+                    if (genotyping_data.is_missing(jj, i))
+                    {
+                        continue;
+                    }
+                    restore_genotype_term_local(row_base + jj);
+                }
+            }
+        }
+        else
+        {
+            obs_.save(i);
+            if constexpr (!Parallel)
+            {
+                save_biomass_likelihood(i);
+                save_biomass_capture_likelihood(i);
+                for (std::size_t jj = 0; jj < num_loci; ++jj)
+                {
+                    save_genotype_likelihood(i, static_cast<int>(jj));
+                }
+                accept_llik(new_llik);
+                prior = new_prior;
+            }
+            else
+            {
+                biomass_prior_old[i] = biomass_prior_new[i];
+                if (!biomass_capture_llik_new.empty())
+                {
+                    biomass_capture_llik_old[i] = biomass_capture_llik_new[i];
+                }
+                for (std::size_t jj = 0; jj < num_loci; ++jj)
+                {
+                    if (genotyping_data.is_missing(jj, i))
+                    {
+                        continue;
+                    }
+                    save_genotype_term_local(row_base + jj);
+                }
+            }
+            ++bm.accept[i];
+        }
+    }
+
+    if (iteration < params.burnin)
+    {
+        const float acceptance_rate =
+            static_cast<float>(bm.accept[i]) / static_cast<float>(iteration + 1);
+        const float update =
+            (acceptance_rate - .23f) / std::pow(iteration + 1.0f, .5f);
+        bm.proposal_var[i] = std::clamp(bm.proposal_var[i] + update, .01f, 5.0f);
+    }
+}
+
+void Chain::update_biomass(int iteration)
+{
+    if (!obs_.has_biomass())
+    {
+        return;
+    }
+    const auto &indices = samples_in_order();
+
+    if (!use_parallel_kernels())
+    {
+        for (const auto i : indices)
+        {
+            update_biomass_sample<Sampler, false>(
+                i, iteration, sampler, count_obs_row_, transmission_,
+                egf_marginal_, founder_scratch_, tx_evals_);
+        }
+    }
+    else
+    {
+        ensure_worker_scratch();
+        dispatch_parallel_for(
+            indices.size(), [&](std::size_t idx, std::size_t tid) {
+                const int i = indices[idx];
+                auto &ws = worker_scratch_.slots[tid];
+                moire_parallel::DetRng rng(
+                    chain_seed_, static_cast<std::uint64_t>(iteration),
+                    moire_parallel::DetMoveTag::UpdateBiomass,
+                    static_cast<std::uint32_t>(i));
+                update_biomass_sample<moire_parallel::DetRng, true>(
+                    i, iteration, rng, ws.obs_row, ws.transmission,
+                    ws.egf_marginal, ws.founder_scratch, ws.tx_evals);
+            });
+        flush_worker_tx_evals();
+        resync_totals();
+    }
+
+    update_biomass_hyper();
+}
+
+void Chain::update_biomass_hyper()
+{
+    if (!obs_.has_biomass())
+    {
+        return;
+    }
+    obs_.biomass_state().update_hyper(params, sampler);
+    for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
+    {
+        calculate_biomass_likelihood(i);
+        save_biomass_likelihood(i);
+    }
+    prior = calc_new_prior();
+}
+
+void Chain::update_eps_pos_hyper()
+{
+    if (!obs_.has_eps_pos_hier())
+    {
+        return;
+    }
+    obs_.eps_pos_hier().update_hyper(eps_pos, params, sampler);
+    for (int i = 0; i < static_cast<int>(genotyping_data.num_samples); ++i)
+    {
+        calculate_eps_pos_likelihood(i);
+        save_eps_pos_likelihood(i);
+    }
+    prior = calc_new_prior();
+}
+
+template <typename Rng, bool Parallel>
 void Chain::update_samples_unit(int ii, Rng &rng,
                                 std::vector<Observation> &obs_row,
                                 TransmissionProcess &tp, EgfMarginal &egf,
@@ -6251,7 +6524,7 @@ void Chain::update_samples_unit(int ii, Rng &rng,
         else
         {
             const float new_ep =
-                Sampler::log_dbeta_safe(eps_pos[ii], ep_terms);
+                eps_pos_log_prior_val(ii, eps_pos[ii], &ep_terms);
             prior_d.add_term(eps_pos_prior_old[ii], new_ep);
             eps_pos_prior_new[ii] = new_ep;
 
@@ -6856,6 +7129,8 @@ SampleErrorState Chain::error_state(int sample) const
     state.eps_neg = eps_neg[sample];
     state.eps_pos = eps_pos[sample];
     state.kappa = obs_.kappa(sample);
+    state.biomass = obs_.biomass(sample);
+    state.use_biomass = obs_.has_biomass();
     // Fill the dropout table all the way to the lineage bound so low-depth
     // monomorphic samples do not hit a frozen dropout plateau (which creates
     // an artificial local likelihood mode at high COI). Keep the latent
@@ -6865,6 +7140,79 @@ SampleErrorState Chain::error_state(int sample) const
     state.proposal_latent = std::min(params.max_coi,
                                      GenotypingData::max_reported[sample] + 3);
     return state;
+}
+
+double Chain::compute_biomass_capture_llik(int sample, double biomass,
+                                           bool want_grad,
+                                           double &d_biomass) const noexcept
+{
+    d_biomass = 0.0;
+    if (!params.biomass_dropout or !params.include_zero_read_loci)
+    {
+        return 0.0;
+    }
+    if (!(biomass > 0.0) or !std::isfinite(biomass))
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+    const double zero_eta =
+        (static_cast<std::size_t>(sample) < GenotypingData::zero_read_eta_sum.size())
+            ? GenotypingData::zero_read_eta_sum[sample]
+            : 0.0;
+    double ll = -biomass * zero_eta;
+    if (want_grad)
+    {
+        d_biomass = -zero_eta;
+    }
+    if (GenotypingData::uniform_locus_efficiency)
+    {
+        const int obs_n =
+            (static_cast<std::size_t>(sample) <
+             GenotypingData::observed_locus_count.size())
+                ? GenotypingData::observed_locus_count[sample]
+                : 0;
+        if (obs_n > 0)
+        {
+            double d_lam = 0.0;
+            ll += static_cast<double>(obs_n) *
+                  biomass_dropout::log_locus_survived(biomass, want_grad, d_lam);
+            if (want_grad)
+            {
+                d_biomass += static_cast<double>(obs_n) * d_lam;
+            }
+        }
+    }
+    else if (static_cast<std::size_t>(sample) <
+             GenotypingData::sample_observed_etas.size())
+    {
+        for (const float eta_f : GenotypingData::sample_observed_etas[sample])
+        {
+            const double eta = static_cast<double>(eta_f);
+            double d_lam = 0.0;
+            ll += biomass_dropout::log_locus_survived(biomass * eta, want_grad,
+                                                      d_lam);
+            if (want_grad)
+            {
+                d_biomass += d_lam * eta;
+            }
+        }
+    }
+    return ll;
+}
+
+float Chain::eps_pos_log_prior_val(int sample, float ep,
+                                   const Sampler::BetaLogTerms *ep_terms)
+{
+    if (obs_.has_eps_pos_hier())
+    {
+        return obs_.eps_pos_hier().log_prior(sample, ep, params);
+    }
+    if (ep_terms != nullptr)
+    {
+        return Sampler::log_dbeta_safe(ep, *ep_terms);
+    }
+    return sampler.get_epsilon_log_prior(ep, params.eps_pos_alpha,
+                                         params.eps_pos_beta);
 }
 
 void Chain::compute_obs_terms(int sample)
@@ -6882,7 +7230,13 @@ float Chain::obs_log_likelihood(int sample, int locus,
     return obs_.log_likelihood(sample, observation_at(locus, sample), latent);
 }
 
-double Chain::calc_new_likelihood() { return genotyping_llik_total_.value(); }
+double Chain::calc_new_likelihood()
+{
+    return genotyping_llik_total_.value() +
+           (biomass_capture_llik_new.empty()
+                ? 0.0
+                : biomass_capture_llik_total_.value());
+}
 
 double Chain::calc_new_prior()
 {
@@ -6918,10 +7272,15 @@ double Chain::calc_f_model_prior()
 void Chain::resync_llik_totals()
 {
     genotyping_llik_total_.reset(genotyping_llik_new);
+    biomass_capture_llik_total_.reset(biomass_capture_llik_new);
     if (temper_obs_only_)
     {
         genotyping_tx_total_.reset(genotyping_tx_part_new);
         genotyping_obs_total_.reset(genotyping_obs_part_new);
+        for (const float t : biomass_capture_llik_new)
+        {
+            genotyping_obs_total_.add(t);
+        }
         tx_llik = genotyping_tx_total_.value();
         obs_llik = genotyping_obs_total_.value();
     }
@@ -6931,16 +7290,21 @@ void Chain::resync_llik_totals()
 void Chain::resync_totals()
 {
     genotyping_llik_total_.reset(genotyping_llik_new);
+    biomass_capture_llik_total_.reset(biomass_capture_llik_new);
     if (temper_obs_only_)
     {
         genotyping_tx_total_.reset(genotyping_tx_part_new);
         genotyping_obs_total_.reset(genotyping_obs_part_new);
+        for (const float t : biomass_capture_llik_new)
+        {
+            genotyping_obs_total_.add(t);
+        }
     }
     sample_prior_total_.reset(eps_neg_prior_new);
-    // clone_slot_prior_new is empty without clone sharing.
+    // clone_slot_prior_new and biomass_prior_new are empty when inactive.
     for (const auto *terms : {&eps_pos_prior_new, &relatedness_prior_new,
                               &coi_prior_new, &kappa_prior_new,
-                              &clone_slot_prior_new})
+                              &biomass_prior_new, &clone_slot_prior_new})
     {
         for (const float t : *terms)
         {
@@ -7061,16 +7425,20 @@ float Chain::get_llik(int sample) {
     int idx = sample * genotyping_data.num_loci;
 
     #ifdef HAS_EXECUTION
-        return std::reduce(std::execution::unseq, genotyping_llik_new.begin() + idx,
-                           genotyping_llik_new.begin() + idx + genotyping_data.num_loci);
+        float llik = std::reduce(std::execution::unseq, genotyping_llik_new.begin() + idx,
+                                 genotyping_llik_new.begin() + idx + genotyping_data.num_loci);
     #else
         float llik = 0.0f;
         #pragma omp simd reduction(+:llik)
         for (int i = 0; i < genotyping_data.num_loci; ++i) {
             llik += genotyping_llik_new[idx + i];
         }
-        return llik;
     #endif
+    if (biomass_capture_llik_new.empty())
+    {
+        return llik;
+    }
+    return llik + biomass_capture_llik_new[sample];
 }
 
 float Chain::get_prior(int sample) { 
@@ -7176,12 +7544,40 @@ void Chain::calculate_kappa_likelihood(int sample_idx)
         obs_.has_evenness() ? obs_.evenness().log_prior(sample_idx) : 0.0f);
 }
 
+void Chain::calculate_biomass_likelihood(int sample_idx)
+{
+    if (biomass_prior_new.empty())
+    {
+        return;
+    }
+    sample_prior_total_.set(
+        biomass_prior_new, sample_idx,
+        obs_.has_biomass() ? obs_.biomass_state().log_prior(sample_idx, params)
+                           : 0.0f);
+}
+
+void Chain::calculate_biomass_capture_likelihood(int sample_idx)
+{
+    if (biomass_capture_llik_new.empty())
+    {
+        return;
+    }
+    double d_unused = 0.0;
+    const float val = static_cast<float>(compute_biomass_capture_llik(
+        sample_idx, static_cast<double>(obs_.biomass(sample_idx)), false,
+        d_unused));
+    if (temper_obs_only_)
+    {
+        genotyping_obs_total_.add(val - biomass_capture_llik_new[sample_idx]);
+    }
+    biomass_capture_llik_total_.set(biomass_capture_llik_new, sample_idx, val);
+}
+
 void Chain::calculate_eps_pos_likelihood(int sample_idx)
 {
     sample_prior_total_.set(
         eps_pos_prior_new, sample_idx,
-        sampler.get_epsilon_log_prior(eps_pos[sample_idx], params.eps_pos_alpha,
-                                      params.eps_pos_beta));
+        eps_pos_log_prior_val(sample_idx, eps_pos[sample_idx]));
 }
 
 // The prior on a sample's within-host structure beyond its COI: Beta(r)
@@ -7648,6 +8044,26 @@ void Chain::initialize_likelihood()
     kappa_prior_new.resize(num_samples);
     kappa_prior_old.resize(num_samples);
     eps_pos_prior_old.resize(num_samples);
+    if (obs_.has_biomass())
+    {
+        biomass_prior_new.assign(num_samples, 0.0f);
+        biomass_prior_old.assign(num_samples, 0.0f);
+    }
+    else
+    {
+        biomass_prior_new.clear();
+        biomass_prior_old.clear();
+    }
+    if (params.biomass_dropout and params.include_zero_read_loci)
+    {
+        biomass_capture_llik_new.assign(num_samples, 0.0f);
+        biomass_capture_llik_old.assign(num_samples, 0.0f);
+    }
+    else
+    {
+        biomass_capture_llik_new.clear();
+        biomass_capture_llik_old.clear();
+    }
     relatedness_prior_new.resize(num_samples);
     relatedness_prior_old.resize(num_samples);
     coi_prior_new.resize(num_samples);
@@ -7660,14 +8076,19 @@ void Chain::initialize_likelihood()
             calculate_genotype_likelihood(ii, jj);
             save_genotype_likelihood(ii, jj);
         }
+        if (!biomass_capture_llik_new.empty())
+        {
+            calculate_biomass_capture_likelihood(static_cast<int>(ii));
+            save_biomass_capture_likelihood(static_cast<int>(ii));
+        }
     }
 
     for (size_t ii = 0; ii < genotyping_data.num_samples; ii++)
     {
         const float eps_neg_prior = sampler.get_epsilon_log_prior(
             eps_neg[ii], params.eps_neg_alpha, params.eps_neg_beta);
-        const float eps_pos_prior = sampler.get_epsilon_log_prior(
-            eps_pos[ii], params.eps_pos_alpha, params.eps_pos_beta);
+        const float eps_pos_prior =
+            eps_pos_log_prior_val(static_cast<int>(ii), eps_pos[ii]);
 
         // Beta(r) under relatedness, Binom(B | J, omega) under
         // co-transmission: the same slot, so let the accessor decide.
@@ -7684,6 +8105,11 @@ void Chain::initialize_likelihood()
         eps_neg_prior_new[ii] = eps_neg_prior;
         calculate_kappa_likelihood(ii);
         kappa_prior_old[ii] = kappa_prior_new[ii];
+        if (!biomass_prior_new.empty())
+        {
+            calculate_biomass_likelihood(static_cast<int>(ii));
+            biomass_prior_old[ii] = biomass_prior_new[ii];
+        }
         eps_pos_prior_old[ii] = eps_pos_prior;
         eps_pos_prior_new[ii] = eps_pos_prior;
         relatedness_prior_old[ii] = relatedness_prior;
@@ -7782,6 +8208,23 @@ void Chain::save_kappa_likelihood(int sample_idx)
     kappa_prior_old[sample_idx] = kappa_prior_new[sample_idx];
 }
 
+void Chain::save_biomass_likelihood(int sample_idx)
+{
+    if (!biomass_prior_old.empty())
+    {
+        biomass_prior_old[sample_idx] = biomass_prior_new[sample_idx];
+    }
+}
+
+void Chain::save_biomass_capture_likelihood(int sample_idx)
+{
+    if (!biomass_capture_llik_old.empty())
+    {
+        biomass_capture_llik_old[sample_idx] =
+            biomass_capture_llik_new[sample_idx];
+    }
+}
+
 void Chain::save_eps_pos_likelihood(int sample_idx)
 {
     eps_pos_prior_old[sample_idx] = eps_pos_prior_new[sample_idx];
@@ -7838,6 +8281,30 @@ void Chain::restore_kappa_likelihood(int sample_idx)
                             kappa_prior_old[sample_idx]);
 }
 
+void Chain::restore_biomass_likelihood(int sample_idx)
+{
+    if (!biomass_prior_new.empty())
+    {
+        sample_prior_total_.set(biomass_prior_new, sample_idx,
+                                biomass_prior_old[sample_idx]);
+    }
+}
+
+void Chain::restore_biomass_capture_likelihood(int sample_idx)
+{
+    if (!biomass_capture_llik_new.empty())
+    {
+        const float old_val = biomass_capture_llik_old[sample_idx];
+        if (temper_obs_only_)
+        {
+            genotyping_obs_total_.add(old_val -
+                                      biomass_capture_llik_new[sample_idx]);
+        }
+        biomass_capture_llik_total_.set(biomass_capture_llik_new, sample_idx,
+                                        old_val);
+    }
+}
+
 void Chain::restore_relatedness_likelihood(int sample_idx)
 {
     sample_prior_total_.set(relatedness_prior_new, sample_idx,
@@ -7867,7 +8334,8 @@ Chain::Chain(GenotypingData genotyping_data, Parameters params, float temp,
       params(params),
       sampler(seed),
       chain_seed_(seed),
-      obs_(make_observation_model(params, GenotypingData::has_reads)),
+      obs_(make_observation_model(params, GenotypingData::has_reads),
+           params.biomass_dropout, params.eps_pos_density),
       transmission_(params.max_coi,
                     params.co_transmission or !params.allow_relatedness),
       egf_marginal_(params.max_coi)

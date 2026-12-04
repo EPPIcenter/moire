@@ -82,7 +82,31 @@ schema_populations <- function(model, sampler_args) {
     )
   }
 
+  batch_val_cols <- batches_value_columns(model)
+  if (length(batch_val_cols)) {
+    tables[["batches"]] <- list(
+      kind = "trace",
+      phases = c("burn_in", "sampling"),
+      columns = c(
+        store_trace_key_columns(),
+        list(batch_idx = PARQUET_INT32),
+        batch_val_cols
+      )
+    )
+  }
+
   tables
+}
+
+batches_value_columns <- function(model) {
+  cols <- list()
+  if (isTRUE(model$biomass_dropout) && isTRUE(model$has_parasite_density)) {
+    cols$biomass_calibration <- PARQUET_FLOAT
+  }
+  if (isTRUE(model$eps_pos_density)) {
+    cols$eps_pos_hier_mu <- PARQUET_FLOAT
+  }
+  cols
 }
 
 run_scalars_population_columns <- function(model, sampler_args) {
@@ -100,6 +124,10 @@ run_scalars_population_columns <- function(model, sampler_args) {
     cols$evenness_log_mean <- PARQUET_FLOAT
     cols$evenness_log_sd <- PARQUET_FLOAT
   }
+  if (isTRUE(model$eps_pos_density)) {
+    cols$eps_pos_density_slope <- PARQUET_FLOAT
+    cols$eps_pos_hier_sigma <- PARQUET_FLOAT
+  }
   if (identical(model$within_host, "co_transmission")) {
     cols$co_transmission_duplication <- PARQUET_FLOAT
   }
@@ -114,6 +142,9 @@ samples_population_columns <- function(model, sampler_args) {
   }
   if (identical(model$observation, "counts")) {
     cols$within_host_evenness <- PARQUET_FLOAT
+  }
+  if (isTRUE(model$biomass_dropout)) {
+    cols$template_biomass <- PARQUET_FLOAT
   }
   if (identical(model$within_host, "co_transmission")) {
     cols$co_transmitting <- PARQUET_INT32
@@ -182,6 +213,12 @@ export_populations <- function(fit, chain, step_indices, iterations, window,
       tables$run_scalars$evenness_log_sd <-
         as.numeric(chain$evenness_log_sd[step_indices])
     }
+    if (isTRUE(model$eps_pos_density)) {
+      tables$run_scalars$eps_pos_density_slope <-
+        as.numeric(chain$eps_pos_density_slope[step_indices])
+      tables$run_scalars$eps_pos_hier_sigma <-
+        as.numeric(chain$eps_pos_hier_sigma[step_indices])
+    }
     if (identical(model$within_host, "co_transmission")) {
       tables$run_scalars$co_transmission_duplication <-
         as.numeric(chain$co_transmission_duplication[step_indices])
@@ -202,12 +239,50 @@ export_populations <- function(fit, chain, step_indices, iterations, window,
       if (n_w == 1L) k_mat <- matrix(k_mat, nrow = 1L)
       tables$samples$within_host_evenness <- as.numeric(as.vector(t(k_mat)))
     }
+    if (isTRUE(model$biomass_dropout)) {
+      bm_mat <- vapply(seq_len(n_samples), function(s) {
+        as.numeric(chain$template_biomass[[s]][step_indices])
+      }, numeric(n_w))
+      if (n_w == 1L) bm_mat <- matrix(bm_mat, nrow = 1L)
+      tables$samples$template_biomass <- as.numeric(as.vector(t(bm_mat)))
+    }
     if (identical(model$within_host, "co_transmission")) {
       b_mat <- vapply(seq_len(n_samples), function(s) {
         as.integer(chain$co_transmitting[[s]][step_indices])
       }, integer(n_w))
       if (n_w == 1L) b_mat <- matrix(b_mat, nrow = 1L)
       tables$samples$co_transmitting <- as.integer(as.vector(t(b_mat)))
+    }
+  }
+
+  # batches table (ADR-0030)
+  if ("batches" %in% names(pop_schema)) {
+    n_batches <- max(1L, as.integer(if (is.null(model$num_batches)) 1L else model$num_batches))
+    if (n_w > 0L) {
+      batch_df <- data.frame(
+        iteration = rep(iterations, each = n_batches),
+        phase = rep("sampling", n_w * n_batches),
+        window = rep(as.numeric(window), n_w * n_batches),
+        batch_idx = rep(seq_len(n_batches), times = n_w),
+        stringsAsFactors = FALSE
+      )
+      if (isTRUE(model$biomass_dropout) && isTRUE(model$has_parasite_density)) {
+        cal_mat <- vapply(seq_len(n_batches), function(b) {
+          as.numeric(chain$biomass_calibration[[b]][step_indices])
+        }, numeric(n_w))
+        if (n_w == 1L) cal_mat <- matrix(cal_mat, nrow = 1L)
+        batch_df$biomass_calibration <- as.numeric(as.vector(t(cal_mat)))
+      }
+      if (isTRUE(model$eps_pos_density)) {
+        mu_mat <- vapply(seq_len(n_batches), function(b) {
+          as.numeric(chain$eps_pos_hier_mu[[b]][step_indices])
+        }, numeric(n_w))
+        if (n_w == 1L) mu_mat <- matrix(mu_mat, nrow = 1L)
+        batch_df$eps_pos_hier_mu <- as.numeric(as.vector(t(mu_mat)))
+      }
+      tables$batches <- batch_df
+    } else {
+      tables$batches <- empty_table_for_schema(pop_schema[["batches"]])
     }
   }
 
@@ -365,6 +440,9 @@ view_populations <- function(store, fields, chain_views, model, sampler_args,
     if (identical(model$observation, "counts")) {
       c("evenness_log_mean", "evenness_log_sd")
     },
+    if (isTRUE(model$eps_pos_density)) {
+      c("eps_pos_density_slope", "eps_pos_hier_sigma")
+    },
     if (identical(model$within_host, "co_transmission")) {
       "co_transmission_duplication"
     }
@@ -375,13 +453,26 @@ view_populations <- function(store, fields, chain_views, model, sampler_args,
   need_samp_pop <- k_pop > 1L && !fixed && ("population_labels" %in% fields)
   need_evenness <- identical(model$observation, "counts") &&
     ("within_host_evenness" %in% fields)
+  need_biomass <- isTRUE(model$biomass_dropout) &&
+    ("template_biomass" %in% fields)
   need_co_tx <- identical(model$within_host, "co_transmission") &&
     ("co_transmitting" %in% fields)
   samp_disk_cols <- c(
     if (need_samp_pop) "population",
     if (need_evenness) "within_host_evenness",
+    if (need_biomass) "template_biomass",
     if (need_co_tx) "co_transmitting"
   )
+
+  # Fields from batches table (ADR-0030)
+  batch_field_map <- list()
+  if (isTRUE(model$biomass_dropout) && isTRUE(model$has_parasite_density) &&
+      ("biomass_calibration" %in% fields)) {
+    batch_field_map$biomass_calibration <- "biomass_calibration"
+  }
+  if (isTRUE(model$eps_pos_density) && ("eps_pos_hier_mu" %in% fields)) {
+    batch_field_map$eps_pos_hier_mu <- "eps_pos_hier_mu"
+  }
 
   # Fixed-site fields synthesized from structure/samples.parquet (K > 1)
   need_fixed_labels <- k_pop > 1L && fixed && ("population_labels" %in% fields)
@@ -416,10 +507,12 @@ view_populations <- function(store, fields, chain_views, model, sampler_args,
     need_rs,
     if (need_samp_pop || need_fixed_labels) "population_labels",
     if (need_evenness) "within_host_evenness",
+    if (need_biomass) "template_biomass",
     if (need_co_tx) "co_transmitting",
     if (need_memb_table || need_fixed_memb) "population_membership",
     if (need_fixed_weights) "population_weights",
     names(pop_field_map),
+    names(batch_field_map),
     if (need_anc) "ancestral_freqs"
   ))
   if (!length(handled)) {
@@ -499,6 +592,11 @@ view_populations <- function(store, fields, chain_views, model, sampler_args,
                         nrow = n_samples, ncol = n_draws)
           ch$within_host_evenness <- lapply(seq_len(n_samples), function(s) mat[s, ])
         }
+        if (need_biomass) {
+          mat <- matrix(as.numeric(df$template_biomass),
+                        nrow = n_samples, ncol = n_draws)
+          ch$template_biomass <- lapply(seq_len(n_samples), function(s) mat[s, ])
+        }
         if (need_co_tx) {
           mat <- matrix(as.integer(df$co_transmitting),
                         nrow = n_samples, ncol = n_draws)
@@ -512,8 +610,34 @@ view_populations <- function(store, fields, chain_views, model, sampler_args,
         if (need_evenness) {
           ch$within_host_evenness <- rep(list(numeric(0)), n_samples)
         }
+        if (need_biomass) {
+          ch$template_biomass <- rep(list(numeric(0)), n_samples)
+        }
         if (need_co_tx) {
           ch$co_transmitting <- rep(list(integer(0)), n_samples)
+        }
+      }
+    }
+
+    # batches table fields (ADR-0030)
+    if (length(batch_field_map)) {
+      n_batches <- max(1L, as.integer(if (is.null(model$num_batches)) 1L else model$num_batches))
+      bdf <- read_run_table(
+        run_dir, "batches", phase = "sampling",
+        columns = c("iteration", "batch_idx", unique(unname(unlist(batch_field_map))))
+      )
+      if (nrow(bdf) > 0L) {
+        bdf <- bdf[order(bdf$iteration, bdf$batch_idx), , drop = FALSE]
+        n_draws <- nrow(bdf) %/% n_batches
+        for (fname in names(batch_field_map)) {
+          col <- batch_field_map[[fname]]
+          mat <- matrix(as.numeric(bdf[[col]]), nrow = n_batches, ncol = n_draws)
+          ch[[fname]] <- lapply(seq_len(n_batches), function(b) mat[b, ])
+        }
+      } else {
+        n_draws <- 0L
+        for (fname in names(batch_field_map)) {
+          ch[[fname]] <- rep(list(numeric(0)), n_batches)
         }
       }
     }

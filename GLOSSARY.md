@@ -174,6 +174,19 @@ _Avoid_: coverage (that is sequencing depth), completeness
 The expected number of a sample's lineages that clear the reporting floor.
 _Avoid_: observed COI, naive COI
 
+**Template biomass** (\(B_i\)):
+Expected number of pre-PCR template molecules entering amplification for a sample
+at an average-efficiency locus (`biomass_dropout = TRUE`, ADR-0030). Sets both
+locus-level capture survival (when `include_zero_read_loci = TRUE`) and
+allele-level pre-PCR Poisson dropout conditioned on locus capture.
+_Avoid_: template scale, effective density
+
+**Parasite density** (\(d_i\)):
+External per-sample quantification (such as qPCR parasites/µL) used to anchor
+**template biomass** through a learned per-batch calibration offset \(\alpha_{b(i)}\)
+and, optionally, the density-aware false-positive hierarchy (`eps_pos_density = TRUE`).
+_Avoid_: parasitemia (unless the assay specifically reports percent infected RBCs)
+
 ### Post-hoc phasing
 
 **Post-hoc phasing**:

@@ -118,6 +118,7 @@ validate_shape_options <- function(args, supplied = character(0)) {
   }
   require_flag(args$allow_relatedness, "allow_relatedness")
   require_flag(args$marginalize_latents, "marginalize_latents")
+  require_flag(args$include_zero_read_loci, "include_zero_read_loci")
   require_flag(args$co_transmission, "co_transmission")
   require_flag(args$clone_sharing, "clone_sharing")
   require_flag(args$clone_families, "clone_families")
@@ -155,6 +156,9 @@ resolve_model_shape <- function(args, data, supplied = character(0)) {
       "`load_long_form_data()` on a table that has a `reads` column"
     )
   }
+  # Parasite density, batch labels, biomass dropout, and density-aware eps_pos
+  # (ADR-0030).
+  args <- resolve_density_and_batch_shape(args, data)
   if (args$clone_families && !args$clone_sharing && !"clone_sharing" %in% supplied) {
     args$clone_sharing <- TRUE
   }
@@ -414,17 +418,9 @@ option_layers <- list(
     without = "the count observation model",
     options = c(
       "detection_reads", "kappa_mu_mean", "kappa_mu_sd",
-      "kappa_sigma_shape", "kappa_sigma_scale", "within_host_sampler"
+      "kappa_sigma_shape", "kappa_sigma_scale"
     ),
     resolve = function(args, data) {
-      wh_sampler <- args$within_host_sampler
-      if (!is.character(wh_sampler) || length(wh_sampler) != 1L ||
-          is.na(wh_sampler) || !wh_sampler %in% c("rw", "nuts")) {
-        stop('`within_host_sampler` must be "rw" or "nuts"', call. = FALSE)
-      }
-      args$within_host_sampler <- wh_sampler
-      args$within_host_use_nuts <- identical(wh_sampler, "nuts") &&
-        isTRUE(args$count_observation)
       for (nm in c(
         "kappa_mu_mean", "kappa_mu_sd", "kappa_sigma_shape", "kappa_sigma_scale"
       )) {
@@ -456,6 +452,88 @@ option_layers <- list(
       }
       args
     }
+  ),
+  within_host_obs = list(
+    used = function(model) model$observation == "counts" || model$biomass_dropout,
+    without = "the count observation model or `biomass_dropout = TRUE`",
+    options = c("within_host_sampler"),
+    resolve = function(args, data) {
+      wh_sampler <- args$within_host_sampler
+      if (!is.character(wh_sampler) || length(wh_sampler) != 1L ||
+          is.na(wh_sampler) || !wh_sampler %in% c("rw", "nuts")) {
+        stop('`within_host_sampler` must be "rw" or "nuts"', call. = FALSE)
+      }
+      args$within_host_sampler <- wh_sampler
+      args$within_host_use_nuts <- identical(wh_sampler, "nuts") &&
+        (isTRUE(args$count_observation) || isTRUE(args$biomass_dropout))
+      args
+    }
+  ),
+  biomass = list(
+    used = function(model) model$biomass_dropout,
+    without = "`biomass_dropout = TRUE`",
+    options = c(
+      "include_zero_read_loci", "zero_read_loci", "locus_efficiency",
+      "biomass_calibration_mean", "biomass_calibration_sd",
+      "biomass_residual_sd", "biomass_prior_mean", "biomass_prior_sd"
+    ),
+    resolve = function(args, data) {
+      for (nm in c(
+        "biomass_calibration_mean", "biomass_calibration_sd",
+        "biomass_residual_sd", "biomass_prior_mean", "biomass_prior_sd"
+      )) {
+        value <- args[[nm]]
+        if (!is.numeric(value) || length(value) != 1L || !is.finite(value)) {
+          stop("`", nm, "` must be a single finite number", call. = FALSE)
+        }
+        if (nm %in% c(
+          "biomass_calibration_sd", "biomass_residual_sd", "biomass_prior_sd"
+        ) && value <= 0) {
+          stop("`", nm, "` must be positive", call. = FALSE)
+        }
+        args[[nm]] <- as.numeric(value)
+      }
+      args$locus_efficiency <- resolve_locus_efficiency(
+        args$locus_efficiency, args$loci
+      )
+      args$zero_read_loci <- resolve_zero_read_loci(
+        args$zero_read_loci, args$include_zero_read_loci,
+        args$biomass_dropout, args$is_missing, data
+      )
+      args
+    }
+  ),
+  eps_pos_density = list(
+    used = function(model) model$eps_pos_density,
+    without = "`eps_pos_density = TRUE`",
+    options = c(
+      "eps_pos_density_slope_sd",
+      "eps_pos_hier_sigma_shape", "eps_pos_hier_sigma_scale"
+    ),
+    resolve = function(args, data) {
+      for (nm in c(
+        "eps_pos_density_slope_sd",
+        "eps_pos_hier_sigma_shape", "eps_pos_hier_sigma_scale"
+      )) {
+        require_positive(args[[nm]], nm)
+        args[[nm]] <- as.numeric(args[[nm]])
+      }
+      # Delta-method moment match of Beta(eps_pos_alpha, eps_pos_beta) onto
+      # the logit scale for the batch-intercept hyperprior.
+      a_ep <- as.numeric(args$eps_pos_alpha)
+      b_ep <- as.numeric(args$eps_pos_beta)
+      mean_ep <- min(max(a_ep / (a_ep + b_ep), 1e-6), 1 - 1e-6)
+      var_ep <- (a_ep * b_ep) / ((a_ep + b_ep)^2 * (a_ep + b_ep + 1))
+      args$eps_pos_hier_mu0 <- log(mean_ep / (1 - mean_ep))
+      denom <- mean_ep * (1 - mean_ep)
+      args$eps_pos_hier_sd0 <- max(0.25, sqrt(var_ep) / denom)
+      args
+    }
+  ),
+  batch = list(
+    used = function(model) model$biomass_dropout || model$eps_pos_density,
+    without = "`biomass_dropout = TRUE` or `eps_pos_density = TRUE`",
+    options = c("batch")
   ),
   clone_sharing = list(
     used = function(model) model$clone_sharing,
@@ -677,6 +755,27 @@ check_option_rules <- function(args, changed) {
       "`marginalize_latents = TRUE` cannot be combined with ",
       "`count_observation = TRUE`; exact latent-genotype marginalization ",
       "applies only to the binary observation model",
+      call. = FALSE
+    )
+  }
+  if (args$marginalize_latents && args$biomass_dropout) {
+    stop(
+      "`marginalize_latents = TRUE` cannot be combined with ",
+      "`biomass_dropout = TRUE` (pass `biomass_dropout = FALSE` to use ",
+      "`eps_pos_density` alone under exact latent marginalization)",
+      call. = FALSE
+    )
+  }
+  if (args$include_zero_read_loci && !args$biomass_dropout) {
+    stop(
+      "`include_zero_read_loci = TRUE` requires `biomass_dropout = TRUE`",
+      call. = FALSE
+    )
+  }
+  if (args$eps_pos_density && !isTRUE(args$has_density_variance)) {
+    stop(
+      "`eps_pos_density = TRUE` requires at least two positive finite ",
+      "`parasite_density` values with positive log-variance",
       call. = FALSE
     )
   }
@@ -991,4 +1090,175 @@ resolve_site_freqs <- function(freqs, args, data) {
          call. = FALSE)
   }
   lapply(freqs, function(site) lapply(site, function(f) as.numeric(f / sum(f))))
+}
+
+# Resolve parasite_density, batch, biomass_dropout, and eps_pos_density shape
+# flags (ADR-0030).
+resolve_density_and_batch_shape <- function(args, data) {
+  ids <- as.character(args$sample_ids)
+  n_s <- length(ids)
+
+  # 1. Parasite density: NULL inherits data$parasite_density; FALSE disables it.
+  dens <- args$parasite_density
+  if (is.null(dens)) {
+    dens <- data$parasite_density
+  } else if (isFALSE(dens)) {
+    dens <- NULL
+  }
+  if (is.null(dens)) {
+    args$has_parasite_density <- FALSE
+    args$has_density_variance <- FALSE
+    args$log_parasite_density <- NULL
+    args$centered_log_density <- NULL
+  } else {
+    if (!is.null(names(dens))) {
+      idx <- match(ids, names(dens))
+      if (anyNA(idx)) {
+        stop(
+          "`parasite_density` has names, but not one for every sample ID",
+          call. = FALSE
+        )
+      }
+      dens <- unname(dens[idx])
+    }
+    if (!is.numeric(dens) || length(dens) != n_s) {
+      stop(
+        "`parasite_density` must be a numeric vector with one value per sample ",
+        "(NA allowed for unmeasured samples), NULL, or FALSE",
+        call. = FALSE
+      )
+    }
+    obs <- !is.na(dens)
+    if (any(!is.finite(dens[obs])) || any(dens[obs] <= 0)) {
+      stop(
+        "`parasite_density` values must be positive and finite ",
+        "(use NA for unmeasured samples)",
+        call. = FALSE
+      )
+    }
+    log_d <- rep(NA_real_, n_s)
+    log_d[obs] <- log(as.numeric(dens[obs]))
+    args$has_parasite_density <- any(obs)
+    if (sum(obs) >= 2L && stats::var(log_d[obs]) > 1e-4) {
+      args$has_density_variance <- TRUE
+      centered <- rep(0.0, n_s)
+      centered[obs] <- log_d[obs] - mean(log_d[obs])
+      args$centered_log_density <- centered
+    } else {
+      args$has_density_variance <- FALSE
+      args$centered_log_density <- NULL
+    }
+    args$log_parasite_density <- if (args$has_parasite_density) log_d else NULL
+  }
+
+  # 2. Sequencing run / batch labels: NULL inherits data$batch; FALSE disables.
+  batch <- args$batch
+  if (is.null(batch)) {
+    batch <- data$batch
+  } else if (isFALSE(batch)) {
+    batch <- NULL
+  }
+  if (is.null(batch)) {
+    args$num_batches <- 1L
+    args$batch_names <- "batch_1"
+    args$sample_batch <- rep(0L, n_s)
+  } else {
+    if (!is.null(names(batch))) {
+      idx <- match(ids, names(batch))
+      if (anyNA(idx)) {
+        stop(
+          "`batch` has names, but not one for every sample ID",
+          call. = FALSE
+        )
+      }
+      batch <- unname(batch[idx])
+    }
+    if (!(is.factor(batch) || is.character(batch) || is.numeric(batch)) ||
+        length(batch) != n_s || anyNA(batch)) {
+      stop(
+        "`batch` must be one label per sample (character, factor, or integer) ",
+        "with no missing values, NULL, or FALSE",
+        call. = FALSE
+      )
+    }
+    bnames <- if (is.factor(batch)) {
+      levels(droplevels(batch))
+    } else {
+      as.character(sort(unique(batch), method = "radix"))
+    }
+    args$num_batches <- length(bnames)
+    args$batch_names <- bnames
+    args$sample_batch <- as.integer(match(as.character(batch), bnames) - 1L)
+  }
+
+  # 3. biomass_dropout: NULL auto-enables when parasite_density is present or
+  #    include_zero_read_loci = TRUE.
+  if (is.null(args$biomass_dropout)) {
+    args$biomass_dropout <- isTRUE(args$has_parasite_density) ||
+      isTRUE(args$include_zero_read_loci)
+  }
+  require_flag(args$biomass_dropout, "biomass_dropout")
+
+  # 4. eps_pos_density: NULL auto-enables when parasite_density varies across
+  #    at least two samples.
+  if (is.null(args$eps_pos_density)) {
+    args$eps_pos_density <- isTRUE(args$has_density_variance)
+  }
+  require_flag(args$eps_pos_density, "eps_pos_density")
+  args
+}
+
+resolve_locus_efficiency <- function(eff, loci) {
+  if (is.null(eff)) {
+    return(NULL)
+  }
+  loci_chr <- as.character(loci)
+  if (!is.null(names(eff))) {
+    idx <- match(loci_chr, names(eff))
+    if (anyNA(idx)) {
+      stop(
+        "`locus_efficiency` has names, but not one for every locus",
+        call. = FALSE
+      )
+    }
+    eff <- unname(eff[idx])
+  }
+  if (!is.numeric(eff) || length(eff) != length(loci_chr) ||
+      any(!is.finite(eff)) || any(eff <= 0)) {
+    stop(
+      "`locus_efficiency` must be NULL or a positive finite numeric vector ",
+      "with one entry per locus",
+      call. = FALSE
+    )
+  }
+  as.numeric(eff)
+}
+
+resolve_zero_read_loci <- function(zrl, include_zero, biomass_dropout,
+                                   is_missing, data) {
+  if (!isTRUE(biomass_dropout) || !isTRUE(include_zero)) {
+    return(NULL)
+  }
+  dims <- dim(is_missing)
+  if (is.null(zrl)) {
+    return(is_missing)
+  }
+  if (!is.logical(zrl) || !is.matrix(zrl) ||
+      !identical(dim(zrl), as.integer(dims)) || anyNA(zrl)) {
+    stop(
+      sprintf(
+        "`zero_read_loci` must be a logical matrix with %d rows (loci) and %d columns (samples), with no NA values",
+        dims[1], dims[2]
+      ),
+      call. = FALSE
+    )
+  }
+  if (any(zrl & !is_missing)) {
+    stop(
+      "`zero_read_loci` has TRUE entries where `is_missing` is FALSE ",
+      "(observed loci cannot also be zero-read failures)",
+      call. = FALSE
+    )
+  }
+  zrl
 }

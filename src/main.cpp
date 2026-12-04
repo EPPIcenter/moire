@@ -247,6 +247,20 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
         res.add("evenness_log_mean", mcmc.kappa_mu_store);
         res.add("evenness_log_sd", mcmc.kappa_sigma_store);
     }
+    if (params.biomass_dropout)
+    {
+        res.add("template_biomass", mcmc.template_biomass_store);
+        if (params.has_parasite_density)
+        {
+            res.add("biomass_calibration", mcmc.biomass_calibration_store);
+        }
+    }
+    if (params.eps_pos_density)
+    {
+        res.add("eps_pos_density_slope", mcmc.eps_pos_density_slope_store);
+        res.add("eps_pos_hier_mu", mcmc.eps_pos_hier_mu_store);
+        res.add("eps_pos_hier_sigma", mcmc.eps_pos_hier_sigma_store);
+    }
     // Only under the co-transmission model, so that a default run returns
     // exactly the fields it always has.
     if (params.co_transmission)
@@ -482,7 +496,8 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
                     Rcpp::Named("drift_hyper") =
                         summarize_one(fn.nuts_drift_hyper)));
     }
-    if (params.count_observation and params.within_host_use_nuts)
+    if ((params.count_observation or params.biomass_dropout) and
+        params.within_host_use_nuts)
     {
         auto const &cold = mcmc.chains[mcmc.swap_indices[0]];
         auto summarize_vec =

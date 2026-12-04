@@ -34,6 +34,10 @@ struct Observation
     // Which locus this is, so that a model can find the locus's block in
     // the per-sample cache.
     int locus = 0;
+    // Locus capture efficiency bucket and value for pre-PCR biomass dropout
+    // (ADR-0030). Defaults to bucket 0 / efficiency 1.0.
+    int eff_bucket = 0;
+    float locus_eff = 1.0f;
 
     int num_alleles() const { return static_cast<int>(calls->size()); }
     const std::vector<int> &operator*() const { return *calls; }
@@ -49,6 +53,10 @@ struct SampleErrorState
     // Dirichlet concentration on the sample's within-host strain
     // proportions: small is an uneven host whose minor lineages drop out.
     float kappa = 0.0f;
+    // Pre-PCR expected input template biomass B_i > 0 (ADR-0030); unused when
+    // `use_biomass` is false.
+    float biomass = 0.0f;
+    bool use_biomass = false;
     // Largest latent genotype the per-allele-count tables are filled for.
     int max_latent = 1;
     // Latent genotype size used by CountObservationModel's latent proposal
@@ -62,22 +70,27 @@ struct SampleErrorState
 // when the sample's error parameters change. ObservationState owns it (one
 // live and one saved copy per sample) so that the model itself stays stateless
 // and can be shared across the tempering ladder. Its layout is the model's
-// business; the presence/absence model leaves it empty.
+// business; the presence/absence model leaves it empty unless biomass dropout
+// is active.
 struct ObservationSampleCache
 {
     std::vector<float> values;
     // Start of each locus's block within `values`, or -1 where the model
     // keeps nothing for that locus.
     std::vector<int> offsets;
-    // A count model's dropout table, one block per allele count among the
-    // sample's observed loci: the start of the block for loci of n alleles
-    // at [n], or -1 where no observed locus has n.
+    // A model's dropout table, one block per allele count among the sample's
+    // observed loci: the start of the block for loci of n alleles at [n], or
+    // -1 where no observed locus has n.
     std::vector<int> dropout_offsets;
-    // Per-depth-bucket floor tail P(Beta(kappa, kappa * (s_prop - 1)) < tau)
-    // at s_prop = max(2, proposal_latent > 0 ? proposal_latent : max_latent)
-    // for CountObservationModel's latent proposal.
+    // Number of distinct locus-efficiency buckets indexed inside each dropout
+    // block (1 when all loci share efficiency 1.0).
+    int num_eff_buckets = 1;
+    // Per-(depth_bucket, eff_bucket) floor/mechanical dropout tail at
+    // s_prop = max(2, proposal_latent > 0 ? proposal_latent : max_latent)
+    // for latent-genotype proposals.
     std::vector<double> proposal_floor;
     float proposal_floor_kappa = -1.0f;
+    float proposal_floor_biomass = -1.0f;
     int proposal_floor_max_latent = 0;
 };
 
@@ -134,6 +147,13 @@ class ObservationModel
     // Whether the model reads `Observation::reads`. ObservationState uses
     // this to decide whether to hold the parameters only a count model has.
     virtual bool uses_reads() const { return false; }
+
+    // Whether the model fills `ObservationSampleCache` (true for the count
+    // model, and for the binary model when pre-PCR biomass dropout is active).
+    virtual bool uses_cache() const { return uses_reads(); }
+
+    // Whether pre-PCR template biomass dropout is active (ADR-0030).
+    virtual bool uses_biomass() const { return false; }
 
     // Fill the per-sample cache `error_terms` will index into. Called once
     // per sample whenever its error parameters change, before the sample's
