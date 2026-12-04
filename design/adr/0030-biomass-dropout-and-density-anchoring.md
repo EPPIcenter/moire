@@ -180,7 +180,11 @@ by exact conjugate Inverse-Gamma Gibbs for $\sigma_{\varepsilon^+}^2$.
 - **Recovery & runtime (`data-raw/biomass_dropout_checks/low_density_recovery.R`):**
   On 40 simulated infections spanning 5–5,000 p/µL across 2 batches with
   mechanistic pre-PCR dropout and density-dependent contamination,
-  density-anchored biomass + `eps_pos_density` reduces COI MAE by ~28%
-  (overall `0.550 -> 0.395`; $\le 50$ p/µL `0.784 -> 0.568`; `cor(log B, truth) = 0.919`),
-  with uniform-efficiency runtime `1.32×` baseline (`3.36s` vs `2.55s`, 0
-  divergences) and varying-efficiency runtime `2.86×` baseline (`7.29s`).
+  density-anchored biomass + `eps_pos_density` reduces COI MAE by ~24–28%
+  (`0.550 -> 0.417` overall; $\le 50$ p/µL `0.784 -> 0.605`;
+  `cor(log B, truth) = 0.919`). With shared `(tau, size)` `BetaQuadNodes`,
+  hoisted $\Lambda$ constants, high-$\Lambda$ node sharing, and 8% log-bucketing
+  when $> 12$ distinct locus efficiencies are supplied, wall-clock overhead on
+  $N = 60$ panels is **1.13×–1.28×** (uniform $\eta_l$) and **1.17×–1.48×**
+  (varying $\eta_l$ per locus) across binary, 25–100 locus count panels, and
+  `clone_families = TRUE` (**0.89×** uniform / **1.37×** varying).

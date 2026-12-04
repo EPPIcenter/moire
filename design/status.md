@@ -166,8 +166,9 @@ Update this file when a feature changes state.
     (`tests/testthat/test-biomass-dropout.R`), exact SBC for NUTS & RW +
     Count+Biomass NUTS-vs-RW equivalence
     (`data-raw/biomass_dropout_checks/geweke_biomass.R`), and low-density
-    recovery (`data-raw/biomass_dropout_checks/low_density_recovery.R`, ~28%
-    lower COI MAE at 1.32× baseline cost under uniform locus efficiency).
+    recovery (`data-raw/biomass_dropout_checks/low_density_recovery.R`, ~24–28%
+    lower COI MAE; `0.89×–1.28×` baseline runtime under uniform locus efficiency
+    and `1.17×–1.48×` under per-locus varying efficiency across $L = 25$–$100$).
 
 ## Exploratory
 

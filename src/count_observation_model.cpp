@@ -531,34 +531,127 @@ void CountObservationModel::compute_sample_cache(
         static_cast<std::size_t>(num_buckets) * num_eff_buckets * max_size, 0.0);
     const double biomass_d =
         biomass_active ? static_cast<double>(state.biomass) : 0.0;
+    const double kappa_d = static_cast<double>(state.kappa);
+    biomass_dropout::BetaQuadNodes quad_nodes;
     for (int b = 0; b < num_buckets; ++b)
     {
         const double tau =
             static_cast<double>(reporting_floor(bucket_depths[b]));
-        for (int e = 0; e < num_eff_buckets; ++e)
+        for (int s = 2; s <= max_size; ++s)
         {
-            const int be = b * num_eff_buckets + e;
-            if (biomass_active and !pair_used[be])
+            // Check whether any efficiency bucket is active at depth bucket b.
+            bool any_e = !biomass_active;
+            if (biomass_active)
+            {
+                for (int e = 0; e < num_eff_buckets; ++e)
+                {
+                    if (pair_used[b * num_eff_buckets + e])
+                    {
+                        any_e = true;
+                        break;
+                    }
+                }
+            }
+            if (!any_e)
             {
                 continue;
             }
-            const double lam = biomass_d * eff_vals[e];
-            for (int s = 1; s <= max_size; ++s)
+            // Compute Beta tail I_tau(kappa, kappa*(s-1)) ONCE per (b, s).
+            const double base_floor =
+                floor_probability(state.kappa, s, bucket_depths[b]);
+            if (!biomass_active)
             {
-                double val = 0.0;
-                if (!biomass_active)
+                for (int e = 0; e < num_eff_buckets; ++e)
                 {
-                    val = floor_probability(state.kappa, s, bucket_depths[b]);
+                    floor_tail[(b * num_eff_buckets + e) * max_size + (s - 1)] =
+                        base_floor;
                 }
-                else
+                continue;
+            }
+            // Lazily build Beta quadrature nodes ONCE per (b, s) across all
+            // active efficiency buckets: one shared table for lam < 45 and,
+            // when all active high-lambda bounds stay within 4x of each other,
+            // one shared table on [pi_lo, max_hi_bound] for lam >= 45.
+            bool nodes_built = false;
+            bool hi_nodes_built = false;
+            biomass_dropout::BetaQuadNodes hi_quad_nodes;
+            const double pi_lo = std::max(0.0, tau);
+            double hi_min_bound = 1.0;
+            double hi_max_bound = 0.0;
+            for (int e = 0; e < num_eff_buckets; ++e)
+            {
+                if (!pair_used[b * num_eff_buckets + e])
+                {
+                    continue;
+                }
+                const double lam = biomass_d * eff_vals[e];
+                if (tau < 1.0 and lam >= biomass_dropout::lambda_high_cutoff)
+                {
+                    const double bound = std::min(
+                        1.0, biomass_dropout::lambda_high_cutoff / lam);
+                    if (pi_lo < bound)
+                    {
+                        hi_min_bound = std::min(hi_min_bound, bound);
+                        hi_max_bound = std::max(hi_max_bound, bound);
+                    }
+                }
+            }
+            const bool share_hi =
+                (hi_max_bound > pi_lo) and (hi_max_bound <= 4.0 * hi_min_bound);
+            for (int e = 0; e < num_eff_buckets; ++e)
+            {
+                const int be = b * num_eff_buckets + e;
+                if (!pair_used[be])
+                {
+                    continue;
+                }
+                const double lam = biomass_d * eff_vals[e];
+                double int_val = 0.0;
+                if (tau < 1.0 and lam >= 0.0)
                 {
                     double dk_u = 0.0;
                     double dl_u = 0.0;
-                    val = biomass_dropout::count_mech_dropout(
-                        static_cast<double>(state.kappa), lam, s, tau, true,
-                        false, dk_u, dl_u);
+                    if (lam >= biomass_dropout::lambda_high_cutoff)
+                    {
+                        const double pi_hi = std::min(
+                            1.0, biomass_dropout::lambda_high_cutoff / lam);
+                        if (pi_lo < pi_hi)
+                        {
+                            if (share_hi)
+                            {
+                                if (!hi_nodes_built)
+                                {
+                                    biomass_dropout::build_beta_quad_nodes(
+                                        kappa_d, s, pi_lo, hi_max_bound, false,
+                                        hi_quad_nodes);
+                                    hi_nodes_built = true;
+                                }
+                                int_val = biomass_dropout::eval_beta_quad_nodes(
+                                    hi_quad_nodes, lam, false, dk_u, dl_u);
+                            }
+                            else
+                            {
+                                int_val =
+                                    biomass_dropout::beta_cond_dropout_integral(
+                                        kappa_d, lam, s, tau, false, dk_u,
+                                        dl_u);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (!nodes_built)
+                        {
+                            biomass_dropout::build_beta_quad_nodes(
+                                kappa_d, s, pi_lo, 1.0, false, quad_nodes);
+                            nodes_built = true;
+                        }
+                        int_val = biomass_dropout::eval_beta_quad_nodes(
+                            quad_nodes, lam, false, dk_u, dl_u);
+                    }
                 }
-                floor_tail[be * max_size + (s - 1)] = val;
+                floor_tail[be * max_size + (s - 1)] =
+                    std::min(1.0, std::max(0.0, base_floor + int_val));
             }
         }
     }
@@ -570,33 +663,87 @@ void CountObservationModel::compute_sample_cache(
         static_cast<std::size_t>(num_buckets) * num_eff_buckets, 0.0);
     for (int b = 0; b < num_buckets; ++b)
     {
-        const double tau =
-            static_cast<double>(reporting_floor(bucket_depths[b]));
-        for (int e = 0; e < num_eff_buckets; ++e)
+        if (prop_size <= max_size)
         {
-            const int be = b * num_eff_buckets + e;
-            if (biomass_active and !pair_used[be])
+            for (int e = 0; e < num_eff_buckets; ++e)
             {
-                continue;
-            }
-            if (prop_size <= max_size)
-            {
+                const int be = b * num_eff_buckets + e;
+                if (biomass_active and !pair_used[be])
+                {
+                    continue;
+                }
                 cache.proposal_floor[be] =
                     floor_tail[be * max_size + (prop_size - 1)];
             }
-            else if (!biomass_active)
+            continue;
+        }
+        bool any_e = !biomass_active;
+        if (biomass_active)
+        {
+            for (int e = 0; e < num_eff_buckets; ++e)
             {
-                cache.proposal_floor[be] =
-                    floor_probability(state.kappa, prop_size, bucket_depths[b]);
+                if (pair_used[b * num_eff_buckets + e])
+                {
+                    any_e = true;
+                    break;
+                }
             }
-            else
+        }
+        if (!any_e)
+        {
+            continue;
+        }
+        const double base_floor =
+            floor_probability(state.kappa, prop_size, bucket_depths[b]);
+        if (!biomass_active)
+        {
+            for (int e = 0; e < num_eff_buckets; ++e)
+            {
+                cache.proposal_floor[b * num_eff_buckets + e] = base_floor;
+            }
+            continue;
+        }
+        const double tau =
+            static_cast<double>(reporting_floor(bucket_depths[b]));
+        const double pi_lo = std::max(0.0, tau);
+        bool nodes_built = false;
+        for (int e = 0; e < num_eff_buckets; ++e)
+        {
+            const int be = b * num_eff_buckets + e;
+            if (!pair_used[be])
+            {
+                continue;
+            }
+            const double lam = biomass_d * eff_vals[e];
+            double int_val = 0.0;
+            if (tau < 1.0 and lam >= 0.0)
             {
                 double dk_u = 0.0;
                 double dl_u = 0.0;
-                cache.proposal_floor[be] = biomass_dropout::count_mech_dropout(
-                    static_cast<double>(state.kappa), biomass_d * eff_vals[e],
-                    prop_size, tau, true, false, dk_u, dl_u);
+                if (lam >= biomass_dropout::lambda_high_cutoff)
+                {
+                    const double pi_hi =
+                        std::min(1.0, biomass_dropout::lambda_high_cutoff / lam);
+                    if (pi_lo < pi_hi)
+                    {
+                        int_val = biomass_dropout::beta_cond_dropout_integral(
+                            kappa_d, lam, prop_size, tau, false, dk_u, dl_u);
+                    }
+                }
+                else
+                {
+                    if (!nodes_built)
+                    {
+                        biomass_dropout::build_beta_quad_nodes(
+                            kappa_d, prop_size, pi_lo, 1.0, false, quad_nodes);
+                        nodes_built = true;
+                    }
+                    int_val = biomass_dropout::eval_beta_quad_nodes(
+                        quad_nodes, lam, false, dk_u, dl_u);
+                }
             }
+            cache.proposal_floor[be] =
+                std::min(1.0, std::max(0.0, base_floor + int_val));
         }
     }
     cache.proposal_floor_kappa = state.kappa;
@@ -615,6 +762,10 @@ void CountObservationModel::compute_sample_cache(
             for (int e = 0; e < num_eff_buckets; ++e)
             {
                 const int be = b * num_eff_buckets + e;
+                if (biomass_active and !pair_used[be])
+                {
+                    continue;
+                }
                 for (int s = 1; s <= max_size; ++s)
                 {
                     const double floor = floor_tail[be * max_size + (s - 1)];
@@ -1353,6 +1504,8 @@ void CountObservationModel::prepare_eval_cache(
     cache.has_empty_latent = false;
     cache.loci.clear();
     cache.unique_floors.clear();
+    cache.unique_betas.clear();
+    cache.beta_floor_order.clear();
     cache.tp_reads.clear();
     cache.tp_lgamma_p1.clear();
     cache.fp_reads.clear();
@@ -1360,6 +1513,19 @@ void CountObservationModel::prepare_eval_cache(
 
     const int max_size = std::max(1, max_latent);
     const int num_buckets = static_cast<int>(bucket_depths.size());
+
+    auto add_beta = [&](double tau, int size) -> int {
+        for (std::size_t idx = 0; idx < cache.unique_betas.size(); ++idx)
+        {
+            if (cache.unique_betas[idx].size == size and
+                cache.unique_betas[idx].tau == tau)
+            {
+                return static_cast<int>(idx);
+            }
+        }
+        cache.unique_betas.push_back({tau, size, 0, 0});
+        return static_cast<int>(cache.unique_betas.size() - 1);
+    };
 
     auto add_floor = [&](double tau, double eta, int size) -> int {
         if (size <= 1)
@@ -1376,7 +1542,8 @@ void CountObservationModel::prepare_eval_cache(
                 return static_cast<int>(idx);
             }
         }
-        cache.unique_floors.push_back({tau, eta_key, size});
+        const int b_slot = add_beta(tau, size);
+        cache.unique_floors.push_back({tau, eta_key, size, b_slot});
         return static_cast<int>(cache.unique_floors.size() - 1);
     };
 
@@ -1473,6 +1640,25 @@ void CountObservationModel::prepare_eval_cache(
         }
         cache.loci.push_back(sum);
     }
+
+    // Group unique_floors contiguously by unique_betas so log_likelihood_and_grad
+    // evaluates ibeta + Beta quadrature nodes once per (tau, size) group.
+    const std::size_t n_betas = cache.unique_betas.size();
+    const std::size_t n_floors = cache.unique_floors.size();
+    cache.beta_floor_order.resize(n_floors);
+    int cursor = 0;
+    for (std::size_t b = 0; b < n_betas; ++b)
+    {
+        cache.unique_betas[b].floor_begin = cursor;
+        for (std::size_t f = 0; f < n_floors; ++f)
+        {
+            if (cache.unique_floors[f].beta_slot == static_cast<int>(b))
+            {
+                cache.beta_floor_order[cursor++] = static_cast<int>(f);
+            }
+        }
+        cache.unique_betas[b].floor_end = cursor;
+    }
 }
 
 double CountObservationModel::log_likelihood_and_grad(
@@ -1513,10 +1699,11 @@ double CountObservationModel::log_likelihood_and_grad(
     const double kp = kappa + dk;
     const double km = kappa - dk;
     const double inv_2dk = 1.0 / (2.0 * dk);
-    for (std::size_t idx = 0; idx < n_floors; ++idx)
+    biomass_dropout::BetaQuadNodes quad_nodes;
+    for (const CountBetaKey &bk : cache.unique_betas)
     {
-        const double tau = cache.unique_floors[idx].tau;
-        const int sz = cache.unique_floors[idx].size;
+        const double tau = bk.tau;
+        const int sz = bk.size;
         const double sm1 = static_cast<double>(sz - 1);
         const double f = boost::math::ibeta(kappa, kappa * sm1, tau, IbetaPolicy{});
         double df = 0.0;
@@ -1549,21 +1736,93 @@ double CountObservationModel::log_likelihood_and_grad(
                 df = -c * d_log_c;
             }
         }
-        if (biomass_active)
+
+        if (!biomass_active)
         {
+            for (int pos = bk.floor_begin; pos < bk.floor_end; ++pos)
+            {
+                const int idx = cache.beta_floor_order[pos];
+                cache.floor_val[idx] = f;
+                cache.floor_dk[idx] = df;
+            }
+            continue;
+        }
+
+        const double pi_lo = std::max(0.0, tau);
+        bool nodes_built = false;
+        bool hi_nodes_built = false;
+        biomass_dropout::BetaQuadNodes hi_quad_nodes;
+        double hi_min_bound = 1.0;
+        double hi_max_bound = 0.0;
+        for (int pos = bk.floor_begin; pos < bk.floor_end; ++pos)
+        {
+            const int idx = cache.beta_floor_order[pos];
+            const double lam = biomass * cache.unique_floors[idx].eta;
+            if (tau < 1.0 and lam >= biomass_dropout::lambda_high_cutoff)
+            {
+                const double bound = std::min(
+                    1.0, biomass_dropout::lambda_high_cutoff / lam);
+                if (pi_lo < bound)
+                {
+                    hi_min_bound = std::min(hi_min_bound, bound);
+                    hi_max_bound = std::max(hi_max_bound, bound);
+                }
+            }
+        }
+        const bool share_hi =
+            (hi_max_bound > pi_lo) and (hi_max_bound <= 4.0 * hi_min_bound);
+        for (int pos = bk.floor_begin; pos < bk.floor_end; ++pos)
+        {
+            const int idx = cache.beta_floor_order[pos];
             const double eta = cache.unique_floors[idx].eta;
+            const double lam = biomass * eta;
+            double int_val = 0.0;
             double d_int_dk = 0.0;
             double d_int_dlam = 0.0;
-            const double int_val = biomass_dropout::beta_cond_dropout_integral(
-                kappa, biomass * eta, sz, tau, true, d_int_dk, d_int_dlam);
+            if (tau < 1.0 and lam >= 0.0)
+            {
+                if (lam >= biomass_dropout::lambda_high_cutoff)
+                {
+                    const double pi_hi = std::min(
+                        1.0, biomass_dropout::lambda_high_cutoff / lam);
+                    if (pi_lo < pi_hi)
+                    {
+                        if (share_hi)
+                        {
+                            if (!hi_nodes_built)
+                            {
+                                biomass_dropout::build_beta_quad_nodes(
+                                    kappa, sz, pi_lo, hi_max_bound, true,
+                                    hi_quad_nodes);
+                                hi_nodes_built = true;
+                            }
+                            int_val = biomass_dropout::eval_beta_quad_nodes(
+                                hi_quad_nodes, lam, true, d_int_dk, d_int_dlam);
+                        }
+                        else
+                        {
+                            int_val =
+                                biomass_dropout::beta_cond_dropout_integral(
+                                    kappa, lam, sz, tau, true, d_int_dk,
+                                    d_int_dlam);
+                        }
+                    }
+                }
+                else
+                {
+                    if (!nodes_built)
+                    {
+                        biomass_dropout::build_beta_quad_nodes(
+                            kappa, sz, pi_lo, 1.0, true, quad_nodes);
+                        nodes_built = true;
+                    }
+                    int_val = biomass_dropout::eval_beta_quad_nodes(
+                        quad_nodes, lam, true, d_int_dk, d_int_dlam);
+                }
+            }
             cache.floor_val[idx] = std::min(1.0, std::max(0.0, f + int_val));
             cache.floor_dk[idx] = df + d_int_dk;
             cache.floor_dB[idx] = d_int_dlam * eta;
-        }
-        else
-        {
-            cache.floor_val[idx] = f;
-            cache.floor_dk[idx] = df;
         }
     }
 

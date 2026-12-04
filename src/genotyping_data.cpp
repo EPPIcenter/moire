@@ -223,14 +223,23 @@ void GenotypingData::build_biomass_data(const Rcpp::List &args)
         }
         if (!uniform_locus_efficiency)
         {
-            bucket_effs.clear();
+            // First collect distinct raw efficiencies; if there are many
+            // (> 12, e.g. continuous per-locus empirical efficiencies on a
+            // 100-locus panel), log-bucket them at 8% width (+/-4% max
+            // deviation, 25x finer than depth's octave buckets) so
+            // per-sample observation caches and NUTS floor tables stay small.
+            constexpr int max_exact_eff_buckets = 12;
+            constexpr double log_eff_step = 0.07696104113612832;  // log(1.08)
+
+            std::vector<float> exact_effs;
+            std::vector<int> exact_bucket(num_loci, 0);
             for (std::size_t l = 0; l < num_loci; ++l)
             {
                 const float e = locus_efficiency_[l];
                 int found = -1;
-                for (int b = 0; b < static_cast<int>(bucket_effs.size()); ++b)
+                for (int b = 0; b < static_cast<int>(exact_effs.size()); ++b)
                 {
-                    if (std::abs(bucket_effs[b] - e) <= 1e-6f * std::max(1.0f, e))
+                    if (std::abs(exact_effs[b] - e) <= 1e-6f * std::max(1.0f, e))
                     {
                         found = b;
                         break;
@@ -238,10 +247,60 @@ void GenotypingData::build_biomass_data(const Rcpp::List &args)
                 }
                 if (found < 0)
                 {
-                    found = static_cast<int>(bucket_effs.size());
-                    bucket_effs.push_back(e);
+                    found = static_cast<int>(exact_effs.size());
+                    exact_effs.push_back(e);
                 }
-                eff_bucket[l] = found;
+                exact_bucket[l] = found;
+            }
+
+            if (static_cast<int>(exact_effs.size()) <= max_exact_eff_buckets)
+            {
+                bucket_effs = std::move(exact_effs);
+                eff_bucket = std::move(exact_bucket);
+            }
+            else
+            {
+                float min_e = locus_efficiency_[0];
+                for (std::size_t l = 1; l < num_loci; ++l)
+                {
+                    min_e = std::min(min_e, locus_efficiency_[l]);
+                }
+                const double log_min = std::log(static_cast<double>(min_e));
+                std::vector<int> raw_bin(num_loci, 0);
+                std::vector<int> unique_bins;
+                for (std::size_t l = 0; l < num_loci; ++l)
+                {
+                    const int bin = static_cast<int>(std::floor(
+                        (std::log(static_cast<double>(locus_efficiency_[l])) -
+                         log_min) /
+                        log_eff_step));
+                    raw_bin[l] = bin;
+                    if (std::find(unique_bins.begin(), unique_bins.end(), bin) ==
+                        unique_bins.end())
+                    {
+                        unique_bins.push_back(bin);
+                    }
+                }
+                std::sort(unique_bins.begin(), unique_bins.end());
+                const int nb = static_cast<int>(unique_bins.size());
+                std::vector<double> sum_log(nb, 0.0);
+                std::vector<int> cnt(nb, 0);
+                for (std::size_t l = 0; l < num_loci; ++l)
+                {
+                    const auto it = std::lower_bound(
+                        unique_bins.begin(), unique_bins.end(), raw_bin[l]);
+                    const int b = static_cast<int>(it - unique_bins.begin());
+                    eff_bucket[l] = b;
+                    sum_log[b] +=
+                        std::log(static_cast<double>(locus_efficiency_[l]));
+                    ++cnt[b];
+                }
+                bucket_effs.resize(nb);
+                for (int b = 0; b < nb; ++b)
+                {
+                    bucket_effs[b] =
+                        static_cast<float>(std::exp(sum_log[b] / cnt[b]));
+                }
             }
         }
     }
@@ -297,7 +356,7 @@ Observation GenotypingData::get_observation(int locus, int sample) const
     if (locus >= 0 and static_cast<std::size_t>(locus) < eff_bucket.size())
     {
         obs.eff_bucket = eff_bucket[locus];
-        obs.locus_eff = locus_efficiency_[locus];
+        obs.locus_eff = bucket_effs[eff_bucket[locus]];
     }
     return obs;
 }

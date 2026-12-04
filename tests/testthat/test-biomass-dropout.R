@@ -275,6 +275,27 @@ test_that("within_host_nuts FD gradient and potential parity hold for count+biom
     )
     expect_lt(p$count_sample$abs_err, 1e-3)
   }
+
+  # Many (>12) distinct locus efficiencies trigger 8% log-bucketing and shared
+  # high-lambda BetaQuadNodes; verify exact FD gradient and potential parity.
+  csim20 <- bm_count_sim(seed = 303L, n = 8L, loci = 20L, alleles = 5L,
+                         kappa = 1.0, eps_pos = 0.04, eps_neg = 0.08)
+  eff20 <- exp(seq(-0.45, 0.45, length.out = 20L))
+  cargs20 <- probe_args(
+    csim20, biomass_dropout = TRUE, include_zero_read_loci = TRUE,
+    eps_pos_density = TRUE, locus_efficiency = eff20,
+    within_host_sampler = "nuts", burnin = 10, seed = 33L
+  )
+  for (s in c(1L, 5L, 8L)) {
+    g <- moire:::within_host_nuts_gradient_probe(
+      cargs20, sample_1based = s, eps_fd = 1e-4, warmup_sweeps = 4L
+    )
+    expect_lt(g$count_sample$max_rel_err, 5e-6)
+    p <- moire:::within_host_nuts_potential_probe(
+      cargs20, sample_1based = s, warmup_sweeps = 4L
+    )
+    expect_lt(p$count_sample$abs_err, 5e-3)
+  }
 })
 
 test_that("sweep_state_probe leaves zero stale state across count/binary biomass regimes (NUTS and RW)", {

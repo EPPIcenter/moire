@@ -177,38 +177,36 @@ inline double binary_mech_dropout(double lambda, int size, bool want_grad,
                                  want_grad, d_lambda);
 }
 
-// Integral J(kappa, lambda, size, tau) =
-//   integral_{tau}^{1} g(pi; lambda) * Beta(pi; kappa, kappa * (size - 1)) d(pi)
-// and optional exact analytical partials wrt (kappa, lambda).
-inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
-                                         double tau, bool want_grad,
-                                         double &d_kappa, double &d_lambda)
+// Precomputed Beta(kappa, kappa * (size - 1)) quadrature nodes and weights on
+// [pi_lo, pi_hi] for evaluating
+//   J(kappa, lambda, size, tau) = integral g(pi; lambda) Beta(pi; a, b) d(pi)
+// and its partials across one or many lambda = biomass * eta values without
+// recomputing lgamma, digamma, pow, log, or Beta weights per locus efficiency.
+struct BetaQuadNodes
 {
-    d_kappa = 0.0;
-    d_lambda = 0.0;
-    if (size <= 1 || !(kappa > 0.0) || !(lambda >= 0.0) || tau >= 1.0)
+    static constexpr int max_nodes = 48;
+    int n = 0;
+    double pi[max_nodes]{};
+    double w_beta[max_nodes]{};
+    double w_dk[max_nodes]{};
+};
+
+inline void build_beta_quad_nodes(double kappa, int size, double pi_lo,
+                                  double pi_hi, bool want_grad,
+                                  BetaQuadNodes &nodes)
+{
+    nodes.n = 0;
+    if (size <= 1 || !(kappa > 0.0) || !(pi_lo < pi_hi))
     {
-        return 0.0;
+        return;
     }
     const double a = kappa;
     const double b = kappa * static_cast<double>(size - 1);
     const double s_d = static_cast<double>(size);
 
-    double pi_lo = std::max(0.0, tau);
-    double pi_hi = 1.0;
-    // Above 45 / lambda (when lambda >= 45), g(pi; lambda) = exp(-lambda * pi) < 3e-20.
-    if (lambda >= lambda_high_cutoff)
-    {
-        pi_hi = std::min(pi_hi, lambda_high_cutoff / lambda);
-    }
-    if (pi_lo >= pi_hi)
-    {
-        return 0.0;
-    }
-
-    // For concentrated unimodal Beta(a, b), restrict integration to the effective
-    // support [mu - 14*sd, mu + 14*sd] so 24-point Gauss-Legendre stays exact
-    // even at very large kappa (e.g. kappa = 1e5).
+    // For concentrated unimodal Beta(a, b), restrict integration to the
+    // effective support [mu - 14*sd, mu + 14*sd] so 24-point Gauss-Legendre
+    // stays exact even at very large kappa (e.g. kappa = 1e5).
     if (a > 2.0 && b > 2.0)
     {
         const double mu = 1.0 / s_d;
@@ -217,9 +215,9 @@ inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
         const double half_w = 14.0 * sd;
         pi_lo = std::max(pi_lo, mu - half_w);
         pi_hi = std::min(pi_hi, mu + half_w);
-        if (pi_lo >= pi_hi)
+        if (!(pi_lo < pi_hi))
         {
-            return 0.0;
+            return;
         }
     }
 
@@ -232,13 +230,18 @@ inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
                      (s_d - 1.0) * boost::math::digamma(b, IbetaPolicy{}))
                   : 0.0;
 
-    double sum_val = 0.0;
-    double sum_dk = 0.0;
-    double sum_dl = 0.0;
+    auto push_node = [&](double pi, double wb, double log_pi, double log_q) {
+        const int idx = nodes.n++;
+        nodes.pi[idx] = pi;
+        nodes.w_beta[idx] = wb;
+        if (want_grad)
+        {
+            nodes.w_dk[idx] =
+                wb * (log_pi + (s_d - 1.0) * log_q + d_log_norm_dk);
+        }
+    };
 
-    // Helper: integrate over [lo, hi] using u = pi^(a/3) (removes pi -> 0+
-    // Beta and log(pi) derivative singularities).
-    auto integrate_left_power = [&](double lo, double hi) {
+    auto build_left_power = [&](double lo, double hi) {
         if (!(lo < hi))
         {
             return;
@@ -271,18 +274,7 @@ inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
             {
                 return;
             }
-            const double w_beta = wt * std::exp(log_w_beta);
-            double dg_dl = 0.0;
-            const double g =
-                cond_template_dropout(pi, lambda, want_grad, dg_dl);
-            sum_val += w_beta * g;
-            if (want_grad)
-            {
-                sum_dl += w_beta * dg_dl;
-                const double d_log_f =
-                    log_pi + (s_d - 1.0) * log_1m_pi + d_log_norm_dk;
-                sum_dk += w_beta * g * d_log_f;
-            }
+            push_node(pi, wt * std::exp(log_w_beta), log_pi, log_1m_pi);
         };
 
         for (int k = 0; k < gl24_half; ++k)
@@ -294,9 +286,7 @@ inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
         }
     };
 
-    // Helper: integrate over [lo, hi] using v = (1 - pi)^(b/3) (removes
-    // pi -> 1- Beta and log(1 - pi) derivative singularities when b <= 2).
-    auto integrate_right_power = [&](double lo, double hi) {
+    auto build_right_power = [&](double lo, double hi) {
         if (!(lo < hi))
         {
             return;
@@ -322,26 +312,14 @@ inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
             {
                 return;
             }
-            const double log_pi =
-                (q < 0.5) ? std::log1p(-q) : std::log(pi);
+            const double log_pi = (q < 0.5) ? std::log1p(-q) : std::log(pi);
             const double log_w_beta =
                 log_pref + 2.0 * log_v + (a - 1.0) * log_pi;
             if (log_w_beta < -700.0)
             {
                 return;
             }
-            const double w_beta = wt * std::exp(log_w_beta);
-            double dg_dl = 0.0;
-            const double g =
-                cond_template_dropout(pi, lambda, want_grad, dg_dl);
-            sum_val += w_beta * g;
-            if (want_grad)
-            {
-                sum_dl += w_beta * dg_dl;
-                const double d_log_f =
-                    log_pi + (s_d - 1.0) * log_q + d_log_norm_dk;
-                sum_dk += w_beta * g * d_log_f;
-            }
+            push_node(pi, wt * std::exp(log_w_beta), log_pi, log_q);
         };
 
         for (int k = 0; k < gl24_half; ++k)
@@ -358,21 +336,19 @@ inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
 
     if (need_left && need_right)
     {
-        integrate_left_power(pi_lo, 0.5);
-        integrate_right_power(0.5, pi_hi);
+        build_left_power(pi_lo, 0.5);
+        build_right_power(0.5, pi_hi);
     }
     else if (need_left)
     {
-        integrate_left_power(pi_lo, pi_hi);
+        build_left_power(pi_lo, pi_hi);
     }
     else if (need_right)
     {
-        integrate_right_power(pi_lo, pi_hi);
+        build_right_power(pi_lo, pi_hi);
     }
     else
     {
-        // Linear pi on [pi_lo, pi_hi] (nonsingular since a > 2 and b > 2,
-        // or the singular endpoint is excluded from [pi_lo, pi_hi]).
         const double mid = 0.5 * (pi_lo + pi_hi);
         const double half = 0.5 * (pi_hi - pi_lo);
 
@@ -390,18 +366,7 @@ inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
             {
                 return;
             }
-            const double w_f = wt * std::exp(log_f);
-            double dg_dl = 0.0;
-            const double g =
-                cond_template_dropout(pi, lambda, want_grad, dg_dl);
-            sum_val += w_f * g;
-            if (want_grad)
-            {
-                sum_dl += w_f * dg_dl;
-                const double d_log_f =
-                    log_pi + (s_d - 1.0) * log_1m_pi + d_log_norm_dk;
-                sum_dk += w_f * g * d_log_f;
-            }
+            push_node(pi, wt * std::exp(log_f), log_pi, log_1m_pi);
         };
 
         for (int k = 0; k < gl24_half; ++k)
@@ -412,10 +377,128 @@ inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
             eval_pi(mid + dx, wt);
         }
     }
+}
+
+// Evaluate integral_{pi_lo}^{pi_hi} g(pi; lambda) f_Beta(pi) d(pi) and
+// optional exact partials using precomputed `nodes`, hoisting all lambda-only
+// exponentials and divisions outside the node loop.
+inline double eval_beta_quad_nodes(const BetaQuadNodes &nodes, double lambda,
+                                   bool want_grad, double &d_kappa,
+                                   double &d_lambda) noexcept
+{
+    d_kappa = 0.0;
+    d_lambda = 0.0;
+    const int n = nodes.n;
+    if (n <= 0 || !(lambda >= 0.0))
+    {
+        return 0.0;
+    }
+
+    double sum_val = 0.0;
+    double sum_dk = 0.0;
+    double sum_dl = 0.0;
+
+    if (lambda <= lambda_taylor_cutoff)
+    {
+        for (int k = 0; k < n; ++k)
+        {
+            const double pi = nodes.pi[k];
+            const double q = 1.0 - pi;
+            const double pq = pi * q;
+            const double c1 = -0.5 * pq;
+            const double c2 = pq * (2.0 * pi - 1.0) / 12.0;
+            const double c3 = pq * pq / 24.0;
+            const double g = q + lambda * (c1 + lambda * (c2 + lambda * c3));
+            const double wb = nodes.w_beta[k];
+            sum_val += wb * g;
+            if (want_grad)
+            {
+                const double dg = c1 + lambda * (2.0 * c2 + 3.0 * c3 * lambda);
+                sum_dl += wb * dg;
+                sum_dk += nodes.w_dk[k] * g;
+            }
+        }
+    }
+    else if (lambda >= lambda_high_cutoff)
+    {
+        for (int k = 0; k < n; ++k)
+        {
+            const double pi = nodes.pi[k];
+            const double lp = lambda * pi;
+            if (lp >= 700.0)
+            {
+                continue;
+            }
+            const double e = std::exp(-lp);
+            const double wb = nodes.w_beta[k];
+            sum_val += wb * e;
+            if (want_grad)
+            {
+                sum_dl -= wb * pi * e;
+                sum_dk += nodes.w_dk[k] * e;
+            }
+        }
+    }
+    else
+    {
+        const double exp_m_lam = std::exp(-lambda);
+        const double denom = -std::expm1(-lambda);
+        const double inv_denom = 1.0 / denom;
+        const double inv_denom2 = inv_denom * inv_denom;
+        for (int k = 0; k < n; ++k)
+        {
+            const double pi = nodes.pi[k];
+            const double lp = lambda * pi;
+            const double e_pi = std::exp(-lp);
+            const double lq = lambda * (1.0 - pi);
+            const double num = (lq < 0.5) ? (e_pi * (-std::expm1(-lq)))
+                                          : (e_pi - exp_m_lam);
+            const double g = num * inv_denom;
+            const double wb = nodes.w_beta[k];
+            sum_val += wb * g;
+            if (want_grad)
+            {
+                const double one_m_epi =
+                    (lp < 0.5) ? (-std::expm1(-lp)) : (1.0 - e_pi);
+                const double dg =
+                    (-pi * e_pi * denom + exp_m_lam * one_m_epi) * inv_denom2;
+                sum_dl += wb * dg;
+                sum_dk += nodes.w_dk[k] * g;
+            }
+        }
+    }
 
     d_kappa = sum_dk;
     d_lambda = sum_dl;
     return sum_val;
+}
+
+// Integral J(kappa, lambda, size, tau) =
+//   integral_{tau}^{1} g(pi; lambda) * Beta(pi; kappa, kappa * (size - 1)) d(pi)
+// and optional exact analytical partials wrt (kappa, lambda).
+inline double beta_cond_dropout_integral(double kappa, double lambda, int size,
+                                         double tau, bool want_grad,
+                                         double &d_kappa, double &d_lambda)
+{
+    d_kappa = 0.0;
+    d_lambda = 0.0;
+    if (size <= 1 || !(kappa > 0.0) || !(lambda >= 0.0) || tau >= 1.0)
+    {
+        return 0.0;
+    }
+    const double pi_lo = std::max(0.0, tau);
+    double pi_hi = 1.0;
+    if (lambda >= lambda_high_cutoff)
+    {
+        pi_hi = std::min(pi_hi, lambda_high_cutoff / lambda);
+    }
+    if (!(pi_lo < pi_hi))
+    {
+        return 0.0;
+    }
+    BetaQuadNodes nodes;
+    build_beta_quad_nodes(kappa, size, pi_lo, pi_hi, want_grad, nodes);
+    return eval_beta_quad_nodes(nodes, lambda, want_grad, d_kappa, d_lambda);
 }
 
 // Combined mechanical dropout probability for CountObservationModel with pre-PCR

@@ -31,6 +31,15 @@ struct CountFloorKey
     double tau{0.0};
     double eta{1.0};
     int size{2};
+    int beta_slot{0};
+};
+
+struct CountBetaKey
+{
+    double tau{0.0};
+    int size{2};
+    int floor_begin{0};
+    int floor_end{0};
 };
 
 struct CountSampleEvalCache
@@ -38,6 +47,9 @@ struct CountSampleEvalCache
     bool has_empty_latent{false};
     std::vector<CountLocusSummary> loci{};
     std::vector<CountFloorKey> unique_floors{};
+    std::vector<CountBetaKey> unique_betas{};
+    // Indices into unique_floors grouped contiguously by unique_betas.
+    std::vector<int> beta_floor_order{};
     std::vector<double> tp_reads{};
     std::vector<double> tp_lgamma_p1{};
     std::vector<double> fp_reads{};
