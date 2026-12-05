@@ -53,7 +53,8 @@ class GenotypingData
     static bool uniform_locus_efficiency;
     static std::vector<int> eff_bucket;
     static std::vector<float> bucket_effs;
-    static std::vector<double> zero_read_eta_sum;
+    static std::vector<int> zero_read_locus_count;
+    static std::vector<std::vector<float>> sample_zero_etas;
     static std::vector<int> observed_locus_count;
     static std::vector<std::vector<float>> sample_observed_etas;
 

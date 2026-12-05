@@ -673,8 +673,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // biomass_dropout_probe
-Rcpp::List biomass_dropout_probe(double kappa, double lambda, int size, double tau);
-RcppExport SEXP _moire_biomass_dropout_probe(SEXP kappaSEXP, SEXP lambdaSEXP, SEXP sizeSEXP, SEXP tauSEXP) {
+Rcpp::List biomass_dropout_probe(double kappa, double lambda, int size, double tau, double fail_rate);
+RcppExport SEXP _moire_biomass_dropout_probe(SEXP kappaSEXP, SEXP lambdaSEXP, SEXP sizeSEXP, SEXP tauSEXP, SEXP fail_rateSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -682,7 +682,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type lambda(lambdaSEXP);
     Rcpp::traits::input_parameter< int >::type size(sizeSEXP);
     Rcpp::traits::input_parameter< double >::type tau(tauSEXP);
-    rcpp_result_gen = Rcpp::wrap(biomass_dropout_probe(kappa, lambda, size, tau));
+    Rcpp::traits::input_parameter< double >::type fail_rate(fail_rateSEXP);
+    rcpp_result_gen = Rcpp::wrap(biomass_dropout_probe(kappa, lambda, size, tau, fail_rate));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1143,7 +1144,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_count_reporting_floor", (DL_FUNC) &_moire_count_reporting_floor, 4},
     {"_moire_observation_model_probe", (DL_FUNC) &_moire_observation_model_probe, 18},
     {"_moire_count_dropout_probability", (DL_FUNC) &_moire_count_dropout_probability, 7},
-    {"_moire_biomass_dropout_probe", (DL_FUNC) &_moire_biomass_dropout_probe, 4},
+    {"_moire_biomass_dropout_probe", (DL_FUNC) &_moire_biomass_dropout_probe, 5},
     {"_moire_phased_dp_eval_cpp", (DL_FUNC) &_moire_phased_dp_eval_cpp, 16},
     {"_moire_phased_folded_is_sample_cpp", (DL_FUNC) &_moire_phased_folded_is_sample_cpp, 29},
     {"_moire_phased_folded_is_cohort_cpp", (DL_FUNC) &_moire_phased_folded_is_cohort_cpp, 31},

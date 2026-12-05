@@ -473,7 +473,8 @@ option_layers <- list(
     used = function(model) model$biomass_dropout,
     without = "`biomass_dropout = TRUE`",
     options = c(
-      "include_zero_read_loci", "zero_read_loci", "locus_efficiency",
+      "include_zero_read_loci", "zero_read_loci", "locus_failure_rate",
+      "locus_efficiency",
       "biomass_calibration_mean", "biomass_calibration_sd",
       "biomass_residual_sd", "biomass_prior_mean", "biomass_prior_sd"
     ),
@@ -493,6 +494,13 @@ option_layers <- list(
         }
         args[[nm]] <- as.numeric(value)
       }
+      lfr <- args$locus_failure_rate
+      if (!is.numeric(lfr) || length(lfr) != 1L || !is.finite(lfr) ||
+          lfr < 0 || lfr >= 1) {
+        stop("`locus_failure_rate` must be a single number in [0, 1)",
+             call. = FALSE)
+      }
+      args$locus_failure_rate <- as.numeric(lfr)
       args$locus_efficiency <- resolve_locus_efficiency(
         args$locus_efficiency, args$loci
       )
@@ -758,6 +766,13 @@ check_option_rules <- function(args, changed) {
       call. = FALSE
     )
   }
+  if (args$biomass_dropout && !isTRUE(args$has_parasite_density)) {
+    stop(
+      "`biomass_dropout = TRUE` requires positive `parasite_density` data ",
+      "(pass `parasite_density` or load with `load_long_form_data(density_col = ...)`)",
+      call. = FALSE
+    )
+  }
   if (args$marginalize_latents && args$biomass_dropout) {
     stop(
       "`marginalize_latents = TRUE` cannot be combined with ",
@@ -768,7 +783,8 @@ check_option_rules <- function(args, changed) {
   }
   if (args$include_zero_read_loci && !args$biomass_dropout) {
     stop(
-      "`include_zero_read_loci = TRUE` requires `biomass_dropout = TRUE`",
+      "`include_zero_read_loci = TRUE` requires `biomass_dropout = TRUE` ",
+      "(with `parasite_density` data)",
       call. = FALSE
     )
   }
@@ -1191,11 +1207,10 @@ resolve_density_and_batch_shape <- function(args, data) {
     args$sample_batch <- as.integer(match(as.character(batch), bnames) - 1L)
   }
 
-  # 3. biomass_dropout: NULL auto-enables when parasite_density is present or
-  #    include_zero_read_loci = TRUE.
+  # 3. biomass_dropout: NULL auto-enables when parasite_density is present
+  #    and stays off otherwise (requiring qPCR density to anchor biomass).
   if (is.null(args$biomass_dropout)) {
-    args$biomass_dropout <- isTRUE(args$has_parasite_density) ||
-      isTRUE(args$include_zero_read_loci)
+    args$biomass_dropout <- isTRUE(args$has_parasite_density)
   }
   require_flag(args$biomass_dropout, "biomass_dropout")
 

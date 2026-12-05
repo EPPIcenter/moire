@@ -200,7 +200,7 @@ double count_dropout_probability(double kappa, int size, double depth,
 // (ADR-0030) for numerical quadrature and finite-difference unit tests.
 // [[Rcpp::export]]
 Rcpp::List biomass_dropout_probe(double kappa, double lambda, int size,
-                                 double tau)
+                                 double tau, double fail_rate = 0.0)
 {
     double dk = 0.0;
     double dl = 0.0;
@@ -212,6 +212,9 @@ Rcpp::List biomass_dropout_probe(double kappa, double lambda, int size,
     double surv_dl = 0.0;
     const double log_surv =
         biomass_dropout::log_locus_survived(lambda, true, surv_dl);
+    double fail_dl = 0.0;
+    const double log_fail =
+        biomass_dropout::log_locus_failed(lambda, fail_rate, true, fail_dl);
     return Rcpp::List::create(
         Rcpp::Named("count_val") = count_val,
         Rcpp::Named("count_dk") = dk,
@@ -219,5 +222,7 @@ Rcpp::List biomass_dropout_probe(double kappa, double lambda, int size,
         Rcpp::Named("binary_val") = bin_val,
         Rcpp::Named("binary_dlambda") = bin_dl,
         Rcpp::Named("log_survived") = log_surv,
-        Rcpp::Named("log_survived_dlambda") = surv_dl);
+        Rcpp::Named("log_survived_dlambda") = surv_dl,
+        Rcpp::Named("log_failed") = log_fail,
+        Rcpp::Named("log_failed_dlambda") = fail_dl);
 }

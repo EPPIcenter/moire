@@ -141,6 +141,23 @@ test_that("biomass_dropout_probe quadrature and partials match R reference acros
   expect_lt(max(abs(base$count_dk - fd_dk)), 1e-6)
   expect_lt(max(abs(base$count_dl - fd_dl)), 1e-6)
   expect_lt(max(abs(base$binary_dl - fd_bin_dl)), 1e-7)
+
+  # Factor 1 mixture log_locus_failed value, derivative, and high-lambda floor.
+  for (fr in c(0.0, 0.02, 0.1)) {
+    for (lam in c(0.05, 1.2, 10.0, 100.0)) {
+      h <- 1e-5 * lam
+      p0 <- moire:::biomass_dropout_probe(1.0, lam, 2L, 0.0, fail_rate = fr)
+      pp <- moire:::biomass_dropout_probe(1.0, lam + h, 2L, 0.0, fail_rate = fr)
+      pm <- moire:::biomass_dropout_probe(1.0, lam - h, 2L, 0.0, fail_rate = fr)
+      ref_val <- if (fr == 0) -lam else log(fr + (1 - fr) * exp(-lam))
+      expect_equal(p0$log_failed, ref_val, tolerance = 1e-12)
+      expect_equal(p0$log_failed_dlambda, (pp$log_failed - pm$log_failed) / (2 * h),
+                   tolerance = 1e-7)
+    }
+  }
+  p_hi <- moire:::biomass_dropout_probe(1.0, 1000.0, 2L, 0.0, fail_rate = 0.02)
+  expect_equal(p_hi$log_failed, log(0.02), tolerance = 1e-12)
+  expect_equal(p_hi$log_failed_dlambda, 0.0, tolerance = 1e-12)
 })
 
 test_that("load_long_form_data extracts density_col and batch_col and validates conflicts", {
@@ -205,6 +222,16 @@ test_that("biomass_dropout, include_zero_read_loci, and eps_pos_density option r
 
   # Incompatible combinations error cleanly.
   expect_error(
+    moire:::resolve_mcmc_args(csim_no_d, is_missing = csim_no_d$is_missing,
+                              biomass_dropout = TRUE),
+    "parasite_density"
+  )
+  expect_error(
+    moire:::resolve_mcmc_args(csim_no_d, is_missing = csim_no_d$is_missing,
+                              include_zero_read_loci = TRUE),
+    "include_zero_read_loci"
+  )
+  expect_error(
     moire:::resolve_mcmc_args(bsim, is_missing = bsim$is_missing,
                               biomass_dropout = TRUE, marginalize_latents = TRUE),
     "marginalize_latents"
@@ -213,6 +240,16 @@ test_that("biomass_dropout, include_zero_read_loci, and eps_pos_density option r
     moire:::resolve_mcmc_args(csim_no_d, is_missing = csim_no_d$is_missing,
                               biomass_dropout = FALSE, include_zero_read_loci = TRUE),
     "include_zero_read_loci"
+  )
+  expect_error(
+    moire:::resolve_mcmc_args(csim, is_missing = csim$is_missing,
+                              locus_failure_rate = -0.1),
+    "locus_failure_rate"
+  )
+  expect_error(
+    moire:::resolve_mcmc_args(csim, is_missing = csim$is_missing,
+                              locus_failure_rate = 1.0),
+    "locus_failure_rate"
   )
   expect_error(
     moire:::resolve_mcmc_args(csim_no_d, is_missing = csim_no_d$is_missing,
@@ -224,6 +261,38 @@ test_that("biomass_dropout, include_zero_read_loci, and eps_pos_density option r
                               biomass_dropout = FALSE, biomass_prior_sd = 3.0),
     "biomass_prior_sd"
   )
+})
+
+test_that("locus_failure_rate prevents a single non-biomass missing locus from collapsing high-density biomass", {
+  csim <- bm_count_sim(seed = 250L, n = 10L, loci = 10L, alleles = 5L,
+                       add_zero_reads = FALSE)
+  # Inject one technical (non-biomass) missing locus in the highest-density
+  # sample (sample 10, density = 5000 p/uL).
+  csim$data[[1L]][[10L]] <- integer(5L)
+  csim$read_counts[[1L]][[10L]] <- numeric(5L)
+  csim$depth[1L, 10L] <- 0
+  csim$is_missing[1L, 10L] <- TRUE
+
+  fit_mix <- moire::run_mcmc(
+    csim, is_missing = csim$is_missing,
+    biomass_dropout = TRUE, include_zero_read_loci = TRUE,
+    locus_failure_rate = 0.02,
+    burnin = 30, samples_per_chain = 30, pt_chains = 1,
+    seed = 251L, verbose = FALSE
+  )
+  fit_pure <- moire::run_mcmc(
+    csim, is_missing = csim$is_missing,
+    biomass_dropout = TRUE, include_zero_read_loci = TRUE,
+    locus_failure_rate = 0.0,
+    burnin = 30, samples_per_chain = 30, pt_chains = 1,
+    seed = 251L, verbose = FALSE
+  )
+  bm_mix <- moire::summarize_template_biomass(fit_mix)$post_template_biomass_med[10L]
+  bm_pure <- moire::summarize_template_biomass(fit_pure)$post_template_biomass_med[10L]
+  # Under the mixture floor, sample 10 stays anchored at high biomass; under
+  # pure Poisson (fail_rate = 0), the single missing locus slams it toward O(1).
+  expect_gt(bm_mix, 50)
+  expect_gt(bm_mix, 5 * bm_pure)
 })
 
 test_that("within_host_nuts FD gradient and potential parity hold for count+biomass (4D) and binary+biomass (3D)", {

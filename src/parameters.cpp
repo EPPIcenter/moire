@@ -71,6 +71,10 @@ Parameters::Parameters(const Rcpp::List &args)
         biomass_dropout and
         args.containsElementNamed("include_zero_read_loci") and
         UtilFunctions::r_to_bool(args["include_zero_read_loci"]);
+    locus_failure_rate =
+        args.containsElementNamed("locus_failure_rate")
+            ? UtilFunctions::r_to_float(args["locus_failure_rate"])
+            : 0.02f;
     has_parasite_density =
         args.containsElementNamed("has_parasite_density") and
         UtilFunctions::r_to_bool(args["has_parasite_density"]);

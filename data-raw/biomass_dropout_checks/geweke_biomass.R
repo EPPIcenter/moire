@@ -34,6 +34,7 @@ MAX_EPS_NEG <- 2.0
 BM_CAL_MEAN <- -0.5
 BM_CAL_SD <- 1.0
 BM_RESID_SD <- 0.7
+LOCUS_FAILURE_RATE <- 0.02
 EP_SLOPE_SD <- 0.5
 EP_SIGMA_SHAPE <- 3.0
 EP_SIGMA_SCALE <- 0.5
@@ -95,7 +96,7 @@ draw_exact_binary_biomass <- function(seed) {
   })
 
   # Exact two-factor observation likelihood (ADR-0030):
-  # Factor 1: locus survival Z_{il} ~ Bern(1 - exp(-B_i * eta_l)).
+  # Factor 1: locus survival Z_{il} ~ Bern((1 - pi_miss) * (1 - exp(-B_i * eta_l))).
   # Factor 2: given Z_{il} = 1, present alleles survive w.p.
   #           (1 - eps_neg_i) * (1 - binary_mech_dropout(B_i * eta_l, s)),
   #           absent alleles appear w.p. eps_pos_i.
@@ -106,7 +107,7 @@ draw_exact_binary_biomass <- function(seed) {
     loc_list <- vector("list", N_SAMPLES)
     for (i in seq_len(N_SAMPLES)) {
       lam <- bm[i] * LOCUS_EFF[l]
-      p_surv <- -expm1(-lam)
+      p_surv <- (1.0 - LOCUS_FAILURE_RATE) * (-expm1(-lam))
       if (stats::runif(1L) > p_surv) {
         zero_read_loci[l, i] <- TRUE
         is_missing[l, i] <- TRUE
@@ -166,6 +167,7 @@ run_sbc <- function(sampler = "nuts", n_reps = 48L, burnin = 600L, samples = 600
       is_missing = sim$data$is_missing,
       zero_read_loci = sim$zero_read_loci,
       include_zero_read_loci = TRUE,
+      locus_failure_rate = LOCUS_FAILURE_RATE,
       biomass_dropout = TRUE,
       locus_efficiency = LOCUS_EFF,
       biomass_calibration_mean = BM_CAL_MEAN,

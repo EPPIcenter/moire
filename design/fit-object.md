@@ -97,7 +97,7 @@ Where the two differ:
 | `freq_sampler` | `"nuts"` (default) or `"salt"` | resolved (`"salt"` when omitted alongside `site_field = TRUE` or `marginalize_latents = TRUE`); plus `freq_use_nuts` (`TRUE` when `"nuts"` and `site_freqs` is `NULL`, `site_field = FALSE`, and `marginalize_latents = FALSE`) |
 | `site_field_sampler` | `"nuts"` (default) or `"rw"` | resolved (`"rw"` when omitted alongside `site_field = TRUE` and `marginalize_latents = TRUE`); plus `site_field_use_nuts` (`TRUE` when `site_field = TRUE`, `"nuts"`, and `marginalize_latents = FALSE`) |
 | `within_host_sampler` | `"nuts"` (default) or `"rw"` | same; plus `within_host_use_nuts` (`TRUE` when `(count_observation || biomass_dropout)` and `"nuts"`) |
-| `biomass_dropout`, `include_zero_read_loci`, `eps_pos_density` | `"auto"` / `FALSE` / `FALSE` | resolved logicals plus `has_parasite_density`, `num_batches`, `batch_index`, `batch_names`, `parasite_density`, `locus_efficiency`, `zero_read_loci` (ADR-0030) |
+| `biomass_dropout`, `include_zero_read_loci`, `locus_failure_rate`, `eps_pos_density` | `NULL` / `FALSE` / `0.02` / `FALSE` | resolved logicals (`biomass_dropout` auto-enables from `parasite_density` and requires it when `TRUE`) and numeric `locus_failure_rate`, plus `has_parasite_density`, `num_batches`, `batch_index`, `batch_names`, `parasite_density`, `locus_efficiency`, `zero_read_loci` (ADR-0030) |
 | `within_chain_threads` | positive integer (default `1L`) | integer, capped at hardware concurrency with a warning if exceeded (ADR-0027) |
 
 ## Chain fields

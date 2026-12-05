@@ -241,17 +241,29 @@
 #'  \eqn{\mu_{\varepsilon^+, b}}.
 #' @param biomass_dropout Logical or `NULL`. Enable pre-PCR Poisson template
 #'  biomass dropout (ADR-0030) in both binary and read-count observation models.
-#'  `NULL` (default) enables it automatically when `parasite_density` has at
-#'  least one positive value or `include_zero_read_loci = TRUE`, and keeps it
-#'  off otherwise. Cannot be combined with `marginalize_latents = TRUE`.
+#'  Requires positive `parasite_density` data (individual unmeasured samples
+#'  may be `NA`). `NULL` (default) enables it automatically when
+#'  `parasite_density` has at least one positive value and keeps it off
+#'  otherwise; pass `FALSE` to ignore `data$parasite_density`. Cannot be
+#'  combined with `marginalize_latents = TRUE`.
 #' @param include_zero_read_loci Logical (default `FALSE`). When `TRUE` with
 #'  `biomass_dropout = TRUE`, scores locus-level template capture across
-#'  assayed loci (\eqn{\log(1 - e^{-B_i \eta_l})} for observed loci and
-#'  \eqn{-B_i \eta_l} for failed zero-read loci specified by `zero_read_loci`).
+#'  assayed loci under a two-cause mixture with background non-biomass failure
+#'  rate `locus_failure_rate` (\eqn{\pi_{\text{miss}} + (1 - \pi_{\text{miss}}) e^{-B_i \eta_l}}
+#'  for failed zero-read loci specified by `zero_read_loci`, and
+#'  \eqn{(1 - \pi_{\text{miss}})(1 - e^{-B_i \eta_l})} for observed loci).
 #' @param zero_read_loci Optional logical matrix (`num_loci` by `num_samples`)
 #'  marking loci that were assayed and failed capture (`TRUE`, must also be
 #'  `TRUE` in `is_missing`) as distinct from unassayed loci (`FALSE`). Defaults
 #'  to `is_missing` when `include_zero_read_loci = TRUE`.
+#' @param locus_failure_rate Numeric in \eqn{[0, 1)} (default `0.02`).
+#'  Background biomass-independent probability that an assayed locus goes
+#'  completely missing (e.g., primer mismatch, deletion, or PCR glitch) when
+#'  `include_zero_read_loci = TRUE`. Bounds the zero-read log-likelihood at
+#'  \eqn{\log(\pi_{\text{miss}})} at high biomass so a single technical failure
+#'  in a high-density sample cannot collapse \eqn{B_i}; set to `0` for pure
+#'  Poisson capture. Only used when `biomass_dropout = TRUE` and
+#'  `include_zero_read_loci = TRUE`.
 #' @param locus_efficiency Optional positive numeric vector of per-locus capture
 #'  efficiencies \eqn{\eta_l} (length `num_loci` or named by `data$loci`).
 #'  Defaults to `1` for every locus. Only used with `biomass_dropout = TRUE`.
@@ -963,6 +975,7 @@ run_mcmc <-
            biomass_dropout = NULL,
            include_zero_read_loci = FALSE,
            zero_read_loci = NULL,
+           locus_failure_rate = 0.02,
            locus_efficiency = NULL,
            biomass_calibration_mean = 0,
            biomass_calibration_sd = 1.5,

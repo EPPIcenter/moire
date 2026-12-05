@@ -185,8 +185,8 @@ count_dropout_probability <- function(kappa, size, depth, q_neg, floor_fraction,
     .Call(`_moire_count_dropout_probability`, kappa, size, depth, q_neg, floor_fraction, floor_reads, detection_reads)
 }
 
-biomass_dropout_probe <- function(kappa, lambda, size, tau) {
-    .Call(`_moire_biomass_dropout_probe`, kappa, lambda, size, tau)
+biomass_dropout_probe <- function(kappa, lambda, size, tau, fail_rate = 0.0) {
+    .Call(`_moire_biomass_dropout_probe`, kappa, lambda, size, tau, fail_rate)
 }
 
 phased_dp_eval_cpp <- function(counts, locus_lengths, p, read_disp, eps, allele_freqs = NULL, obs_active = NULL, panel_alleles = NULL, locus_efficiency = NULL, dropout_enabled = FALSE, template_scale = 100.0, relatedness_enabled = FALSE, urn_r = 0.0, unobs_surv_allowed = TRUE, eps_stab = 1e-12, want_grad = TRUE) {

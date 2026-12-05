@@ -101,6 +101,42 @@ inline double log_locus_survived(double lambda, bool want_grad,
     return val;
 }
 
+// Log probability that an assayed locus produced zero reads under the
+// two-cause capture mixture (ADR-0030):
+//   P(zero | lambda, pi_miss) = pi_miss + (1 - pi_miss) * exp(-lambda)
+// with exact analytical derivative d/d(lambda).
+// - When fail_rate == 0: reduces identically to pure Poisson (-lambda, -1).
+// - When fail_rate > 0: bounds the log-likelihood at log(fail_rate) with
+//   d/d(lambda) -> 0 as lambda -> +inf so a single non-biomass locus failure
+//   (primer mismatch, deletion, PCR glitch) in a high-density sample cannot
+//   collapse B_i.
+inline double log_locus_failed(double lambda, double fail_rate, bool want_grad,
+                               double &d_lambda) noexcept
+{
+    d_lambda = 0.0;
+    if (!(lambda >= 0.0) || !(fail_rate >= 0.0) || !(fail_rate < 1.0))
+    {
+        return -std::numeric_limits<double>::infinity();
+    }
+    if (fail_rate == 0.0)
+    {
+        if (want_grad)
+        {
+            d_lambda = -1.0;
+        }
+        return -lambda;
+    }
+    const double one_m_pi = 1.0 - fail_rate;
+    const double e = (lambda >= 700.0) ? 0.0 : std::exp(-lambda);
+    const double term = one_m_pi * e;
+    const double p = fail_rate + term;
+    if (want_grad)
+    {
+        d_lambda = -term / p;
+    }
+    return std::log(p);
+}
+
 // Conditional pre-PCR dropout probability for an allele with share `pi` in
 // [0, 1] given that at least one template was captured at the locus:
 //   g(pi; lambda) = (exp(-lambda * pi) - exp(-lambda)) / (1 - exp(-lambda))

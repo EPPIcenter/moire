@@ -106,6 +106,7 @@ class Parameters
     // Pre-PCR template biomass dropout and parasite-density anchoring (ADR-0030).
     bool biomass_dropout{false};
     bool include_zero_read_loci{false};
+    float locus_failure_rate{0.02f};
     bool has_parasite_density{false};
     std::vector<float> log_parasite_density{};  // NaN where unmeasured
     int num_batches{1};

@@ -141,16 +141,19 @@ Update this file when a feature changes state.
 - Pre-PCR template biomass dropout, informative zero-read loci,
   parasite-density anchoring with per-batch calibration, and density-aware
   false-positive hierarchy (`biomass_dropout`, `parasite_density`, `batch`,
-  `include_zero_read_loci`, `eps_pos_density`; ADR-0030):
-  - Auto-enabled (`biomass_dropout = "auto"`) when `parasite_density` is
+  `include_zero_read_loci`, `locus_failure_rate`, `eps_pos_density`; ADR-0030):
+  - Auto-enabled (`biomass_dropout = NULL`) when `parasite_density` is
     supplied (via `load_long_form_data(density_col = ..., batch_col = ...)` or
-    directly in `run_mcmc()`); opt-in without density; bit-identical to
-    `moire-v4` when off.
+    directly in `run_mcmc()`) and requires positive `parasite_density` data
+    (unanchored biomass without qPCR is disallowed; `biomass_dropout = FALSE`
+    opts out; bit-identical to `moire-v4` when off).
   - Two-factor Poisson capture model (`src/biomass_dropout.h`): optional
-    locus-level survival (`include_zero_read_loci = TRUE`) plus conditional
-    allele-level pre-PCR dropout combined with the post-PCR reporting floor on
-    the same strain-proportion draw, preserving $O(1)$ per-locus evaluation for
-    all transmission, frequency, and clone moves.
+    locus-level survival (`include_zero_read_loci = TRUE`) with background
+    non-biomass failure floor `locus_failure_rate` (default `0.02`, protecting
+    high-density samples against primer/PCR failures or deletions) plus
+    conditional allele-level pre-PCR dropout combined with the post-PCR
+    reporting floor on the same strain-proportion draw, preserving $O(1)$
+    per-locus evaluation for all transmission, frequency, and clone moves.
   - Generalizes `within_host_sampler = "nuts"` (`src/within_host_nuts.cpp`) to
     4D `(eps_pos, eps_neg, kappa, B)` (counts + biomass) and 3D
     `(eps_pos, eps_neg, B)` (binary + biomass), paired with exact conjugate

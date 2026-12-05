@@ -53,9 +53,12 @@ $R = 1$ when `batch` is not supplied).
   with defaults $\mu_\alpha = 0$, $\sigma_\alpha = 1.5$, $\sigma_{\text{resid}} = 0.75$.
   Each batch intercept $\log \alpha_{B, b}$ has an exact conjugate Normal Gibbs
   conditional given $\{\log B_i\}$.
-- **Unmeasured samples** (`is.na(D_i)` or unanchored `biomass_dropout = TRUE`):
+- **Unmeasured samples** (`is.na(D_i)` within a cohort that supplies positive `parasite_density` for other samples):
   $$\log B_i \sim \mathcal{N}(\mu_B, \sigma_B^2)$$
-  with defaults $\mu_B = 4.5$, $\sigma_B = 2.0$.
+  with defaults $\mu_B = 4.5$, $\sigma_B = 2.0$. Enabling `biomass_dropout` requires
+  at least one positive finite `parasite_density` value in the cohort (unanchored
+  biomass without qPCR data is disallowed because $B_i$, $\kappa_i$, and
+  $\varepsilon^-_i$ trade off without external density anchoring).
 
 ### 2. Properly factored pre-PCR capture and allele dropout
 
@@ -68,13 +71,25 @@ total template capture at locus $l$ is $N_{\text{tot}, il} \sim \mathrm{Poisson}
 The observation likelihood factors cleanly with no double-counting:
 
 1. **Locus-level capture (opt-in via `include_zero_read_loci = TRUE`):**
-   - Zero-read (failed) assayed locus ($T_{il} = 0$): $\log P(T_{il} = 0 \mid B_i) = -\Lambda_{il}$.
-   - Positive-read assayed locus ($T_{il} > 0$): $\log P(T_{il} > 0 \mid B_i) = \log(1 - e^{-\Lambda_{il}})$.
+   Assayed locus failure is modeled as a two-cause mixture with background
+   biomass-independent failure rate $\pi_{\text{miss}} = \text{locus\_failure\_rate} \in [0, 1)$
+   (default `0.02`, covering primer-site polymorphisms, deletions, or PCR
+   glitches unrelated to template biomass):
+   - Zero-read (failed) assayed locus ($T_{il} = 0$):
+     $\log P(T_{il} = 0 \mid B_i) = \log\!\bigl(\pi_{\text{miss}} + (1 - \pi_{\text{miss}}) e^{-\Lambda_{il}}\bigr)$.
+   - Positive-read assayed locus ($T_{il} > 0$):
+     $\log P(T_{il} > 0 \mid B_i) = \log(1 - \pi_{\text{miss}}) + \log(1 - e^{-\Lambda_{il}})$.
+   At low biomass ($\Lambda_{il} \sim 1$), $e^{-\Lambda_{il}} \gg \pi_{\text{miss}}$
+   so zero-read loci inform $B_i$ and $\alpha_b$; at high biomass
+   ($\Lambda_{il} \gg 10$), the zero-read log-likelihood saturates at
+   $\log(\pi_{\text{miss}})$ with zero gradient in $B_i$, preventing a single
+   non-biomass locus failure in a high-density sample from collapsing $B_i$.
+   Setting `locus_failure_rate = 0` recovers pure Poisson capture.
    Zero-read loci remain skipped by all transmission, frequency, and clone
    moves (`is_missing = TRUE`); only the per-sample capture term
-   $\ell_{\text{capture}, i}(B_i)$ is scored. When `include_zero_read_loci = FALSE`,
-   the likelihood conditions strictly on observed positive-read loci ($T_{il} > 0$)
-   and omits Factor 1 so unrecorded failed loci cannot bias $B_i$ upward.
+   $\ell_{\text{capture}, i}(B_i)$ is scored. When `include_zero_read_loci = FALSE`
+   (default), missing loci are ignored (MAR) and the likelihood conditions
+   strictly on observed positive-read loci ($T_{il} > 0$).
 
 2. **Conditional allele-level dropout given $T_{il} > 0$:**
    On an observed locus with latent genotype size $s = |g_{il}|$:
@@ -171,18 +186,27 @@ by exact conjugate Inverse-Gamma Gibbs for $\sigma_{\varepsilon^+}^2$.
   `parasite_density` / `biomass_dropout` match `moire-v4` identically across
   all sampled parameters and likelihood/prior traces.
 - **Calibration (`data-raw/biomass_dropout_checks/geweke_biomass.R`):**
-  Exact 48-replicate SBC on binary + biomass + zero-read loci +
-  `eps_pos_density` + 2 batches + non-uniform `locus_efficiency` yields uniform
-  ranks across all 9 monitored parameters under both NUTS (`min KS p = 0.0221`,
-  Bonferroni `0.20`) and RW (`min KS p = 0.0228`, Bonferroni `0.21`), and
+  Exact 48-replicate SBC on binary + biomass + zero-read loci
+  (`locus_failure_rate = 0.02`) + `eps_pos_density` + 2 batches + non-uniform
+  `locus_efficiency` yields uniform ranks across all 9 monitored parameters
+  under both NUTS (`min KS p = 0.0065`, Bonferroni `0.06`, `mean_u` in
+  `[0.44, 0.56]`) and RW (`min KS p = 0.0245`, Bonferroni `0.22`), and
   long-chain 4D Count+Biomass NUTS vs. RW posterior means agree within
   `|z_diff| <= 0.19`.
-- **Recovery & runtime (`data-raw/biomass_dropout_checks/low_density_recovery.R`):**
+- **Recovery & outlier robustness (`data-raw/biomass_dropout_checks/low_density_recovery.R`):**
   On 40 simulated infections spanning 5–5,000 p/µL across 2 batches with
-  mechanistic pre-PCR dropout and density-dependent contamination,
-  density-anchored biomass + `eps_pos_density` reduces COI MAE by ~24–28%
-  (`0.550 -> 0.417` overall; $\le 50$ p/µL `0.784 -> 0.605`;
-  `cor(log B, truth) = 0.919`). With shared `(tau, size)` `BetaQuadNodes`,
+  mechanistic pre-PCR dropout, density-dependent contamination, and a 2%
+  non-biomass locus-failure rate:
+  - `baseline_counts`: COI MAE `0.544`, high-density eCOI MAE `0.309`.
+  - `anchored_mar` (`include_zero_read_loci = FALSE`): COI MAE `0.453`,
+    high-density eCOI MAE `0.210`.
+  - `anchored_zrl_mix02` (`include_zero_read_loci = TRUE`,
+    `locus_failure_rate = 0.02`): best overall — COI MAE `0.443`,
+    low-density eCOI MAE `0.439`, high-density eCOI MAE `0.197`,
+    `cor(log B, truth) = 0.988`.
+  - `anchored_zrl_pure0` (`locus_failure_rate = 0`): collapses on high-density
+    outliers (COI MAE `0.560`, high-density eCOI MAE `0.559`).
+  With shared `(tau, size)` `BetaQuadNodes`,
   hoisted $\Lambda$ constants, high-$\Lambda$ node sharing, and 8% log-bucketing
   when $> 12$ distinct locus efficiencies are supplied, wall-clock overhead on
   $N = 60$ panels is **1.13×–1.28×** (uniform $\eta_l$) and **1.17×–1.48×**

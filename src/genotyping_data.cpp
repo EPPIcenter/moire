@@ -27,7 +27,8 @@ std::vector<float> GenotypingData::locus_efficiency_;
 bool GenotypingData::uniform_locus_efficiency = true;
 std::vector<int> GenotypingData::eff_bucket;
 std::vector<float> GenotypingData::bucket_effs;
-std::vector<double> GenotypingData::zero_read_eta_sum;
+std::vector<int> GenotypingData::zero_read_locus_count;
+std::vector<std::vector<float>> GenotypingData::sample_zero_etas;
 std::vector<int> GenotypingData::observed_locus_count;
 std::vector<std::vector<float>> GenotypingData::sample_observed_etas;
 std::uint64_t GenotypingData::generation_ = 0;
@@ -203,7 +204,8 @@ void GenotypingData::build_biomass_data(const Rcpp::List &args)
     uniform_locus_efficiency = true;
     eff_bucket.assign(num_loci, 0);
     bucket_effs.assign(1, 1.0f);
-    zero_read_eta_sum.assign(num_samples, 0.0);
+    zero_read_locus_count.assign(num_samples, 0);
+    sample_zero_etas.clear();
     observed_locus_count.assign(num_samples, 0);
     sample_observed_etas.clear();
 
@@ -315,6 +317,7 @@ void GenotypingData::build_biomass_data(const Rcpp::List &args)
     if (!uniform_locus_efficiency)
     {
         sample_observed_etas.resize(num_samples);
+        sample_zero_etas.resize(num_samples);
     }
     for (std::size_t l = 0; l < num_loci; ++l)
     {
@@ -331,7 +334,11 @@ void GenotypingData::build_biomass_data(const Rcpp::List &args)
             }
             else if (has_zero_read_loci and zero_read_loci_[l][i])
             {
-                zero_read_eta_sum[i] += static_cast<double>(eta_l);
+                ++zero_read_locus_count[i];
+                if (!uniform_locus_efficiency)
+                {
+                    sample_zero_etas[i].push_back(eta_l);
+                }
             }
         }
     }

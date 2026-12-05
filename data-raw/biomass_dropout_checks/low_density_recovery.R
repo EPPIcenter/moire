@@ -4,8 +4,12 @@
 #
 # Compares:
 #   1. Baseline count model (biomass_dropout = FALSE)
-#   2. Unanchored biomass dropout (biomass_dropout = TRUE, no density)
-#   3. Density-anchored biomass + zero-read loci + eps_pos_density
+#   2. Density-anchored biomass + eps_pos_density (missing loci ignored, default)
+#   3. Density-anchored biomass + include_zero_read_loci (locus_failure_rate = 0.02)
+#   4. Density-anchored biomass + include_zero_read_loci (pure Poisson, fail_rate = 0)
+#
+# Includes a realistic 2% background non-biomass locus failure rate across all
+# samples (including high-density ones) to test outlier robustness.
 #
 # Run from the package root:
 #   Rscript data-raw/biomass_dropout_checks/low_density_recovery.R
@@ -75,10 +79,11 @@ for (l in seq_len(n_loci)) {
     alpha_p <- true_kappa[i] * carried[pres]
     pi_true <- stats::rgamma(s, alpha_p)
     pi_true <- pi_true / sum(pi_true)
-    # Pre-PCR template molecules per present allele: Poisson(B_i * eta_l * pi_a).
+    # Pre-PCR template molecules per present allele: Poisson(B_i * eta_l * pi_a),
+    # plus a 2% biomass-independent locus assay/primer failure rate.
     lam_l <- true_bm[i] * locus_eff[l]
     mol <- stats::rpois(s, lam_l * pi_true)
-    if (sum(mol) == 0L) {
+    if (stats::runif(1L) < 0.02 || sum(mol) == 0L) {
       zero_read_loci[l, i] <- TRUE
       is_missing[l, i] <- TRUE
       obs_l[[i]] <- integer(n_alleles)
@@ -151,10 +156,11 @@ fit_base <- moire::run_mcmc(
   num_chains = 2, num_cores = 2, seed = 1L, verbose = FALSE
 )
 t1 <- proc.time()[["elapsed"]]
-fit_unanch <- moire::run_mcmc(
-  dat_no_dens, is_missing = is_missing,
-  biomass_dropout = TRUE, include_zero_read_loci = TRUE,
-  zero_read_loci = zero_read_loci, locus_efficiency = locus_eff,
+fit_anch_mar <- moire::run_mcmc(
+  dat, is_missing = is_missing,
+  biomass_dropout = TRUE, include_zero_read_loci = FALSE,
+  locus_efficiency = locus_eff,
+  eps_pos_density = TRUE,
   burnin = 600, samples_per_chain = 600, pt_chains = 1,
   num_chains = 2, num_cores = 2, seed = 1L, verbose = FALSE
 )
@@ -163,11 +169,22 @@ fit_anch <- moire::run_mcmc(
   dat, is_missing = is_missing,
   biomass_dropout = TRUE, include_zero_read_loci = TRUE,
   zero_read_loci = zero_read_loci, locus_efficiency = locus_eff,
+  locus_failure_rate = 0.02,
   eps_pos_density = TRUE,
   burnin = 600, samples_per_chain = 600, pt_chains = 1,
   num_chains = 2, num_cores = 2, seed = 1L, verbose = FALSE
 )
 t3 <- proc.time()[["elapsed"]]
+fit_anch_pure <- moire::run_mcmc(
+  dat, is_missing = is_missing,
+  biomass_dropout = TRUE, include_zero_read_loci = TRUE,
+  zero_read_loci = zero_read_loci, locus_efficiency = locus_eff,
+  locus_failure_rate = 0.0,
+  eps_pos_density = TRUE,
+  burnin = 600, samples_per_chain = 600, pt_chains = 1,
+  num_chains = 2, num_cores = 2, seed = 1L, verbose = FALSE
+)
+t4 <- proc.time()[["elapsed"]]
 
 score_fit <- function(name, fit, runtime) {
   coi_s <- moire::summarize_coi(fit)
@@ -189,8 +206,9 @@ score_fit <- function(name, fit, runtime) {
 cat("\n=== Recovery comparison ===\n")
 print(rbind(
   score_fit("baseline_counts", fit_base, t1 - t0),
-  score_fit("unanchored_biomass", fit_unanch, t2 - t1),
-  score_fit("anchored_biomass+ep", fit_anch, t3 - t2)
+  score_fit("anchored_mar", fit_anch_mar, t2 - t1),
+  score_fit("anchored_zrl_mix02", fit_anch, t3 - t2),
+  score_fit("anchored_zrl_pure0", fit_anch_pure, t4 - t3)
 ))
 
 sf <- moire::summarize_fit(fit_anch)

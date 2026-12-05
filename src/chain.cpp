@@ -7155,17 +7155,29 @@ double Chain::compute_biomass_capture_llik(int sample, double biomass,
     {
         return -std::numeric_limits<double>::infinity();
     }
-    const double zero_eta =
-        (static_cast<std::size_t>(sample) < GenotypingData::zero_read_eta_sum.size())
-            ? GenotypingData::zero_read_eta_sum[sample]
-            : 0.0;
-    double ll = -biomass * zero_eta;
-    if (want_grad)
-    {
-        d_biomass = -zero_eta;
-    }
+    const double fail_rate = static_cast<double>(params.locus_failure_rate);
+    const double log_1m_fail =
+        (fail_rate > 0.0) ? std::log1p(-fail_rate) : 0.0;
+    double ll = 0.0;
+
     if (GenotypingData::uniform_locus_efficiency)
     {
+        const int zero_n =
+            (static_cast<std::size_t>(sample) <
+             GenotypingData::zero_read_locus_count.size())
+                ? GenotypingData::zero_read_locus_count[sample]
+                : 0;
+        if (zero_n > 0)
+        {
+            double d_lam = 0.0;
+            ll += static_cast<double>(zero_n) *
+                  biomass_dropout::log_locus_failed(biomass, fail_rate,
+                                                    want_grad, d_lam);
+            if (want_grad)
+            {
+                d_biomass += static_cast<double>(zero_n) * d_lam;
+            }
+        }
         const int obs_n =
             (static_cast<std::size_t>(sample) <
              GenotypingData::observed_locus_count.size())
@@ -7175,25 +7187,46 @@ double Chain::compute_biomass_capture_llik(int sample, double biomass,
         {
             double d_lam = 0.0;
             ll += static_cast<double>(obs_n) *
-                  biomass_dropout::log_locus_survived(biomass, want_grad, d_lam);
+                  (log_1m_fail +
+                   biomass_dropout::log_locus_survived(biomass, want_grad,
+                                                       d_lam));
             if (want_grad)
             {
                 d_biomass += static_cast<double>(obs_n) * d_lam;
             }
         }
     }
-    else if (static_cast<std::size_t>(sample) <
-             GenotypingData::sample_observed_etas.size())
+    else
     {
-        for (const float eta_f : GenotypingData::sample_observed_etas[sample])
+        if (static_cast<std::size_t>(sample) <
+            GenotypingData::sample_zero_etas.size())
         {
-            const double eta = static_cast<double>(eta_f);
-            double d_lam = 0.0;
-            ll += biomass_dropout::log_locus_survived(biomass * eta, want_grad,
-                                                      d_lam);
-            if (want_grad)
+            for (const float eta_f : GenotypingData::sample_zero_etas[sample])
             {
-                d_biomass += d_lam * eta;
+                const double eta = static_cast<double>(eta_f);
+                double d_lam = 0.0;
+                ll += biomass_dropout::log_locus_failed(
+                    biomass * eta, fail_rate, want_grad, d_lam);
+                if (want_grad)
+                {
+                    d_biomass += d_lam * eta;
+                }
+            }
+        }
+        if (static_cast<std::size_t>(sample) <
+            GenotypingData::sample_observed_etas.size())
+        {
+            for (const float eta_f : GenotypingData::sample_observed_etas[sample])
+            {
+                const double eta = static_cast<double>(eta_f);
+                double d_lam = 0.0;
+                ll += log_1m_fail +
+                      biomass_dropout::log_locus_survived(biomass * eta,
+                                                          want_grad, d_lam);
+                if (want_grad)
+                {
+                    d_biomass += d_lam * eta;
+                }
             }
         }
     }
