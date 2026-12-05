@@ -105,29 +105,23 @@ class WithinHostNutsProbe
     }
 
     // Check analytic vs central finite-difference gradient for the per-sample
-    // observation NUTS potential (3D count, 4D count+biomass, or 3D
-    // binary+biomass).
+    // read-count NUTS potential (3D count or 4D count+biomass).
     Rcpp::List check_gradients(int sample, double h)
     {
         Rcpp::List out;
 
-        if (c.obs_.has_evenness() or c.obs_.has_biomass())
+        if (c.obs_.has_evenness())
         {
             c.prepare_count_eval_cache(sample);
-            const bool has_k = c.obs_.has_evenness();
             const bool has_b = c.obs_.has_biomass();
             const int dim = c.within_host_nuts_dim();
             std::vector<double> q0(dim, 0.0);
             q0[0] = math_fast::logit(static_cast<double>(c.eps_pos[sample]));
             q0[1] = math_fast::logit(static_cast<double>(c.eps_neg[sample]));
-            int cur = 2;
-            if (has_k)
-            {
-                q0[cur++] = std::log(static_cast<double>(c.obs_.evenness().kappa[sample]));
-            }
+            q0[2] = std::log(static_cast<double>(c.obs_.evenness().kappa[sample]));
             if (has_b)
             {
-                q0[cur++] = std::log(static_cast<double>(c.obs_.biomass_state().biomass[sample]));
+                q0[3] = std::log(static_cast<double>(c.obs_.biomass_state().biomass[sample]));
             }
             std::vector<double> g_ana(dim, 0.0);
             std::vector<double> g_fd(dim, 0.0);
@@ -170,32 +164,23 @@ class WithinHostNutsProbe
     {
         Rcpp::List out;
 
-        if (c.obs_.has_evenness() or c.obs_.has_biomass())
+        if (c.obs_.has_evenness())
         {
             c.prepare_count_eval_cache(sample);
-            const bool has_k = c.obs_.has_evenness();
             const bool has_b = c.obs_.has_biomass();
             const int dim = c.within_host_nuts_dim();
             std::vector<double> q0(dim, 0.0);
             std::vector<double> q1(dim, 0.0);
             q0[0] = math_fast::logit(static_cast<double>(c.eps_pos[sample]));
             q0[1] = math_fast::logit(static_cast<double>(c.eps_neg[sample]));
+            q0[2] = std::log(static_cast<double>(c.obs_.evenness().kappa[sample]));
             q1[0] = q0[0] + potential_probe_delta_ep;
             q1[1] = q0[1] + potential_probe_delta_en;
-            int k_idx = -1;
-            int b_idx = -1;
-            int cur = 2;
-            if (has_k)
-            {
-                k_idx = cur++;
-                q0[k_idx] = std::log(static_cast<double>(c.obs_.evenness().kappa[sample]));
-                q1[k_idx] = q0[k_idx] + potential_probe_delta_k;
-            }
+            q1[2] = q0[2] + potential_probe_delta_k;
             if (has_b)
             {
-                b_idx = cur++;
-                q0[b_idx] = std::log(static_cast<double>(c.obs_.biomass_state().biomass[sample]));
-                q1[b_idx] = q0[b_idx] - 0.3;
+                q0[3] = std::log(static_cast<double>(c.obs_.biomass_state().biomass[sample]));
+                q1[3] = q0[3] - 0.3;
             }
             std::vector<double> g(dim, 0.0);
             const double u0 =
@@ -206,15 +191,12 @@ class WithinHostNutsProbe
             auto apply_q = [&](Chain &copy, const std::vector<double> &q) {
                 copy.eps_pos[sample] = static_cast<float>(math_fast::sigmoid(q[0]));
                 copy.eps_neg[sample] = static_cast<float>(math_fast::sigmoid(q[1]));
-                if (has_k)
-                {
-                    copy.obs_.evenness().kappa[sample] =
-                        static_cast<float>(std::exp(q[k_idx]));
-                }
+                copy.obs_.evenness().kappa[sample] =
+                    static_cast<float>(std::exp(q[2]));
                 if (has_b)
                 {
                     copy.obs_.biomass_state().biomass[sample] =
-                        static_cast<float>(std::exp(q[b_idx]));
+                        static_cast<float>(std::exp(q[3]));
                 }
             };
             Chain copy0 = c;
@@ -229,9 +211,8 @@ class WithinHostNutsProbe
                 double lj = math_fast::log_sigmoid(q[0]) +
                             math_fast::log1m_sigmoid(q[0]) +
                             math_fast::log_sigmoid(q[1]) +
-                            math_fast::log1m_sigmoid(q[1]);
-                if (has_k) lj += q[k_idx];
-                if (has_b) lj += q[b_idx];
+                            math_fast::log1m_sigmoid(q[1]) + q[2];
+                if (has_b) lj += q[3];
                 return lj;
             };
             const double du_nuts = u1 - u0;

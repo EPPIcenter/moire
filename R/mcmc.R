@@ -240,12 +240,13 @@
 #'  \eqn{\log \alpha_{B, b}} and false-positive hierarchy intercept
 #'  \eqn{\mu_{\varepsilon^+, b}}.
 #' @param biomass_dropout Logical or `NULL`. Enable pre-PCR Poisson template
-#'  biomass dropout (ADR-0030) in both binary and read-count observation models.
-#'  Requires positive `parasite_density` data (individual unmeasured samples
-#'  may be `NA`). `NULL` (default) enables it automatically when
-#'  `parasite_density` has at least one positive value and keeps it off
-#'  otherwise; pass `FALSE` to ignore `data$parasite_density`. Cannot be
-#'  combined with `marginalize_latents = TRUE`.
+#'  biomass dropout (ADR-0030) in the read-count observation model
+#'  (`count_observation = TRUE`). Requires both read-count data and positive
+#'  `parasite_density` data (individual unmeasured samples may be `NA`). `NULL`
+#'  (default) enables it automatically when read counts and positive
+#'  `parasite_density` are both present and keeps it off otherwise; pass
+#'  `FALSE` to ignore `data$parasite_density` for biomass dropout (while
+#'  `eps_pos_density` remains available for both binary and count data).
 #' @param include_zero_read_loci Logical (default `FALSE`). When `TRUE` with
 #'  `biomass_dropout = TRUE`, scores locus-level template capture across
 #'  assayed loci under a two-cause mixture with background non-biomass failure

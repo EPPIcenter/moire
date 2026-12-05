@@ -1,8 +1,9 @@
-# Calibration checks for ADR-0030 (pre-PCR template biomass dropout,
-# informative zero-read loci, parasite-density anchoring with per-batch
-# calibration, and density-aware false-positive hierarchy):
+# Calibration checks for ADR-0030 (pre-PCR template biomass dropout in the
+# read-count observation model, informative zero-read loci with background
+# locus_failure_rate, parasite-density anchoring with per-batch calibration,
+# and density-aware false-positive hierarchy):
 #
-#   1. Exact Simulation-Based Calibration (SBC) on the binary + biomass +
+#   1. Exact Simulation-Based Calibration (SBC) on the count + biomass +
 #      include_zero_read_loci + eps_pos_density + 2-batch + non-uniform
 #      locus_efficiency model (under both NUTS and RW). Every prior and
 #      likelihood factor matches Chain's exact target distribution.
@@ -17,10 +18,17 @@
 devtools::load_all(quiet = TRUE)
 
 # Exact prior hyperparameters used in both simulator and run_mcmc().
-N_SAMPLES <- 20L
-N_LOCI <- 10L
-N_ALLELES <- 5L
+# Uses the count-model regime from geweke_within_host_nuts.R (depth = 2000,
+# floor = 0.005, detection_reads = 0, kappa ~ exp(N(0.7, 0.35^2))) where the
+# marginal Beta-Binomial truncation factor in CountObservationModel matches
+# the joint truncated Dirichlet-Multinomial normalizing constant to < 1e-3.
+N_SAMPLES <- 16L
+N_LOCI <- 8L
+N_ALLELES <- 4L
 MAX_COI <- 10L
+DEPTH <- 2000
+DETECTION_READS <- 0
+FLOOR_FRAC <- 0.005
 COI_SHAPE <- 2.0
 COI_SCALE <- 1.0
 R_ALPHA <- 1.0
@@ -31,6 +39,10 @@ EPS_POS_ALPHA <- 1.5
 EPS_POS_BETA <- 48.5
 MAX_EPS_POS <- 2.0
 MAX_EPS_NEG <- 2.0
+KAPPA_MU_MEAN <- 0.7
+KAPPA_MU_SD <- 0.35
+KAPPA_SIGMA_SHAPE <- 6.0
+KAPPA_SIGMA_SCALE <- 0.30
 BM_CAL_MEAN <- -0.5
 BM_CAL_SD <- 1.0
 BM_RESID_SD <- 0.7
@@ -52,12 +64,45 @@ BATCH <- rep(c("B1", "B2"), length.out = N_SAMPLES)
 BATCH_IDX <- ifelse(BATCH == "B1", 1L, 2L)
 LOCUS_EFF <- seq(0.6, 1.5, length.out = N_LOCI)
 
-# Draw one exact (parameters, data) pair from the binary + biomass + zero-read
+# Exact reporting floor matching CountObservationModel::reporting_floor().
+TAU_FLOOR <- max(FLOOR_FRAC, (DETECTION_READS - 0.5) / DEPTH)
+Y_MIN <- max(1L, as.integer(ceiling(FLOOR_FRAC * DEPTH - 1e-9)))
+
+# Draw discrete read counts from Dirichlet-Multinomial(depth, alphas)
+# conditioned on each called allele having >= y_min reads.
+draw_trunc_dm <- function(depth, alphas, y_min) {
+  k <- length(alphas)
+  if (k == 1L) return(as.numeric(depth))
+  if (k == 2L) {
+    lo <- y_min
+    hi <- depth - y_min
+    if (hi <= lo) return(c(lo, depth - lo))
+    ks <- seq.int(lo, hi)
+    a0 <- alphas[1L]
+    a1 <- alphas[2L]
+    lw <- lchoose(depth, ks) + lbeta(ks + a0, depth - ks + a1) - lbeta(a0, a1)
+    w <- exp(lw - max(lw))
+    d0 <- sample(ks, 1L, prob = w)
+    return(as.numeric(c(d0, depth - d0)))
+  }
+  for (attempt in seq_len(4000L)) {
+    g <- stats::rgamma(k, shape = alphas, rate = 1.0)
+    if (sum(g) <= 0) next
+    p <- g / sum(g)
+    d <- as.vector(stats::rmultinom(1L, depth, p))
+    if (all(d >= y_min)) return(as.numeric(d))
+  }
+  # Fallback (vanishingly rare at depth=400, y_min=2).
+  rem <- max(0L, depth - k * y_min)
+  p <- alphas / sum(alphas)
+  as.numeric(rep(y_min, k) + as.vector(stats::rmultinom(1L, rem, p)))
+}
+
+# Draw one exact (parameters, data) pair from the count + biomass + zero-read
 # + eps_pos_density joint prior and likelihood.
-draw_exact_binary_biomass <- function(seed) {
+draw_exact_count_biomass <- function(seed) {
   set.seed(seed)
   lam_coi <- stats::rgamma(1L, shape = COI_SHAPE, scale = COI_SCALE)
-  # Zero-truncated Poisson up to MAX_COI.
   ks <- seq_len(MAX_COI)
   probs <- stats::dpois(ks, lam_coi)
   probs <- probs / sum(probs)
@@ -72,6 +117,12 @@ draw_exact_binary_biomass <- function(seed) {
   })
   names(allele_freqs) <- paste0("L", seq_len(N_LOCI))
 
+  # Within-host evenness hierarchy.
+  kappa_mu <- stats::rnorm(1L, mean = KAPPA_MU_MEAN, sd = KAPPA_MU_SD)
+  kappa_sigma <- sqrt(1.0 / stats::rgamma(1L, shape = KAPPA_SIGMA_SHAPE, rate = KAPPA_SIGMA_SCALE))
+  log_kappa <- stats::rnorm(N_SAMPLES, mean = kappa_mu, sd = kappa_sigma)
+  kappa <- pmin(pmax(exp(log_kappa), 1e-5), 1e5)
+
   # Per-batch biomass calibration & sample biomass.
   bm_cal <- stats::rnorm(2L, mean = BM_CAL_MEAN, sd = BM_CAL_SD)
   log_bm <- stats::rnorm(N_SAMPLES,
@@ -82,8 +133,7 @@ draw_exact_binary_biomass <- function(seed) {
   # Density-aware eps_pos hierarchy.
   ep_mu <- stats::rnorm(2L, mean = EP_MU0, sd = EP_SD0)
   ep_slope <- stats::rnorm(1L, mean = 0.0, sd = EP_SLOPE_SD)
-  ep_sigma2 <- 1.0 / stats::rgamma(1L, shape = EP_SIGMA_SHAPE, rate = EP_SIGMA_SCALE)
-  ep_sigma <- sqrt(ep_sigma2)
+  ep_sigma <- sqrt(1.0 / stats::rgamma(1L, shape = EP_SIGMA_SHAPE, rate = EP_SIGMA_SCALE))
   logit_ep <- stats::rnorm(N_SAMPLES,
                            mean = ep_mu[BATCH_IDX] + ep_slope * LOG_D_CENTERED,
                            sd = ep_sigma)
@@ -95,29 +145,35 @@ draw_exact_binary_biomass <- function(seed) {
     moire:::simulate_sample_genotype(coi, allele_freqs[[l]], rel)
   })
 
-  # Exact two-factor observation likelihood (ADR-0030):
-  # Factor 1: locus survival Z_{il} ~ Bern((1 - pi_miss) * (1 - exp(-B_i * eta_l))).
-  # Factor 2: given Z_{il} = 1, present alleles survive w.p.
-  #           (1 - eps_neg_i) * (1 - binary_mech_dropout(B_i * eta_l, s)),
-  #           absent alleles appear w.p. eps_pos_i.
+  # Exact two-factor read-count observation likelihood (ADR-0030).
   obs_data <- vector("list", N_LOCI)
+  read_counts <- vector("list", N_LOCI)
+  depth_mat <- matrix(0, nrow = N_LOCI, ncol = N_SAMPLES)
   is_missing <- matrix(FALSE, nrow = N_LOCI, ncol = N_SAMPLES)
   zero_read_loci <- matrix(FALSE, nrow = N_LOCI, ncol = N_SAMPLES)
+
   for (l in seq_len(N_LOCI)) {
-    loc_list <- vector("list", N_SAMPLES)
+    loc_obs <- vector("list", N_SAMPLES)
+    loc_rc <- vector("list", N_SAMPLES)
     for (i in seq_len(N_SAMPLES)) {
       lam <- bm[i] * LOCUS_EFF[l]
       p_surv <- (1.0 - LOCUS_FAILURE_RATE) * (-expm1(-lam))
       if (stats::runif(1L) > p_surv) {
         zero_read_loci[l, i] <- TRUE
         is_missing[l, i] <- TRUE
-        loc_list[[i]] <- integer(N_ALLELES)
+        loc_obs[[i]] <- integer(N_ALLELES)
+        loc_rc[[i]] <- numeric(N_ALLELES)
       } else {
         g_pres <- true_g[[l]][[i]] > 0L
         s <- sum(g_pres)
-        p_mech <- moire:::biomass_dropout_probe(1.0, lam, as.integer(s), 0.0)$binary_val
+        p_mech <- if (s <= 1L) {
+          0.0
+        } else {
+          moire:::biomass_dropout_probe(kappa[i], lam, as.integer(s), TAU_FLOOR)$count_val
+        }
         q_neg_base <- eps_neg[i] * MAX_EPS_NEG / N_ALLELES
         q_neg <- if (s <= 1L) q_neg_base else (p_mech + (1.0 - p_mech) * q_neg_base)
+        q_neg <- min(max(q_neg, 1e-7), 1.0 - 1e-7)
         p_fp <- eps_pos[i] * MAX_EPS_POS / N_ALLELES
         y <- integer(N_ALLELES)
         for (a in seq_len(N_ALLELES)) {
@@ -127,24 +183,39 @@ draw_exact_binary_biomass <- function(seed) {
             y[a] <- as.integer(stats::runif(1L) < p_fp)
           }
         }
-        loc_list[[i]] <- y
+        rc <- numeric(N_ALLELES)
+        called <- which(y == 1L)
+        if (length(called) > 0L) {
+          rho <- max(1e-6, p_fp)
+          alphas <- ifelse(g_pres[called], kappa[i], kappa[i] * rho)
+          rc[called] <- draw_trunc_dm(DEPTH, alphas, Y_MIN)
+        }
+        loc_obs[[i]] <- y
+        loc_rc[[i]] <- rc
+        depth_mat[l, i] <- DEPTH
       }
     }
-    obs_data[[l]] <- loc_list
+    obs_data[[l]] <- loc_obs
+    read_counts[[l]] <- loc_rc
   }
 
+  sample_ids <- paste0("S", seq_len(N_SAMPLES))
   dat <- list(
     data = obs_data,
-    sample_ids = paste0("S", seq_len(N_SAMPLES)),
+    read_counts = read_counts,
+    depth = depth_mat,
+    detection_floor = list(min_reads = 0, min_fraction = FLOOR_FRAC, min_depth = 0),
+    sample_ids = sample_ids,
     loci = paste0("L", seq_len(N_LOCI)),
     is_missing = is_missing,
-    parasite_density = stats::setNames(DENSITIES, paste0("S", seq_len(N_SAMPLES))),
-    batch = stats::setNames(BATCH, paste0("S", seq_len(N_SAMPLES)))
+    parasite_density = stats::setNames(DENSITIES, sample_ids),
+    batch = stats::setNames(BATCH, sample_ids)
   )
   truth <- c(
     bm_cal_1 = bm_cal[1L],
     bm_cal_2 = bm_cal[2L],
     mean_log_bm = mean(log_bm),
+    mean_log_kappa = mean(log(kappa)),
     ep_mu_1 = ep_mu[1L],
     ep_mu_2 = ep_mu[2L],
     ep_slope = ep_slope,
@@ -155,13 +226,13 @@ draw_exact_binary_biomass <- function(seed) {
   list(data = dat, zero_read_loci = zero_read_loci, truth = truth)
 }
 
-run_sbc <- function(sampler = "nuts", n_reps = 48L, burnin = 600L, samples = 600L,
+run_sbc <- function(sampler = "nuts", n_reps = 48L, burnin = 500L, samples = 500L,
                     n_cores = 6L) {
-  cat(sprintf("\n=== SBC (%s, %d reps, burnin=%d, samples=%d) ===\n",
+  cat(sprintf("\n=== Count+Biomass SBC (%s, %d reps, burnin=%d, samples=%d) ===\n",
               sampler, n_reps, burnin, samples))
   t0 <- proc.time()[["elapsed"]]
   res_list <- parallel::mclapply(seq_len(n_reps), function(rep_i) {
-    sim <- draw_exact_binary_biomass(seed = 10000L + rep_i)
+    sim <- draw_exact_count_biomass(seed = 10000L + rep_i)
     fit <- moire::run_mcmc(
       sim$data,
       is_missing = sim$data$is_missing,
@@ -173,6 +244,11 @@ run_sbc <- function(sampler = "nuts", n_reps = 48L, burnin = 600L, samples = 600
       biomass_calibration_mean = BM_CAL_MEAN,
       biomass_calibration_sd = BM_CAL_SD,
       biomass_residual_sd = BM_RESID_SD,
+      detection_reads = DETECTION_READS,
+      kappa_mu_mean = KAPPA_MU_MEAN,
+      kappa_mu_sd = KAPPA_MU_SD,
+      kappa_sigma_shape = KAPPA_SIGMA_SHAPE,
+      kappa_sigma_scale = KAPPA_SIGMA_SCALE,
       eps_pos_density = TRUE,
       eps_pos_density_slope_sd = EP_SLOPE_SD,
       eps_pos_hier_sigma_shape = EP_SIGMA_SHAPE,
@@ -197,14 +273,15 @@ run_sbc <- function(sampler = "nuts", n_reps = 48L, burnin = 600L, samples = 600
       verbose = FALSE
     )
     ch <- fit$chains[[1L]]
-    n_d <- length(ch$eps_pos_density_slope)
     bm_mat <- do.call(cbind, lapply(ch$template_biomass, log))
+    kp_mat <- do.call(cbind, lapply(ch$within_host_evenness, log))
     en_mat <- do.call(cbind, ch$eps_neg)
     coi_mat <- do.call(cbind, ch$coi)
     draws <- list(
       bm_cal_1 = ch$biomass_calibration[[1L]],
       bm_cal_2 = ch$biomass_calibration[[2L]],
       mean_log_bm = rowMeans(bm_mat),
+      mean_log_kappa = rowMeans(kp_mat),
       ep_mu_1 = ch$eps_pos_hier_mu[[1L]],
       ep_mu_2 = ch$eps_pos_hier_mu[[2L]],
       ep_slope = ch$eps_pos_density_slope,
@@ -249,84 +326,84 @@ run_count_nuts_vs_rw <- function(burnin = 1500L, samples = 3000L) {
     within_host_evenness = 0.8, read_depth = c(200, 1500),
     detection_floor = 0.01
   )
-  sim$parasite_density <- exp(seq(log(2), log(3000), length.out = 16L))
-  sim$batch <- rep(c("B1", "B2"), length.out = 16L)
-  for (s in 1:4) {
-    for (l in 1:2) {
-      sim$data[[l]][[s]] <- integer(6L)
-      sim$read_counts[[l]][[s]] <- numeric(6L)
-      sim$depth[l, s] <- 0
-      sim$is_missing[l, s] <- TRUE
+  sim$is_missing <- matrix(FALSE, nrow = 10L, ncol = 16L)
+  sim$is_missing[1L, 1:4] <- TRUE
+  sim$is_missing[2L, 1:2] <- TRUE
+  for (l in 1:2) {
+    for (i in which(sim$is_missing[l, ])) {
+      sim$data[[l]][[i]] <- integer(6L)
+      sim$read_counts[[l]][[i]] <- numeric(6L)
+      sim$depth[l, i] <- 0
     }
   }
-  eff <- seq(0.7, 1.4, length.out = 10L)
+  sim$parasite_density <- stats::setNames(
+    exp(seq(log(5), log(5000), length.out = 16L)), sim$sample_ids
+  )
+  sim$batch <- stats::setNames(rep(c("A", "B"), length.out = 16L), sim$sample_ids)
 
+  t0 <- proc.time()[["elapsed"]]
   fit_nuts <- moire::run_mcmc(
     sim, is_missing = sim$is_missing,
     biomass_dropout = TRUE, include_zero_read_loci = TRUE,
-    eps_pos_density = TRUE, locus_efficiency = eff,
-    within_host_sampler = "nuts",
-    burnin = burnin, samples_per_chain = samples,
+    locus_failure_rate = LOCUS_FAILURE_RATE,
+    eps_pos_density = TRUE, within_host_sampler = "nuts",
+    burnin = burnin, samples_per_chain = samples, thin = 2L,
     pt_chains = 1L, num_chains = 2L, num_cores = 2L,
-    seed = 101L, verbose = FALSE
+    seed = 701L, verbose = FALSE
   )
+  t1 <- proc.time()[["elapsed"]]
   fit_rw <- moire::run_mcmc(
     sim, is_missing = sim$is_missing,
     biomass_dropout = TRUE, include_zero_read_loci = TRUE,
-    eps_pos_density = TRUE, locus_efficiency = eff,
-    within_host_sampler = "rw",
-    burnin = burnin, samples_per_chain = samples,
+    locus_failure_rate = LOCUS_FAILURE_RATE,
+    eps_pos_density = TRUE, within_host_sampler = "rw",
+    burnin = burnin, samples_per_chain = samples, thin = 2L,
     pt_chains = 1L, num_chains = 2L, num_cores = 2L,
-    seed = 201L, verbose = FALSE
+    seed = 702L, verbose = FALSE
   )
+  t2 <- proc.time()[["elapsed"]]
 
-  pool_scalar <- function(fit, field) {
-    unlist(lapply(fit$chains, `[[`, field), use.names = FALSE)
+  extract <- function(fit) {
+    list(
+      bm_cal_1 = unlist(lapply(fit$chains, function(c) c$biomass_calibration[[1L]])),
+      bm_cal_2 = unlist(lapply(fit$chains, function(c) c$biomass_calibration[[2L]])),
+      mean_log_bm = unlist(lapply(fit$chains, function(c) {
+        rowMeans(do.call(cbind, lapply(c$template_biomass, log)))
+      })),
+      mean_log_kappa = unlist(lapply(fit$chains, function(c) {
+        rowMeans(do.call(cbind, lapply(c$within_host_evenness, log)))
+      })),
+      ep_slope = unlist(lapply(fit$chains, `[[`, "eps_pos_density_slope")),
+      ep_sigma = unlist(lapply(fit$chains, `[[`, "eps_pos_hier_sigma")),
+      mean_coi = unlist(lapply(fit$chains, function(c) {
+        rowMeans(do.call(cbind, c$coi))
+      }))
+    )
   }
-  pool_idx <- function(fit, field, idx) {
-    unlist(lapply(fit$chains, function(ch) ch[[field]][[idx]]), use.names = FALSE)
-  }
-  rows <- list(
-    c("biomass_calibration[1]", mean(pool_idx(fit_nuts, "biomass_calibration", 1L)),
-      stats::sd(pool_idx(fit_nuts, "biomass_calibration", 1L)),
-      mean(pool_idx(fit_rw, "biomass_calibration", 1L))),
-    c("biomass_calibration[2]", mean(pool_idx(fit_nuts, "biomass_calibration", 2L)),
-      stats::sd(pool_idx(fit_nuts, "biomass_calibration", 2L)),
-      mean(pool_idx(fit_rw, "biomass_calibration", 2L))),
-    c("eps_pos_density_slope", mean(pool_scalar(fit_nuts, "eps_pos_density_slope")),
-      stats::sd(pool_scalar(fit_nuts, "eps_pos_density_slope")),
-      mean(pool_scalar(fit_rw, "eps_pos_density_slope"))),
-    c("eps_pos_hier_sigma", mean(pool_scalar(fit_nuts, "eps_pos_hier_sigma")),
-      stats::sd(pool_scalar(fit_nuts, "eps_pos_hier_sigma")),
-      mean(pool_scalar(fit_rw, "eps_pos_hier_sigma"))),
-    c("log_bm[1] (low dens)", mean(log(pool_idx(fit_nuts, "template_biomass", 1L))),
-      stats::sd(log(pool_idx(fit_nuts, "template_biomass", 1L))),
-      mean(log(pool_idx(fit_rw, "template_biomass", 1L)))),
-    c("log_bm[16] (high dens)", mean(log(pool_idx(fit_nuts, "template_biomass", 16L))),
-      stats::sd(log(pool_idx(fit_nuts, "template_biomass", 16L))),
-      mean(log(pool_idx(fit_rw, "template_biomass", 16L)))),
-    c("evenness_log_mean", mean(pool_scalar(fit_nuts, "evenness_log_mean")),
-      stats::sd(pool_scalar(fit_nuts, "evenness_log_mean")),
-      mean(pool_scalar(fit_rw, "evenness_log_mean"))),
-    c("mean_coi", mean(pool_scalar(fit_nuts, "mean_coi")),
-      stats::sd(pool_scalar(fit_nuts, "mean_coi")),
-      mean(pool_scalar(fit_rw, "mean_coi")))
-  )
-  df <- data.frame(
-    param = vapply(rows, `[`, character(1), 1L),
-    nuts_mean = round(as.numeric(vapply(rows, `[`, character(1), 2L)), 4),
-    rw_mean = round(as.numeric(vapply(rows, `[`, character(1), 4L)), 4),
-    nuts_sd = round(as.numeric(vapply(rows, `[`, character(1), 3L)), 4),
-    stringsAsFactors = FALSE
-  )
-  df$z_diff <- round((df$nuts_mean - df$rw_mean) / pmax(df$nuts_sd, 1e-6), 3)
-  print(df)
-  df
+  dn <- extract(fit_nuts)
+  dr <- extract(fit_rw)
+  rows <- lapply(names(dn), function(nm) {
+    mn <- mean(dn[[nm]])
+    mr <- mean(dr[[nm]])
+    sd_pool <- sqrt(0.5 * (stats::var(dn[[nm]]) + stats::var(dr[[nm]])))
+    data.frame(
+      param = nm,
+      nuts_mean = round(mn, 3),
+      rw_mean = round(mr, 3),
+      z_diff = round((mn - mr) / max(sd_pool, 1e-9), 3),
+      stringsAsFactors = FALSE
+    )
+  })
+  tbl <- do.call(rbind, rows)
+  print(tbl)
+  cat(sprintf("NUTS: %.1fs | RW: %.1fs | max |z_diff| = %.3f\n",
+              t1 - t0, t2 - t1, max(abs(tbl$z_diff))))
+  tbl
 }
 
-tbl_nuts <- run_sbc("nuts")
-tbl_rw <- run_sbc("rw")
-if (nzchar(Sys.getenv("RUN_COUNT_EQUIV", "1")) &&
-    Sys.getenv("RUN_COUNT_EQUIV", "1") != "0") {
-  tbl_cnt <- run_count_nuts_vs_rw(burnin = 1000L, samples = 2000L)
+n_reps <- as.integer(Sys.getenv("N_REPS", "48"))
+run_sbc("nuts", n_reps = n_reps)
+run_sbc("rw", n_reps = n_reps)
+if (Sys.getenv("RUN_COUNT_EQUIV", "1") == "1") {
+  run_count_nuts_vs_rw()
 }

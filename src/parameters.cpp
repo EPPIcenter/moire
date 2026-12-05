@@ -137,7 +137,7 @@ Parameters::Parameters(const Rcpp::List &args)
             UtilFunctions::r_to_float(args["eps_pos_hier_sigma_scale"]);
     }
     within_host_use_nuts =
-        (count_observation or biomass_dropout) and
+        count_observation and
         args.containsElementNamed("within_host_use_nuts") and
         UtilFunctions::r_to_bool(args["within_host_use_nuts"]);
 

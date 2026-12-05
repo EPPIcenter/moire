@@ -314,8 +314,8 @@ std::shared_ptr<const ObservationModel> make_observation_model(
             params.max_eps_neg, params.max_eps_pos, params.floor_fraction,
             params.floor_reads, params.detection_reads, params.biomass_dropout);
     }
-    return std::make_shared<BinaryObservationModel>(
-        params.max_eps_neg, params.max_eps_pos, params.biomass_dropout);
+    return std::make_shared<BinaryObservationModel>(params.max_eps_neg,
+                                                    params.max_eps_pos);
 }
 
 // P(a present allele goes unreported), which has two sources the reads can

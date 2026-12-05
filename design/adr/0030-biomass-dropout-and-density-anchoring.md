@@ -37,9 +37,10 @@ mechanism sees **pre-PCR template capture bottlenecks**:
 
 ## Decision
 
-Add an opt-in pre-PCR **template biomass** and **parasite-density anchoring**
-layer spanning both read-count and binary observation models in `run_mcmc()`,
-plus density anchoring in `phase_samples()`.
+Add an opt-in pre-PCR **template biomass** layer to the read-count observation
+model (`count_observation = TRUE`), a **density-aware false-positive hierarchy**
+(`eps_pos_density`) across both binary and read-count models in `run_mcmc()`,
+and density anchoring in `phase_samples()`.
 
 ### 1. Per-sample template biomass and per-batch calibration
 
@@ -98,22 +99,21 @@ The observation likelihood factors cleanly with no double-counting:
    - For $s \ge 2$: conditional on $N_{\text{tot}} \ge 1$, an allele with share
      $\pi \in (0, 1)$ captures zero templates with exact probability
      $$g(\pi; \Lambda) = P(n_a = 0 \mid N_{\text{tot}} \ge 1, \pi) = \frac{e^{-\Lambda \pi} - e^{-\Lambda}}{1 - e^{-\Lambda}}.$$
-     - **Read-count mode (`count_observation = TRUE`):** averaging over
-       $\pi \sim \mathrm{Beta}(\kappa_i, \kappa_i(s-1))$ and combining pre-PCR
-       capture loss with the post-PCR reporting floor $\tau = \tau(D_{il})$ on
-       the same $\pi$ draw avoids double-counting the small-$\pi$ tail:
-       $$p_{\text{mech}}(\kappa_i, \Lambda, s, \tau) = I_\tau(\kappa_i, \kappa_i(s-1)) + \int_{\tau}^{1} g(\pi; \Lambda)\, f_{\mathrm{Beta}(\kappa_i, \kappa_i(s-1))}(\pi)\, d\pi.$$
-       Evaluated to near-machine precision via a singularity-free power-transform
-       Gauss–Legendre quadrature with exact analytical partials
-       $(\partial/\partial \Lambda, \partial/\partial \kappa_i)$, short-circuiting
-       to $I_\tau$ whenever $40 / \Lambda \le \tau$.
-     - **Binary mode (`count_observation = FALSE`):** under equal shares $\pi = 1/s$,
-       $$p_{\text{mech}}(\Lambda, s) = g(1/s; \Lambda) = \frac{e^{-\Lambda / s} - e^{-\Lambda}}{1 - e^{-\Lambda}},$$
-       stored in the existing `ObservationSampleCache::by_size` table.
+     Averaging over $\pi \sim \mathrm{Beta}(\kappa_i, \kappa_i(s-1))$ and
+     combining pre-PCR capture loss with the post-PCR reporting floor
+     $\tau = \tau(D_{il})$ on the same $\pi$ draw avoids double-counting the
+     small-$\pi$ tail:
+     $$p_{\text{mech}}(\kappa_i, \Lambda, s, \tau) = I_\tau(\kappa_i, \kappa_i(s-1)) + \int_{\tau}^{1} g(\pi; \Lambda)\, f_{\mathrm{Beta}(\kappa_i, \kappa_i(s-1))}(\pi)\, d\pi.$$
+     Evaluated to near-machine precision via a singularity-free power-transform
+     Gauss–Legendre quadrature with exact analytical partials
+     $(\partial/\partial \Lambda, \partial/\partial \kappa_i)$, short-circuiting
+     to $I_\tau$ whenever $40 / \Lambda \le \tau$. (`biomass_dropout` applies
+     only to `count_observation = TRUE`, where read depth and $\kappa_i$
+     separate minor-allele skew from pre-PCR template loss.)
    - Combined with baseline assay dropout:
      $\delta = \mathrm{clamp}\bigl(p_{\text{mech}} + (1 - p_{\text{mech}}) q_{\text{neg}},\; 10^{-7},\; 1 - 10^{-7}\bigr)$.
    - Exact limits: as $B_i \to \infty$, $p_{\text{mech}}$ converges identically
-     to the existing floor/binary models; as $B_i \to 0^+$, $g(\pi; \Lambda) \to 1 - \pi$
+     to the existing floor model; as $B_i \to 0^+$, $g(\pi; \Lambda) \to 1 - \pi$
      (expected surviving alleles $s \cdot \mathbb{E}[\pi] = 1$, exact single-template limit).
 
 ### 3. Density-aware false-positive hierarchy (`eps_pos_density`)
@@ -138,15 +138,16 @@ by exact conjugate Inverse-Gamma Gibbs for $\sigma_{\varepsilon^+}^2$.
 - **Bit-identical default:** When `parasite_density` is absent and
   `biomass_dropout = FALSE`, no new state or RNG draws are allocated and
   `run_mcmc()` is bit-identical to pre-ADR-0030 builds.
-- **Within-host NUTS:** `update_within_host_count_nuts()` generalizes to:
+- **Within-host NUTS:** `update_within_host_count_nuts()` handles:
   - 3D `(logit(eps_pos), logit(eps_neg), log(kappa))` for read counts without biomass (unchanged);
   - 4D `(logit(eps_pos), logit(eps_neg), log(kappa), log(B))` for read counts with biomass;
-  - 3D `(logit(eps_pos), logit(eps_neg), log(B))` for binary with biomass;
   paired with exact conjugate Gibbs hyperparameter updates (`update_biomass_hyper()`,
   `update_eps_pos_hyper()`), plus random-walk fallbacks (`update_biomass()`)
   under `within_host_sampler = "rw"`.
-- **Incompatibility:** `biomass_dropout = TRUE` cannot be combined with
-  `marginalize_latents = TRUE` (EGF requires genotype-size-independent dropout).
+- **Scope:** `biomass_dropout = TRUE` requires `count_observation = TRUE` and
+  positive `parasite_density` data (so it is automatically disjoint from
+  `marginalize_latents = TRUE`). `eps_pos_density` works on both binary and
+  read-count data (including with `marginalize_latents = TRUE`).
 - **Post-hoc phasing (`phase_samples()`):** Accepts optional `parasite_density`
   (and `batch`) to set per-sample `log_template_scale_prior` centers anchored to
   either `fit`'s posterior mean `biomass_calibration` or the marginalized
@@ -175,10 +176,10 @@ by exact conjugate Inverse-Gamma Gibbs for $\sigma_{\varepsilon^+}^2$.
 - **NUTS gradients & move hygiene (`tests/testthat/test-biomass-dropout.R`):**
   `within_host_nuts_gradient_probe` (`max_rel_err < 5e-6`),
   `within_host_nuts_potential_probe` (`abs_err < 5e-3`), and
-  `sweep_state_probe` (zero stale state and zero drift) pass across 4D
-  count+biomass and 3D binary+biomass with `include_zero_read_loci = TRUE`,
-  `eps_pos_density = TRUE`, 2 batches, and non-uniform `locus_efficiency`
-  under both `"nuts"` and `"rw"`.
+  `sweep_state_probe` (zero stale state and zero drift) pass for 4D
+  count+biomass (`include_zero_read_loci = TRUE`, `locus_failure_rate = 0.02`,
+  `eps_pos_density = TRUE`, 2 batches, non-uniform `locus_efficiency`, under
+  both `"nuts"` and `"rw"`) and for binary `eps_pos_density = TRUE`.
 - **Determinism & persistence:** `within_chain_threads` (`2 == 4`),
   `checkpoint_trace_probe`, live Parquet run store (`output_dir`),
   `export_parquet()`, `resume_mcmc()`, `draw_blocks()`, and `summarize_fit()` /
@@ -186,29 +187,31 @@ by exact conjugate Inverse-Gamma Gibbs for $\sigma_{\varepsilon^+}^2$.
   `parasite_density` / `biomass_dropout` match `moire-v4` identically across
   all sampled parameters and likelihood/prior traces.
 - **Calibration (`data-raw/biomass_dropout_checks/geweke_biomass.R`):**
-  Exact 48-replicate SBC on binary + biomass + zero-read loci
+  Exact 48-replicate SBC on the full 4D read-count + biomass + zero-read loci
   (`locus_failure_rate = 0.02`) + `eps_pos_density` + 2 batches + non-uniform
-  `locus_efficiency` yields uniform ranks across all 9 monitored parameters
-  under both NUTS (`min KS p = 0.0065`, Bonferroni `0.06`, `mean_u` in
-  `[0.44, 0.56]`) and RW (`min KS p = 0.0245`, Bonferroni `0.22`), and
-  long-chain 4D Count+Biomass NUTS vs. RW posterior means agree within
-  `|z_diff| <= 0.19`.
-- **Recovery & outlier robustness (`data-raw/biomass_dropout_checks/low_density_recovery.R`):**
-  On 40 simulated infections spanning 5–5,000 p/µL across 2 batches with
-  mechanistic pre-PCR dropout, density-dependent contamination, and a 2%
-  non-biomass locus-failure rate:
-  - `baseline_counts`: COI MAE `0.544`, high-density eCOI MAE `0.309`.
-  - `anchored_mar` (`include_zero_read_loci = FALSE`): COI MAE `0.453`,
-    high-density eCOI MAE `0.210`.
-  - `anchored_zrl_mix02` (`include_zero_read_loci = TRUE`,
-    `locus_failure_rate = 0.02`): best overall — COI MAE `0.443`,
-    low-density eCOI MAE `0.439`, high-density eCOI MAE `0.197`,
-    `cor(log B, truth) = 0.988`.
-  - `anchored_zrl_pure0` (`locus_failure_rate = 0`): collapses on high-density
-    outliers (COI MAE `0.560`, high-density eCOI MAE `0.559`).
-  With shared `(tau, size)` `BetaQuadNodes`,
-  hoisted $\Lambda$ constants, high-$\Lambda$ node sharing, and 8% log-bucketing
-  when $> 12$ distinct locus efficiencies are supplied, wall-clock overhead on
-  $N = 60$ panels is **1.13×–1.28×** (uniform $\eta_l$) and **1.17×–1.48×**
-  (varying $\eta_l$ per locus) across binary, 25–100 locus count panels, and
-  `clone_families = TRUE` (**0.89×** uniform / **1.37×** varying).
+  `locus_efficiency` model yields uniform ranks across all 10 monitored
+  parameters under both NUTS (`min KS p = 0.183`, `mean_u` in `[0.431, 0.520]`)
+  and RW (`min KS p = 0.143`, `mean_u` in `[0.428, 0.514]`), and long-chain 4D
+  Count+Biomass NUTS vs. RW posterior means agree within `|z_diff| <= 0.19`.
+- **Ablation & outlier robustness (`data-raw/biomass_dropout_checks/ablation.R`,
+  `low_density_recovery.R`):**
+  - Across 3 seeds × 40 samples in both moderate-skew + density-dependent
+    contamination (Regime A: $\kappa = 1.5, \beta_{\varepsilon^+} = -0.35$) and
+    strong-skew + constant contamination (Regime B: $\kappa = 0.6,
+    \beta_{\varepsilon^+} = 0$), `biomass_dropout` + `eps_pos_density`
+    (`full_zrl_ep`) is the only arm that wins globally in both regimes
+    (COI MAE `0.700 -> 0.564` in A, `0.616 -> 0.546` in B; eCOI MAE
+    `0.361 -> 0.324` in A, `0.412 -> 0.326` in B; low-density 90% CI coverage
+    `0.744 -> 0.846` in A). A simpler density-dependent `eps_neg` logit-normal
+    hierarchy failed to improve over `eps_pos_density` alone (`0.391` / `0.409`
+    eCOI MAE) because an unanchored `eps_neg` slope is confounded with COI.
+  - With a 2% non-biomass locus-failure rate (`low_density_recovery.R`),
+    `locus_failure_rate = 0.02` stays best overall (COI MAE `0.443`,
+    high-density eCOI MAE `0.197`, `cor(log B, truth) = 0.988`) whereas pure
+    Poisson (`locus_failure_rate = 0`) collapses on high-density outliers
+    (COI MAE `0.560`, high-density eCOI MAE `0.559`).
+  - With shared `(tau, size)` `BetaQuadNodes`, hoisted $\Lambda$ constants,
+    high-$\Lambda$ node sharing, and 8% log-bucketing when $> 12$ distinct
+    locus efficiencies are supplied, wall-clock overhead on $N = 60$ count
+    panels is **1.13×–1.28×** (uniform $\eta_l$) and **1.17×–1.48×** (varying
+    $\eta_l$ per locus), and **0.89×–1.37×** with `clone_families = TRUE`.

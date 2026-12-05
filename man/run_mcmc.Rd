@@ -451,12 +451,13 @@ Gives each batch its own biomass calibration intercept
 \eqn{\mu_{\varepsilon^+, b}}.}
 
 \item{biomass_dropout}{Logical or \code{NULL}. Enable pre-PCR Poisson template
-biomass dropout (ADR-0030) in both binary and read-count observation models.
-Requires positive \code{parasite_density} data (individual unmeasured samples
-may be \code{NA}). \code{NULL} (default) enables it automatically when
-\code{parasite_density} has at least one positive value and keeps it off
-otherwise; pass \code{FALSE} to ignore \code{data$parasite_density}. Cannot be
-combined with \code{marginalize_latents = TRUE}.}
+biomass dropout (ADR-0030) in the read-count observation model
+(\code{count_observation = TRUE}). Requires both read-count data and positive
+\code{parasite_density} data (individual unmeasured samples may be \code{NA}). \code{NULL}
+(default) enables it automatically when read counts and positive
+\code{parasite_density} are both present and keeps it off otherwise; pass
+\code{FALSE} to ignore \code{data$parasite_density} for biomass dropout (while
+\code{eps_pos_density} remains available for both binary and count data).}
 
 \item{include_zero_read_loci}{Logical (default \code{FALSE}). When \code{TRUE} with
 \code{biomass_dropout = TRUE}, scores locus-level template capture across

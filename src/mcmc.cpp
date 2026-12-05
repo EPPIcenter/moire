@@ -298,8 +298,7 @@ void MCMC::sweep_chain(Chain &chain, Parameters const &params,
             run("start_families", [&] { chain.start_families(step); });
         }
     }
-    if ((params.count_observation or params.biomass_dropout) and
-        params.within_host_use_nuts)
+    if (params.count_observation and params.within_host_use_nuts)
     {
         run("within_host_count_nuts",
             [&] { chain.update_within_host_count_nuts(step); });

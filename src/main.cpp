@@ -496,8 +496,7 @@ Rcpp::List build_mcmc_result(MCMC const &mcmc, bool max_runtime_reached,
                     Rcpp::Named("drift_hyper") =
                         summarize_one(fn.nuts_drift_hyper)));
     }
-    if ((params.count_observation or params.biomass_dropout) and
-        params.within_host_use_nuts)
+    if (params.count_observation and params.within_host_use_nuts)
     {
         auto const &cold = mcmc.chains[mcmc.swap_indices[0]];
         auto summarize_vec =

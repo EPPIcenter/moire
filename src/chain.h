@@ -8,7 +8,6 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include "binary_observation_model.h"
 #include "block_nuts.h"
 #include "clone_groups.h"
 #include "combination_indices_generator.h"
@@ -452,7 +451,6 @@ class Chain
     {
         block_nuts::BlockNutsScratch nuts_scratch{};
         CountSampleEvalCache eval_cache{};
-        BinarySampleEvalCache binary_eval_cache{};
         std::vector<Observation> obs_row{};
         std::vector<const std::vector<int> *> latent_row{};
         std::vector<double> q{};

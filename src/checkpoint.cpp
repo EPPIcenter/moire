@@ -387,8 +387,7 @@ Rcpp::List Chain::save_state() const
         MOIRE_EPS_POS_HIER_STATE(MOIRE_PUT)
 #undef MOIRE_PUT
     }
-    if ((obs_.has_evenness() or obs_.has_biomass()) and
-        params.within_host_use_nuts)
+    if (obs_.has_evenness() and params.within_host_use_nuts)
     {
         w.put("within_host_nuts.count_sample", count_sample_nuts_);
     }
@@ -467,8 +466,7 @@ void Chain::load_state(Rcpp::List state)
         MOIRE_EPS_POS_HIER_STATE(MOIRE_GET)
 #undef MOIRE_GET
     }
-    if ((obs_.has_evenness() or obs_.has_biomass()) and
-        params.within_host_use_nuts)
+    if (obs_.has_evenness() and params.within_host_use_nuts)
     {
         in.get("within_host_nuts.count_sample", count_sample_nuts_);
     }

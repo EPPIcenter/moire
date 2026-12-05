@@ -70,8 +70,7 @@ struct SampleErrorState
 // when the sample's error parameters change. ObservationState owns it (one
 // live and one saved copy per sample) so that the model itself stays stateless
 // and can be shared across the tempering ladder. Its layout is the model's
-// business; the presence/absence model leaves it empty unless biomass dropout
-// is active.
+// business; the presence/absence model leaves it empty.
 struct ObservationSampleCache
 {
     std::vector<float> values;
@@ -148,11 +147,8 @@ class ObservationModel
     // this to decide whether to hold the parameters only a count model has.
     virtual bool uses_reads() const { return false; }
 
-    // Whether the model fills `ObservationSampleCache` (true for the count
-    // model, and for the binary model when pre-PCR biomass dropout is active).
-    virtual bool uses_cache() const { return uses_reads(); }
-
-    // Whether pre-PCR template biomass dropout is active (ADR-0030).
+    // Whether pre-PCR template biomass dropout is active (ADR-0030; count
+    // observation model only).
     virtual bool uses_biomass() const { return false; }
 
     // Fill the per-sample cache `error_terms` will index into. Called once

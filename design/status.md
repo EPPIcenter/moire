@@ -142,11 +142,12 @@ Update this file when a feature changes state.
   parasite-density anchoring with per-batch calibration, and density-aware
   false-positive hierarchy (`biomass_dropout`, `parasite_density`, `batch`,
   `include_zero_read_loci`, `locus_failure_rate`, `eps_pos_density`; ADR-0030):
-  - Auto-enabled (`biomass_dropout = NULL`) when `parasite_density` is
-    supplied (via `load_long_form_data(density_col = ..., batch_col = ...)` or
-    directly in `run_mcmc()`) and requires positive `parasite_density` data
-    (unanchored biomass without qPCR is disallowed; `biomass_dropout = FALSE`
-    opts out; bit-identical to `moire-v4` when off).
+  - Auto-enabled (`biomass_dropout = NULL`) when both read counts
+    (`count_observation = TRUE`) and `parasite_density` are supplied (via
+    `load_long_form_data(density_col = ..., batch_col = ...)` or directly in
+    `run_mcmc()`) and requires both read-count and positive `parasite_density`
+    data (`biomass_dropout = FALSE` opts out; `eps_pos_density` works on both
+    binary and count data; bit-identical to `moire-v4` when off).
   - Two-factor Poisson capture model (`src/biomass_dropout.h`): optional
     locus-level survival (`include_zero_read_loci = TRUE`) with background
     non-biomass failure floor `locus_failure_rate` (default `0.02`, protecting
@@ -154,10 +155,10 @@ Update this file when a feature changes state.
     conditional allele-level pre-PCR dropout combined with the post-PCR
     reporting floor on the same strain-proportion draw, preserving $O(1)$
     per-locus evaluation for all transmission, frequency, and clone moves.
-  - Generalizes `within_host_sampler = "nuts"` (`src/within_host_nuts.cpp`) to
-    4D `(eps_pos, eps_neg, kappa, B)` (counts + biomass) and 3D
-    `(eps_pos, eps_neg, B)` (binary + biomass), paired with exact conjugate
-    Gibbs for per-batch `biomass_calibration` and Schur-complement conjugate
+  - Extends `within_host_sampler = "nuts"` (`src/within_host_nuts.cpp`) to
+    4D `(eps_pos, eps_neg, kappa, B)` (read counts + biomass), paired with
+    exact conjugate Gibbs for per-batch `biomass_calibration` and
+    Schur-complement conjugate
     Gibbs for `eps_pos_density` (`src/observation_state.cpp`), with `"rw"`
     fallbacks.
   - Summarized by `summarize_template_biomass()` and `summarize_fit()`, stored

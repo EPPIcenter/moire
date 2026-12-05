@@ -454,8 +454,8 @@ option_layers <- list(
     }
   ),
   within_host_obs = list(
-    used = function(model) model$observation == "counts" || model$biomass_dropout,
-    without = "the count observation model or `biomass_dropout = TRUE`",
+    used = function(model) model$observation == "counts",
+    without = "the count observation model",
     options = c("within_host_sampler"),
     resolve = function(args, data) {
       wh_sampler <- args$within_host_sampler
@@ -465,7 +465,7 @@ option_layers <- list(
       }
       args$within_host_sampler <- wh_sampler
       args$within_host_use_nuts <- identical(wh_sampler, "nuts") &&
-        (isTRUE(args$count_observation) || isTRUE(args$biomass_dropout))
+        isTRUE(args$count_observation)
       args
     }
   ),
@@ -766,6 +766,14 @@ check_option_rules <- function(args, changed) {
       call. = FALSE
     )
   }
+  if (args$biomass_dropout && !isTRUE(args$count_observation)) {
+    stop(
+      "`biomass_dropout = TRUE` requires `count_observation = TRUE` ",
+      "(read-count data); pass `biomass_dropout = FALSE` to use ",
+      "`eps_pos_density` alone on binary data",
+      call. = FALSE
+    )
+  }
   if (args$biomass_dropout && !isTRUE(args$has_parasite_density)) {
     stop(
       "`biomass_dropout = TRUE` requires positive `parasite_density` data ",
@@ -773,18 +781,10 @@ check_option_rules <- function(args, changed) {
       call. = FALSE
     )
   }
-  if (args$marginalize_latents && args$biomass_dropout) {
-    stop(
-      "`marginalize_latents = TRUE` cannot be combined with ",
-      "`biomass_dropout = TRUE` (pass `biomass_dropout = FALSE` to use ",
-      "`eps_pos_density` alone under exact latent marginalization)",
-      call. = FALSE
-    )
-  }
   if (args$include_zero_read_loci && !args$biomass_dropout) {
     stop(
       "`include_zero_read_loci = TRUE` requires `biomass_dropout = TRUE` ",
-      "(with `parasite_density` data)",
+      "(with read-count and `parasite_density` data)",
       call. = FALSE
     )
   }
@@ -1207,10 +1207,11 @@ resolve_density_and_batch_shape <- function(args, data) {
     args$sample_batch <- as.integer(match(as.character(batch), bnames) - 1L)
   }
 
-  # 3. biomass_dropout: NULL auto-enables when parasite_density is present
-  #    and stays off otherwise (requiring qPCR density to anchor biomass).
+  # 3. biomass_dropout: NULL auto-enables when both read counts and
+  #    parasite_density are present, and stays off otherwise.
   if (is.null(args$biomass_dropout)) {
-    args$biomass_dropout <- isTRUE(args$has_parasite_density)
+    args$biomass_dropout <- isTRUE(args$count_observation) &&
+      isTRUE(args$has_parasite_density)
   }
   require_flag(args$biomass_dropout, "biomass_dropout")
 

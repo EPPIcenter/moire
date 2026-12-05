@@ -1,6 +1,5 @@
 #include "chain.h"
 
-#include "binary_observation_model.h"
 #include "count_observation_model.h"
 #include "math_fast.h"
 
@@ -11,10 +10,10 @@
 
 namespace
 {
-// Per-sample dense-mass NUTS configuration for the observation parameters:
-//   count only:       3D (logit(eps_pos), logit(eps_neg), log(kappa))
-//   count + biomass:  4D (logit(eps_pos), logit(eps_neg), log(kappa), log(B))
-//   binary + biomass: 3D (logit(eps_pos), logit(eps_neg), log(B))
+// Per-sample dense-mass NUTS configuration for the read-count observation
+// parameters:
+//   count only:      3D (logit(eps_pos), logit(eps_neg), log(kappa))
+//   count + biomass: 4D (logit(eps_pos), logit(eps_neg), log(kappa), log(B))
 // A max_tree_depth of 4 allows up to 2^4 - 1 = 15 leapfrog steps per
 // transition. target_accept = 0.8 follows Hoffman & Gelman (2014) for
 // well-conditioned low-dimensional targets; initial_step = 0.2 is conservative
@@ -82,16 +81,7 @@ bool valid_biomass_float(float b_f) noexcept
 
 int Chain::within_host_nuts_dim() const noexcept
 {
-    int d = 2;
-    if (obs_.has_evenness())
-    {
-        ++d;
-    }
-    if (obs_.has_biomass())
-    {
-        ++d;
-    }
-    return d;
+    return obs_.has_biomass() ? 4 : 3;
 }
 
 void Chain::initialize_within_host_nuts()
@@ -103,7 +93,7 @@ void Chain::initialize_within_host_nuts()
         return;
     }
 
-    if (obs_.has_evenness() or obs_.has_biomass())
+    if (obs_.has_evenness())
     {
         const std::size_t n = genotyping_data.num_samples;
         const int dim = within_host_nuts_dim();
@@ -137,22 +127,11 @@ void Chain::prepare_count_eval_cache_into(int sample,
         sc.obs_row[l] = observation_at(static_cast<int>(l), sample);
         sc.latent_row[l] = &latent_genotypes_new[l][sample];
     }
-    if (obs_.has_evenness())
-    {
-        const auto &model =
-            static_cast<const CountObservationModel &>(obs_.model());
-        model.prepare_eval_cache(sc.obs_row, sc.latent_row,
-                                 GenotypingData::bucket_depths,
-                                 error_state(sample).max_latent, sc.eval_cache);
-    }
-    else
-    {
-        const auto &model =
-            static_cast<const BinaryObservationModel &>(obs_.model());
-        model.prepare_eval_cache(sc.obs_row, sc.latent_row,
-                                 error_state(sample).max_latent,
-                                 sc.binary_eval_cache);
-    }
+    const auto &model =
+        static_cast<const CountObservationModel &>(obs_.model());
+    model.prepare_eval_cache(sc.obs_row, sc.latent_row,
+                             GenotypingData::bucket_depths,
+                             error_state(sample).max_latent, sc.eval_cache);
 }
 
 void Chain::prepare_count_eval_cache(int sample)
@@ -166,48 +145,32 @@ double Chain::count_sample_potential_and_grad_with(
     CountSampleNutsScratch &sc) const
 {
     const double pos_inf = std::numeric_limits<double>::infinity();
-    const bool has_k = obs_.has_evenness();
     const bool has_b = obs_.has_biomass();
-    const int k_idx = has_k ? 2 : -1;
-    const int b_idx = has_b ? (has_k ? 3 : 2) : -1;
 
     const double u_ep = q[0];
     const double u_en = q[1];
-    if (!std::isfinite(u_ep) or !std::isfinite(u_en))
+    const double v_k = q[2];
+    if (!std::isfinite(u_ep) or !std::isfinite(u_en) or !std::isfinite(v_k))
     {
         return pos_inf;
     }
     const double ep = math_fast::sigmoid(u_ep);
     const double en = math_fast::sigmoid(u_en);
+    const double k = std::exp(v_k);
     if (!(ep > nuts_eps_min and ep < nuts_eps_max) or
         !(en > nuts_eps_min and en < nuts_eps_max) or
-        !valid_eps_floats(static_cast<float>(ep), static_cast<float>(en)))
+        !(k > nuts_kappa_min and k < nuts_kappa_max) or
+        !valid_eps_floats(static_cast<float>(ep), static_cast<float>(en)) or
+        !valid_kappa_float(static_cast<float>(k)))
     {
         return pos_inf;
-    }
-
-    double v_k = 0.0;
-    double k = 1.0;
-    if (has_k)
-    {
-        v_k = q[k_idx];
-        if (!std::isfinite(v_k))
-        {
-            return pos_inf;
-        }
-        k = std::exp(v_k);
-        if (!(k > nuts_kappa_min and k < nuts_kappa_max) or
-            !valid_kappa_float(static_cast<float>(k)))
-        {
-            return pos_inf;
-        }
     }
 
     double v_b = 0.0;
     double b = 0.0;
     if (has_b)
     {
-        v_b = q[b_idx];
+        v_b = q[3];
         if (!std::isfinite(v_b))
         {
             return pos_inf;
@@ -224,30 +187,13 @@ double Chain::count_sample_potential_and_grad_with(
     double d_en = 0.0;
     double d_k = 0.0;
     double d_b = 0.0;
-    double ll = 0.0;
-
-    if (has_k)
-    {
-        const auto &model =
-            static_cast<const CountObservationModel &>(obs_.model());
-        if (has_b)
-        {
-            ll = model.log_likelihood_and_grad(sc.eval_cache, ep, en, k, b,
-                                               d_ep, d_en, d_k, d_b);
-        }
-        else
-        {
-            ll = model.log_likelihood_and_grad(sc.eval_cache, ep, en, k, d_ep,
-                                               d_en, d_k);
-        }
-    }
-    else
-    {
-        const auto &model =
-            static_cast<const BinaryObservationModel &>(obs_.model());
-        ll = model.log_likelihood_and_grad(sc.binary_eval_cache, ep, en, b,
-                                           d_ep, d_en, d_b);
-    }
+    const auto &model =
+        static_cast<const CountObservationModel &>(obs_.model());
+    double ll =
+        has_b ? model.log_likelihood_and_grad(sc.eval_cache, ep, en, k, b, d_ep,
+                                              d_en, d_k, d_b)
+              : model.log_likelihood_and_grad(sc.eval_cache, ep, en, k, d_ep,
+                                              d_en, d_k);
 
     if (has_b and params.include_zero_read_loci)
     {
@@ -292,23 +238,19 @@ double Chain::count_sample_potential_and_grad_with(
                          log_beta_fn(a_en, b_en);
     const double d_lp_en = a_en_eff - (a_en_eff + b_en_eff) * en;
 
-    double log_target = w * ll + lp_ep + lp_en;
+    // Lognormal prior on within-host evenness + log-transform Jacobian.
+    const WithinHostEvenness &ev = obs_.evenness();
+    const double mu = static_cast<double>(ev.mu);
+    const double sigma = static_cast<double>(ev.sigma);
+    const double inv_s2 = 1.0 / (sigma * sigma);
+    const double diff = v_k - mu;
+    const double lp_k = -0.5 * diff * diff * inv_s2 - std::log(sigma);
+    const double d_lp_k = -diff * inv_s2;
+
+    double log_target = w * ll + lp_ep + lp_en + lp_k;
     grad_u[0] = -(w * d_ep * ep * (1.0 - ep) + d_lp_ep);
     grad_u[1] = -(w * d_en * en * (1.0 - en) + d_lp_en);
-
-    if (has_k)
-    {
-        // Lognormal prior on within-host evenness + log-transform Jacobian.
-        const WithinHostEvenness &ev = obs_.evenness();
-        const double mu = static_cast<double>(ev.mu);
-        const double sigma = static_cast<double>(ev.sigma);
-        const double inv_s2 = 1.0 / (sigma * sigma);
-        const double diff = v_k - mu;
-        const double lp_k = -0.5 * diff * diff * inv_s2 - std::log(sigma);
-        const double d_lp_k = -diff * inv_s2;
-        log_target += lp_k;
-        grad_u[k_idx] = -(w * d_k * k + d_lp_k);
-    }
+    grad_u[2] = -(w * d_k * k + d_lp_k);
 
     if (has_b)
     {
@@ -316,7 +258,7 @@ double Chain::count_sample_potential_and_grad_with(
         const double lp_b = obs_.biomass_state().log_prior_log_scale(
             sample, v_b, params, d_lp_b);
         log_target += lp_b;
-        grad_u[b_idx] = -(w * d_b * b + d_lp_b);
+        grad_u[3] = -(w * d_b * b + d_lp_b);
     }
 
     return -log_target;
@@ -325,10 +267,7 @@ double Chain::count_sample_potential_and_grad_with(
 double Chain::count_sample_potential_and_grad(int sample, const double *q,
                                               double *grad_u)
 {
-    if (obs_.has_evenness())
-    {
-        serial_count_nuts_scratch_.eval_cache = count_eval_cache_;
-    }
+    serial_count_nuts_scratch_.eval_cache = count_eval_cache_;
     return count_sample_potential_and_grad_with(sample, q, grad_u,
                                                 serial_count_nuts_scratch_);
 }
@@ -339,11 +278,8 @@ void Chain::update_within_host_count_nuts_sample(
     Sampler::BetaLogTerms const &ep_terms,
     Sampler::BetaLogTerms const &en_terms)
 {
-    const bool has_k = obs_.has_evenness();
     const bool has_b = obs_.has_biomass();
     const int dim = within_host_nuts_dim();
-    const int k_idx = has_k ? 2 : -1;
-    const int b_idx = has_b ? (has_k ? 3 : 2) : -1;
 
     const auto normal01 = [&rng]() -> double {
         return static_cast<double>(rng.sample_normal(0.0f, 1.0f));
@@ -356,13 +292,10 @@ void Chain::update_within_host_count_nuts_sample(
     sc.q.resize(dim);
     sc.q[0] = math_fast::logit(static_cast<double>(eps_pos[i]));
     sc.q[1] = math_fast::logit(static_cast<double>(eps_neg[i]));
-    if (has_k)
-    {
-        sc.q[k_idx] = std::log(static_cast<double>(obs_.evenness().kappa[i]));
-    }
+    sc.q[2] = std::log(static_cast<double>(obs_.evenness().kappa[i]));
     if (has_b)
     {
-        sc.q[b_idx] =
+        sc.q[3] =
             std::log(static_cast<double>(obs_.biomass_state().biomass[i]));
     }
 
@@ -393,23 +326,15 @@ void Chain::update_within_host_count_nuts_sample(
     {
         const float new_ep = static_cast<float>(math_fast::sigmoid(sc.q[0]));
         const float new_en = static_cast<float>(math_fast::sigmoid(sc.q[1]));
-        if (!valid_eps_floats(new_ep, new_en))
+        const float new_k = static_cast<float>(std::exp(sc.q[2]));
+        if (!valid_eps_floats(new_ep, new_en) or !valid_kappa_float(new_k))
         {
             return;
-        }
-        float new_k = 1.0f;
-        if (has_k)
-        {
-            new_k = static_cast<float>(std::exp(sc.q[k_idx]));
-            if (!valid_kappa_float(new_k))
-            {
-                return;
-            }
         }
         float new_b = 0.0f;
         if (has_b)
         {
-            new_b = static_cast<float>(std::exp(sc.q[b_idx]));
+            new_b = static_cast<float>(std::exp(sc.q[3]));
             if (!valid_biomass_float(new_b))
             {
                 return;
@@ -418,10 +343,7 @@ void Chain::update_within_host_count_nuts_sample(
 
         eps_pos[i] = new_ep;
         eps_neg[i] = new_en;
-        if (has_k)
-        {
-            obs_.evenness().kappa[i] = new_k;
-        }
+        obs_.evenness().kappa[i] = new_k;
         if (has_b)
         {
             obs_.biomass_state().biomass[i] = new_b;
@@ -431,13 +353,10 @@ void Chain::update_within_host_count_nuts_sample(
         {
             calculate_eps_pos_likelihood(i);
             calculate_eps_neg_likelihood(i);
+            calculate_kappa_likelihood(i);
             save_eps_pos_likelihood(i);
             save_eps_neg_likelihood(i);
-            if (has_k)
-            {
-                calculate_kappa_likelihood(i);
-                save_kappa_likelihood(i);
-            }
+            save_kappa_likelihood(i);
             if (has_b)
             {
                 calculate_biomass_likelihood(i);
@@ -458,16 +377,13 @@ void Chain::update_within_host_count_nuts_sample(
         {
             const float ep_p = eps_pos_log_prior_val(i, new_ep, &ep_terms);
             const float en_p = Sampler::log_dbeta_safe(new_en, en_terms);
+            const float kp_p = obs_.evenness().log_prior(i);
             eps_pos_prior_new[i] = ep_p;
             eps_pos_prior_old[i] = ep_p;
             eps_neg_prior_new[i] = en_p;
             eps_neg_prior_old[i] = en_p;
-            if (has_k)
-            {
-                const float kp_p = obs_.evenness().log_prior(i);
-                kappa_prior_new[i] = kp_p;
-                kappa_prior_old[i] = kp_p;
-            }
+            kappa_prior_new[i] = kp_p;
+            kappa_prior_old[i] = kp_p;
             if (has_b)
             {
                 const float bm_p = obs_.biomass_state().log_prior(i, params);
@@ -504,10 +420,7 @@ void Chain::update_within_host_count_nuts_sample(
         }
         ++eps_pos_accept[i];
         ++eps_neg_accept[i];
-        if (has_k)
-        {
-            ++obs_.evenness().accept[i];
-        }
+        ++obs_.evenness().accept[i];
         if (has_b)
         {
             ++obs_.biomass_state().accept[i];
@@ -517,7 +430,7 @@ void Chain::update_within_host_count_nuts_sample(
 
 void Chain::update_within_host_count_nuts(int iteration)
 {
-    if (!obs_.has_evenness() and !obs_.has_biomass())
+    if (!obs_.has_evenness())
     {
         return;
     }
@@ -555,10 +468,7 @@ void Chain::update_within_host_count_nuts(int iteration)
         resync_totals();
     }
 
-    if (obs_.has_evenness())
-    {
-        update_kappa_hyper();
-    }
+    update_kappa_hyper();
     if (obs_.has_biomass())
     {
         update_biomass_hyper();

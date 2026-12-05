@@ -29,7 +29,7 @@ void ObservationState::compute(int sample, const SampleErrorState &state,
 {
     SampleObservation &s = live_[sample];
     const std::size_t num_loci = data.num_loci;
-    if (model_->uses_cache())
+    if (model_->uses_reads())
     {
         row_scratch.assign(num_loci, Observation{});
         for (std::size_t l = 0; l < num_loci; ++l)

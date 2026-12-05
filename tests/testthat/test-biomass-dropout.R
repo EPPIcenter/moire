@@ -211,16 +211,27 @@ test_that("biomass_dropout, include_zero_read_loci, and eps_pos_density option r
   expect_identical(a_auto$args$num_batches, 2L)
   expect_identical(a_auto$args$within_host_sampler, "nuts")
 
-  # Binary + biomass_dropout activates within_host_sampler = "nuts" silently.
+  # Binary data with parasite_density leaves biomass_dropout off by default and
+  # auto-enables eps_pos_density alone (even with marginalize_latents = TRUE).
   expect_no_warning(
-    a_bin <- moire:::resolve_mcmc_args(bsim, is_missing = bsim$is_missing,
-                                       biomass_dropout = TRUE,
-                                       within_host_sampler = "nuts")
+    a_bin <- moire:::resolve_mcmc_args(bsim, is_missing = bsim$is_missing)
   )
-  expect_true(a_bin$args$biomass_dropout)
-  expect_identical(a_bin$args$within_host_sampler, "nuts")
+  expect_false(a_bin$args$biomass_dropout)
+  expect_true(a_bin$args$eps_pos_density)
+  expect_false(a_bin$args$within_host_use_nuts)
+  expect_no_warning(
+    a_bin_marg <- moire:::resolve_mcmc_args(bsim, is_missing = bsim$is_missing,
+                                            marginalize_latents = TRUE)
+  )
+  expect_false(a_bin_marg$args$biomass_dropout)
+  expect_true(a_bin_marg$args$eps_pos_density)
 
   # Incompatible combinations error cleanly.
+  expect_error(
+    moire:::resolve_mcmc_args(bsim, is_missing = bsim$is_missing,
+                              biomass_dropout = TRUE),
+    "count_observation"
+  )
   expect_error(
     moire:::resolve_mcmc_args(csim_no_d, is_missing = csim_no_d$is_missing,
                               biomass_dropout = TRUE),
@@ -230,11 +241,6 @@ test_that("biomass_dropout, include_zero_read_loci, and eps_pos_density option r
     moire:::resolve_mcmc_args(csim_no_d, is_missing = csim_no_d$is_missing,
                               include_zero_read_loci = TRUE),
     "include_zero_read_loci"
-  )
-  expect_error(
-    moire:::resolve_mcmc_args(bsim, is_missing = bsim$is_missing,
-                              biomass_dropout = TRUE, marginalize_latents = TRUE),
-    "marginalize_latents"
   )
   expect_error(
     moire:::resolve_mcmc_args(csim_no_d, is_missing = csim_no_d$is_missing,
@@ -295,7 +301,7 @@ test_that("locus_failure_rate prevents a single non-biomass missing locus from c
   expect_gt(bm_mix, 5 * bm_pure)
 })
 
-test_that("within_host_nuts FD gradient and potential parity hold for count+biomass (4D) and binary+biomass (3D)", {
+test_that("within_host_nuts FD gradient and potential parity hold for count+biomass (4D)", {
   csim <- bm_count_sim(seed = 301L, n = 12L, loci = 10L, alleles = 6L,
                        kappa = 0.75, eps_pos = 0.06, eps_neg = 0.1)
   eff <- seq(0.6, 1.5, length.out = 10L)
@@ -321,30 +327,6 @@ test_that("within_host_nuts FD gradient and potential parity hold for count+biom
     expect_lt(p$count_sample$abs_err, 5e-3)
   }
 
-  bsim <- bm_binary_sim(seed = 302L, n = 12L, loci = 10L, alleles = 6L,
-                        eps_pos = 0.05, eps_neg = 0.1)
-  bargs <- probe_args(
-    bsim,
-    biomass_dropout = TRUE,
-    include_zero_read_loci = TRUE,
-    eps_pos_density = TRUE,
-    locus_efficiency = eff,
-    within_host_sampler = "nuts",
-    burnin = 10, seed = 32L
-  )
-  for (s in c(1L, 3L, 6L, 10L)) {
-    g <- moire:::within_host_nuts_gradient_probe(
-      bargs, sample_1based = s, eps_fd = 1e-5, warmup_sweeps = 5L
-    )
-    expect_identical(g$count_sample$dim, 3L)
-    expect_identical(length(g$count_sample$analytic), 3L)
-    expect_lt(g$count_sample$max_rel_err, 1e-6)
-    p <- moire:::within_host_nuts_potential_probe(
-      bargs, sample_1based = s, warmup_sweeps = 5L
-    )
-    expect_lt(p$count_sample$abs_err, 1e-3)
-  }
-
   # Many (>12) distinct locus efficiencies trigger 8% log-bucketing and shared
   # high-lambda BetaQuadNodes; verify exact FD gradient and potential parity.
   csim20 <- bm_count_sim(seed = 303L, n = 8L, loci = 20L, alleles = 5L,
@@ -367,7 +349,7 @@ test_that("within_host_nuts FD gradient and potential parity hold for count+biom
   }
 })
 
-test_that("sweep_state_probe leaves zero stale state across count/binary biomass regimes (NUTS and RW)", {
+test_that("sweep_state_probe leaves zero stale state across count biomass and binary eps_pos_density", {
   csim <- bm_count_sim(seed = 401L, n = 12L, loci = 8L, alleles = 5L)
   bsim <- bm_binary_sim(seed = 402L, n = 12L, loci = 8L, alleles = 5L)
   eff <- seq(0.7, 1.4, length.out = 8L)
@@ -383,15 +365,9 @@ test_that("sweep_state_probe leaves zero stale state across count/binary biomass
       eps_pos_density = TRUE, locus_efficiency = eff,
       within_host_sampler = "rw", burnin = 12, seed = 42L
     ),
-    binary_nuts = probe_args(
-      bsim, biomass_dropout = TRUE, include_zero_read_loci = TRUE,
-      eps_pos_density = TRUE, locus_efficiency = eff,
-      within_host_sampler = "nuts", burnin = 12, seed = 43L
-    ),
-    binary_rw = probe_args(
-      bsim, biomass_dropout = TRUE, include_zero_read_loci = TRUE,
-      eps_pos_density = TRUE, locus_efficiency = eff,
-      within_host_sampler = "rw", burnin = 12, seed = 44L
+    binary_ep_density = probe_args(
+      bsim, biomass_dropout = FALSE, eps_pos_density = TRUE,
+      burnin = 12, seed = 43L
     )
   )
 
@@ -407,7 +383,7 @@ test_that("sweep_state_probe leaves zero stale state across count/binary biomass
   }
 })
 
-test_that("within_chain_threads is bit-identical for biomass_dropout (count and binary, NUTS and RW)", {
+test_that("within_chain_threads is bit-identical for count biomass_dropout (NUTS/RW) and binary eps_pos_density", {
   csim <- bm_count_sim(seed = 501L, n = 16L, loci = 8L, alleles = 5L)
   bsim <- bm_binary_sim(seed = 502L, n = 16L, loci = 8L, alleles = 5L)
 
@@ -430,24 +406,22 @@ test_that("within_chain_threads is bit-identical for biomass_dropout (count and 
     expect_identical(fc2$chains[[1]]$template_biomass, fc4$chains[[1]]$template_biomass)
     expect_identical(fc2$chains[[1]]$biomass_calibration, fc4$chains[[1]]$biomass_calibration)
     expect_identical(fc2$chains[[1]]$eps_pos_density_slope, fc4$chains[[1]]$eps_pos_density_slope)
-
-    fb2 <- moire::run_mcmc(
-      bsim, is_missing = bsim$is_missing,
-      biomass_dropout = TRUE, include_zero_read_loci = TRUE,
-      eps_pos_density = TRUE, within_host_sampler = sampler,
-      burnin = 12, samples_per_chain = 12, pt_chains = 1,
-      within_chain_threads = 2L, seed = 52L, verbose = FALSE
-    )
-    fb4 <- moire::run_mcmc(
-      bsim, is_missing = bsim$is_missing,
-      biomass_dropout = TRUE, include_zero_read_loci = TRUE,
-      eps_pos_density = TRUE, within_host_sampler = sampler,
-      burnin = 12, samples_per_chain = 12, pt_chains = 1,
-      within_chain_threads = 4L, seed = 52L, verbose = FALSE
-    )
-    expect_identical(fb2$chains[[1]]$llik_sample, fb4$chains[[1]]$llik_sample)
-    expect_identical(fb2$chains[[1]]$template_biomass, fb4$chains[[1]]$template_biomass)
   }
+
+  fb2 <- moire::run_mcmc(
+    bsim, is_missing = bsim$is_missing,
+    biomass_dropout = FALSE, eps_pos_density = TRUE,
+    burnin = 12, samples_per_chain = 12, pt_chains = 1,
+    within_chain_threads = 2L, seed = 52L, verbose = FALSE
+  )
+  fb4 <- moire::run_mcmc(
+    bsim, is_missing = bsim$is_missing,
+    biomass_dropout = FALSE, eps_pos_density = TRUE,
+    burnin = 12, samples_per_chain = 12, pt_chains = 1,
+    within_chain_threads = 4L, seed = 52L, verbose = FALSE
+  )
+  expect_identical(fb2$chains[[1]]$llik_sample, fb4$chains[[1]]$llik_sample)
+  expect_identical(fb2$chains[[1]]$eps_pos_density_slope, fb4$chains[[1]]$eps_pos_density_slope)
 })
 
 test_that("checkpoint reload is bit-identical with biomass_dropout, zero-read loci, and eps_pos_density", {
@@ -462,8 +436,7 @@ test_that("checkpoint reload is bit-identical with biomass_dropout, zero-read lo
 
   bsim <- bm_binary_sim(seed = 602L, n = 10L, loci = 6L, alleles = 5L)
   bargs <- probe_args(
-    bsim, biomass_dropout = TRUE, include_zero_read_loci = TRUE,
-    eps_pos_density = TRUE, within_host_sampler = "rw",
+    bsim, biomass_dropout = FALSE, eps_pos_density = TRUE,
     burnin = 12, samples_per_chain = 12, pt_chains = 2, seed = 62L
   )
   tr_b <- moire:::checkpoint_trace_probe(bargs, sweeps = 24L, checkpoint_every = 6L)
