@@ -1,4 +1,5 @@
 #include "binary_observation_model.h"
+#include "biomass_dropout.h"
 #include "count_observation_model.h"
 #include "founder_latent_proposal.h"
 #include "sampler.h"
@@ -193,4 +194,35 @@ double count_dropout_probability(double kappa, int size, double depth,
     const CountObservationModel model(1.0f, 1.0f, floor_fraction, floor_reads,
                                       detection_reads);
     return model.dropout_probability(kappa, size, depth, q_neg);
+}
+
+// Direct probe of pre-PCR template biomass dropout math and analytic partials
+// (ADR-0030) for numerical quadrature and finite-difference unit tests.
+// [[Rcpp::export]]
+Rcpp::List biomass_dropout_probe(double kappa, double lambda, int size,
+                                 double tau, double fail_rate = 0.0)
+{
+    double dk = 0.0;
+    double dl = 0.0;
+    const double count_val = biomass_dropout::count_mech_dropout(
+        kappa, lambda, size, tau, true, true, dk, dl);
+    double bin_dl = 0.0;
+    const double bin_val =
+        biomass_dropout::binary_mech_dropout(lambda, size, true, bin_dl);
+    double surv_dl = 0.0;
+    const double log_surv =
+        biomass_dropout::log_locus_survived(lambda, true, surv_dl);
+    double fail_dl = 0.0;
+    const double log_fail =
+        biomass_dropout::log_locus_failed(lambda, fail_rate, true, fail_dl);
+    return Rcpp::List::create(
+        Rcpp::Named("count_val") = count_val,
+        Rcpp::Named("count_dk") = dk,
+        Rcpp::Named("count_dlambda") = dl,
+        Rcpp::Named("binary_val") = bin_val,
+        Rcpp::Named("binary_dlambda") = bin_dl,
+        Rcpp::Named("log_survived") = log_surv,
+        Rcpp::Named("log_survived_dlambda") = surv_dl,
+        Rcpp::Named("log_failed") = log_fail,
+        Rcpp::Named("log_failed_dlambda") = fail_dl);
 }

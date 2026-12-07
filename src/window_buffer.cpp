@@ -182,6 +182,11 @@ std::int64_t r_ev_acc(const Chain &c)
     const auto *ev = c.evenness();
     return ev != nullptr ? sum_1d(ev->accept) : 0;
 }
+std::int64_t r_bm_acc(const Chain &c)
+{
+    const auto *bm = c.biomass_state();
+    return bm != nullptr ? sum_1d(bm->accept) : 0;
+}
 std::int64_t r_sf_pcn_acc(const Chain &c)
 {
     return sum_2d(c.site_field().pcn_accept);
@@ -222,6 +227,7 @@ SamplerFlags SamplerFlags::from_parameters(const Parameters &params)
     f.kin_table_moves = params.kin_table_moves;
     f.clone_families = params.clone_families;
     f.count_observation = params.count_observation;
+    f.biomass_dropout = params.biomass_dropout;
     f.site_field = params.site_field;
     f.outcross = params.outcross;
     f.co_transmission = params.co_transmission;
@@ -248,6 +254,7 @@ SamplerFlags SamplerFlags::from_r_list(const Rcpp::List &args)
         f.count_observation =
             Rcpp::as<std::string>(args["observation"]) == "counts";
     }
+    f.biomass_dropout = read_opt_bool(args, "biomass_dropout", false);
 
     f.site_field = read_opt_bool(args, "site_field", false);
 
@@ -351,6 +358,11 @@ std::vector<SamplerSpec> active_samplers(const SamplerFlags &flags)
         out.push_back({"within_host_evenness", "mh", "within_host_evenness",
                        false, r_ev_acc, nullptr});
     }
+    if (flags.biomass_dropout)
+    {
+        out.push_back({"template_biomass", "mh", "template_biomass", false,
+                       r_bm_acc, nullptr});
+    }
     if (flags.site_field)
     {
         out.push_back({"site_field_pcn", "pcn", "site_field", true,
@@ -420,6 +432,12 @@ WindowBuffer::WindowBuffer(const Parameters &params, const GenotypingData &data)
       has_populations_table_(has_pop_weight_ || has_pop_drift_ ||
                              has_pop_coi_ || has_co_transmission_),
       has_count_observation_(params.count_observation),
+      has_biomass_dropout_(params.biomass_dropout),
+      has_biomass_calibration_(params.biomass_dropout &&
+                               params.has_parasite_density),
+      has_eps_pos_density_(params.eps_pos_density),
+      has_batches_table_(has_biomass_calibration_ || has_eps_pos_density_),
+      num_batches_(std::max(1, params.num_batches)),
       has_clone_sharing_(params.clone_sharing),
       has_clone_families_(params.clone_families),
       has_group_drift_(params.clone_families && params.group_parents == 0),
@@ -477,6 +495,10 @@ void WindowBuffer::record_sweep(const MCMC &mcmc, int iteration,
 
     record_run_scalars(cold, iter);
     record_samples(cold, iter);
+    if (has_batches_table_)
+    {
+        record_batches(cold, iter);
+    }
     if (has_populations_table_)
     {
         record_populations(cold, iter);
@@ -565,6 +587,12 @@ void WindowBuffer::record_run_scalars(const Chain &cold, double iter)
         rs_evenness_mu_.push_back(ev->mu);
         rs_evenness_sigma_.push_back(ev->sigma);
     }
+    if (has_eps_pos_density_)
+    {
+        const EpsPosHierarchy *eh = cold.eps_pos_hier();
+        rs_eps_pos_slope_.push_back(eh->beta);
+        rs_eps_pos_sigma_.push_back(eh->sigma);
+    }
     if (has_co_transmission_)
     {
         rs_ct_duplication_.push_back(cold.psi);
@@ -575,6 +603,8 @@ void WindowBuffer::record_samples(const Chain &cold, double iter)
 {
     const WithinHostEvenness *ev =
         has_count_observation_ ? cold.evenness() : nullptr;
+    const TemplateBiomass *bm =
+        has_biomass_dropout_ ? cold.biomass_state() : nullptr;
     for (std::size_t i = 0; i < num_samples_; ++i)
     {
         smp_iter_.push_back(iter);
@@ -594,9 +624,34 @@ void WindowBuffer::record_samples(const Chain &cold, double iter)
         {
             smp_evenness_.push_back(ev->kappa[i]);
         }
+        if (has_biomass_dropout_)
+        {
+            smp_biomass_.push_back(bm->biomass[i]);
+        }
         if (has_co_transmission_)
         {
             smp_co_transmitting_.push_back(cold.b[i]);
+        }
+    }
+}
+
+void WindowBuffer::record_batches(const Chain &cold, double iter)
+{
+    const TemplateBiomass *bm =
+        has_biomass_calibration_ ? cold.biomass_state() : nullptr;
+    const EpsPosHierarchy *eh =
+        has_eps_pos_density_ ? cold.eps_pos_hier() : nullptr;
+    for (int b = 0; b < num_batches_; ++b)
+    {
+        batch_iter_.push_back(iter);
+        batch_idx_.push_back(b + 1);
+        if (has_biomass_calibration_)
+        {
+            batch_biomass_cal_.push_back(bm->log_alpha[b]);
+        }
+        if (has_eps_pos_density_)
+        {
+            batch_eps_pos_mu_.push_back(eh->mu[b]);
         }
     }
 }
@@ -1099,6 +1154,11 @@ Rcpp::List WindowBuffer::take_tables()
             t.add("evenness_log_mean", to_numeric(rs_evenness_mu_));
             t.add("evenness_log_sd", to_numeric(rs_evenness_sigma_));
         }
+        if (has_eps_pos_density_)
+        {
+            t.add("eps_pos_density_slope", to_numeric(rs_eps_pos_slope_));
+            t.add("eps_pos_hier_sigma", to_numeric(rs_eps_pos_sigma_));
+        }
         if (has_co_transmission_)
         {
             t.add("co_transmission_duplication",
@@ -1127,11 +1187,31 @@ Rcpp::List WindowBuffer::take_tables()
         {
             t.add("within_host_evenness", to_numeric(smp_evenness_));
         }
+        if (has_biomass_dropout_)
+        {
+            t.add("template_biomass", to_numeric(smp_biomass_));
+        }
         if (has_co_transmission_)
         {
             t.add("co_transmitting", smp_co_transmitting_);
         }
         tables.add("samples", t.list());
+    }
+
+    if (!batch_iter_.empty())
+    {
+        NamedList t;
+        t.add("iteration", batch_iter_);
+        t.add("batch_idx", batch_idx_);
+        if (has_biomass_calibration_)
+        {
+            t.add("biomass_calibration", to_numeric(batch_biomass_cal_));
+        }
+        if (has_eps_pos_density_)
+        {
+            t.add("eps_pos_hier_mu", to_numeric(batch_eps_pos_mu_));
+        }
+        tables.add("batches", t.list());
     }
 
     if (!pop_iter_.empty())
@@ -1455,6 +1535,8 @@ void WindowBuffer::clear()
     rs_outsider_local_rate_.clear();
     rs_evenness_mu_.clear();
     rs_evenness_sigma_.clear();
+    rs_eps_pos_slope_.clear();
+    rs_eps_pos_sigma_.clear();
     rs_ct_duplication_.clear();
 
     smp_iter_.clear();
@@ -1465,7 +1547,13 @@ void WindowBuffer::clear()
     smp_eps_neg_.clear();
     smp_population_.clear();
     smp_evenness_.clear();
+    smp_biomass_.clear();
     smp_co_transmitting_.clear();
+
+    batch_iter_.clear();
+    batch_idx_.clear();
+    batch_biomass_cal_.clear();
+    batch_eps_pos_mu_.clear();
 
     pop_iter_.clear();
     pop_pop_.clear();

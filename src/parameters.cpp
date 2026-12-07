@@ -4,6 +4,7 @@
 #include "mcmc_utils.h"
 
 #include <cmath>
+#include <limits>
 
 Parameters::Parameters(const Rcpp::List &args)
 {
@@ -64,6 +65,77 @@ Parameters::Parameters(const Rcpp::List &args)
     psi_alpha = UtilFunctions::r_to_float(args["psi_alpha"]);
     psi_beta = UtilFunctions::r_to_float(args["psi_beta"]);
     fixed_psi = UtilFunctions::r_to_bool(args["fixed_psi"]);
+    biomass_dropout = args.containsElementNamed("biomass_dropout") and
+                      UtilFunctions::r_to_bool(args["biomass_dropout"]);
+    include_zero_read_loci =
+        biomass_dropout and
+        args.containsElementNamed("include_zero_read_loci") and
+        UtilFunctions::r_to_bool(args["include_zero_read_loci"]);
+    locus_failure_rate =
+        args.containsElementNamed("locus_failure_rate")
+            ? UtilFunctions::r_to_float(args["locus_failure_rate"])
+            : 0.02f;
+    has_parasite_density =
+        args.containsElementNamed("has_parasite_density") and
+        UtilFunctions::r_to_bool(args["has_parasite_density"]);
+    if (has_parasite_density and
+        args.containsElementNamed("log_parasite_density") and
+        !Rf_isNull(args["log_parasite_density"]))
+    {
+        Rcpp::NumericVector ld = args["log_parasite_density"];
+        log_parasite_density.resize(ld.size());
+        for (R_xlen_t i = 0; i < ld.size(); ++i)
+        {
+            log_parasite_density[i] =
+                Rcpp::NumericVector::is_na(ld[i])
+                    ? std::numeric_limits<float>::quiet_NaN()
+                    : static_cast<float>(ld[i]);
+        }
+    }
+    num_batches = args.containsElementNamed("num_batches")
+                      ? UtilFunctions::r_to_int(args["num_batches"])
+                      : 1;
+    if (num_batches < 1)
+    {
+        num_batches = 1;
+    }
+    if (args.containsElementNamed("sample_batch") and
+        !Rf_isNull(args["sample_batch"]))
+    {
+        sample_batch = UtilFunctions::r_to_vector_int(args["sample_batch"]);
+    }
+    if (args.containsElementNamed("biomass_calibration_mean"))
+    {
+        biomass_calibration_mean =
+            UtilFunctions::r_to_float(args["biomass_calibration_mean"]);
+        biomass_calibration_sd =
+            UtilFunctions::r_to_float(args["biomass_calibration_sd"]);
+        biomass_residual_sd =
+            UtilFunctions::r_to_float(args["biomass_residual_sd"]);
+        biomass_prior_mean =
+            UtilFunctions::r_to_float(args["biomass_prior_mean"]);
+        biomass_prior_sd = UtilFunctions::r_to_float(args["biomass_prior_sd"]);
+    }
+    eps_pos_density = args.containsElementNamed("eps_pos_density") and
+                      UtilFunctions::r_to_bool(args["eps_pos_density"]);
+    if (eps_pos_density and
+        args.containsElementNamed("centered_log_density") and
+        !Rf_isNull(args["centered_log_density"]))
+    {
+        centered_log_density =
+            UtilFunctions::r_to_vector_float(args["centered_log_density"]);
+    }
+    if (args.containsElementNamed("eps_pos_hier_mu0"))
+    {
+        eps_pos_hier_mu0 = UtilFunctions::r_to_float(args["eps_pos_hier_mu0"]);
+        eps_pos_hier_sd0 = UtilFunctions::r_to_float(args["eps_pos_hier_sd0"]);
+        eps_pos_density_slope_sd =
+            UtilFunctions::r_to_float(args["eps_pos_density_slope_sd"]);
+        eps_pos_hier_sigma_shape =
+            UtilFunctions::r_to_float(args["eps_pos_hier_sigma_shape"]);
+        eps_pos_hier_sigma_scale =
+            UtilFunctions::r_to_float(args["eps_pos_hier_sigma_scale"]);
+    }
     within_host_use_nuts =
         count_observation and
         args.containsElementNamed("within_host_use_nuts") and

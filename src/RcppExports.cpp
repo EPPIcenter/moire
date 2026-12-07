@@ -672,6 +672,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// biomass_dropout_probe
+Rcpp::List biomass_dropout_probe(double kappa, double lambda, int size, double tau, double fail_rate);
+RcppExport SEXP _moire_biomass_dropout_probe(SEXP kappaSEXP, SEXP lambdaSEXP, SEXP sizeSEXP, SEXP tauSEXP, SEXP fail_rateSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type kappa(kappaSEXP);
+    Rcpp::traits::input_parameter< double >::type lambda(lambdaSEXP);
+    Rcpp::traits::input_parameter< int >::type size(sizeSEXP);
+    Rcpp::traits::input_parameter< double >::type tau(tauSEXP);
+    Rcpp::traits::input_parameter< double >::type fail_rate(fail_rateSEXP);
+    rcpp_result_gen = Rcpp::wrap(biomass_dropout_probe(kappa, lambda, size, tau, fail_rate));
+    return rcpp_result_gen;
+END_RCPP
+}
 // phased_dp_eval_cpp
 Rcpp::List phased_dp_eval_cpp(Rcpp::IntegerMatrix counts, Rcpp::IntegerVector locus_lengths, Rcpp::NumericVector p, Rcpp::NumericVector read_disp, double eps, Rcpp::Nullable<Rcpp::NumericMatrix> allele_freqs, Rcpp::Nullable<Rcpp::LogicalVector> obs_active, Rcpp::Nullable<Rcpp::NumericVector> panel_alleles, Rcpp::Nullable<Rcpp::NumericVector> locus_efficiency, bool dropout_enabled, double template_scale, bool relatedness_enabled, double urn_r, bool unobs_surv_allowed, double eps_stab, bool want_grad);
 RcppExport SEXP _moire_phased_dp_eval_cpp(SEXP countsSEXP, SEXP locus_lengthsSEXP, SEXP pSEXP, SEXP read_dispSEXP, SEXP epsSEXP, SEXP allele_freqsSEXP, SEXP obs_activeSEXP, SEXP panel_allelesSEXP, SEXP locus_efficiencySEXP, SEXP dropout_enabledSEXP, SEXP template_scaleSEXP, SEXP relatedness_enabledSEXP, SEXP urn_rSEXP, SEXP unobs_surv_allowedSEXP, SEXP eps_stabSEXP, SEXP want_gradSEXP) {
@@ -738,8 +753,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // phased_folded_is_cohort_cpp
-Rcpp::List phased_folded_is_cohort_cpp(Rcpp::List counts_list, Rcpp::List active_list, Rcpp::IntegerVector locus_lengths, Rcpp::List af_draws_list, int max_coi, Rcpp::Nullable<Rcpp::NumericVector> read_disp, bool dropout_enabled, bool relatedness_enabled, std::string proportion_prior, double proportion_prior_param, double eps_fixed, double eps_logit_mean, double eps_logit_sd, double eps_max, double log_disp_loc, double log_disp_scale, double log_disp_df, double template_scale_fixed, double log_template_loc, double log_template_scale, double urn_r_fixed, double urn_r_prior_alpha, double urn_r_prior_beta, int is_samples, int is_max_samples, double psis_k_threshold, int num_draws, int num_threads, int seed);
-RcppExport SEXP _moire_phased_folded_is_cohort_cpp(SEXP counts_listSEXP, SEXP active_listSEXP, SEXP locus_lengthsSEXP, SEXP af_draws_listSEXP, SEXP max_coiSEXP, SEXP read_dispSEXP, SEXP dropout_enabledSEXP, SEXP relatedness_enabledSEXP, SEXP proportion_priorSEXP, SEXP proportion_prior_paramSEXP, SEXP eps_fixedSEXP, SEXP eps_logit_meanSEXP, SEXP eps_logit_sdSEXP, SEXP eps_maxSEXP, SEXP log_disp_locSEXP, SEXP log_disp_scaleSEXP, SEXP log_disp_dfSEXP, SEXP template_scale_fixedSEXP, SEXP log_template_locSEXP, SEXP log_template_scaleSEXP, SEXP urn_r_fixedSEXP, SEXP urn_r_prior_alphaSEXP, SEXP urn_r_prior_betaSEXP, SEXP is_samplesSEXP, SEXP is_max_samplesSEXP, SEXP psis_k_thresholdSEXP, SEXP num_drawsSEXP, SEXP num_threadsSEXP, SEXP seedSEXP) {
+Rcpp::List phased_folded_is_cohort_cpp(Rcpp::List counts_list, Rcpp::List active_list, Rcpp::IntegerVector locus_lengths, Rcpp::List af_draws_list, int max_coi, Rcpp::Nullable<Rcpp::NumericVector> read_disp, bool dropout_enabled, bool relatedness_enabled, std::string proportion_prior, double proportion_prior_param, double eps_fixed, double eps_logit_mean, double eps_logit_sd, double eps_max, double log_disp_loc, double log_disp_scale, double log_disp_df, double template_scale_fixed, double log_template_loc, double log_template_scale, double urn_r_fixed, double urn_r_prior_alpha, double urn_r_prior_beta, int is_samples, int is_max_samples, double psis_k_threshold, int num_draws, int num_threads, int seed, Rcpp::Nullable<Rcpp::NumericVector> log_template_loc_vec, Rcpp::Nullable<Rcpp::NumericVector> log_template_scale_vec);
+RcppExport SEXP _moire_phased_folded_is_cohort_cpp(SEXP counts_listSEXP, SEXP active_listSEXP, SEXP locus_lengthsSEXP, SEXP af_draws_listSEXP, SEXP max_coiSEXP, SEXP read_dispSEXP, SEXP dropout_enabledSEXP, SEXP relatedness_enabledSEXP, SEXP proportion_priorSEXP, SEXP proportion_prior_paramSEXP, SEXP eps_fixedSEXP, SEXP eps_logit_meanSEXP, SEXP eps_logit_sdSEXP, SEXP eps_maxSEXP, SEXP log_disp_locSEXP, SEXP log_disp_scaleSEXP, SEXP log_disp_dfSEXP, SEXP template_scale_fixedSEXP, SEXP log_template_locSEXP, SEXP log_template_scaleSEXP, SEXP urn_r_fixedSEXP, SEXP urn_r_prior_alphaSEXP, SEXP urn_r_prior_betaSEXP, SEXP is_samplesSEXP, SEXP is_max_samplesSEXP, SEXP psis_k_thresholdSEXP, SEXP num_drawsSEXP, SEXP num_threadsSEXP, SEXP seedSEXP, SEXP log_template_loc_vecSEXP, SEXP log_template_scale_vecSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -772,7 +787,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type num_draws(num_drawsSEXP);
     Rcpp::traits::input_parameter< int >::type num_threads(num_threadsSEXP);
     Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(phased_folded_is_cohort_cpp(counts_list, active_list, locus_lengths, af_draws_list, max_coi, read_disp, dropout_enabled, relatedness_enabled, proportion_prior, proportion_prior_param, eps_fixed, eps_logit_mean, eps_logit_sd, eps_max, log_disp_loc, log_disp_scale, log_disp_df, template_scale_fixed, log_template_loc, log_template_scale, urn_r_fixed, urn_r_prior_alpha, urn_r_prior_beta, is_samples, is_max_samples, psis_k_threshold, num_draws, num_threads, seed));
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type log_template_loc_vec(log_template_loc_vecSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type log_template_scale_vec(log_template_scale_vecSEXP);
+    rcpp_result_gen = Rcpp::wrap(phased_folded_is_cohort_cpp(counts_list, active_list, locus_lengths, af_draws_list, max_coi, read_disp, dropout_enabled, relatedness_enabled, proportion_prior, proportion_prior_param, eps_fixed, eps_logit_mean, eps_logit_sd, eps_max, log_disp_loc, log_disp_scale, log_disp_df, template_scale_fixed, log_template_loc, log_template_scale, urn_r_fixed, urn_r_prior_alpha, urn_r_prior_beta, is_samples, is_max_samples, psis_k_threshold, num_draws, num_threads, seed, log_template_loc_vec, log_template_scale_vec));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1127,9 +1144,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_moire_count_reporting_floor", (DL_FUNC) &_moire_count_reporting_floor, 4},
     {"_moire_observation_model_probe", (DL_FUNC) &_moire_observation_model_probe, 18},
     {"_moire_count_dropout_probability", (DL_FUNC) &_moire_count_dropout_probability, 7},
+    {"_moire_biomass_dropout_probe", (DL_FUNC) &_moire_biomass_dropout_probe, 5},
     {"_moire_phased_dp_eval_cpp", (DL_FUNC) &_moire_phased_dp_eval_cpp, 16},
     {"_moire_phased_folded_is_sample_cpp", (DL_FUNC) &_moire_phased_folded_is_sample_cpp, 29},
-    {"_moire_phased_folded_is_cohort_cpp", (DL_FUNC) &_moire_phased_folded_is_cohort_cpp, 29},
+    {"_moire_phased_folded_is_cohort_cpp", (DL_FUNC) &_moire_phased_folded_is_cohort_cpp, 31},
     {"_moire_phased_target_eval_cpp", (DL_FUNC) &_moire_phased_target_eval_cpp, 23},
     {"_moire_phased_psis_cpp", (DL_FUNC) &_moire_phased_psis_cpp, 2},
     {"_moire_phased_pool_stress_probe_cpp", (DL_FUNC) &_moire_phased_pool_stress_probe_cpp, 4},

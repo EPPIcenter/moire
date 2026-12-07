@@ -28,6 +28,11 @@ phase_samples(
   urn_r_fixed = NULL,
   urn_r_prior = c(alpha = 1, beta = 3),
   include_zero_read_loci = FALSE,
+  parasite_density = NULL,
+  batch = NULL,
+  biomass_calibration_mean = 0,
+  biomass_calibration_sd = 1.5,
+  biomass_residual_sd = 0.75,
   is_samples = 2048L,
   is_max_samples = 4096L,
   psis_k_threshold = 0.7,
@@ -124,6 +129,23 @@ on urn relatedness.}
 \item{include_zero_read_loci}{Logical; when \code{TRUE} and \code{dropout = TRUE},
 zero-read missing loci are retained as active zero-read observations
 contributing \eqn{-B_i \eta_l} to the dropout log-likelihood.}
+
+\item{parasite_density}{Optional positive numeric vector of per-sample
+parasite densities (\code{NA} allowed for unmeasured samples; in \code{data$sample_ids}
+order or named by sample ID). \code{NULL} inherits \code{data$parasite_density} when
+present; \code{FALSE} disables density anchoring. Used only when \code{dropout = TRUE}
+and \code{template_scale_fixed} is \code{NULL} (ADR-0030).}
+
+\item{batch}{Optional per-sample batch labels matching \code{fit}'s batches when
+consuming fitted per-batch \code{biomass_calibration} draws. \code{NULL} inherits
+\code{data$batch} when present.}
+
+\item{biomass_calibration_mean, biomass_calibration_sd}{Fallback Normal prior
+on \eqn{\log \alpha_B} when anchoring \code{parasite_density} without a fitted
+\code{biomass_calibration} in \code{fit}. Defaults \code{0} and \code{1.5}.}
+
+\item{biomass_residual_sd}{Residual log-scale SD \eqn{\sigma_{\text{resid}}}
+linking \eqn{\log B_i} to \eqn{\log \alpha_B + \log D_i} (default \code{0.75}).}
 
 \item{is_samples}{Initial folded importance-sampling draw count per
 \verb{(sample, coi)}.}

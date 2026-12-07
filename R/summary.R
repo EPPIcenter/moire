@@ -744,3 +744,45 @@ dirichlet_recovered <- function(kappa, n, tau) {
     richness = mean(n * (1 - stats::pbeta(tau, kappa, kappa * (n - 1))))
   )
 }
+
+#' Summarize posterior template biomass
+#'
+#' @details Reports posterior quantiles, mean, and geometric mean of per-sample
+#'  pre-PCR template biomass \eqn{B_i} for fits run with
+#'  `biomass_dropout = TRUE` (ADR-0030).
+#'
+#' @inheritParams summarize_effective_coi
+#'
+#' @return Data frame with one row per sample (per chain if `merge_chains` is
+#'  `FALSE`) giving `post_template_biomass_lower`, `post_template_biomass_med`,
+#'  `post_template_biomass_upper`, `post_template_biomass_mean`, and
+#'  `post_template_biomass_geomean`.
+#'
+#' @export
+summarize_template_biomass <- function(mcmc_results, lower_quantile = .025,
+                                       upper_quantile = .975,
+                                       merge_chains = TRUE) {
+  model <- fit_model(mcmc_results)
+  if (!isTRUE(model$biomass_dropout)) {
+    stop("these results were not fit with `biomass_dropout = TRUE`",
+         call. = FALSE)
+  }
+  mcmc_results <- fit_view(mcmc_results, "template_biomass")
+  sample_ids <- mcmc_results$args$data$sample_ids
+  per_chain(mcmc_results, function(chains) {
+    draws_list <- lapply(seq_along(sample_ids), function(s) {
+      unlist(lapply(chains, function(ch) ch$template_biomass[[s]]),
+             use.names = FALSE)
+    })
+    out <- cbind(
+      data.frame(sample_id = sample_ids, stringsAsFactors = FALSE),
+      summarize_draws(draws_list, "template_biomass",
+                      lower_quantile, upper_quantile)
+    )
+    out$post_template_biomass_geomean <- vapply(draws_list, function(x) {
+      x <- x[is.finite(x) & x > 0]
+      if (length(x)) exp(mean(log(x))) else NA_real_
+    }, numeric(1))
+    out
+  }, merge_chains)
+}

@@ -88,6 +88,14 @@ class MCMC
     std::vector<std::vector<float>> kappa_store{};
     std::vector<float> kappa_mu_store{};
     std::vector<float> kappa_sigma_store{};
+    // Pre-PCR template biomass and per-batch log calibration intercept
+    // (ADR-0030); empty when biomass_dropout is false.
+    std::vector<std::vector<float>> template_biomass_store{};
+    std::vector<std::vector<float>> biomass_calibration_store{};
+    // Density-aware eps_pos hierarchy traces (ADR-0030); empty when disabled.
+    std::vector<float> eps_pos_density_slope_store{};
+    std::vector<std::vector<float>> eps_pos_hier_mu_store{};
+    std::vector<float> eps_pos_hier_sigma_store{};
     std::vector<std::vector<float>> r_store{};
     // Co-transmission model only. [sample][step] co-transmitting
     // inoculations, [population][step] co-transmission fractions, and the

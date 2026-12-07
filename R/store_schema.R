@@ -244,6 +244,9 @@ active_samplers_table <- function(model, sampler_args) {
   if (is.null(args$count_observation)) {
     args$count_observation <- identical(model$observation, "counts")
   }
+  if (is.null(args$biomass_dropout)) {
+    args$biomass_dropout <- isTRUE(model$biomass_dropout)
+  }
   if (is.null(args$site_field)) {
     args$site_field <- isTRUE(model$site_field)
   }

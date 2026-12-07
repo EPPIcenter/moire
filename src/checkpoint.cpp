@@ -286,6 +286,12 @@ void check_dimension(state_io::Reader &in, const char *name, long long expected)
 #define MOIRE_EVENNESS_STATE(X)                                                \
     X(kappa) X(proposal_var) X(accept) X(mu) X(sigma)
 
+#define MOIRE_BIOMASS_STATE(X)                                                 \
+    X(biomass) X(log_alpha) X(proposal_var) X(accept)
+
+#define MOIRE_EPS_POS_HIER_STATE(X)                                            \
+    X(mu) X(beta) X(sigma)
+
 #define MOIRE_MCMC_STATE(X)                                                    \
     X(swap_indices) X(swap_acceptances) X(swap_barriers) X(temp_gradient)      \
     X(num_swaps) X(even_swap)
@@ -366,10 +372,24 @@ Rcpp::List Chain::save_state() const
 #define MOIRE_PUT(field) w.put("evenness." #field, e.field);
         MOIRE_EVENNESS_STATE(MOIRE_PUT)
 #undef MOIRE_PUT
-        if (params.within_host_use_nuts)
-        {
-            w.put("within_host_nuts.count_sample", count_sample_nuts_);
-        }
+    }
+    if (obs_.has_biomass())
+    {
+        auto const &bm = obs_.biomass_state();
+#define MOIRE_PUT(field) w.put("biomass." #field, bm.field);
+        MOIRE_BIOMASS_STATE(MOIRE_PUT)
+#undef MOIRE_PUT
+    }
+    if (obs_.has_eps_pos_hier())
+    {
+        auto const &eh = obs_.eps_pos_hier();
+#define MOIRE_PUT(field) w.put("eps_pos_hier." #field, eh.field);
+        MOIRE_EPS_POS_HIER_STATE(MOIRE_PUT)
+#undef MOIRE_PUT
+    }
+    if (obs_.has_evenness() and params.within_host_use_nuts)
+    {
+        w.put("within_host_nuts.count_sample", count_sample_nuts_);
     }
     if (params.freq_use_nuts)
     {
@@ -431,10 +451,24 @@ void Chain::load_state(Rcpp::List state)
 #define MOIRE_GET(field) in.get("evenness." #field, e.field);
         MOIRE_EVENNESS_STATE(MOIRE_GET)
 #undef MOIRE_GET
-        if (params.within_host_use_nuts)
-        {
-            in.get("within_host_nuts.count_sample", count_sample_nuts_);
-        }
+    }
+    if (obs_.has_biomass())
+    {
+        auto &bm = obs_.biomass_state();
+#define MOIRE_GET(field) in.get("biomass." #field, bm.field);
+        MOIRE_BIOMASS_STATE(MOIRE_GET)
+#undef MOIRE_GET
+    }
+    if (obs_.has_eps_pos_hier())
+    {
+        auto &eh = obs_.eps_pos_hier();
+#define MOIRE_GET(field) in.get("eps_pos_hier." #field, eh.field);
+        MOIRE_EPS_POS_HIER_STATE(MOIRE_GET)
+#undef MOIRE_GET
+    }
+    if (obs_.has_evenness() and params.within_host_use_nuts)
+    {
+        in.get("within_host_nuts.count_sample", count_sample_nuts_);
     }
     if (params.freq_use_nuts)
     {

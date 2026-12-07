@@ -923,6 +923,8 @@ store_window_block <- function(run_dir, c_idx, marker, fields, model,
     site_field_nugget = "site_field_nugget",
     evenness_log_mean = "evenness_log_mean",
     evenness_log_sd = "evenness_log_sd",
+    eps_pos_density_slope = "eps_pos_density_slope",
+    eps_pos_hier_sigma = "eps_pos_hier_sigma",
     co_transmission_duplication = "co_transmission_duplication",
     clone_fill_rate = "clone_fill_rate",
     clone_concentration = "clone_concentration",
@@ -953,6 +955,8 @@ store_window_block <- function(run_dir, c_idx, marker, fields, model,
   need_samp_pop <- k_pop > 1L && !fixed && ("population_labels" %in% fields)
   need_evenness <- identical(model$observation, "counts") &&
     ("within_host_evenness" %in% fields)
+  need_biomass <- isTRUE(model$biomass_dropout) &&
+    ("template_biomass" %in% fields)
   need_co_tx <- identical(model$within_host, "co_transmission") &&
     ("co_transmitting" %in% fields)
 
@@ -963,6 +967,7 @@ store_window_block <- function(run_dir, c_idx, marker, fields, model,
     if (rel_on_disk) c(relatedness = "relatedness"),
     if (need_samp_pop) c(population_labels = "population"),
     if (need_evenness) c(within_host_evenness = "within_host_evenness"),
+    if (need_biomass) c(template_biomass = "template_biomass"),
     if (need_co_tx) c(co_transmitting = "co_transmitting")
   )
   if (length(samp_col_map)) {
@@ -1061,6 +1066,33 @@ store_window_block <- function(run_dir, c_idx, marker, fields, model,
       }
     }
     handled <- c(handled, names(pop_field_map))
+  }
+
+  # 4b. batches table fields (ADR-0030)
+  batch_field_map <- list()
+  if (isTRUE(model$biomass_dropout) && isTRUE(model$has_parasite_density) &&
+      ("biomass_calibration" %in% fields)) {
+    batch_field_map$biomass_calibration <- "biomass_calibration"
+  }
+  if (isTRUE(model$eps_pos_density) && ("eps_pos_hier_mu" %in% fields)) {
+    batch_field_map$eps_pos_hier_mu <- "eps_pos_hier_mu"
+  }
+  if (length(batch_field_map)) {
+    n_batches <- max(1L, as.integer(if (is.null(model$num_batches)) 1L else model$num_batches))
+    batch_cols <- unique(unlist(batch_field_map, use.names = FALSE))
+    bdf <- read_window_table(
+      run_dir, marker, "batches",
+      columns = c("iteration", "batch_idx", batch_cols)
+    )
+    bdf <- bdf[order(bdf$iteration, bdf$batch_idx), , drop = FALSE]
+    if (is.null(iters) && nrow(bdf) > 0L) {
+      iters <- as.numeric(bdf$iteration[seq.int(1L, nrow(bdf), by = n_batches)])
+    }
+    for (f in names(batch_field_map)) {
+      mat <- matrix(as.numeric(bdf[[batch_field_map[[f]]]]), nrow = n_batches, ncol = n_draws)
+      ch[[f]] <- lapply(seq_len(n_batches), function(b) mat[b, ])
+    }
+    handled <- c(handled, names(batch_field_map))
   }
 
   # 5. population_membership table (unlabelled K > 1)

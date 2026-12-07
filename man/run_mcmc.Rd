@@ -64,6 +64,22 @@ run_mcmc(
   kappa_sigma_shape = 2,
   kappa_sigma_scale = 0.5,
   within_host_sampler = "nuts",
+  parasite_density = NULL,
+  batch = NULL,
+  biomass_dropout = NULL,
+  include_zero_read_loci = FALSE,
+  zero_read_loci = NULL,
+  locus_failure_rate = 0.02,
+  locus_efficiency = NULL,
+  biomass_calibration_mean = 0,
+  biomass_calibration_sd = 1.5,
+  biomass_residual_sd = 0.75,
+  biomass_prior_mean = 4.5,
+  biomass_prior_sd = 2,
+  eps_pos_density = NULL,
+  eps_pos_density_slope_sd = 0.5,
+  eps_pos_hier_sigma_shape = 2,
+  eps_pos_hier_sigma_scale = 0.5,
   clone_sharing = FALSE,
   max_shared_clones = 4L,
   clone_fill_alpha = 1,
@@ -420,6 +436,83 @@ NUTS, followed by the exact conjugate Gibbs update for the within-host
 evenness hierarchy; \code{"rw"} runs the opt-in random-walk fallback. Only used
 with \code{count_observation = TRUE}. Diagnostics are recorded per chain in
 \code{chain$within_host_nuts_diagnostics} (not yet aggregated by \code{check_fit()}).}
+
+\item{parasite_density}{Optional numeric vector of positive per-sample
+parasite densities (e.g., qPCR parasites/\eqn{\mu}L; \code{NA} allowed for
+unmeasured samples), in \code{data$sample_ids} order or named by sample ID.
+\code{NULL} (default) uses \code{data$parasite_density} when present; \code{FALSE} ignores
+it (ADR-0030).}
+
+\item{batch}{Optional sequencing run or batch label per sample (character,
+factor, or integer; no \code{NA}), in \code{data$sample_ids} order or named by sample
+ID. \code{NULL} (default) uses \code{data$batch} when present; \code{FALSE} ignores it.
+Gives each batch its own biomass calibration intercept
+\eqn{\log \alpha_{B, b}} and false-positive hierarchy intercept
+\eqn{\mu_{\varepsilon^+, b}}.}
+
+\item{biomass_dropout}{Logical or \code{NULL}. Enable pre-PCR Poisson template
+biomass dropout (ADR-0030) in the read-count observation model
+(\code{count_observation = TRUE}). Requires both read-count data and positive
+\code{parasite_density} data (individual unmeasured samples may be \code{NA}). \code{NULL}
+(default) enables it automatically when read counts and positive
+\code{parasite_density} are both present and keeps it off otherwise; pass
+\code{FALSE} to ignore \code{data$parasite_density} for biomass dropout (while
+\code{eps_pos_density} remains available for both binary and count data).}
+
+\item{include_zero_read_loci}{Logical (default \code{FALSE}). When \code{TRUE} with
+\code{biomass_dropout = TRUE}, scores locus-level template capture across
+assayed loci under a two-cause mixture with background non-biomass failure
+rate \code{locus_failure_rate} (\eqn{\pi_{\text{miss}} + (1 - \pi_{\text{miss}}) e^{-B_i \eta_l}}
+for failed zero-read loci specified by \code{zero_read_loci}, and
+\eqn{(1 - \pi_{\text{miss}})(1 - e^{-B_i \eta_l})} for observed loci).}
+
+\item{zero_read_loci}{Optional logical matrix (\code{num_loci} by \code{num_samples})
+marking loci that were assayed and failed capture (\code{TRUE}, must also be
+\code{TRUE} in \code{is_missing}) as distinct from unassayed loci (\code{FALSE}). Defaults
+to \code{is_missing} when \code{include_zero_read_loci = TRUE}.}
+
+\item{locus_failure_rate}{Numeric in \eqn{[0, 1)} (default \code{0.02}).
+Background biomass-independent probability that an assayed locus goes
+completely missing (e.g., primer mismatch, deletion, or PCR glitch) when
+\code{include_zero_read_loci = TRUE}. Bounds the zero-read log-likelihood at
+\eqn{\log(\pi_{\text{miss}})} at high biomass so a single technical failure
+in a high-density sample cannot collapse \eqn{B_i}; set to \code{0} for pure
+Poisson capture. Only used when \code{biomass_dropout = TRUE} and
+\code{include_zero_read_loci = TRUE}.}
+
+\item{locus_efficiency}{Optional positive numeric vector of per-locus capture
+efficiencies \eqn{\eta_l} (length \code{num_loci} or named by \code{data$loci}).
+Defaults to \code{1} for every locus. Only used with \code{biomass_dropout = TRUE}.}
+
+\item{biomass_calibration_mean, biomass_calibration_sd}{Normal prior on each
+batch's log calibration intercept \eqn{\log \alpha_{B, b}} linking
+\eqn{\log B_i} to \eqn{\log(\text{parasite\_density}_i)}. Defaults \code{0} and
+\code{1.5}. Only used with \code{biomass_dropout = TRUE}.}
+
+\item{biomass_residual_sd}{Positive numeric (default \code{0.75}). Residual log-scale
+SD linking \eqn{\log B_i} to \eqn{\log \alpha_{B, b(i)} + \log D_i} for
+density-measured samples. Only used with \code{biomass_dropout = TRUE}.}
+
+\item{biomass_prior_mean, biomass_prior_sd}{Normal prior on \eqn{\log B_i} for
+samples without measured \code{parasite_density} (or in unanchored mode).
+Defaults \code{4.5} and \code{2.0}. Only used with \code{biomass_dropout = TRUE}.}
+
+\item{eps_pos_density}{Logical or \code{NULL}. Enable the density-aware
+hierarchical logit-normal prior on per-sample false-positive rates
+\eqn{\epsilon^+_i} with centered log-density slope \eqn{\beta_{\varepsilon^+}}
+and per-batch intercepts \eqn{\mu_{\varepsilon^+, b}} (ADR-0030). \code{NULL}
+(default) enables it automatically when \code{parasite_density} has at least two
+positive values with positive log-variance; \code{FALSE} retains the independent
+Beta prior.}
+
+\item{eps_pos_density_slope_sd}{Positive numeric (default \code{0.5}). Normal
+prior SD on the centered log-density slope \eqn{\beta_{\varepsilon^+}}. Only
+used with \code{eps_pos_density = TRUE}.}
+
+\item{eps_pos_hier_sigma_shape, eps_pos_hier_sigma_scale}{Positive numerics
+(defaults \code{2} and \code{0.5}). Inverse-gamma prior on the logit-scale variance
+\eqn{\sigma_{\varepsilon^+}^2} of the density-aware false-positive hierarchy.
+Only used with \code{eps_pos_density = TRUE}.}
 
 \item{clone_sharing}{Logical. Let samples carry shared clones: strains
 that other samples also carry, spread by recent transmission. Each

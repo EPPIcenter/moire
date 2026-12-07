@@ -90,6 +90,19 @@
 #' @param include_zero_read_loci Logical; when `TRUE` and `dropout = TRUE`,
 #'  zero-read missing loci are retained as active zero-read observations
 #'  contributing \eqn{-B_i \eta_l} to the dropout log-likelihood.
+#' @param parasite_density Optional positive numeric vector of per-sample
+#'  parasite densities (`NA` allowed for unmeasured samples; in `data$sample_ids`
+#'  order or named by sample ID). `NULL` inherits `data$parasite_density` when
+#'  present; `FALSE` disables density anchoring. Used only when `dropout = TRUE`
+#'  and `template_scale_fixed` is `NULL` (ADR-0030).
+#' @param batch Optional per-sample batch labels matching `fit`'s batches when
+#'  consuming fitted per-batch `biomass_calibration` draws. `NULL` inherits
+#'  `data$batch` when present.
+#' @param biomass_calibration_mean,biomass_calibration_sd Fallback Normal prior
+#'  on \eqn{\log \alpha_B} when anchoring `parasite_density` without a fitted
+#'  `biomass_calibration` in `fit`. Defaults `0` and `1.5`.
+#' @param biomass_residual_sd Residual log-scale SD \eqn{\sigma_{\text{resid}}}
+#'  linking \eqn{\log B_i} to \eqn{\log \alpha_B + \log D_i} (default `0.75`).
 #' @param is_samples Initial folded importance-sampling draw count per
 #'  `(sample, coi)`.
 #' @param is_max_samples Maximum draw count after adaptive doubling when
@@ -128,6 +141,11 @@ phase_samples <- function(
     urn_r_fixed = NULL,
     urn_r_prior = c(alpha = 1.0, beta = 3.0),
     include_zero_read_loci = FALSE,
+    parasite_density = NULL,
+    batch = NULL,
+    biomass_calibration_mean = 0.0,
+    biomass_calibration_sd = 1.5,
+    biomass_residual_sd = 0.75,
     is_samples = 2048L,
     is_max_samples = 4096L,
     psis_k_threshold = 0.70,
@@ -308,6 +326,20 @@ phase_samples <- function(
     }
   }
 
+  tscale_anchor <- resolve_phasing_density_anchor(
+    fit = fit,
+    data = data,
+    sel_idx = sel_idx,
+    dropout = dropout,
+    template_scale_fixed = template_scale_fixed,
+    log_template_scale_prior = log_template_scale_prior,
+    parasite_density = parasite_density,
+    batch = batch,
+    biomass_calibration_mean = biomass_calibration_mean,
+    biomass_calibration_sd = biomass_calibration_sd,
+    biomass_residual_sd = biomass_residual_sd
+  )
+
   raw_results <- phased_folded_is_cohort_cpp(
     counts_list = counts_list,
     active_list = active_list,
@@ -337,7 +369,9 @@ phase_samples <- function(
     psis_k_threshold = as.numeric(psis_k_threshold),
     num_draws = num_draws,
     num_threads = num_threads,
-    seed = seed
+    seed = seed,
+    log_template_loc_vec = tscale_anchor$loc,
+    log_template_scale_vec = tscale_anchor$scale
   )
   total_runtime_ms <- (proc.time()[["elapsed"]] - t_start) * 1000.0
 
@@ -536,6 +570,101 @@ validate_named_prior <- function(x, required, positive, name) {
       name, paste(positive, collapse = ", ")
     ), call. = FALSE)
   }
+}
+
+resolve_phasing_density_anchor <- function(
+    fit, data, sel_idx, dropout, template_scale_fixed,
+    log_template_scale_prior, parasite_density, batch,
+    biomass_calibration_mean, biomass_calibration_sd, biomass_residual_sd) {
+  if (!isTRUE(dropout) || !is.null(template_scale_fixed)) {
+    return(list(loc = NULL, scale = NULL))
+  }
+  dens <- parasite_density
+  if (is.null(dens)) {
+    dens <- data$parasite_density
+  } else if (isFALSE(dens)) {
+    dens <- NULL
+  }
+  if (is.null(dens)) {
+    return(list(loc = NULL, scale = NULL))
+  }
+  ids <- as.character(data$sample_ids)
+  sel_ids <- ids[sel_idx]
+  if (!is.null(names(dens))) {
+    idx <- match(sel_ids, names(dens))
+    if (anyNA(idx)) {
+      stop("`parasite_density` has names, but not one for every selected sample ID",
+           call. = FALSE)
+    }
+    dens_sel <- as.numeric(unname(dens[idx]))
+  } else if (is.numeric(dens) && length(dens) == length(ids)) {
+    dens_sel <- as.numeric(dens[sel_idx])
+  } else if (is.numeric(dens) && length(dens) == length(sel_idx)) {
+    dens_sel <- as.numeric(dens)
+  } else {
+    stop("`parasite_density` must have one entry per sample in `data` (or per selected sample)",
+         call. = FALSE)
+  }
+  obs <- !is.na(dens_sel)
+  if (any(!is.finite(dens_sel[obs])) || any(dens_sel[obs] <= 0)) {
+    stop("`parasite_density` values must be positive and finite (NA allowed)",
+         call. = FALSE)
+  }
+  if (!any(obs)) {
+    return(list(loc = NULL, scale = NULL))
+  }
+
+  # Use posterior mean per-batch calibration from `fit` when available;
+  # otherwise use the single-host marginalized calibration prior.
+  cal_means <- NULL
+  cal_sds <- NULL
+  sbatch_sel <- rep(1L, length(sel_idx))
+  if (!is.null(fit)) {
+    model <- tryCatch(fit_model(fit), error = function(e) NULL)
+    if (!is.null(model) && isTRUE(model$biomass_dropout) &&
+        isTRUE(model$has_parasite_density)) {
+      fv <- fit_view(fit, "biomass_calibration")
+      n_b <- length(fv$chains[[1]]$biomass_calibration)
+      cal_means <- vapply(seq_len(n_b), function(b) {
+        mean(unlist(lapply(fv$chains, function(ch) ch$biomass_calibration[[b]]),
+                    use.names = FALSE))
+      }, numeric(1))
+      cal_sds <- vapply(seq_len(n_b), function(b) {
+        stats::sd(unlist(lapply(fv$chains, function(ch) ch$biomass_calibration[[b]]),
+                         use.names = FALSE))
+      }, numeric(1))
+      cal_sds[!is.finite(cal_sds)] <- 0
+      sb_all <- fv$sampler_args$sample_batch
+      if (!is.null(sb_all) && length(sb_all) == length(ids)) {
+        sbatch_sel <- as.integer(sb_all[sel_idx]) + 1L
+      } else if (!is.null(batch)) {
+        b_chr <- as.character(if (!is.null(names(batch))) batch[ids] else batch)
+        bnames <- fv$sampler_args$batch_names
+        if (!is.null(bnames)) {
+          sbatch_sel <- match(b_chr[sel_idx], bnames)
+        }
+      }
+      if (!is.null(fv$sampler_args$biomass_residual_sd)) {
+        biomass_residual_sd <- as.numeric(fv$sampler_args$biomass_residual_sd)
+      }
+    }
+  }
+
+  n_sel <- length(sel_idx)
+  loc_vec <- rep(as.numeric(log_template_scale_prior[["loc"]]), n_sel)
+  scale_vec <- rep(as.numeric(log_template_scale_prior[["scale"]]), n_sel)
+  for (i in which(obs)) {
+    if (!is.null(cal_means) && !is.na(sbatch_sel[i]) &&
+        sbatch_sel[i] >= 1L && sbatch_sel[i] <= length(cal_means)) {
+      b <- sbatch_sel[i]
+      loc_vec[i] <- cal_means[b] + log(dens_sel[i])
+      scale_vec[i] <- sqrt(cal_sds[b]^2 + biomass_residual_sd^2)
+    } else {
+      loc_vec[i] <- biomass_calibration_mean + log(dens_sel[i])
+      scale_vec[i] <- sqrt(biomass_calibration_sd^2 + biomass_residual_sd^2)
+    }
+  }
+  list(loc = loc_vec, scale = scale_vec)
 }
 
 resolve_read_dispersion_mode <- function(read_dispersion, dropout, n_sel, n_loci) {

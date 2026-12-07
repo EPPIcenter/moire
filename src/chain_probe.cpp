@@ -668,6 +668,12 @@ class ChainProbe
                             ? (tx + (w_obs == 0.0 ? 0.0 : w_obs * obs))
                             : w_tx * (tx + obs);
             }
+            if (!r.biomass_capture_llik_new.empty())
+            {
+                const double cap =
+                    static_cast<double>(r.biomass_capture_llik_new[i]);
+                llik += (w_obs == 0.0 ? 0.0 : w_obs * cap);
+            }
         }
         return llik + r.prior;
     }
@@ -1023,6 +1029,16 @@ class ChainProbe
         both("eps_neg_prior", c.eps_neg_prior_new, c.eps_neg_prior_old, r.eps_neg_prior_new);
         both("eps_pos_prior", c.eps_pos_prior_new, c.eps_pos_prior_old, r.eps_pos_prior_new);
         both("kappa_prior", c.kappa_prior_new, c.kappa_prior_old, r.kappa_prior_new);
+        if (c.obs_.has_biomass())
+        {
+            both("biomass_prior", c.biomass_prior_new, c.biomass_prior_old,
+                 r.biomass_prior_new);
+            if (!c.biomass_capture_llik_new.empty())
+            {
+                both("biomass_capture_llik", c.biomass_capture_llik_new,
+                     c.biomass_capture_llik_old, r.biomass_capture_llik_new);
+            }
+        }
         both("coi_prior", c.coi_prior_new, c.coi_prior_old, r.coi_prior_new);
         both("relatedness_prior", c.relatedness_prior_new, c.relatedness_prior_old, r.relatedness_prior_new);
         both("mean_coi_hyper_prior", c.mean_coi_hyper_prior_new, c.mean_coi_hyper_prior_old,

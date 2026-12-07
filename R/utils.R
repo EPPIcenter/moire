@@ -41,13 +41,21 @@
 #' @param min_depth minimum total reads for a sample and locus to count as
 #'  observed. Below it the observation is marked missing and its alleles
 #'  cleared. Ignored without read counts.
+#' @param density_col optional column name holding per-sample positive parasite
+#'  density (e.g. qPCR parasites/uL; `NA` allowed for unmeasured samples). Must
+#'  be constant within each `sample_id`. Returned as `parasite_density`, named
+#'  by `sample_ids`.
+#' @param batch_col optional column name holding per-sample sequencing run or
+#'  batch labels (character, factor, or integer; no `NA` values). Must be
+#'  constant within each `sample_id`. Returned as `batch`, named by `sample_ids`.
 #'
 #' @return List structured for [run_mcmc()] with elements `sample_ids`,
 #'  `data` (list of per-locus lists of binary allele vectors), `loci`,
 #'  `is_missing` (loci by samples logical matrix), and `uninformative_loci`
 #'  (loci removed for having a single allele). With read counts it also
 #'  carries `read_counts` (shaped like `data`), `depth` (loci by samples),
-#'  and `detection_floor`.
+#'  and `detection_floor`. When `density_col` or `batch_col` is supplied, also
+#'  carries `parasite_density` and/or `batch`.
 #'
 #' @importFrom rlang .data
 #'
@@ -72,9 +80,12 @@
 #' dat <- load_long_form_data(namibia_data[namibia_data$sample_id %in% ids, ])
 #' str(dat, max.level = 1)
 load_long_form_data <- function(df, warn_uninformative = TRUE,
-                                reads_col = NULL, min_depth = 0) {
+                                reads_col = NULL, min_depth = 0,
+                                density_col = NULL, batch_col = NULL) {
   reads_col <- resolve_reads_col(df, reads_col)
   all_sample_ids <- sort(unique(as.vector(df$sample_id)))
+  parasite_density <- extract_sample_density_col(df, density_col, all_sample_ids)
+  batch <- extract_sample_batch_col(df, batch_col, all_sample_ids)
   if (!is.null(reads_col)) {
     if (!is.numeric(df[[reads_col]])) {
       stop("Read counts in column '", reads_col, "' must be numeric.")
@@ -226,7 +237,91 @@ load_long_form_data <- function(df, warn_uninformative = TRUE,
       min_depth = min_depth
     )
   }
+  if (!is.null(parasite_density)) {
+    res$parasite_density <- parasite_density
+  }
+  if (!is.null(batch)) {
+    res$batch <- batch
+  }
   res
+}
+
+extract_sample_density_col <- function(df, density_col, sample_ids) {
+  if (is.null(density_col)) {
+    return(NULL)
+  }
+  if (!is.character(density_col) || length(density_col) != 1L || is.na(density_col)) {
+    stop("`density_col` must be a single column name or NULL.", call. = FALSE)
+  }
+  if (!density_col %in% names(df)) {
+    stop("Column '", density_col, "' not found in `df`.", call. = FALSE)
+  }
+  vals <- df[[density_col]]
+  if (!is.numeric(vals)) {
+    stop("Parasite density in column '", density_col, "' must be numeric.", call. = FALSE)
+  }
+  finite_non_na <- !is.na(vals)
+  if (any(!is.finite(vals[finite_non_na])) || any(vals[finite_non_na] <= 0)) {
+    stop(
+      "Parasite density in column '", density_col,
+      "' must be positive and finite (use NA for unmeasured samples).",
+      call. = FALSE
+    )
+  }
+  sids <- as.vector(df$sample_id)
+  out <- stats::setNames(rep(NA_real_, length(sample_ids)), as.character(sample_ids))
+  for (idx in seq_along(sample_ids)) {
+    sid <- sample_ids[[idx]]
+    sv <- vals[sids == sid]
+    sv_obs <- unique(sv[!is.na(sv)])
+    if (length(sv_obs) > 1L) {
+      stop(
+        "Sample '", sid, "' has conflicting values in density column '",
+        density_col, "'.",
+        call. = FALSE
+      )
+    }
+    if (length(sv_obs) == 1L) {
+      out[[idx]] <- as.numeric(sv_obs)
+    }
+  }
+  out
+}
+
+extract_sample_batch_col <- function(df, batch_col, sample_ids) {
+  if (is.null(batch_col)) {
+    return(NULL)
+  }
+  if (!is.character(batch_col) || length(batch_col) != 1L || is.na(batch_col)) {
+    stop("`batch_col` must be a single column name or NULL.", call. = FALSE)
+  }
+  if (!batch_col %in% names(df)) {
+    stop("Column '", batch_col, "' not found in `df`.", call. = FALSE)
+  }
+  vals <- df[[batch_col]]
+  if (!(is.character(vals) || is.factor(vals) || is.numeric(vals)) || anyNA(vals)) {
+    stop(
+      "Batch labels in column '", batch_col,
+      "' must be character, factor, or integer with no NA values.",
+      call. = FALSE
+    )
+  }
+  vals_chr <- as.character(vals)
+  sids <- as.vector(df$sample_id)
+  out <- stats::setNames(character(length(sample_ids)), as.character(sample_ids))
+  for (idx in seq_along(sample_ids)) {
+    sid <- sample_ids[[idx]]
+    sv <- unique(vals_chr[sids == sid])
+    if (length(sv) != 1L) {
+      stop(
+        "Sample '", sid, "' has conflicting values in batch column '",
+        batch_col, "'.",
+        call. = FALSE
+      )
+    }
+    out[[idx]] <- sv
+  }
+  out
 }
 
 #' Which column holds read counts

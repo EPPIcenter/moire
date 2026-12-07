@@ -787,6 +787,13 @@ class Chain
                              long long &tx_counter);
 
     template <typename Rng, bool Parallel>
+    void update_biomass_sample(int i, int iteration, Rng &rng,
+                               std::vector<Observation> &obs_row,
+                               TransmissionProcess &tp, EgfMarginal &egf,
+                               std::vector<int> &founder_buf,
+                               long long &tx_counter);
+
+    template <typename Rng, bool Parallel>
     void update_within_host_count_nuts_sample(
         int i, int iteration, Rng &rng, CountSampleNutsScratch &sc,
         Sampler::BetaLogTerms const &ep_terms,
@@ -795,7 +802,13 @@ class Chain
                                        CountSampleNutsScratch &sc) const;
     double count_sample_potential_and_grad_with(int sample, const double *q,
                                                 double *grad_u,
-                                                CountSampleEvalCache &cache) const;
+                                                CountSampleNutsScratch &sc) const;
+    int within_host_nuts_dim() const noexcept;
+    double compute_biomass_capture_llik(int sample, double biomass,
+                                        bool want_grad,
+                                        double &d_biomass) const noexcept;
+    float eps_pos_log_prior_val(int sample, float ep,
+                                const Sampler::BetaLogTerms *ep_terms = nullptr);
 
     template <typename Rng, bool Parallel>
     void update_samples_unit(int ii, Rng &rng,
@@ -1027,6 +1040,8 @@ class Chain
     void calculate_eps_neg_likelihood(int sample_idx);
     void calculate_eps_pos_likelihood(int sample_idx);
     void calculate_kappa_likelihood(int sample_idx);
+    void calculate_biomass_likelihood(int sample_idx);
+    void calculate_biomass_capture_likelihood(int sample_idx);
     void calculate_coi_likelihood(int sample_idx);
     void calculate_relatedness_likelihood(int sample_idx);
     void calculate_mean_coi_likelihood(int group);
@@ -1148,6 +1163,8 @@ class Chain
     void save_eps_neg_likelihood(int sample_idx);
     void save_eps_pos_likelihood(int sample_idx);
     void save_kappa_likelihood(int sample_idx);
+    void save_biomass_likelihood(int sample_idx);
+    void save_biomass_capture_likelihood(int sample_idx);
     void save_coi_likelihood(int sample_idx);
     void save_relatedness_likelihood(int sample_idx);
     void save_mean_coi_likelihood(int group);
@@ -1156,6 +1173,8 @@ class Chain
     void restore_eps_neg_likelihood(int sample_idx);
     void restore_eps_pos_likelihood(int sample_idx);
     void restore_kappa_likelihood(int sample_idx);
+    void restore_biomass_likelihood(int sample_idx);
+    void restore_biomass_capture_likelihood(int sample_idx);
     void restore_coi_likelihood(int sample_idx);
     void restore_relatedness_likelihood(int sample_idx);
     void restore_mean_coi_likelihood(int group);
@@ -1905,6 +1924,12 @@ class Chain
     std::vector<float> eps_pos_prior_new{};
     std::vector<float> kappa_prior_old{};
     std::vector<float> kappa_prior_new{};
+    std::vector<float> biomass_prior_old{};
+    std::vector<float> biomass_prior_new{};
+    // Per-sample locus-level template capture log-likelihood (Factor 1 of
+    // ADR-0030; empty unless biomass_dropout && include_zero_read_loci).
+    std::vector<float> biomass_capture_llik_old{};
+    std::vector<float> biomass_capture_llik_new{};
     std::vector<float> coi_prior_new{};
     std::vector<float> coi_prior_old{};
     std::vector<float> relatedness_prior_new{};
@@ -2051,6 +2076,7 @@ class Chain
     // resync_totals().
     RunningTotal genotyping_tx_total_{};
     RunningTotal genotyping_obs_total_{};
+    RunningTotal biomass_capture_llik_total_{};
     // Each genotyping term's transmission and observation parts as last
     // set, live and accepted, so that a move changing only one side (the
     // error rates and evenness touch only the observation part) rescores
@@ -3263,6 +3289,18 @@ class Chain
         return obs_.has_evenness() ? &obs_.evenness() : nullptr;
     }
 
+    // Pre-PCR template biomass state (ADR-0030); null when disabled.
+    const TemplateBiomass *biomass_state() const
+    {
+        return obs_.has_biomass() ? &obs_.biomass_state() : nullptr;
+    }
+
+    // Density-aware eps_pos hierarchy (ADR-0030); null when disabled.
+    const EpsPosHierarchy *eps_pos_hier() const
+    {
+        return obs_.has_eps_pos_hier() ? &obs_.eps_pos_hier() : nullptr;
+    }
+
     std::vector<int> sample_accept{};
 
     /// Exact conditional latent-genotype draw via backward DP when
@@ -3343,10 +3381,17 @@ class Chain
     void update_kappa(int iteration);
     // Conjugate draws for the lognormal hierarchy's mean and scale.
     void update_kappa_hyper();
-    /// Dense-mass NUTS for per-sample read-count observation parameters
-    /// (logit false-positive rate, logit false-negative rate, log within-host
-    /// evenness), followed by the exact conjugate Gibbs update for the
-    /// evenness hierarchy.
+    // Per-sample log-scale RW update for template biomass B_i (ADR-0030) and
+    // exact conjugate Gibbs for per-batch log_alpha_B.
+    void update_biomass(int iteration);
+    void update_biomass_hyper();
+    // Exact Schur-complement conjugate Gibbs for the density-aware eps_pos
+    // hierarchy (mu_b, beta, sigma) (ADR-0030).
+    void update_eps_pos_hyper();
+    /// Dense-mass NUTS for per-sample observation parameters
+    /// (logit false-positive rate, logit false-negative rate, optional log
+    /// within-host evenness, optional log template biomass), followed by exact
+    /// conjugate Gibbs updates for active observation hierarchies.
     void update_within_host_count_nuts(int iteration);
 
     // Primary state of per-sample read-count NUTS blocks (serialized in
